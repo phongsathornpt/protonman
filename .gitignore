@@ -58,3 +58,5 @@ scratch/
 
 # Local datasets
 data/
+.protonman/
+.freebuff/
