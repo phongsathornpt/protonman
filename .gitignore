@@ -60,3 +60,5 @@ scratch/
 data/
 .protonman/
 .freebuff/
+artifacts/desktop-audit/
+design-qa.md
