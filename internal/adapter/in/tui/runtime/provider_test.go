@@ -25,8 +25,8 @@ func TestProviderSelectViewLaunchViaSlashCommand(t *testing.T) {
 		t.Fatal("expected provider select modal open after /provider")
 	}
 	view := bModel.panes.bottom.find(providerSelectViewID).(*providerSelectPaneView)
-	if len(view.items) != 8 {
-		t.Fatalf("expected 8 items in hub, got %d", len(view.items))
+	if len(view.items) != 4 {
+		t.Fatalf("expected 4 items in hub, got %d", len(view.items))
 	}
 	if view.items[view.picker.Index()].name != "protonman" {
 		t.Fatalf("expected active provider 'protonman' focused, got %s", view.items[view.picker.Index()].name)
@@ -87,8 +87,8 @@ func TestProviderSelectViewNavigationAndConfirm(t *testing.T) {
 	updated, _ = bModel.Update(testText("1"))
 	bModel = updated.(*bubbleModel)
 	view = bModel.panes.bottom.find(providerSelectViewID).(*providerSelectPaneView)
-	if view.picker.Index() != 1 {
-		t.Fatalf("number shortcut changed provider index to %d", view.picker.Index())
+	if view.picker.Index() != 0 {
+		t.Fatalf("number shortcut index = %d, want 0 (first visible row)", view.picker.Index())
 	}
 	updated, _ = bModel.Update(testKey(tea.KeyUp))
 	bModel = updated.(*bubbleModel)
@@ -162,28 +162,28 @@ func TestProviderSelectViewSetupPreset(t *testing.T) {
 	bModel.providers = map[string]config.ProviderConfig{"opencode": {Name: "opencode", BaseURL: model.DefaultOpenCodeEndpoint, Type: "openai"}}
 	bModel.executeCommand("/provider")
 	view := bModel.panes.bottom.find(providerSelectViewID).(*providerSelectPaneView)
-	ollamaIdx := -1
+	goIdx := -1
 	for i, it := range view.items {
-		if it.name == "ollama" {
-			ollamaIdx = i
+		if it.name == model.DefaultOpenCodeGoName {
+			goIdx = i
 			break
 		}
 	}
-	if ollamaIdx == -1 {
-		t.Fatal("expected ollama preset in items")
+	if goIdx == -1 {
+		t.Fatal("expected opencode-go preset in items")
 	}
-	view.picker.Select(ollamaIdx)
+	view.picker.Select(goIdx)
 	updated, _ := bModel.Update(testKey(tea.KeyEnter))
 	bModel = updated.(*bubbleModel)
 	if !bModel.panes.bottom.has(providerViewID) {
 		t.Fatal("expected provider view opened for preset setup")
 	}
 	pv := bModel.panes.bottom.find(providerViewID).(*providerPaneView)
-	if pv.nameInput.Value() != "ollama" {
-		t.Fatalf("expected name 'ollama', got %q", pv.nameInput.Value())
+	if pv.nameInput.Value() != model.DefaultOpenCodeGoName {
+		t.Fatalf("expected name %q, got %q", model.DefaultOpenCodeGoName, pv.nameInput.Value())
 	}
-	if pv.endpointInput.Value() != "http://localhost:11434/v1" {
-		t.Fatalf("expected ollama endpoint, got %q", pv.endpointInput.Value())
+	if pv.endpointInput.Value() != model.OpenCodeGoEndpoint {
+		t.Fatalf("expected opencode-go endpoint, got %q", pv.endpointInput.Value())
 	}
 }
 
@@ -256,13 +256,13 @@ func TestProviderSelectDirectSlashCommand(t *testing.T) {
 	if bModel.activeProvider != "opencode" {
 		t.Fatalf("expected activeProvider 'opencode', got %s", bModel.activeProvider)
 	}
-	bModel.executeCommand("/provider ollama")
+	bModel.executeCommand("/provider opencode-go")
 	if !bModel.panes.bottom.has(providerViewID) {
-		t.Fatal("expected /provider ollama to launch provider view for unconfigured preset")
+		t.Fatal("expected /provider opencode-go to launch provider view for unconfigured preset")
 	}
 	pv := bModel.panes.bottom.find(providerViewID).(*providerPaneView)
-	if pv.nameInput.Value() != "ollama" {
-		t.Fatalf("expected ollama preset loaded, got %q", pv.nameInput.Value())
+	if pv.nameInput.Value() != model.DefaultOpenCodeGoName {
+		t.Fatalf("expected opencode-go preset loaded, got %q", pv.nameInput.Value())
 	}
 	bModel.panes.bottom.remove(providerViewID)
 	bModel.executeCommand("/provider non-existent")
@@ -517,12 +517,12 @@ func TestProviderViewDuplicateNameConfirmation(t *testing.T) {
 func TestProviderViewPresetSwitchClearsAPIKey(t *testing.T) {
 	view := newProviderPaneViewWithPreset(model.DefaultProtonmanName)
 	view.apiKeyInput.SetValue("protonman-key")
-	view.applyPreset("openai")
+	view.applyPreset(model.DefaultOpenCodeGoName)
 	if view.apiKeyInput.Value() != "" {
 		t.Fatalf("expected API key cleared after switching preset, got %q", view.apiKeyInput.Value())
 	}
 	if !view.requiresAPIKey {
-		t.Fatal("expected OpenAI preset to require an API key")
+		t.Fatal("expected OpenCode Go preset to require an API key")
 	}
 }
 
@@ -850,55 +850,57 @@ func TestSlashCommandModelFree(t *testing.T) {
 	}
 }
 
-func TestAnthropicProviderPanePreservesProtocol(t *testing.T) {
-	view := newProviderPaneViewWithPreset(model.DefaultAnthropicName)
-	if view.providerType != string(model.ProviderProtocolAnthropic) {
-		t.Fatalf("providerType = %q, want anthropic", view.providerType)
-	}
-	configured := newProviderPaneViewWithConfig(config.ProviderConfig{Name: "custom-claude", Type: string(model.ProviderProtocolAnthropic), BaseURL: "https://anthropic.example", APIKey: "key"})
-	if configured.providerType != string(model.ProviderProtocolAnthropic) {
-		t.Fatalf("configured providerType = %q, want anthropic", configured.providerType)
-	}
-}
-
-func TestAnthropicProviderKeyPlaceholder(t *testing.T) {
-	view := newProviderPaneViewWithPreset(model.DefaultAnthropicName)
-	if got := view.apiKeyInput.Placeholder; got != "sk-ant-…" {
-		t.Fatalf("Anthropic API key placeholder = %q, want %q", got, "sk-ant-…")
-	}
-}
-
-func TestCustomProviderCanToggleProtocol(t *testing.T) {
+func TestCustomProviderUsesOpenAIProtocolWithoutToggle(t *testing.T) {
 	view := newProviderPaneView()
 	if view.providerType != string(model.ProviderProtocolOpenAI) {
-		t.Fatalf("initial providerType = %q", view.providerType)
+		t.Fatalf("initial providerType = %q, want openai", view.providerType)
 	}
-	view.toggleProtocol()
-	if view.providerType != string(model.ProviderProtocolAnthropic) {
-		t.Fatalf("toggled providerType = %q, want anthropic", view.providerType)
+	if label := view.protocolLabel(); label != "openai-compatible" {
+		t.Fatalf("protocolLabel = %q, want openai-compatible", label)
 	}
-	view.toggleProtocol()
-	if view.providerType != string(model.ProviderProtocolOpenAI) {
-		t.Fatalf("second toggle providerType = %q, want openai", view.providerType)
-	}
-}
-
-func TestPresetProviderProtocolCannotToggle(t *testing.T) {
-	view := newProviderPaneViewWithPreset(model.DefaultAnthropicName)
-	view.toggleProtocol()
-	if view.providerType != string(model.ProviderProtocolAnthropic) {
-		t.Fatalf("preset providerType = %q, want anthropic", view.providerType)
-	}
-}
-
-func TestProviderSavedMessagePreservesAnthropicTypeInMemory(t *testing.T) {
 	bModel := newTestSkillsModel(t, 1)
 	bModel.providers = map[string]config.ProviderConfig{}
-	updated, _ := bModel.Update(providerSavedMsg{providerName: "custom-claude", providerType: string(model.ProviderProtocolAnthropic), baseURL: "https://anthropic.example", apiKey: "key", modelID: "claude-test"})
+	bModel.executeCommand("/provider add")
+	updated, _ := bModel.Update(tea.KeyPressMsg{Code: 'r', Mod: tea.ModCtrl})
 	bModel = updated.(*bubbleModel)
-	got := bModel.providers["custom-claude"]
-	if got.Type != string(model.ProviderProtocolAnthropic) {
-		t.Fatalf("in-memory provider type = %q, want anthropic", got.Type)
+	pv := bModel.panes.bottom.find(providerViewID).(*providerPaneView)
+	if pv.providerType != string(model.ProviderProtocolOpenAI) {
+		t.Fatalf("providerType after ctrl+r = %q, want openai", pv.providerType)
+	}
+}
+
+func TestProviderPaneQuickPresetShortcuts(t *testing.T) {
+	bModel := newTestSkillsModel(t, 1)
+	bModel.executeCommand("/provider add")
+	updated, _ := bModel.Update(tea.KeyPressMsg{Code: '1', Mod: tea.ModAlt})
+	bModel = updated.(*bubbleModel)
+	pv := bModel.panes.bottom.find(providerViewID).(*providerPaneView)
+	if pv.nameInput.Value() != model.DefaultProtonmanName {
+		t.Fatalf("alt+1 preset = %q, want protonman", pv.nameInput.Value())
+	}
+	updated, _ = bModel.Update(tea.KeyPressMsg{Code: '2', Mod: tea.ModAlt})
+	bModel = updated.(*bubbleModel)
+	pv = bModel.panes.bottom.find(providerViewID).(*providerPaneView)
+	if pv.nameInput.Value() != model.DefaultOpenCodeName {
+		t.Fatalf("alt+2 preset = %q, want opencode", pv.nameInput.Value())
+	}
+	updated, _ = bModel.Update(tea.KeyPressMsg{Code: '3', Mod: tea.ModAlt})
+	bModel = updated.(*bubbleModel)
+	pv = bModel.panes.bottom.find(providerViewID).(*providerPaneView)
+	if pv.nameInput.Value() != model.DefaultOpenCodeGoName {
+		t.Fatalf("alt+3 preset = %q, want opencode-go", pv.nameInput.Value())
+	}
+}
+
+func TestProviderSelectShowsAllSupportedChoicesWithoutScrolling(t *testing.T) {
+	bModel := newTestSkillsModel(t, 1)
+	bModel.providers = nil
+	bModel.executeCommand("/provider")
+	rendered := testPlain(bModel.View().Content)
+	for _, label := range []string{"Protonman", "OpenCode (Free)", "OpenCode Go", "+ Custom OpenAI-Compatible"} {
+		if !strings.Contains(rendered, label) {
+			t.Fatalf("expected %q in provider select view, got:\n%s", label, rendered)
+		}
 	}
 }
 
@@ -1076,6 +1078,91 @@ func TestStaleProviderSelectionDoesNotCloseReopenedPicker(t *testing.T) {
 	}
 	if !m.panes.bottom.has(providerSelectViewID) {
 		t.Fatal("stale provider selection closed reopened picker")
+	}
+}
+
+func TestProviderSelectNumericJumpSelectsVisibleRow(t *testing.T) {
+	bModel := newTestSkillsModel(t, 1)
+	bModel.providers = map[string]config.ProviderConfig{
+		"alpha": {Name: "alpha", BaseURL: "https://alpha.example.com", Type: "openai"},
+		"beta":  {Name: "beta", BaseURL: "https://beta.example.com", Type: "openai"},
+		"gamma": {Name: "gamma", BaseURL: "https://gamma.example.com", Type: "openai"},
+	}
+	bModel.activeProvider = "alpha"
+	bModel.executeCommand("/provider")
+	updated, _ := bModel.Update(testText("2"))
+	bModel = updated.(*bubbleModel)
+	view := bModel.panes.bottom.find(providerSelectViewID).(*providerSelectPaneView)
+	if view.picker.Index() != 1 {
+		t.Fatalf("numeric jump index = %d, want 1 (second visible row)", view.picker.Index())
+	}
+	if item, ok := view.selectedItem(); !ok || item.name != "beta" {
+		t.Fatalf("numeric jump selected %#v; want beta", item)
+	}
+}
+
+func TestProviderSelectModelsKeyOpensEditorForPreset(t *testing.T) {
+	bModel := newTestSkillsModel(t, 1)
+	bModel.providers = map[string]config.ProviderConfig{
+		"opencode": {Name: "opencode", BaseURL: model.DefaultOpenCodeEndpoint, Type: "openai"},
+	}
+	bModel.activeProvider = "opencode"
+	bModel.executeCommand("/provider")
+	view := bModel.panes.bottom.find(providerSelectViewID).(*providerSelectPaneView)
+	target := -1
+	for i, item := range view.items {
+		if strings.EqualFold(item.name, model.DefaultOpenCodeGoName) && !item.isConfigured {
+			target = i
+			break
+		}
+	}
+	if target < 0 {
+		t.Fatal("expected unconfigured opencode-go preset in picker")
+	}
+	view.picker.Select(target)
+	updated, _ := bModel.Update(testText("m"))
+	bModel = updated.(*bubbleModel)
+	if bModel.panes.bottom.has(providerSelectViewID) {
+		t.Fatal("expected picker closed after 'm' on unconfigured preset")
+	}
+	if !bModel.panes.bottom.has(providerViewID) {
+		t.Fatal("expected editor opened for unconfigured preset after 'm'")
+	}
+	pv := bModel.panes.bottom.find(providerViewID).(*providerPaneView)
+	if pv.nameInput.Value() != model.DefaultOpenCodeGoName {
+		t.Fatalf("editor name = %q, want opencode-go preset", pv.nameInput.Value())
+	}
+}
+
+func TestProviderActivationFailureReopensPicker(t *testing.T) {
+	tempHome := t.TempDir()
+	t.Setenv("PROTONMAN_HOME", tempHome)
+	bModel := newTestSkillsModel(t, 1)
+	bModel.providers = map[string]config.ProviderConfig{
+		"opencode":  {Name: "opencode", BaseURL: model.DefaultOpenCodeEndpoint, Type: "openai"},
+		"protonman": {Name: "protonman", BaseURL: "https://api.protonman.dev/v1", APIKey: "pm-test-key", Type: "openai"},
+	}
+	bModel.activeProvider = "protonman"
+	bModel.activeModel = "pm-model"
+	bModel.executeCommand("/provider")
+	id := nextAsyncOperationID()
+	bModel.activeProviderSelect = id
+
+	updated, _ := bModel.Update(providerActiveSelectedMsg{
+		operationID:     id,
+		providerName:    "opencode",
+		reconciledModel: "opencode-model",
+		err:             errors.New("persist failed"),
+	})
+	bModel = updated.(*bubbleModel)
+	if bModel.activeProvider != "protonman" || bModel.activeModel != "pm-model" {
+		t.Fatalf("failed activation mutated runtime: provider=%q model=%q", bModel.activeProvider, bModel.activeModel)
+	}
+	if !bModel.panes.bottom.has(providerSelectViewID) {
+		t.Fatal("expected picker to reopen after failed activation")
+	}
+	if got := plainTranscript(bModel); !strings.Contains(got, "Failed to switch provider") {
+		t.Fatalf("expected failure notice in transcript, got:\n%s", got)
 	}
 }
 

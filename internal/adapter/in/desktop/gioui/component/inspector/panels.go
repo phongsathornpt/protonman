@@ -16,15 +16,75 @@ import (
 
 type TodoItem struct{ Status, Text string }
 type Todo struct {
-	Revision uint64
-	Items    []TodoItem
+	SessionID string
+	Revision  uint64
+	Items     []TodoItem
+}
+
+type TodoSource struct {
+	SessionID string
+	Revision  uint64
+	Count     int
+	Load      func() []TodoItem
+}
+
+type cachedTodoItem struct {
+	marker   string
+	text     string
+	semantic string
+}
+
+type todoViewCache struct {
+	valid         bool
+	sessionID     string
+	revision      uint64
+	count         int
+	completed     int
+	percent       int
+	revisionLabel string
+	progressLabel string
+	items         []cachedTodoItem
 }
 type MemoryEntry struct {
 	ID, Kind, Key, Value string
 	Confidence           float64
 	UsageCount           uint64
 }
-type Memory struct{ Workspace, Global []MemoryEntry }
+type Memory struct {
+	SessionID string
+	Revision  uint64
+	Workspace []MemoryEntry
+	Global    []MemoryEntry
+}
+
+// MemorySource avoids per-frame slice copies when the caller already knows
+// whether its cached view is up to date.
+type MemorySource struct {
+	SessionID      string
+	Revision       uint64
+	WorkspaceCount int
+	GlobalCount    int
+	Load           func() Memory
+}
+
+type memoryListItem struct {
+	isHeader bool
+	title    string
+	kind     string
+	key      string
+	value    string
+	metadata string
+	semantic string
+}
+
+type memoryViewCache struct {
+	valid        bool
+	sessionID    string
+	revision     uint64
+	workspaceLen int
+	globalLen    int
+	items        []memoryListItem
+}
 
 func (c *Component) LayoutGoal(gtx layout.Context, goal string, chrome Chrome) layout.Dimensions {
 	goal = strings.TrimSpace(goal)
@@ -82,50 +142,50 @@ func (c *Component) LayoutGoal(gtx layout.Context, goal string, chrome Chrome) l
 }
 
 func (c *Component) LayoutTodo(gtx layout.Context, todo Todo, chrome Chrome) layout.Dimensions {
-	completed := 0
-	for _, item := range todo.Items {
-		if strings.TrimSpace(item.Status) == "completed" {
-			completed++
-		}
-	}
-	revision := ""
-	if todo.Revision > 0 {
-		revision = fmt.Sprintf("rev %d", todo.Revision)
-	}
-	children := []layout.FlexChild{layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+	return c.LayoutTodoSource(gtx, TodoSource{
+		SessionID: todo.SessionID,
+		Revision:  todo.Revision,
+		Count:     len(todo.Items),
+		Load:      func() []TodoItem { return todo.Items },
+	}, chrome)
+}
+
+func (c *Component) LayoutTodoSource(gtx layout.Context, source TodoSource, chrome Chrome) layout.Dimensions {
+	view := c.cachedTodoView(source)
+	children := make([]layout.FlexChild, 0, 2+len(view.items))
+	children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return panelTitle(gtx, chrome, "Task Plan") }),
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return layout.Spacer{}.Layout(gtx) }),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				if revision == "" {
+				if view.revisionLabel == "" {
 					return layout.Dimensions{}
 				}
 				return chrome.RoundedSurface(gtx, unit.Dp(4), chrome.Colors.SurfaceContainerLow, func(gtx layout.Context) layout.Dimensions {
 					return chrome.Inset(gtx, layout.Inset{Top: 2, Bottom: 2, Left: 8, Right: 8}, func(gtx layout.Context) layout.Dimensions {
-						return chrome.Label(gtx, revision, unit.Sp(11), font.Normal, chrome.Colors.OnSurfaceVariant, 1)
+						return chrome.Label(gtx, view.revisionLabel, unit.Sp(11), font.Normal, chrome.Colors.OnSurfaceVariant, 1)
 					})
 				})
 			}),
 		)
-	})}
-	if len(todo.Items) == 0 {
+	}))
+	if len(view.items) == 0 {
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return emptyPanel(gtx, chrome, "No task plan active. Protonman coordinates tasks automatically using session TODOs.", 3)
 		}))
 	} else {
-		percent := completed * 100 / len(todo.Items)
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return chrome.Inset(gtx, layout.Inset{Top: 6, Bottom: 8}, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return chrome.Label(gtx, fmt.Sprintf("%d of %d completed (%d%%)", completed, len(todo.Items), percent), unit.Sp(11), font.Medium, chrome.Colors.OnSurfaceVariant, 1)
+						return chrome.Label(gtx, view.progressLabel, unit.Sp(11), font.Medium, chrome.Colors.OnSurfaceVariant, 1)
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return chrome.Inset(gtx, layout.Inset{Top: 4}, func(gtx layout.Context) layout.Dimensions {
 							gtx.Constraints.Min.Y, gtx.Constraints.Max.Y = gtx.Dp(6), gtx.Dp(6)
 							return chrome.RoundedSurface(gtx, unit.Dp(4), chrome.Colors.SurfaceContainerLowest, func(gtx layout.Context) layout.Dimensions {
-								width := gtx.Constraints.Max.X * percent / 100
-								if width < gtx.Dp(6) && completed > 0 {
+								width := gtx.Constraints.Max.X * view.percent / 100
+								if width < gtx.Dp(6) && view.completed > 0 {
 									width = gtx.Dp(6)
 								}
 								gtx.Constraints.Min.X, gtx.Constraints.Max.X = width, width
@@ -136,31 +196,79 @@ func (c *Component) LayoutTodo(gtx layout.Context, todo Todo, chrome Chrome) lay
 				)
 			})
 		}))
-		for _, item := range todo.Items {
-			item := item
+		for i := range view.items {
+			item := view.items[i]
 			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions { return layoutTodoItem(gtx, item, chrome) }))
 		}
 	}
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 }
 
-func layoutTodoItem(gtx layout.Context, item TodoItem, chrome Chrome) layout.Dimensions {
-	status := strings.TrimSpace(item.Status)
-	marker, textColor, border := TodoMarker(status), chrome.Colors.OnSurface, chrome.Colors.OutlineVariant
+func (c *Component) cachedTodoView(source TodoSource) *todoViewCache {
+	cache := &c.todoCache
+	if cache.valid &&
+		cache.sessionID == source.SessionID &&
+		cache.revision == source.Revision &&
+		cache.count == source.Count &&
+		(cache.revision != 0 || source.Count == 0) {
+		return cache
+	}
+	var rawItems []TodoItem
+	if source.Load != nil {
+		rawItems = source.Load()
+	}
+	completed := 0
+	items := cache.items[:0]
+	for _, raw := range rawItems {
+		status := strings.TrimSpace(raw.Status)
+		marker := TodoMarker(status)
+		if marker == "✓" {
+			completed++
+		}
+		text := compactText(strings.TrimSpace(raw.Text), 500)
+		if text == "" {
+			text = "Untitled task"
+		}
+		description := "TODO " + marker + " " + text
+		if status != "" {
+			description += ", " + status
+		}
+		items = append(items, cachedTodoItem{
+			marker:   marker,
+			text:     text,
+			semantic: description,
+		})
+	}
+	revisionLabel := ""
+	if source.Revision > 0 {
+		revisionLabel = fmt.Sprintf("rev %d", source.Revision)
+	}
+	percent := 0
+	progressLabel := ""
+	if len(items) > 0 {
+		percent = completed * 100 / len(items)
+		progressLabel = fmt.Sprintf("%d of %d completed (%d%%)", completed, len(items), percent)
+	}
+	cache.valid = true
+	cache.sessionID = source.SessionID
+	cache.revision = source.Revision
+	cache.count = len(items)
+	cache.completed = completed
+	cache.percent = percent
+	cache.revisionLabel = revisionLabel
+	cache.progressLabel = progressLabel
+	cache.items = items
+	return cache
+}
+
+func layoutTodoItem(gtx layout.Context, item cachedTodoItem, chrome Chrome) layout.Dimensions {
+	marker, textColor, border := item.marker, chrome.Colors.OnSurface, chrome.Colors.OutlineVariant
 	if marker == "✓" {
 		textColor = chrome.Colors.OnSurfaceVariant
 	} else if marker == "◐" {
 		border = chrome.Colors.Primary
 	}
-	text := compactText(strings.TrimSpace(item.Text), 500)
-	if text == "" {
-		text = "Untitled task"
-	}
-	description := "TODO " + marker + " " + text
-	if status != "" {
-		description += ", " + status
-	}
-	semantic.DescriptionOp(description).Add(gtx.Ops)
+	semantic.DescriptionOp(item.semantic).Add(gtx.Ops)
 	return chrome.Inset(gtx, layout.Inset{Top: 3, Bottom: 3}, func(gtx layout.Context) layout.Dimensions {
 		return chrome.BorderSurface(gtx, unit.Dp(4), chrome.Colors.SurfaceContainerLowest, border, 1, func(gtx layout.Context) layout.Dimensions {
 			return chrome.Inset(gtx, layout.Inset{Top: 6, Bottom: 6, Left: 8, Right: 8}, func(gtx layout.Context) layout.Dimensions {
@@ -177,7 +285,7 @@ func layoutTodoItem(gtx layout.Context, item TodoItem, chrome Chrome) layout.Dim
 						return chrome.Label(gtx, marker, unit.Sp(16), font.Bold, markerColor, 1)
 					}),
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						return chrome.Label(gtx, text, unit.Sp(14), font.Normal, textColor, 3)
+						return chrome.Label(gtx, item.text, unit.Sp(14), font.Normal, textColor, 3)
 					}),
 				)
 			})
@@ -186,8 +294,18 @@ func layoutTodoItem(gtx layout.Context, item TodoItem, chrome Chrome) layout.Dim
 }
 
 func (c *Component) LayoutMemory(gtx layout.Context, memory Memory, chrome Chrome) layout.Dimensions {
-	total := len(memory.Workspace) + len(memory.Global)
-	children := []layout.FlexChild{layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+	return c.LayoutMemorySource(gtx, MemorySource{
+		SessionID:      memory.SessionID,
+		Revision:       memory.Revision,
+		WorkspaceCount: len(memory.Workspace),
+		GlobalCount:    len(memory.Global),
+		Load:           func() Memory { return memory },
+	}, chrome)
+}
+
+func (c *Component) LayoutMemorySource(gtx layout.Context, source MemorySource, chrome Chrome) layout.Dimensions {
+	total := source.WorkspaceCount + source.GlobalCount
+	header := layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return panelTitle(gtx, chrome, "Durable Memory") }),
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return layout.Spacer{}.Layout(gtx) }),
@@ -199,47 +317,87 @@ func (c *Component) LayoutMemory(gtx layout.Context, memory Memory, chrome Chrom
 				})
 			}),
 		)
-	})}
-	if total == 0 {
-		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return emptyPanel(gtx, chrome, "No workspace or global memory. Protonman captures durable facts and user preferences as you work.", 3)
-		}))
-	} else {
-		if len(memory.Workspace) > 0 {
-			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return memorySection(gtx, "Workspace Facts", memory.Workspace, chrome)
-			}))
-		}
-		if len(memory.Global) > 0 {
-			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return memorySection(gtx, "Global Preferences", memory.Global, chrome)
-			}))
-		}
-	}
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
-}
-
-func memorySection(gtx layout.Context, title string, entries []MemoryEntry, chrome Chrome) layout.Dimensions {
-	children := []layout.FlexChild{layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-		return chrome.Label(gtx, strings.ToUpper(title), unit.Sp(12), font.SemiBold, chrome.Colors.OnSurfaceVariant, 1)
-	})}
-	for _, entry := range entries {
-		entry := entry
-		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions { return memoryEntry(gtx, entry, chrome) }))
-	}
-	return chrome.Inset(gtx, layout.Inset{Top: 6, Bottom: 4, Left: 4, Right: 4}, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 	})
+	if total == 0 {
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			header,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return emptyPanel(gtx, chrome, "No workspace or global memory. Protonman captures durable facts and user preferences as you work.", 3)
+			}),
+		)
+	}
+	items := c.cachedMemoryItems(source)
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		header,
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			return chrome.Inset(gtx, layout.Inset{Top: 6, Bottom: 4, Left: 4, Right: 4}, func(gtx layout.Context) layout.Dimensions {
+				return c.memoryList.Layout(gtx, len(items), func(gtx layout.Context, index int) layout.Dimensions {
+					return layoutMemoryListItem(gtx, items[index], chrome)
+				})
+			})
+		}),
+	)
 }
 
-func memoryEntry(gtx layout.Context, entry MemoryEntry, chrome Chrome) layout.Dimensions {
-	key, value := strings.TrimSpace(entry.Key), compactText(strings.TrimSpace(entry.Value), 1200)
+func (c *Component) cachedMemoryItems(source MemorySource) []memoryListItem {
+	cache := &c.memoryCache
+	if cache.valid &&
+		cache.sessionID == source.SessionID &&
+		cache.revision == source.Revision &&
+		cache.workspaceLen == source.WorkspaceCount &&
+		cache.globalLen == source.GlobalCount {
+		return cache.items
+	}
+	if cache.sessionID != source.SessionID {
+		c.memoryList.Position = layout.Position{}
+	}
+	var memory Memory
+	if source.Load != nil {
+		memory = source.Load()
+	}
+	items := cache.items[:0]
+	items = appendMemorySectionItems(items, "Workspace Facts", memory.Workspace)
+	items = appendMemorySectionItems(items, "Global Preferences", memory.Global)
+	cache.valid = true
+	cache.sessionID = source.SessionID
+	cache.revision = source.Revision
+	cache.workspaceLen = source.WorkspaceCount
+	cache.globalLen = source.GlobalCount
+	cache.items = items
+	return items
+}
+
+func appendMemorySectionItems(dst []memoryListItem, title string, entries []MemoryEntry) []memoryListItem {
+	if len(entries) == 0 {
+		return dst
+	}
+	headerIndex := len(dst)
+	dst = append(dst, memoryListItem{
+		isHeader: true,
+		title:    strings.ToUpper(title),
+	})
+	added := 0
+	for _, entry := range entries {
+		if item, ok := buildMemoryListItem(entry); ok {
+			dst = append(dst, item)
+			added++
+		}
+	}
+	if added == 0 {
+		return dst[:headerIndex]
+	}
+	return dst
+}
+
+func buildMemoryListItem(entry MemoryEntry) (memoryListItem, bool) {
+	key := strings.TrimSpace(entry.Key)
+	value := compactText(strings.TrimSpace(entry.Value), 1200)
 	if key == "" {
 		key = strings.TrimSpace(entry.ID)
 	}
 	key = compactText(key, 240)
 	if key == "" && value == "" {
-		return layout.Dimensions{}
+		return memoryListItem{}, false
 	}
 	description := "Memory "
 	if entry.Kind != "" {
@@ -249,42 +407,61 @@ func memoryEntry(gtx layout.Context, entry MemoryEntry, chrome Chrome) layout.Di
 	if value != "" {
 		description += ": " + value
 	}
-	semantic.DescriptionOp(description).Add(gtx.Ops)
 	kind := strings.ToUpper(entry.Kind)
 	if kind == "" {
 		kind = "FACT"
 	}
+	metadata := memoryMetadata(entry)
+	if metadata != "" {
+		metadata = "● " + metadata
+	}
+	return memoryListItem{
+		kind:     kind,
+		key:      key,
+		value:    value,
+		metadata: metadata,
+		semantic: description,
+	}, true
+}
+
+func layoutMemoryListItem(gtx layout.Context, item memoryListItem, chrome Chrome) layout.Dimensions {
+	if item.isHeader {
+		return chrome.Inset(gtx, layout.Inset{Top: 6, Bottom: 2}, func(gtx layout.Context) layout.Dimensions {
+			return chrome.Label(gtx, item.title, unit.Sp(12), font.SemiBold, chrome.Colors.OnSurfaceVariant, 1)
+		})
+	}
+	semantic.DescriptionOp(item.semantic).Add(gtx.Ops)
 	return chrome.Inset(gtx, layout.Inset{Top: 3, Bottom: 3}, func(gtx layout.Context) layout.Dimensions {
 		return chrome.BorderSurface(gtx, unit.Dp(4), chrome.Colors.SurfaceContainerLowest, chrome.Colors.OutlineVariant, 1, func(gtx layout.Context) layout.Dimensions {
 			return chrome.Inset(gtx, layout.Inset{Top: 8, Bottom: 8, Left: 10, Right: 10}, func(gtx layout.Context) layout.Dimensions {
-				children := []layout.FlexChild{layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				children := make([]layout.FlexChild, 0, 3)
+				children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							return chrome.RoundedSurface(gtx, unit.Dp(4), chrome.Colors.SecondaryContainer, func(gtx layout.Context) layout.Dimensions {
 								return chrome.Inset(gtx, layout.Inset{Top: 1, Bottom: 1, Left: 6, Right: 6}, func(gtx layout.Context) layout.Dimensions {
-									return chrome.Label(gtx, kind, unit.Sp(11), font.Bold, chrome.Colors.OnSecondaryContainer, 1)
+									return chrome.Label(gtx, item.kind, unit.Sp(11), font.Bold, chrome.Colors.OnSecondaryContainer, 1)
 								})
 							})
 						}),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							return chrome.Inset(gtx, layout.Inset{Left: 6}, func(gtx layout.Context) layout.Dimensions {
-								return chrome.Label(gtx, key, unit.Sp(14), font.SemiBold, chrome.Colors.OnSurface, 1)
+								return chrome.Label(gtx, item.key, unit.Sp(14), font.SemiBold, chrome.Colors.OnSurface, 1)
 							})
 						}),
 					)
-				})}
-				if value != "" {
+				}))
+				if item.value != "" {
 					children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return chrome.Inset(gtx, layout.Inset{Top: 4}, func(gtx layout.Context) layout.Dimensions {
-							return chrome.Label(gtx, value, unit.Sp(12), font.Normal, chrome.Colors.OnSurfaceVariant, 5)
+							return chrome.Label(gtx, item.value, unit.Sp(12), font.Normal, chrome.Colors.OnSurfaceVariant, 5)
 						})
 					}))
 				}
-				metadata := memoryMetadata(entry)
-				if metadata != "" {
+				if item.metadata != "" {
 					children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return chrome.Inset(gtx, layout.Inset{Top: 4}, func(gtx layout.Context) layout.Dimensions {
-							return chrome.Label(gtx, "● "+metadata, unit.Sp(11), font.Normal, chrome.Colors.Outline, 1)
+							return chrome.Label(gtx, item.metadata, unit.Sp(11), font.Normal, chrome.Colors.Outline, 1)
 						})
 					}))
 				}

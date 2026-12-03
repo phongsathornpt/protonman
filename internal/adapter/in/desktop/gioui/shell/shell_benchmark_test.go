@@ -543,6 +543,115 @@ func BenchmarkConversationFrameToolHeavyScaling(b *testing.B) {
 	}
 }
 
+func BenchmarkInspectorMemoryTabScaling(b *testing.B) {
+	for _, count := range []int{16, 128, 512} {
+		b.Run("entries-"+strconv.Itoa(count), func(b *testing.B) {
+			view := New(NewTheme("dark"), Bindings{})
+			view.inspectorComponent.SetActiveTab(1)
+
+			workspace := make([]desktopstate.MemoryEntryState, count)
+			global := make([]desktopstate.MemoryEntryState, count/4)
+			for i := range workspace {
+				workspace[i] = desktopstate.MemoryEntryState{
+					ID:         "ws-" + strconv.Itoa(i),
+					Kind:       "repo_fact",
+					Key:        "Repository fact " + strconv.Itoa(i),
+					Value:      "Protonman desktop drives the CLI runtime through ACP over stdio and caches layout state.",
+					Confidence: 0.92,
+					UsageCount: uint64(i + 1),
+				}
+			}
+			for i := range global {
+				global[i] = desktopstate.MemoryEntryState{
+					ID:         "gl-" + strconv.Itoa(i),
+					Kind:       "preference",
+					Key:        "User preference " + strconv.Itoa(i),
+					Value:      "Keep responses concise and verify with focused tests.",
+					Confidence: 1.0,
+					UsageCount: uint64(i + 1),
+				}
+			}
+			session := desktopstate.SessionState{
+				ID:     "session-bench",
+				Status: desktopstate.TaskIdle,
+				Context: desktopstate.SessionContextState{
+					Memory: desktopstate.MemoryState{
+						Revision:  1,
+						Workspace: workspace,
+						Global:    global,
+					},
+				},
+			}
+			snapshot := controller.Snapshot{Connection: controller.ConnectionConnected}
+
+			var ops op.Ops
+			var router input.Router
+			gtx := layout.Context{
+				Ops:         &ops,
+				Constraints: layout.Exact(image.Pt(336, 640)),
+				Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+				Now:         time.Unix(1, 0),
+				Source:      router.Source(),
+			}
+			view.layoutInspector(gtx, session, snapshot, false)
+
+			b.ReportAllocs()
+			b.ResetTimer()
+			for range b.N {
+				ops.Reset()
+				gtx.Ops = &ops
+				view.layoutInspector(gtx, session, snapshot, false)
+			}
+		})
+	}
+}
+
+func BenchmarkInspectorSkillsTabScaling(b *testing.B) {
+	for _, count := range []int{16, 128, 512} {
+		b.Run("skills-"+strconv.Itoa(count), func(b *testing.B) {
+			view := New(NewTheme("dark"), Bindings{})
+			view.inspectorComponent.SetActiveTab(2)
+
+			skills := make([]desktopstate.SkillState, count)
+			for i := range skills {
+				skills[i] = desktopstate.SkillState{
+					Name:        "skill-" + strconv.Itoa(i),
+					Scope:       "project",
+					Description: "Reusable skill workflow for repository verification and automation.",
+					Active:      i%2 == 0,
+					Resources:   []string{"SKILL.md", "scripts/run.sh"},
+				}
+			}
+			session := desktopstate.SessionState{
+				ID:             "session-skills-bench",
+				Status:         desktopstate.TaskIdle,
+				Skills:         skills,
+				SkillsRevision: 1,
+			}
+			snapshot := controller.Snapshot{Connection: controller.ConnectionConnected}
+
+			var ops op.Ops
+			var router input.Router
+			gtx := layout.Context{
+				Ops:         &ops,
+				Constraints: layout.Exact(image.Pt(336, 640)),
+				Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+				Now:         time.Unix(1, 0),
+				Source:      router.Source(),
+			}
+			view.layoutInspector(gtx, session, snapshot, false)
+
+			b.ReportAllocs()
+			b.ResetTimer()
+			for range b.N {
+				ops.Reset()
+				gtx.Ops = &ops
+				view.layoutInspector(gtx, session, snapshot, false)
+			}
+		})
+	}
+}
+
 func benchmarkShellSnapshot() controller.Snapshot {
 	sessions := make([]desktopstate.SessionState, 32)
 	for index := range sessions {

@@ -8,6 +8,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/cmdpolicy"
+	providerdomain "github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/provider"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/transientnotice"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/state/runtimeui"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/slashview"
@@ -593,16 +594,29 @@ func (m *bubbleModel) executeProviderCommand(line, rawName string) tea.Cmd {
 }
 
 func (m *bubbleModel) appendProviderList() {
+	entries := providerdomain.BuildSelectionEntries(m.providers, m.activeProvider)
 	if len(m.providers) == 0 {
 		m.appendLine(mutedStyle.Render("No providers configured yet. Use /provider to see supported providers."))
 	} else {
 		m.appendLine(brandStyle.Render("Configured Providers:"))
-		for name, p := range m.providers {
-			activeTag := ""
-			if strings.EqualFold(name, m.activeProvider) {
-				activeTag = " " + successStyle.Render("[active]")
+		for _, entry := range entries {
+			if entry.Kind != providerdomain.SelectionConfigured {
+				continue
 			}
-			m.appendLine(fmt.Sprintf("  • %s: %s%s", name, p.BaseURL, activeTag))
+			tags := ""
+			if entry.IsActive {
+				tags += " " + successStyle.Render("[active]")
+				if m.activeModel != "" {
+					tags += mutedStyle.Render(" · " + m.activeModel)
+				}
+			}
+			if entry.IsFree {
+				tags += " " + successStyle.Render("[free]")
+			}
+			if entry.NeedsKey {
+				tags += " " + warningStyle.Render("[needs key]")
+			}
+			m.appendLine(fmt.Sprintf("  • %s: %s%s", entry.DisplayName, entry.BaseURL, tags))
 		}
 		if m.activeModel != "" {
 			m.appendLine(mutedStyle.Render(fmt.Sprintf("Active model: %s", m.activeModel)))

@@ -58,7 +58,7 @@ type ProviderWidgets struct {
 	FormVisible, ShowKey, ModelsDropdownOpen bool
 	FormSelectedID, SelectedType             string
 	NameEditor, EndpointEditor, APIKeyEditor widget.Editor
-	TypeOpenAIButton, TypeAnthropicButton    widget.Clickable
+	TypeOpenAIButton                         widget.Clickable
 	ShowKeyButton, TestButton                widget.Clickable
 	SaveButton, SaveActivateButton           widget.Clickable
 	DeleteButton, CancelButton               widget.Clickable

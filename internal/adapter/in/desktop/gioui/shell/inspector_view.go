@@ -121,19 +121,35 @@ func (s *Shell) layoutGoalPanel(gtx layout.Context, session desktopstate.Session
 }
 
 func (s *Shell) layoutTodoPanel(gtx layout.Context, session desktopstate.SessionState) layout.Dimensions {
-	todo := inspectorcomponent.Todo{Revision: session.Context.Todo.Revision, Items: make([]inspectorcomponent.TodoItem, 0, len(session.Context.Todo.Items))}
-	for _, item := range session.Context.Todo.Items {
-		todo.Items = append(todo.Items, inspectorcomponent.TodoItem{Status: item.Status, Text: item.Text})
-	}
-	return s.inspectorComponent.LayoutTodo(gtx, todo, s.inspectorChrome())
+	return s.inspectorComponent.LayoutTodoSource(gtx, inspectorcomponent.TodoSource{
+		SessionID: session.ID,
+		Revision:  session.Context.Todo.Revision,
+		Count:     len(session.Context.Todo.Items),
+		Load: func() []inspectorcomponent.TodoItem {
+			items := make([]inspectorcomponent.TodoItem, 0, len(session.Context.Todo.Items))
+			for _, item := range session.Context.Todo.Items {
+				items = append(items, inspectorcomponent.TodoItem{Status: item.Status, Text: item.Text})
+			}
+			return items
+		},
+	}, s.inspectorChrome())
 }
 
 func (s *Shell) layoutMemoryPanel(gtx layout.Context, session desktopstate.SessionState) layout.Dimensions {
-	memory := inspectorcomponent.Memory{
-		Workspace: convertMemoryEntries(session.Context.Memory.Workspace),
-		Global:    convertMemoryEntries(session.Context.Memory.Global),
-	}
-	return s.inspectorComponent.LayoutMemory(gtx, memory, s.inspectorChrome())
+	return s.inspectorComponent.LayoutMemorySource(gtx, inspectorcomponent.MemorySource{
+		SessionID:      session.ID,
+		Revision:       session.Context.Memory.Revision,
+		WorkspaceCount: len(session.Context.Memory.Workspace),
+		GlobalCount:    len(session.Context.Memory.Global),
+		Load: func() inspectorcomponent.Memory {
+			return inspectorcomponent.Memory{
+				SessionID: session.ID,
+				Revision:  session.Context.Memory.Revision,
+				Workspace: convertMemoryEntries(session.Context.Memory.Workspace),
+				Global:    convertMemoryEntries(session.Context.Memory.Global),
+			}
+		},
+	}, s.inspectorChrome())
 }
 
 func convertMemoryEntries(entries []desktopstate.MemoryEntryState) []inspectorcomponent.MemoryEntry {
@@ -228,15 +244,22 @@ func (s *Shell) layoutInspectorEditor(gtx layout.Context, label string, editor *
 }
 
 func (s *Shell) layoutSkillsPanel(gtx layout.Context, session desktopstate.SessionState) layout.Dimensions {
-	skills := make([]inspectorcomponent.Skill, 0, len(session.Skills))
-	for _, skill := range session.Skills {
-		skills = append(skills, inspectorcomponent.Skill{
-			Name: skill.Name, Scope: skill.Scope, Description: skill.Description, Active: skill.Active,
-			Resources: append([]string(nil), skill.Resources...),
-		})
-	}
 	return s.inspectorComponent.LayoutSkills(gtx, inspectorcomponent.SkillsInput{
-		SessionID: session.ID, Skills: skills, Chrome: s.inspectorChrome(), OnToggle: s.bind.ToggleSkill,
+		SessionID: session.ID,
+		Revision:  session.SkillsRevision,
+		Count:     len(session.Skills),
+		Load: func() []inspectorcomponent.Skill {
+			skills := make([]inspectorcomponent.Skill, 0, len(session.Skills))
+			for _, skill := range session.Skills {
+				skills = append(skills, inspectorcomponent.Skill{
+					Name: skill.Name, Scope: skill.Scope, Description: skill.Description, Active: skill.Active,
+					Resources: append([]string(nil), skill.Resources...),
+				})
+			}
+			return skills
+		},
+		Chrome:   s.inspectorChrome(),
+		OnToggle: s.bind.ToggleSkill,
 	})
 }
 

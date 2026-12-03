@@ -30,6 +30,13 @@ func TestSessionMemoryUpdatedPreservesGoalTodoAndOwnsSlices(t *testing.T) {
 	if got := session.Context.Memory.Global[0].Value; got != "concise" {
 		t.Fatalf("global memory aliased caller slice: %q", got)
 	}
+	if session.Context.Memory.Revision != 1 {
+		t.Fatalf("memory revision = %d, want 1", session.Context.Memory.Revision)
+	}
+	next = Reduce(next, Event{Kind: EventSessionMemoryUpdated, SessionID: "s1", Memory: memory})
+	if next.Sessions[0].Context.Memory.Revision != 2 {
+		t.Fatalf("memory revision after second update = %d, want 2", next.Sessions[0].Context.Memory.Revision)
+	}
 }
 
 func TestSessionContextUpdatedPreservesMemory(t *testing.T) {
