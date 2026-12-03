@@ -339,11 +339,7 @@ func (c *Component) layoutPopoverProviderTabs(gtx layout.Context, in providerTab
 		tabs = []providerTabItem{
 			{ID: "protonman", Name: "Protonman", IsActive: true},
 			{ID: "opencode", Name: "OpenCode Free", IsFree: true},
-			{ID: "opencode-zen", Name: "OpenCode Zen"},
 			{ID: "opencode-go", Name: "OpenCode Go"},
-			{ID: "ollama", Name: "Ollama"},
-			{ID: "openai", Name: "OpenAI"},
-			{ID: "anthropic", Name: "Anthropic"},
 		}
 	}
 

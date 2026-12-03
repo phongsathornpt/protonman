@@ -564,6 +564,20 @@ func TestProviderListSlashCommand(t *testing.T) {
 	if !strings.Contains(rendered, "[active]") {
 		t.Fatalf("expected '[active]' in view, got:\n%s", rendered)
 	}
+	if !strings.Contains(rendered, "MiniMax-M3") {
+		t.Fatalf("expected active model beside provider, got:\n%s", rendered)
+	}
+}
+
+func TestProviderListSlashCommandMarksMissingKey(t *testing.T) {
+	bModel := newTestSkillsModel(t, 1)
+	bModel.providers = map[string]config.ProviderConfig{"protonman": {Name: "protonman", BaseURL: model.DefaultProtonmanEndpoint, Type: "openai"}}
+	bModel.activeProvider = "protonman"
+	bModel.executeCommand("/provider list")
+	rendered := bModel.View().Content
+	if !strings.Contains(rendered, "needs key") {
+		t.Fatalf("expected '[needs key]' in view, got:\n%s", rendered)
+	}
 }
 
 func TestModelSetupPagedNavigation(t *testing.T) {

@@ -169,9 +169,13 @@ func TestFetchProviderModelsOpenCodeNoAuth(t *testing.T) {
 }
 
 func TestSupportedPresetsAndLookup(t *testing.T) {
-	if len(SupportedPresets) < 4 {
-		t.Fatalf("expected at least 4 presets, got %d", len(SupportedPresets))
+	if len(SupportedPresets) != 3 {
+		t.Fatalf("expected 3 presets, got %d", len(SupportedPresets))
 	}
+	if SupportedPresets[0].ID != DefaultProtonmanName || SupportedPresets[1].ID != DefaultOpenCodeName || SupportedPresets[2].ID != DefaultOpenCodeGoName {
+		t.Fatalf("unexpected preset order: %+v", SupportedPresets)
+	}
+
 	oc := LookupPreset("opencode")
 	if oc == nil || oc.ID != DefaultOpenCodeName {
 		t.Fatalf("expected opencode preset, got %+v", oc)
@@ -188,19 +192,15 @@ func TestSupportedPresetsAndLookup(t *testing.T) {
 		t.Fatal("expected protonman to require key")
 	}
 
-	ol := LookupPreset("ollama")
-	if ol == nil || ol.RequiresKey {
-		t.Fatalf("expected ollama preset without required key, got %+v", ol)
+	og := LookupPreset("opencode-go")
+	if og == nil || !og.RequiresKey {
+		t.Fatalf("expected opencode-go preset with required key, got %+v", og)
 	}
 
-	oa := LookupPreset("openai")
-	if oa == nil || !oa.RequiresKey {
-		t.Fatalf("expected openai preset with required key, got %+v", oa)
-	}
-
-	none := LookupPreset("non-existent")
-	if none != nil {
-		t.Fatalf("expected nil for unknown preset, got %+v", none)
+	for _, removed := range []string{"opencode-zen", "ollama", "openai", "anthropic", "non-existent"} {
+		if got := LookupPreset(removed); got != nil {
+			t.Fatalf("expected nil for removed/unknown preset %q, got %+v", removed, got)
+		}
 	}
 }
 
@@ -213,7 +213,7 @@ func TestMatchProviderPreset(t *testing.T) {
 	}{
 		{name: "by name", provider: DefaultOpenCodeName, wantID: DefaultOpenCodeName},
 		{name: "by endpoint", provider: "custom", baseURL: DefaultProtonmanEndpoint, wantID: DefaultProtonmanName},
-		{name: "openai endpoint", baseURL: DefaultOpenAIEndpoint, wantID: DefaultOpenAIName},
+		{name: "opencode go endpoint", provider: "custom", baseURL: OpenCodeGoEndpoint, wantID: DefaultOpenCodeGoName},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -232,6 +232,9 @@ func TestProviderHasUsableAuth(t *testing.T) {
 	if ProviderHasUsableAuth(DefaultProtonmanName, DefaultProtonmanEndpoint, "") {
 		t.Fatal("Protonman preset should require an API key")
 	}
+	if ProviderHasUsableAuth(DefaultOpenCodeGoName, OpenCodeGoEndpoint, "") {
+		t.Fatal("OpenCode Go preset should require an API key")
+	}
 	if !ProviderHasUsableAuth("custom", "https://example.test/v1", "key") {
 		t.Fatal("custom provider with API key should be usable")
 	}
@@ -239,19 +242,19 @@ func TestProviderHasUsableAuth(t *testing.T) {
 		t.Fatal("unknown provider without API key should not be usable")
 	}
 	if !ProviderHasUsableAuth("9router", "http://localhost:20128/v1", "") {
-		t.Fatal("local keyless gateway should match the local preset on any port")
+		t.Fatal("local keyless gateway should be usable on loopback host")
 	}
 	if !ProviderHasUsableAuth("custom", "http://127.0.0.1:11434/v1", "") {
-		t.Fatal("loopback gateway should match the local preset on any port")
+		t.Fatal("loopback gateway should be usable on loopback host")
 	}
 }
 
-func TestMatchProviderPresetMatchesLoopbackHostOnAnyPort(t *testing.T) {
-	if preset := MatchProviderPreset("9router", "http://localhost:20128/v1"); preset == nil || preset.ID != DefaultOllamaName {
-		t.Fatalf("MatchProviderPreset(9router, localhost:20128) = %#v, want ollama preset", preset)
+func TestMatchProviderPresetDoesNotMatchLoopbackToRemovedOllamaPreset(t *testing.T) {
+	if preset := MatchProviderPreset("9router", "http://localhost:20128/v1"); preset != nil {
+		t.Fatalf("MatchProviderPreset(9router, localhost:20128) = %#v, want nil", preset)
 	}
-	if preset := MatchProviderPreset("custom", "http://127.0.0.1:11434/v1"); preset == nil || preset.ID != DefaultOllamaName {
-		t.Fatalf("MatchProviderPreset(custom, 127.0.0.1:11434) = %#v, want ollama preset", preset)
+	if preset := MatchProviderPreset("custom", "http://127.0.0.1:11434/v1"); preset != nil {
+		t.Fatalf("MatchProviderPreset(custom, 127.0.0.1:11434) = %#v, want nil", preset)
 	}
 }
 
@@ -285,10 +288,9 @@ func TestProviderPresetKeyPlaceholders(t *testing.T) {
 		id   string
 		want string
 	}{
-		{id: DefaultOpenAIName, want: "sk_…"},
-		{id: DefaultAnthropicName, want: "sk-ant-…"},
 		{id: DefaultProtonmanName, want: "plk_live_…"},
 		{id: DefaultOpenCodeName, want: "API key (optional)…"},
+		{id: DefaultOpenCodeGoName, want: "OpenCode Go API key…"},
 	}
 	for _, test := range tests {
 		preset := LookupPreset(test.id)
