@@ -163,13 +163,7 @@ func (m *bubbleModel) applyPaneAction(action paneAction) tea.Cmd {
 	case paneActionProviderModels:
 		m.panes.bottom.remove(providerSelectViewID)
 		if !m.panes.bottom.has(modelSetupViewID) {
-			mv := newModelSetupPaneView(m)
-			for i, name := range mv.providerNames {
-				if strings.EqualFold(name, action.providerItem.name) {
-					mv.providerIndex = i
-					break
-				}
-			}
+			mv := newModelSetupPaneViewForProvider(m, action.providerItem.name)
 			m.panes.bottom.push(mv)
 			if _, ok := m.providers[strings.ToLower(action.providerItem.name)]; ok {
 				return mv.loadProvider(m, false)
