@@ -6,9 +6,12 @@ import (
 	domain "github.com/phongsathornpt/protonman/pkg/proton-sdk/domain"
 )
 
-func TestActiveProviderNameFallsBackToOpenCode(t *testing.T) {
-	if got := ActiveProviderName([]string{"alpha"}, 9); got != "opencode" {
-		t.Fatalf("fallback provider = %q", got)
+func TestResolveProviderNameFallsBackToOpenCode(t *testing.T) {
+	if got := ResolveProviderName(""); got != "opencode" {
+		t.Fatalf("empty provider = %q, want opencode", got)
+	}
+	if got := ResolveProviderName("  protonman  "); got != "protonman" {
+		t.Fatalf("trimmed provider = %q, want protonman", got)
 	}
 }
 
