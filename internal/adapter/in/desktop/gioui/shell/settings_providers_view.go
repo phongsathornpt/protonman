@@ -12,13 +12,9 @@ import (
 )
 
 var defaultPresetCatalog = []desktopstate.ProviderState{
-	{ID: "opencode", Name: "OpenCode (Free)", Protocol: "openai", RequiresKey: false, IsFree: true},
-	{ID: "opencode-zen", Name: "OpenCode Zen", Protocol: "openai", RequiresKey: true},
-	{ID: "opencode-go", Name: "OpenCode Go", Protocol: "openai", RequiresKey: true},
 	{ID: "protonman", Name: "Protonman", Protocol: "openai", RequiresKey: true},
-	{ID: "ollama", Name: "Ollama (Local)", Protocol: "openai", RequiresKey: false, IsFree: true},
-	{ID: "openai", Name: "OpenAI Official", Protocol: "openai", RequiresKey: true},
-	{ID: "anthropic", Name: "Anthropic", Protocol: "anthropic", RequiresKey: true},
+	{ID: "opencode", Name: "OpenCode (Free)", Protocol: "openai", RequiresKey: false, IsFree: true},
+	{ID: "opencode-go", Name: "OpenCode Go", Protocol: "openai", RequiresKey: true},
 }
 
 func (s *Shell) openProviderForm(id, name, endpoint, protocol, defaultModel string) {

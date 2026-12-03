@@ -27,6 +27,7 @@ type SelectionEntry struct {
 	IsConfigured bool
 	IsActive     bool
 	IsFree       bool
+	NeedsKey     bool
 }
 
 func BuildSelectionEntries(providers map[string]config.ProviderConfig, activeProvider string) []SelectionEntry {
@@ -43,14 +44,17 @@ func BuildSelectionEntries(providers map[string]config.ProviderConfig, activePro
 		if displayName == "" {
 			displayName = name
 		}
+		needsKey := false
 		if preset := model.LookupPreset(name); preset != nil {
 			displayName = preset.Name
+			needsKey = preset.RequiresKey && strings.TrimSpace(cfg.APIKey) == ""
 		}
 		entries = append(entries, SelectionEntry{
 			Kind: SelectionConfigured, Name: name, DisplayName: displayName,
 			BaseURL: cfg.BaseURL, APIKey: cfg.APIKey, PresetID: name,
 			IsConfigured: true, IsActive: strings.EqualFold(name, activeProvider),
-			IsFree: model.IsProvider(model.DefaultOpenCodeName, name, cfg.BaseURL),
+			IsFree:   model.IsProvider(model.DefaultOpenCodeName, name, cfg.BaseURL),
+			NeedsKey: needsKey,
 		})
 		configured[strings.ToLower(name)] = true
 	}
@@ -62,11 +66,12 @@ func BuildSelectionEntries(providers map[string]config.ProviderConfig, activePro
 			Kind: SelectionPreset, Name: preset.ID, DisplayName: preset.Name,
 			BaseURL: preset.BaseURL, Description: preset.Description, PresetID: preset.ID,
 			IsActive: strings.EqualFold(preset.ID, activeProvider), IsFree: !preset.RequiresKey,
+			NeedsKey: preset.RequiresKey,
 		})
 	}
 	entries = append(entries, SelectionEntry{
-		Kind: SelectionCustom, Name: "custom", DisplayName: "+ Custom Gateway / Proxy",
-		Description: "Any OpenAI-compatible or Anthropic Messages base URL",
+		Kind: SelectionCustom, Name: "custom", DisplayName: "+ Custom OpenAI-Compatible",
+		Description: "Any OpenAI-compatible base URL",
 	})
 	return entries
 }

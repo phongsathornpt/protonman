@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -103,9 +102,8 @@ func TestMatchProviderPresetDistinguishesOpenCodeRoutes(t *testing.T) {
 		keyless bool
 	}{
 		{name: "inference", preset: DefaultOpenCodeName, baseURL: OpenCodeInferenceEndpoint, keyless: true},
-		{name: "zen", preset: "opencode-zen", baseURL: OpenCodeZenEndpoint, keyless: false},
-		{name: "go", preset: "opencode-go", baseURL: OpenCodeGoEndpoint, keyless: false},
-		{name: "local zen", preset: "opencode-zen", baseURL: "http://127.0.0.1:20128/zen/v1", keyless: false},
+		{name: "go", preset: DefaultOpenCodeGoName, baseURL: OpenCodeGoEndpoint, keyless: false},
+		{name: "local go", preset: DefaultOpenCodeGoName, baseURL: "http://127.0.0.1:20128/zen/go/v1", keyless: false},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -119,14 +117,17 @@ func TestMatchProviderPresetDistinguishesOpenCodeRoutes(t *testing.T) {
 		})
 	}
 
+	if preset := MatchProviderPreset(DefaultOpenCodeName, OpenCodeZenEndpoint); preset != nil {
+		t.Fatalf("removed opencode-zen route returned preset %#v, want nil", preset)
+	}
 	if ProviderHasUsableAuth(DefaultOpenCodeName, OpenCodeZenEndpoint, "") {
 		t.Fatal("anonymous Zen route must not be usable")
 	}
 	if !ProviderHasUsableAuth(DefaultOpenCodeName, OpenCodeZenEndpoint, "zen-key") {
 		t.Fatal("keyed Zen route should be usable")
 	}
-	if !strings.Contains(MatchProviderPreset(DefaultOpenCodeName, OpenCodeZenEndpoint).Description, "model-specific") {
-		t.Fatal("Zen preset description does not explain transport-specific behavior")
+	if ProviderHasUsableAuth(DefaultOpenCodeGoName, "http://127.0.0.1:20128/zen/go/v1", "") {
+		t.Fatal("anonymous local OpenCode Go route must not be usable")
 	}
 }
 

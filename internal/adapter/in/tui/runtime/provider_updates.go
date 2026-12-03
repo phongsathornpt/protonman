@@ -139,7 +139,20 @@ func (m *bubbleModel) updateProviderActiveSelected(message providerActiveSelecte
 	}
 	m.activeProviderSelect = 0
 	if message.err != nil {
-		m.appendLine(errorStyle.Render(fmt.Sprintf("Failed to switch provider: %v · run /provider to retry", message.err)))
+		m.appendLine(errorStyle.Render(fmt.Sprintf("Failed to switch provider: %v · pick again in /provider", message.err)))
+		m.panes.bottom.remove(providerSelectViewID)
+		if !m.panes.bottom.has(providerSelectViewID) {
+			view := newProviderSelectPaneView(m)
+			for i, item := range view.items {
+				if strings.EqualFold(item.name, message.providerName) {
+					view.picker.Select(i)
+					break
+				}
+			}
+			m.panes.bottom.push(view)
+		}
+		m.requestRelayout()
+		return nil
 	} else {
 		previousModel := m.activeModel
 		m.activeProvider = message.providerName

@@ -77,6 +77,7 @@ type MemoryEntryState struct {
 // MemoryState contains workspace-local and global durable memory independently.
 type MemoryState struct {
 	WorkspaceKey string
+	Revision     uint64
 	Workspace    []MemoryEntryState
 	Global       []MemoryEntryState
 }
@@ -207,6 +208,7 @@ type SessionState struct {
 	Context               SessionContextState
 	Runtime               RuntimeSettingsState
 	Skills                []SkillState
+	SkillsRevision        uint64
 	AvailableModels       []string
 }
 
@@ -350,7 +352,9 @@ func applyEvent(state *State, event Event) {
 		}
 	case EventSessionMemoryUpdated:
 		if session := sessionByID(state, event.SessionID, event.AgentID); session != nil {
+			nextRevision := session.Context.Memory.Revision + 1
 			session.Context.Memory = cloneMemoryState(event.Memory)
+			session.Context.Memory.Revision = nextRevision
 		}
 	case EventSessionRuntimeUpdated:
 		if session := sessionByID(state, event.SessionID, event.AgentID); session != nil {
@@ -364,6 +368,7 @@ func applyEvent(state *State, event Event) {
 	case EventSessionSkillsUpdated:
 		if session := sessionByID(state, event.SessionID, event.AgentID); session != nil {
 			session.Skills = cloneSkillStates(event.Skills)
+			session.SkillsRevision++
 		}
 	case EventProvidersUpdated:
 		state.Providers = cloneProviders(event.Providers)

@@ -13,11 +13,7 @@ func NormalizePresetID(raw string) string {
 	case "2":
 		return model.DefaultOpenCodeName
 	case "3":
-		return model.DefaultOllamaName
-	case "4":
-		return model.DefaultOpenAIName
-	case "5":
-		return model.DefaultAnthropicName
+		return model.DefaultOpenCodeGoName
 	default:
 		return strings.ToLower(strings.TrimSpace(raw))
 	}
@@ -38,19 +34,8 @@ func ProtocolLabel(providerType, presetID string) string {
 	if label == "" {
 		label = string(model.ProviderProtocolOpenAI)
 	}
-	if strings.TrimSpace(presetID) == "" {
-		return label + " · ctrl+r to switch"
+	if strings.TrimSpace(presetID) == "" && label == string(model.ProviderProtocolOpenAI) {
+		return "openai-compatible"
 	}
 	return label
-}
-func ToggleProtocol(providerType, presetID string) string {
-	if strings.TrimSpace(presetID) != "" {
-		return providerType
-	}
-	switch model.ProviderProtocol(strings.ToLower(strings.TrimSpace(providerType))) {
-	case model.ProviderProtocolAnthropic:
-		return string(model.ProviderProtocolOpenAI)
-	default:
-		return string(model.ProviderProtocolAnthropic)
-	}
 }

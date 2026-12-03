@@ -18,13 +18,9 @@ import "strings"
 // list: a discovered model always wins. Entries are model identifiers only, so
 // the caller can label them.
 var curatedFallbackModels = map[string][]string{
-	"protonman":    {"claude-3-7-sonnet-20250219", "claude-3-5-sonnet-20241022", "gpt-4o", "o3-mini", "deepseek-reasoner"},
-	"openai":       {"gpt-4o", "gpt-4o-mini", "o3-mini", "o1"},
-	"anthropic":    {"claude-3-7-sonnet-20250219", "claude-3-5-sonnet-20241022", "claude-3-5-haiku-20241022"},
-	"opencode":     {"nemotron-3-super-free", "big-pickle", "mimo-v2.5-free"},
-	"opencode-zen": {"claude-3-7-sonnet-20250219", "gpt-4o", "o3-mini"},
-	"opencode-go":  {"claude-3-7-sonnet-20250219", "gpt-4o"},
-	"ollama":       {"llama3.3", "qwen2.5-coder", "deepseek-r1"},
+	"protonman":   {"claude-3-7-sonnet-20250219", "claude-3-5-sonnet-20241022", "gpt-4o", "o3-mini", "deepseek-reasoner"},
+	"opencode":    {"nemotron-3-super-free", "big-pickle", "mimo-v2.5-free"},
+	"opencode-go": {"claude-3-7-sonnet-20250219", "gpt-4o"},
 }
 
 // genericFallbackModels is returned for a provider with no curated entry so the
