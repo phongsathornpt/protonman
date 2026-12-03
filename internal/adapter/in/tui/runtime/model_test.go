@@ -67,11 +67,10 @@ func TestModelCatalogStateReturnsCopies(t *testing.T) {
 func TestModelSetupRejectsStaleProviderResponse(t *testing.T) {
 	m := newTestSkillsModel(t, 1)
 	m.providers = map[string]config.ProviderConfig{"alpha": {Name: "alpha", APIKey: "a"}, "beta": {Name: "beta", APIKey: "b"}}
-	m.activeProvider = "alpha"
+	m.activeProvider = "beta"
 	view := newModelSetupPaneView(m)
 	m.panes.bottom.push(view)
 	view.fetchRequestID = 2
-	view.providerIndex = 1
 	updated, _ := m.Update(modelsFetchedMsg{providerName: "alpha", requestID: 1, models: []model.RemoteModel{{ID: "stale-alpha"}}})
 	m = updated.(*bubbleModel)
 	view = m.panes.bottom.find(modelSetupViewID).(*modelSetupPaneView)
@@ -103,9 +102,8 @@ func TestModelSetupLoadingHidesPreviousProviderModels(t *testing.T) {
 	m.providers = map[string]config.ProviderConfig{"alpha": {Name: "alpha", APIKey: "a"}, "beta": {Name: "beta", APIKey: "b"}}
 	m.activeProvider = "alpha"
 	m.modelCatalogs.Set("alpha", []model.RemoteModel{{ID: "alpha-only", Name: "Alpha Only"}})
-	view := newModelSetupPaneView(m)
+	view := newModelSetupPaneViewForProvider(m, "beta")
 	m.panes.bottom.push(view)
-	view.providerIndex = 1
 	_ = view.beginFetch(m.ctx, app.NewModels(model.Catalog{}), "beta", m.providers["beta"])
 	rendered := view.Render(newPaneRenderContext(m))
 	if !strings.Contains(rendered, "Loading") {
@@ -1022,21 +1020,16 @@ func TestReconfigureRunnerInvalidatesRunnerOnError(t *testing.T) {
 	}
 }
 
-func TestModelSetupOllamaKeylessDiscovery(t *testing.T) {
+func TestModelSetupLoopbackKeylessDiscovery(t *testing.T) {
 	bModel := newTestSkillsModel(t, 1)
 	bModel.providers = map[string]config.ProviderConfig{
-		"ollama": {Name: "ollama", BaseURL: "http://localhost:11434", APIKey: ""},
+		"local-proxy": {Name: "local-proxy", BaseURL: "http://localhost:11434/v1", APIKey: ""},
 	}
+	bModel.activeProvider = "local-proxy"
 	view := newModelSetupPaneView(bModel)
-	for i, name := range view.providerNames {
-		if strings.EqualFold(name, "ollama") {
-			view.providerIndex = i
-			break
-		}
-	}
 	cmd := view.loadProvider(bModel, true)
 	if cmd == nil {
-		t.Fatal("expected discovery command for keyless Ollama provider")
+		t.Fatal("expected discovery command for keyless local loopback provider")
 	}
 }
 
@@ -1060,25 +1053,75 @@ func TestModelSetupEmptyFilterShowsSearchInput(t *testing.T) {
 	}
 }
 
+func TestModelSetupTabDoesNotSwitchProvider(t *testing.T) {
+	bModel := newTestSkillsModel(t, 1)
+	bModel.providers = map[string]config.ProviderConfig{
+		"alpha": {Name: "alpha", BaseURL: "https://alpha.example.com", APIKey: "k1"},
+		"beta":  {Name: "beta", BaseURL: "https://beta.example.com", APIKey: "k2"},
+	}
+	bModel.activeProvider = "alpha"
+	bModel.modelCatalogs.Set("alpha", []model.RemoteModel{{ID: "alpha-model"}})
+	bModel.modelCatalogs.Set("beta", []model.RemoteModel{{ID: "beta-model"}})
+	bModel.executeCommand("/model")
+	view, ok := bModel.panes.bottom.find(modelSetupViewID).(*modelSetupPaneView)
+	if !ok || view == nil {
+		t.Fatal("expected modelSetupViewID open")
+	}
+	if view.activeProviderName() != "alpha" {
+		t.Fatalf("activeProviderName = %q, want alpha", view.activeProviderName())
+	}
+	rendered := testPlain(view.Render(newPaneRenderContext(bModel)))
+	if !strings.Contains(rendered, "Provider: alpha") {
+		t.Fatalf("expected active provider header, got:\n%s", rendered)
+	}
+	if strings.Contains(rendered, "tab switch") || strings.Contains(rendered, "beta-model") {
+		t.Fatalf("model picker leaked other provider or tab switch hint:\n%s", rendered)
+	}
+	updated, _ := bModel.Update(testKey(tea.KeyTab))
+	bModel = updated.(*bubbleModel)
+	view = bModel.panes.bottom.find(modelSetupViewID).(*modelSetupPaneView)
+	if view.activeProviderName() != "alpha" {
+		t.Fatalf("tab changed provider to %q, want alpha", view.activeProviderName())
+	}
+	if len(view.models) != 1 || view.models[0].ID != "alpha-model" {
+		t.Fatalf("tab changed models to %#v, want alpha-model only", view.models)
+	}
+}
+
+func TestModelSetupMissingAuthShowsProviderHint(t *testing.T) {
+	bModel := newTestSkillsModel(t, 1)
+	bModel.providers = map[string]config.ProviderConfig{
+		"protonman": {Name: "protonman", BaseURL: model.DefaultProtonmanEndpoint, APIKey: ""},
+	}
+	bModel.activeProvider = "protonman"
+	bModel.executeCommand("/model")
+	view := bModel.panes.bottom.find(modelSetupViewID).(*modelSetupPaneView)
+	rendered := testPlain(view.Render(newPaneRenderContext(bModel)))
+	if !strings.Contains(rendered, "needs an API key") || !strings.Contains(rendered, "press p") {
+		t.Fatalf("expected missing key hint, got:\n%s", rendered)
+	}
+}
+
 func TestModelSetupShiftTabCyclesPermissionWithoutChangingProvider(t *testing.T) {
 	bModel := newTestSkillsModel(t, 1)
 	bModel.providers = map[string]config.ProviderConfig{
 		"alpha": {Name: "alpha", BaseURL: "https://alpha.example.com", APIKey: "k1"},
 		"beta":  {Name: "beta", BaseURL: "https://beta.example.com", APIKey: "k2"},
 	}
+	bModel.activeProvider = "alpha"
 	bModel.executeCommand("/model")
 	view, ok := bModel.panes.bottom.find(modelSetupViewID).(*modelSetupPaneView)
 	if !ok || view == nil {
 		t.Fatal("expected modelSetupViewID open")
 	}
-	initialIdx := view.providerIndex
+	initialProvider := view.activeProviderName()
 	updated, _ := bModel.Update(testShiftTab())
 	bModel = updated.(*bubbleModel)
 	if !bModel.planMode {
 		t.Fatal("shift+tab did not cycle permission into plan mode")
 	}
-	if view.providerIndex != initialIdx {
-		t.Fatalf("shift+tab changed provider index from %d to %d", initialIdx, view.providerIndex)
+	if view.activeProviderName() != initialProvider {
+		t.Fatalf("shift+tab changed provider from %q to %q", initialProvider, view.activeProviderName())
 	}
 }
 
@@ -1469,14 +1512,7 @@ func TestModelSetupCurrentMarkerUsesProviderModelPair(t *testing.T) {
 	m.activeModel = "shared-model"
 	m.modelCatalogs.Set("alpha", []model.RemoteModel{{ID: "shared-model", Name: "Alpha Shared"}})
 	m.modelCatalogs.Set("beta", []model.RemoteModel{{ID: "shared-model", Name: "Beta Shared"}})
-	view := newModelSetupPaneView(m)
-	for i, name := range view.providerNames {
-		if name == "beta" {
-			view.providerIndex = i
-			break
-		}
-	}
-	view.setModels(m.modelCatalogs.Models("beta"), m.activeProvider, m.activeModel)
+	view := newModelSetupPaneViewForProvider(m, "beta")
 	item, ok := view.picker.SelectedItem().(modelListItem)
 	if !ok {
 		t.Fatal("expected beta model item")
