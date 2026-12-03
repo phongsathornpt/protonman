@@ -93,6 +93,9 @@ func newProviderPaneViewWithConfig(cfg config.ProviderConfig) *providerPaneView 
 	if cfg.APIKey != "" {
 		pv.apiKeyInput.SetValue(cfg.APIKey)
 	}
+	if pv.presetID == "" && model.ProviderHasUsableAuth(cfg.Name, cfg.BaseURL, cfg.APIKey) && strings.TrimSpace(cfg.APIKey) == "" {
+		pv.requiresAPIKey = false
+	}
 	pv.filterFreeOnly = pv.isOpenCode() && strings.TrimSpace(cfg.APIKey) == ""
 	return pv
 }
@@ -166,10 +169,6 @@ func (v *providerPaneView) protocolLabel() string {
 	return providerdomain.ProtocolLabel(v.providerType, v.presetID)
 }
 
-func (v *providerPaneView) toggleProtocol() {
-	v.providerType = providerdomain.ToggleProtocol(v.providerType, v.presetID)
-}
-
 func (v *providerPaneView) clearValidation() {
 	v.fieldErrors = [providerFieldCount]string{}
 	v.errorMessage = ""
@@ -212,18 +211,15 @@ func (v *providerPaneView) currentModels() []model.RemoteModel {
 }
 
 var providerEditorKeys = struct {
-	ToggleFree, Protocol, NextField, PreviousField key.Binding
-	Protonman, OpenCode, Ollama, OpenAI, Anthropic key.Binding
+	ToggleFree, NextField, PreviousField key.Binding
+	Protonman, OpenCode, OpenCodeGo      key.Binding
 }{
 	ToggleFree:    key.NewBinding(key.WithKeys("f")),
-	Protocol:      key.NewBinding(key.WithKeys("ctrl+r")),
 	NextField:     key.NewBinding(key.WithKeys("tab", "down")),
 	PreviousField: key.NewBinding(key.WithKeys("up")),
 	Protonman:     key.NewBinding(key.WithKeys("alt+1", "alt+p")),
 	OpenCode:      key.NewBinding(key.WithKeys("alt+2", "alt+o")),
-	Ollama:        key.NewBinding(key.WithKeys("alt+3", "alt+l")),
-	OpenAI:        key.NewBinding(key.WithKeys("alt+4")),
-	Anthropic:     key.NewBinding(key.WithKeys("alt+5")),
+	OpenCodeGo:    key.NewBinding(key.WithKeys("alt+3", "alt+g")),
 }
 
 func (v *providerPaneView) HandlePaneKey(ctx paneRenderContext, message tea.KeyPressMsg) paneKeyResult {
@@ -370,17 +366,8 @@ func (v *providerPaneView) handleInputKey(ctx paneRenderContext, message tea.Key
 	case key.Matches(message, providerEditorKeys.OpenCode):
 		v.applyPreset(model.DefaultOpenCodeName)
 		return paneKeyResult{handled: true}
-	case key.Matches(message, providerEditorKeys.Ollama):
-		v.applyPreset(model.DefaultOllamaName)
-		return paneKeyResult{handled: true}
-	case key.Matches(message, providerEditorKeys.OpenAI):
-		v.applyPreset(model.DefaultOpenAIName)
-		return paneKeyResult{handled: true}
-	case key.Matches(message, providerEditorKeys.Anthropic):
-		v.applyPreset(model.DefaultAnthropicName)
-		return paneKeyResult{handled: true}
-	case key.Matches(message, providerEditorKeys.Protocol):
-		v.toggleProtocol()
+	case key.Matches(message, providerEditorKeys.OpenCodeGo):
+		v.applyPreset(model.DefaultOpenCodeGoName)
 		return paneKeyResult{handled: true}
 	case key.Matches(message, providerEditorKeys.NextField):
 		v.focusIndex = (v.focusIndex + 1) % 3
@@ -713,7 +700,7 @@ func providerEditorKeyboardHelp(width int, state providerPaneState, editing, act
 		if editing && !activateOnSave {
 			action = "Save"
 		}
-		return paneKeyboardHelp(width, "tab", "Fields", "ctrl+r", "Protocol", "enter", action, "esc", "Go Back")
+		return paneKeyboardHelp(width, "tab", "Fields", "enter", action, "esc", "Go Back")
 	}
 }
 

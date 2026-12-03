@@ -20,3 +20,33 @@ func TestSelectionProjection(t *testing.T) {
 		t.Fatalf("marker = %q", got)
 	}
 }
+
+func TestSelectionProjectionNeedsKey(t *testing.T) {
+	configured := SelectionEntry{
+		Kind: SelectionConfigured, Name: "openai", DisplayName: "OpenAI Official",
+		BaseURL: "https://api.openai.com/v1", IsConfigured: true, NeedsKey: true,
+	}
+	if got := Title(configured); got != "OpenAI Official · saved · needs key" {
+		t.Fatalf("title = %q", got)
+	}
+	if got := Marker(configured); got != "needs key" {
+		t.Fatalf("marker = %q", got)
+	}
+	if got := RowLabel(configured); got != "OpenAI Official  needs key" {
+		t.Fatalf("row = %q", got)
+	}
+	preset := SelectionEntry{
+		Kind: SelectionPreset, Name: "openai", DisplayName: "OpenAI Official",
+		BaseURL: "https://api.openai.com/v1", NeedsKey: true,
+	}
+	if got := Marker(preset); got != "needs key" {
+		t.Fatalf("preset marker = %q", got)
+	}
+	free := SelectionEntry{
+		Kind: SelectionConfigured, Name: "opencode", DisplayName: "OpenCode (Free)",
+		IsConfigured: true, IsFree: true,
+	}
+	if got := RowLabel(free); got != "OpenCode (Free)  FREE" {
+		t.Fatalf("free row = %q", got)
+	}
+}

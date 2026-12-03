@@ -18,7 +18,7 @@ import (
 
 const providerSelectViewID = "provider-select"
 
-const maxProviderListRows = 5
+const maxProviderListRows = 6
 
 type providerActiveSelectedMsg struct {
 	operationID     asyncOperationID
@@ -52,13 +52,14 @@ type providerSelectItem struct {
 	isConfigured bool
 	isActive     bool
 	isFree       bool
+	needsKey     bool
 }
 
 func (i providerSelectItem) selectionEntry() providerdomain.SelectionEntry {
 	return providerdomain.SelectionEntry{
 		Kind: providerdomain.SelectionKind(i.kind), Name: i.name, DisplayName: i.displayName,
 		BaseURL: i.baseURL, APIKey: i.apiKey, Description: i.description, PresetID: i.presetID,
-		IsConfigured: i.isConfigured, IsActive: i.isActive, IsFree: i.isFree,
+		IsConfigured: i.isConfigured, IsActive: i.isActive, IsFree: i.isFree, NeedsKey: i.needsKey,
 	}
 }
 
@@ -75,32 +76,34 @@ type providerSelectDelegate struct{}
 func (providerSelectDelegate) Height() int                         { return 1 }
 func (providerSelectDelegate) Spacing() int                        { return 0 }
 func (providerSelectDelegate) Update(tea.Msg, *list.Model) tea.Cmd { return nil }
+func renderProviderSelectRow(row string, marker string, selected bool, lineWidth int) string {
+	prefix := "  "
+	textStyle := bodyStyle
+	if selected {
+		prefix = tuistyle.SelectionStyle.Render(glyphPrompt)
+		textStyle = tuistyle.SelectionStyle
+	}
+	width := max(1, lineWidth)
+	if marker != "" {
+		markerWidth := len([]rune(marker))
+		row = truncateWithEllipsis(row, max(1, width-markerWidth-2))
+		gap := max(2, width-len([]rune(row))-markerWidth)
+		return prefix + textStyle.Render(row) + strings.Repeat(" ", gap) + mutedStyle.Render(marker)
+	}
+	return prefix + textStyle.Render(truncateWithEllipsis(row, width))
+}
+
 func (providerSelectDelegate) Render(w io.Writer, m list.Model, index int, item list.Item) {
 	entry, ok := item.(providerSelectItem)
 	if !ok {
 		return
 	}
-	prefix := "  "
-	textStyle := bodyStyle
-	if index == m.Index() {
-		prefix = tuistyle.SelectionStyle.Render(glyphPrompt)
-		textStyle = tuistyle.SelectionStyle
-	}
-	label := entry.displayName
-	if entry.isFree {
-		label += "  FREE"
-	}
-	marker := providerdomain.Marker(entry.selectionEntry())
-	width := max(1, m.Width()-2)
-	if marker != "" {
-		markerWidth := len([]rune(marker))
-		label = truncateWithEllipsis(label, max(1, width-markerWidth-2))
-		gap := max(2, width-len([]rune(label))-markerWidth)
-		_, _ = fmt.Fprint(w, prefix+textStyle.Render(label)+strings.Repeat(" ", gap)+mutedStyle.Render(marker))
-	} else {
-		label = truncateWithEllipsis(label, width)
-		_, _ = fmt.Fprint(w, prefix+textStyle.Render(label))
-	}
+	_, _ = fmt.Fprint(w, renderProviderSelectRow(
+		providerdomain.RowLabel(entry.selectionEntry()),
+		providerdomain.Marker(entry.selectionEntry()),
+		index == m.Index(),
+		max(1, m.Width()-2),
+	))
 }
 
 type providerSelectPaneView struct {
@@ -152,7 +155,7 @@ func newProviderSelectPaneView(m *bubbleModel) *providerSelectPaneView {
 			kind: providerItemKind(entry.Kind), name: entry.Name, displayName: entry.DisplayName,
 			baseURL: entry.BaseURL, apiKey: entry.APIKey, description: entry.Description,
 			presetID: entry.PresetID, isConfigured: entry.IsConfigured,
-			isActive: entry.IsActive, isFree: entry.IsFree,
+			isActive: entry.IsActive, isFree: entry.IsFree, needsKey: entry.NeedsKey,
 		})
 	}
 	view := &providerSelectPaneView{items: items}
@@ -200,15 +203,23 @@ func (v *providerSelectPaneView) Render(ctx paneRenderContext) string {
 	}
 	help := ""
 	if layoutModeForHeight(ctx.height) != layoutTiny {
-		help = paneKeyboardHelp(ctx.width-4, "↑/↓", "Navigate", "enter", "Select", "e", "Edit", "m", "Models", "d", "Remove", "esc", "Go Back")
+		help = paneKeyboardHelp(ctx.width-4, "↑/↓", "Navigate", "enter", "Select", "e", "Edit", "m", "Models", "d", "Remove", "a", "Custom", "esc", "Back")
 	}
 	status := ""
 	if item, ok := v.selectedItem(); ok {
-		status = item.displayName
+		status = providerdomain.RowLabel(item.selectionEntry())
 		if item.isActive {
 			status += " · current"
+			if m_active_model := ctx.activeModel; m_active_model != "" {
+				status += " · " + m_active_model
+			}
 		} else if item.isConfigured {
 			status += " · saved"
+			if item.needsKey {
+				status += " · needs key"
+			}
+		} else if item.needsKey {
+			status += " · setup needs key"
 		}
 	}
 	items := v.picker.VisibleItems()
@@ -229,26 +240,12 @@ func (v *providerSelectPaneView) Render(ctx paneRenderContext) string {
 		if !ok {
 			continue
 		}
-		prefix := "  "
-		textStyle := bodyStyle
-		if index == v.picker.Index() {
-			prefix = tuistyle.SelectionStyle.Render(glyphPrompt)
-			textStyle = tuistyle.SelectionStyle
-		}
-		label := item.displayName
-		if item.isFree {
-			label += "  FREE"
-		}
-		marker := providerdomain.Marker(item.selectionEntry())
-		lineWidth := max(1, providerModalContentWidth(ctx)-2)
-		if marker != "" {
-			markerWidth := len([]rune(marker))
-			label = truncateWithEllipsis(label, max(1, lineWidth-markerWidth-2))
-			gap := max(2, lineWidth-len([]rune(label))-markerWidth)
-			listRows = append(listRows, prefix+textStyle.Render(label)+strings.Repeat(" ", gap)+mutedStyle.Render(marker))
-		} else {
-			listRows = append(listRows, prefix+textStyle.Render(truncateWithEllipsis(label, lineWidth)))
-		}
+		listRows = append(listRows, renderProviderSelectRow(
+			providerdomain.RowLabel(item.selectionEntry()),
+			providerdomain.Marker(item.selectionEntry()),
+			index == v.picker.Index(),
+			max(1, providerModalContentWidth(ctx)-2),
+		))
 	}
 	return renderProviderModal(ctx, panecommon.ToneColor(panecommon.ToneAssistant), paneSection("Providers", listRows, help, status, providerModalContentWidth(ctx)+4))
 }
@@ -311,8 +308,13 @@ func (v *providerSelectPaneView) HandlePaneKey(_ paneRenderContext, message tea.
 	case key.Matches(message, providerSelectKeys.Add):
 		return paneKeyResult{handled: true, action: paneAction{kind: paneActionOpenProviderEditor}}
 	case key.Matches(message, providerSelectKeys.Models):
-		if item, ok := v.selectedItem(); ok && item.isConfigured {
-			return paneKeyResult{handled: true, action: paneAction{kind: paneActionProviderModels, providerItem: item}}
+		if item, ok := v.selectedItem(); ok {
+			if item.isConfigured {
+				return paneKeyResult{handled: true, action: paneAction{kind: paneActionProviderModels, providerItem: item}}
+			}
+			if item.kind == providerItemPreset {
+				return paneKeyResult{handled: true, action: paneAction{kind: paneActionProviderEdit, providerItem: item}}
+			}
 		}
 		return paneKeyResult{handled: true}
 	case key.Matches(message, providerSelectKeys.Edit):
@@ -333,6 +335,14 @@ func (v *providerSelectPaneView) HandlePaneKey(_ paneRenderContext, message tea.
 		v.picker = updated
 		return paneKeyResult{handled: true, cmd: cmd}
 	case message.Text >= "1" && message.Text <= "9":
+		items := v.picker.VisibleItems()
+		pageStart := v.picker.Paginator.Page * v.picker.Paginator.PerPage
+		target := pageStart + int(message.Text[0]-'1')
+		if target >= pageStart && target < pageStart+v.picker.Paginator.PerPage && target < len(items) {
+			if _, ok := items[target].(providerSelectItem); ok {
+				v.picker.Select(target)
+			}
+		}
 		return paneKeyResult{handled: true}
 	case key.Matches(message, paneutil.Keys.Confirm):
 		item, ok := v.selectedItem()

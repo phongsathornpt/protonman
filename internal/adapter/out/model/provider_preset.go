@@ -25,15 +25,14 @@ const (
 	OpenCodeZenEndpoint = "https://opencode.ai/zen/v1"
 	OpenCodeGoEndpoint  = "https://opencode.ai/zen/go/v1"
 
-	// DefaultOllamaName is the canonical provider label for local Ollama.
-	DefaultOllamaName     = "ollama"
-	DefaultOllamaEndpoint = "http://localhost:11434/v1"
+	// DefaultOpenGoName is the canonical provider label for OpenCode Go.
+	DefaultOpenCodeGoName = "opencode-go"
 
-	// DefaultOpenAIName is the canonical provider label for OpenAI.
+	// DefaultOpenAIName is the canonical provider label for OpenAI-compatible endpoints.
 	DefaultOpenAIName     = "openai"
 	DefaultOpenAIEndpoint = "https://api.openai.com/v1"
 
-	// DefaultAnthropicName is the canonical provider label for Anthropic.
+	// DefaultAnthropicName is retained for internal SDK/transport wiring.
 	DefaultAnthropicName     = "anthropic"
 	DefaultAnthropicEndpoint = "https://api.anthropic.com"
 )
@@ -53,36 +52,6 @@ type SupportedProviderPreset struct {
 // SupportedPresets lists available provider presets for discovery and quick setup.
 var SupportedPresets = []SupportedProviderPreset{
 	{
-		ID:             DefaultOpenCodeName,
-		Name:           "OpenCode (Free)",
-		Protocol:       ProviderProtocolOpenAI,
-		BaseURL:        DefaultOpenCodeEndpoint,
-		EndpointHosts:  []string{"opencode.ai/inference/openai/v1"},
-		RequiresKey:    false,
-		KeyPlaceholder: "API key (optional)…",
-		Description:    "Keyless OpenCode Inference chat models",
-	},
-	{
-		ID:             "opencode-zen",
-		Name:           "OpenCode Zen",
-		Protocol:       ProviderProtocolOpenAI,
-		BaseURL:        OpenCodeZenEndpoint,
-		EndpointHosts:  []string{"opencode.ai/zen/v1"},
-		RequiresKey:    true,
-		KeyPlaceholder: "OpenCode Zen API key…",
-		Description:    "Authenticated OpenCode Zen catalog with model-specific transports",
-	},
-	{
-		ID:             "opencode-go",
-		Name:           "OpenCode Go",
-		Protocol:       ProviderProtocolOpenAI,
-		BaseURL:        OpenCodeGoEndpoint,
-		EndpointHosts:  []string{"opencode.ai/zen/go/v1"},
-		RequiresKey:    true,
-		KeyPlaceholder: "OpenCode Go API key…",
-		Description:    "Authenticated OpenCode Go catalog",
-	},
-	{
 		ID:             DefaultProtonmanName,
 		Name:           "Protonman",
 		Protocol:       ProviderProtocolOpenAI,
@@ -93,34 +62,24 @@ var SupportedPresets = []SupportedProviderPreset{
 		Description:    "High-speed AI models gateway (plk_...)",
 	},
 	{
-		ID:             DefaultOllamaName,
-		Name:           "Ollama (Local)",
+		ID:             DefaultOpenCodeName,
+		Name:           "OpenCode (Free)",
 		Protocol:       ProviderProtocolOpenAI,
-		BaseURL:        DefaultOllamaEndpoint,
-		EndpointHosts:  []string{"localhost", "127.0.0.1"},
+		BaseURL:        DefaultOpenCodeEndpoint,
+		EndpointHosts:  []string{"opencode.ai/inference/openai/v1"},
 		RequiresKey:    false,
 		KeyPlaceholder: "API key (optional)…",
-		Description:    "Local LLM inference, zero cloud cost",
+		Description:    "Keyless OpenCode Inference chat models",
 	},
 	{
-		ID:             DefaultOpenAIName,
-		Name:           "OpenAI Official",
+		ID:             DefaultOpenCodeGoName,
+		Name:           "OpenCode Go",
 		Protocol:       ProviderProtocolOpenAI,
-		BaseURL:        DefaultOpenAIEndpoint,
-		EndpointHosts:  []string{"api.openai.com"},
+		BaseURL:        OpenCodeGoEndpoint,
+		EndpointHosts:  []string{"opencode.ai/zen/go/v1"},
 		RequiresKey:    true,
-		KeyPlaceholder: "sk_…",
-		Description:    "Direct OpenAI API access (sk-...)",
-	},
-	{
-		ID:             DefaultAnthropicName,
-		Name:           "Anthropic",
-		Protocol:       ProviderProtocolAnthropic,
-		BaseURL:        DefaultAnthropicEndpoint,
-		EndpointHosts:  []string{"api.anthropic.com"},
-		RequiresKey:    true,
-		KeyPlaceholder: "sk-ant-…",
-		Description:    "Direct Anthropic Messages API access",
+		KeyPlaceholder: "OpenCode Go API key…",
+		Description:    "Authenticated OpenCode Go catalog",
 	},
 }
 
@@ -138,21 +97,18 @@ func LookupPreset(idOrName string) *SupportedProviderPreset {
 
 // MatchProviderPreset resolves a known provider by endpoint first, then by name.
 // OpenCode exposes multiple routes on the same host with different auth and
-// discovery contracts, so name-first matching would incorrectly treat Zen as the
+// discovery contracts, so name-first matching would incorrectly treat Go as the
 // keyless free preset.
 func MatchProviderPreset(providerName, baseURL string) *SupportedProviderPreset {
 	endpoint := normalizeProviderEndpoint(baseURL)
 	if endpoint != "" {
-		// Path-scoped OpenCode routes must win over bare-host loopback
-		// matching: a local "/zen/v1" reverse proxy is authenticated Zen,
-		// not the keyless Ollama preset.
 		switch {
 		case IsOpenCodeInferenceEndpoint(endpoint):
 			return LookupPreset(DefaultOpenCodeName)
-		case IsOpenCodeZenEndpoint(endpoint):
-			return LookupPreset("opencode-zen")
 		case IsOpenCodeGoEndpoint(endpoint):
-			return LookupPreset("opencode-go")
+			return LookupPreset(DefaultOpenCodeGoName)
+		case IsOpenCodeZenEndpoint(endpoint):
+			return nil
 		}
 		for i := range SupportedPresets {
 			preset := &SupportedPresets[i]
@@ -274,7 +230,20 @@ func ProviderHasUsableAuth(providerName, baseURL, apiKey string) bool {
 		return true
 	}
 	preset := MatchProviderPreset(providerName, baseURL)
-	return preset != nil && !preset.RequiresKey
+	if preset != nil && !preset.RequiresKey {
+		return true
+	}
+	// Allow keyless local OpenAI-compatible gateways (e.g. localhost/127.0.0.1)
+	// except authenticated OpenCode routes.
+	endpoint := normalizeProviderEndpoint(baseURL)
+	if endpoint != "" && !IsOpenCodeZenEndpoint(endpoint) && !IsOpenCodeGoEndpoint(endpoint) {
+		endpointWithoutScheme := strings.TrimPrefix(strings.TrimPrefix(endpoint, "https://"), "http://")
+		host := endpointHost(endpointWithoutScheme)
+		if host == "localhost" || host == "127.0.0.1" {
+			return true
+		}
+	}
+	return false
 }
 
 // ResolveProviderBaseURLForProtocol resolves defaults using explicit protocol
@@ -285,6 +254,12 @@ func ResolveProviderBaseURLForProtocol(providerName, providerType, configuredURL
 	}
 	if preset := LookupPreset(providerName); preset != nil {
 		return preset.BaseURL
+	}
+	if strings.EqualFold(strings.TrimSpace(providerName), DefaultOpenAIName) {
+		return DefaultOpenAIEndpoint
+	}
+	if strings.EqualFold(strings.TrimSpace(providerName), DefaultAnthropicName) {
+		return DefaultAnthropicEndpoint
 	}
 	switch ProviderProtocol(strings.ToLower(strings.TrimSpace(providerType))) {
 	case ProviderProtocolAnthropic:

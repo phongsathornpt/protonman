@@ -43,10 +43,7 @@ func (c *Component) OpenProviderForm(id, name, endpoint, protocol, defaultModel 
 	c.provider.NameEditor.SetText(name)
 	c.provider.EndpointEditor.SetText(endpoint)
 	c.provider.APIKeyEditor.SetText("")
-	c.provider.SelectedType = protocol
-	if c.provider.SelectedType == "" {
-		c.provider.SelectedType = "openai"
-	}
+	c.provider.SelectedType = "openai"
 	c.provider.ShowKey = false
 	c.provider.TestStatus = ""
 	c.provider.TestError = ""
@@ -74,7 +71,7 @@ func (c *Component) ProviderModelSelectButton(id string) *widget.Clickable {
 
 func (c *Component) LayoutProviderForm(gtx layout.Context, input ProviderFormInput) layout.Dimensions {
 	isPreset := false
-	for _, presetID := range []string{"opencode", "opencode-zen", "opencode-go", "protonman", "ollama", "openai", "anthropic"} {
+	for _, presetID := range []string{"protonman", "opencode", "opencode-go"} {
 		if strings.EqualFold(presetID, c.provider.FormSelectedID) {
 			isPreset = true
 			break
@@ -83,7 +80,7 @@ func (c *Component) LayoutProviderForm(gtx layout.Context, input ProviderFormInp
 
 	title := "Configure " + c.provider.FormSelectedID
 	if !isPreset && c.provider.FormSelectedID == "" {
-		title = "Add Custom Provider"
+		title = "Add Custom OpenAI-Compatible Provider"
 	}
 
 	chrome := input.Chrome
@@ -151,14 +148,8 @@ func (c *Component) LayoutProviderForm(gtx layout.Context, input ProviderFormInp
 }
 
 func (c *Component) layoutProtocolSelector(gtx layout.Context, enabled bool, chrome Chrome) layout.Dimensions {
-	isOpenAI := strings.ToLower(c.provider.SelectedType) != "anthropic"
-
-	if enabled && c.provider.TypeOpenAIButton.Clicked(gtx) {
-		c.provider.SelectedType = "openai"
-	}
-	if enabled && c.provider.TypeAnthropicButton.Clicked(gtx) {
-		c.provider.SelectedType = "anthropic"
-	}
+	_ = enabled
+	c.provider.SelectedType = "openai"
 
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -167,34 +158,9 @@ func (c *Component) layoutProtocolSelector(gtx layout.Context, enabled bool, chr
 			})
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			bg := chrome.Colors.SurfaceContainerLow
-			fg := chrome.Colors.OnSurfaceVariant
-			if isOpenAI {
-				bg = chrome.Colors.PrimaryContainer
-				fg = chrome.Colors.OnPrimaryContainer
-			}
-			return c.provider.TypeOpenAIButton.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return chrome.RoundedSurface(gtx, unit.Dp(6), bg, func(gtx layout.Context) layout.Dimensions {
-					return chrome.Inset(gtx, layout.Inset{Top: 4, Bottom: 4, Left: 10, Right: 10}, func(gtx layout.Context) layout.Dimensions {
-						return chrome.Label(gtx, "OpenAI-compatible", unit.Sp(11), font.SemiBold, fg, 1)
-					})
-				})
-			})
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			bg := chrome.Colors.SurfaceContainerLow
-			fg := chrome.Colors.OnSurfaceVariant
-			if !isOpenAI {
-				bg = chrome.Colors.PrimaryContainer
-				fg = chrome.Colors.OnPrimaryContainer
-			}
-			return chrome.Inset(gtx, layout.Inset{Left: 6}, func(gtx layout.Context) layout.Dimensions {
-				return c.provider.TypeAnthropicButton.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return chrome.RoundedSurface(gtx, unit.Dp(6), bg, func(gtx layout.Context) layout.Dimensions {
-						return chrome.Inset(gtx, layout.Inset{Top: 4, Bottom: 4, Left: 10, Right: 10}, func(gtx layout.Context) layout.Dimensions {
-							return chrome.Label(gtx, "Anthropic Messages", unit.Sp(11), font.SemiBold, fg, 1)
-						})
-					})
+			return chrome.RoundedSurface(gtx, unit.Dp(6), chrome.Colors.PrimaryContainer, func(gtx layout.Context) layout.Dimensions {
+				return chrome.Inset(gtx, layout.Inset{Top: 4, Bottom: 4, Left: 10, Right: 10}, func(gtx layout.Context) layout.Dimensions {
+					return chrome.Label(gtx, "OpenAI-compatible", unit.Sp(11), font.SemiBold, chrome.Colors.OnPrimaryContainer, 1)
 				})
 			})
 		}),

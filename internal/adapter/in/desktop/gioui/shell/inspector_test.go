@@ -116,3 +116,116 @@ func TestInspectorPanelsRenderTheirContent(t *testing.T) {
 		}
 	}
 }
+
+func TestMemoryTabCacheInvalidatesOnRevisionChangeAndSessionSwitch(t *testing.T) {
+	sh := New(NewTheme("dark"), Bindings{})
+	sh.inspectorComponent.SetActiveTab(1)
+
+	makeSession := func(id string, rev uint64, count int) desktopstate.SessionState {
+		entries := make([]desktopstate.MemoryEntryState, count)
+		for i := range count {
+			entries[i] = desktopstate.MemoryEntryState{
+				ID:         id + "-" + string(rune('a'+i%26)),
+				Kind:       "repo_fact",
+				Key:        "fact key",
+				Value:      "fact value",
+				Confidence: 0.9,
+				UsageCount: 1,
+			}
+		}
+		return desktopstate.SessionState{
+			ID:     id,
+			Status: desktopstate.TaskIdle,
+			Context: desktopstate.SessionContextState{
+				Memory: desktopstate.MemoryState{
+					Revision:  rev,
+					Workspace: entries,
+				},
+			},
+		}
+	}
+
+	render := func(session desktopstate.SessionState) layout.Dimensions {
+		var ops op.Ops
+		var router input.Router
+		gtx := layout.Context{
+			Ops:         &ops,
+			Constraints: layout.Exact(image.Pt(320, 480)),
+			Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+			Now:         time.Unix(1, 0),
+			Source:      router.Source(),
+		}
+		return sh.layoutInspector(gtx, session, controller.Snapshot{Connection: controller.ConnectionConnected}, false)
+	}
+
+	s1 := makeSession("session-1", 1, 200)
+	if dims := render(s1); dims.Size.X <= 0 || dims.Size.Y <= 0 {
+		t.Fatalf("initial memory tab render empty: %v", dims)
+	}
+	s1Allocs := testing.AllocsPerRun(20, func() { _ = render(s1) })
+	s1Large := makeSession("session-1", 2, 2000)
+	if dims := render(s1Large); dims.Size.X <= 0 || dims.Size.Y <= 0 {
+		t.Fatalf("large memory tab render empty: %v", dims)
+	}
+	s1LargeAllocs := testing.AllocsPerRun(20, func() { _ = render(s1Large) })
+	if s1LargeAllocs > s1Allocs+20 {
+		t.Fatalf("memory tab allocs scaled with entry count: 200=%v, 2000=%v", s1Allocs, s1LargeAllocs)
+	}
+
+	s2 := makeSession("session-2", 1, 5)
+	if dims := render(s2); dims.Size.X <= 0 || dims.Size.Y <= 0 {
+		t.Fatalf("switched session memory tab render empty: %v", dims)
+	}
+}
+
+func TestSkillsTabVirtualizationBoundsAllocations(t *testing.T) {
+	sh := New(NewTheme("dark"), Bindings{})
+	sh.inspectorComponent.SetActiveTab(2)
+
+	makeSession := func(id string, rev uint64, count int) desktopstate.SessionState {
+		skills := make([]desktopstate.SkillState, count)
+		for i := range count {
+			skills[i] = desktopstate.SkillState{
+				Name:        "skill-" + string(rune('a'+i%26)) + "-" + string(rune('0'+i%10)),
+				Scope:       "project",
+				Description: "Skill description for virtualization testing.",
+				Active:      i%3 == 0,
+				Resources:   []string{"SKILL.md"},
+			}
+		}
+		return desktopstate.SessionState{
+			ID:             id,
+			Status:         desktopstate.TaskIdle,
+			Skills:         skills,
+			SkillsRevision: rev,
+		}
+	}
+
+	render := func(session desktopstate.SessionState) layout.Dimensions {
+		var ops op.Ops
+		var router input.Router
+		gtx := layout.Context{
+			Ops:         &ops,
+			Constraints: layout.Exact(image.Pt(320, 480)),
+			Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+			Now:         time.Unix(1, 0),
+			Source:      router.Source(),
+		}
+		return sh.layoutInspector(gtx, session, controller.Snapshot{Connection: controller.ConnectionConnected}, false)
+	}
+
+	sSmall := makeSession("session-1", 1, 100)
+	if dims := render(sSmall); dims.Size.X <= 0 || dims.Size.Y <= 0 {
+		t.Fatalf("initial skills tab render empty: %v", dims)
+	}
+	smallAllocs := testing.AllocsPerRun(20, func() { _ = render(sSmall) })
+
+	sLarge := makeSession("session-1", 2, 1000)
+	if dims := render(sLarge); dims.Size.X <= 0 || dims.Size.Y <= 0 {
+		t.Fatalf("large skills tab render empty: %v", dims)
+	}
+	largeAllocs := testing.AllocsPerRun(20, func() { _ = render(sLarge) })
+	if largeAllocs > smallAllocs+20 {
+		t.Fatalf("skills tab allocs scaled with skill count: 100=%v, 1000=%v", smallAllocs, largeAllocs)
+	}
+}

@@ -18,25 +18,20 @@ func TestKeyPlaceholderFallsBackByRequirement(t *testing.T) {
 }
 
 func TestProtocolPolicy(t *testing.T) {
-	if got := ProtocolLabel("", ""); got != "openai · ctrl+r to switch" {
+	if got := ProtocolLabel("", ""); got != "openai-compatible" {
 		t.Fatalf("custom protocol label = %q", got)
 	}
-	if got := ToggleProtocol("openai", ""); got != "anthropic" {
-		t.Fatalf("openai toggle = %q", got)
-	}
-	if got := ToggleProtocol("anthropic", "preset"); got != "anthropic" {
-		t.Fatalf("preset toggle changed protocol to %q", got)
+	if got := ProtocolLabel("openai", "protonman"); got != "openai" {
+		t.Fatalf("preset protocol label = %q", got)
 	}
 }
 
 func TestNormalizePresetID(t *testing.T) {
 	cases := map[string]string{
-		"1":        model.DefaultProtonmanName,
-		"2":        model.DefaultOpenCodeName,
-		"3":        model.DefaultOllamaName,
-		"4":        model.DefaultOpenAIName,
-		"5":        model.DefaultAnthropicName,
-		" OpenAI ": model.DefaultOpenAIName,
+		"1":             model.DefaultProtonmanName,
+		"2":             model.DefaultOpenCodeName,
+		"3":             model.DefaultOpenCodeGoName,
+		" OpenCode-Go ": model.DefaultOpenCodeGoName,
 	}
 	for input, want := range cases {
 		if got := NormalizePresetID(input); got != want {

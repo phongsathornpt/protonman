@@ -43,15 +43,26 @@ type ViewInput struct {
 
 type Component struct {
 	list          layout.List
+	memoryList    layout.List
+	skillsList    layout.List
 	tabButtons    [len(tabLabels)]widget.Clickable
 	activeTab     int
 	visible       bool
 	visibilitySet bool
 	skillSearch   widget.Editor
 	skillButtons  map[string]*widget.Clickable
+	memoryCache   memoryViewCache
+	skillsCache   skillsViewCache
+	todoCache     todoViewCache
 }
 
-func New() *Component { return &Component{list: layout.List{Axis: layout.Vertical}} }
+func New() *Component {
+	return &Component{
+		list:       layout.List{Axis: layout.Vertical},
+		memoryList: layout.List{Axis: layout.Vertical},
+		skillsList: layout.List{Axis: layout.Vertical},
+	}
+}
 
 // ShouldShowForWidth reports the default inspector visibility for a full
 // window width: visible only when the sidebar, divider, a usable conversation
@@ -99,6 +110,8 @@ func (c *Component) ResetVisibility() {
 	c.visible = false
 	c.visibilitySet = false
 	c.list.Position = layout.Position{}
+	c.memoryList.Position = layout.Position{}
+	c.skillsList.Position = layout.Position{}
 }
 
 func (c *Component) ActiveTab() int { return c.activeTab }
@@ -121,22 +134,29 @@ func (c *Component) Layout(gtx layout.Context, input ViewInput, compact bool) la
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return c.layoutHeader(gtx, input) }),
 			layout.Rigid(chrome.Divider),
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				if c.activeTab == 1 || c.activeTab == 2 {
+					return c.layoutPanelCard(gtx, chrome, input.Panel, 0)
+				}
 				count := c.PanelCount(input.Snapshot)
 				return c.list.Layout(gtx, count, func(gtx layout.Context, index int) layout.Dimensions {
-					return layout.Inset{Top: 6, Bottom: 6, Left: 6, Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return chrome.BorderSurface(gtx, unit.Dp(12), chrome.Colors.SurfaceContainer, chrome.Colors.OutlineVariant, 1, func(gtx layout.Context) layout.Dimensions {
-							semantic.DescriptionOp("Session inspector panel").Add(gtx.Ops)
-							return layout.Inset{Top: 14, Bottom: 14, Left: 14, Right: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								if input.Panel == nil {
-									return layout.Dimensions{}
-								}
-								return input.Panel(gtx, c.activeTab, index)
-							})
-						})
-					})
+					return c.layoutPanelCard(gtx, chrome, input.Panel, index)
 				})
 			}),
 		)
+	})
+}
+
+func (c *Component) layoutPanelCard(gtx layout.Context, chrome Chrome, panel func(layout.Context, int, int) layout.Dimensions, index int) layout.Dimensions {
+	return layout.Inset{Top: 6, Bottom: 6, Left: 6, Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return chrome.BorderSurface(gtx, unit.Dp(12), chrome.Colors.SurfaceContainer, chrome.Colors.OutlineVariant, 1, func(gtx layout.Context) layout.Dimensions {
+			semantic.DescriptionOp("Session inspector panel").Add(gtx.Ops)
+			return layout.Inset{Top: 14, Bottom: 14, Left: 14, Right: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				if panel == nil {
+					return layout.Dimensions{}
+				}
+				return panel(gtx, c.activeTab, index)
+			})
+		})
 	})
 }
 
