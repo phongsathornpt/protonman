@@ -41,12 +41,13 @@ type modelSetupPaneView struct {
 	pickerReady         bool
 	models              []model.RemoteModel
 	allModels           []model.RemoteModel
-	providerNames       []string
-	providerIndex       int
+	providerName        string
 	fetchRequestID      asyncOperationID
 	fetchCancel         context.CancelFunc
 	loading             bool
 	err                 error
+	missingAuth         bool
+	unconfigured        bool
 	reasoningChoices    []domain.ReasoningEffort
 	reasoningIndex      int
 	reasoningPreference domain.ReasoningEffort
@@ -55,33 +56,54 @@ type modelSetupPaneView struct {
 }
 
 func newModelSetupPaneView(m *bubbleModel) *modelSetupPaneView {
+	targetProvider := ""
+	if m != nil {
+		targetProvider = m.activeProvider
+	}
+	return newModelSetupPaneViewForProvider(m, targetProvider)
+}
+
+func newModelSetupPaneViewForProvider(m *bubbleModel, targetProvider string) *modelSetupPaneView {
 	if m != nil {
 		m.activeModelSetup = 0
 		m.configMutationGate.invalidate()
 	}
-	providers, providerIdx := modelpicker.ProviderNames(m.providers, m.activeProvider)
+	providerName := modelsetup.ResolveProviderName(targetProvider)
 	var modelsList []model.RemoteModel
 	hasFreshCatalog := false
-	if m != nil && providerIdx < len(providers) {
-		providerName := providers[providerIdx]
+	missingAuth := false
+	unconfigured := true
+	if m != nil {
 		modelsList, hasFreshCatalog = m.modelCatalogs.FreshModels(providerName, time.Now(), m.runtimeConfig.ModelCatalogTTL)
 		if cfg, ok := m.providers[modelcatalog.NormalizeProviderKey(providerName)]; ok {
+			unconfigured = false
 			modelsList = modelcatalog.VisibleForAccess(providerName, cfg.BaseURL, cfg.APIKey, modelsList)
+			if len(modelsList) == 0 && !model.ProviderHasUsableAuth(providerName, cfg.BaseURL, cfg.APIKey) {
+				missingAuth = true
+			}
+		} else if hasFreshCatalog && len(modelsList) > 0 {
+			unconfigured = false
 		}
 	}
 	if !hasFreshCatalog {
 		modelsList = nil
 	}
-	view := &modelSetupPaneView{providerNames: providers, providerIndex: providerIdx}
+	view := &modelSetupPaneView{
+		providerName: providerName,
+		missingAuth:  missingAuth,
+		unconfigured: unconfigured,
+	}
 	if m != nil {
 		view.reasoningPreference = m.reasoningPreferenceValue()
 	}
 	view.initPicker()
 	activeModel := ""
+	activeProvider := ""
 	if m != nil {
 		activeModel = m.activeModel
+		activeProvider = m.activeProvider
 	}
-	view.setModels(modelsList, m.activeProvider, activeModel)
+	view.setModels(modelsList, activeProvider, activeModel)
 	view.syncReasoningForSelection(view.reasoningPreference)
 	if m != nil {
 		view.resize(m.layout.width, m.layout.height)
@@ -147,7 +169,7 @@ func (v *modelSetupPaneView) initPicker() {
 	v.picker.AdditionalShortHelpKeys = func() []key.Binding {
 		return []key.Binding{
 			key.NewBinding(key.WithKeys("/"), key.WithHelp("/", "filter")),
-			key.NewBinding(key.WithKeys("tab"), key.WithHelp("tab", "provider")),
+			key.NewBinding(key.WithKeys("p"), key.WithHelp("p", "provider")),
 			key.NewBinding(key.WithKeys("esc"), key.WithHelp("esc", "close")),
 		}
 	}
@@ -262,7 +284,7 @@ func (v *modelSetupPaneView) activeProviderName() string {
 	if v == nil {
 		return model.DefaultOpenCodeName
 	}
-	return modelsetup.ActiveProviderName(v.providerNames, v.providerIndex)
+	return modelsetup.ResolveProviderName(v.providerName)
 }
 
 func (v *modelSetupPaneView) selectedRemoteModel() (model.RemoteModel, bool) {
@@ -309,8 +331,8 @@ func (v *modelSetupPaneView) moveReasoning(delta int) {
 }
 
 var modelSetupKeys = struct {
-	Filter, ClearFilter, ReasoningLeft, ReasoningRight         key.Binding
-	Escape, Quit, Providers, AddProvider, Reload, NextProvider key.Binding
+	Filter, ClearFilter, ReasoningLeft, ReasoningRight key.Binding
+	Escape, Quit, Providers, AddProvider, Reload       key.Binding
 }{
 	Filter:         key.NewBinding(key.WithKeys("/")),
 	ClearFilter:    key.NewBinding(key.WithKeys("ctrl+u")),
@@ -321,15 +343,15 @@ var modelSetupKeys = struct {
 	Providers:      key.NewBinding(key.WithKeys("p")),
 	AddProvider:    key.NewBinding(key.WithKeys("a")),
 	Reload:         key.NewBinding(key.WithKeys("r")),
-	NextProvider:   key.NewBinding(key.WithKeys("tab")),
 }
 
 func (v *modelSetupPaneView) Render(ctx paneRenderContext) string {
 	mode := layoutModeForHeight(ctx.height)
 
-	rows := []string{brandStyle.Render("Switch Model")}
-	if len(v.providerNames) > 1 {
-		rows = append(rows, mutedStyle.Render("Provider: "+v.activeProviderName()+" · tab switch"))
+	providerName := v.activeProviderName()
+	rows := []string{
+		brandStyle.Render("Switch Model"),
+		mutedStyle.Render("Provider: " + providerName),
 	}
 	showSelectionStatus := false
 
@@ -338,8 +360,14 @@ func (v *modelSetupPaneView) Render(ctx paneRenderContext) string {
 		rows = append(rows, mutedStyle.Render("Loading models…"))
 	case v.err != nil:
 		rows = append(rows, errorStyle.Render("Failed to load models"), mutedStyle.Render(truncateWithEllipsis(v.err.Error(), panecommon.PaneContentWidth(ctx.width))))
+	case v.missingAuth:
+		rows = append(rows, warningStyle.Render(fmt.Sprintf("Provider %s needs an API key — press p to configure.", providerName)))
 	case len(v.picker.Items()) == 0 && !v.picker.SettingFilter() && !v.picker.IsFiltered():
-		rows = append(rows, mutedStyle.Render("No models available."))
+		if v.unconfigured {
+			rows = append(rows, mutedStyle.Render(fmt.Sprintf("Provider %s is not configured — press p to configure.", providerName)))
+		} else {
+			rows = append(rows, mutedStyle.Render("No models available."))
+		}
 	case len(v.picker.Items()) == 0 && v.picker.SettingFilter():
 		rows = append(rows, mutedStyle.Render("Search: "+v.picker.FilterValue())+brandStyle.Render("█"), mutedStyle.Render("No models available."))
 	case len(v.picker.VisibleItems()) == 0 && strings.TrimSpace(v.picker.FilterValue()) != "":
@@ -622,13 +650,6 @@ func (v *modelSetupPaneView) HandlePaneKey(_ paneRenderContext, message tea.KeyP
 		return paneKeyResult{handled: true, action: paneAction{kind: paneActionOpenProviderEditor}}
 	case key.Matches(message, modelSetupKeys.Reload):
 		return paneKeyResult{handled: true, action: paneAction{kind: paneActionReloadModels, runSlash: true}}
-	case key.Matches(message, modelSetupKeys.NextProvider):
-		if len(v.providerNames) > 1 {
-			v.providerIndex = (v.providerIndex + 1) % len(v.providerNames)
-			v.reasoningPreference = v.selectedReasoning()
-			return paneKeyResult{handled: true, action: paneAction{kind: paneActionReloadModels}}
-		}
-		return paneKeyResult{handled: true}
 	case key.Matches(message, paneutil.Keys.Nav):
 		updated, cmd := v.picker.Update(message)
 		v.picker = updated
@@ -704,9 +725,12 @@ func (v *modelSetupPaneView) loadProvider(m *bubbleModel, force bool) tea.Cmd {
 	v.cancelFetch()
 	v.loading = false
 	v.err = nil
+	v.missingAuth = false
+	v.unconfigured = false
+	cfg, configured := m.providers[modelcatalog.NormalizeProviderKey(providerName)]
 	if !force {
 		if models, ok := m.modelCatalogs.FreshModels(providerName, time.Now(), m.runtimeConfig.ModelCatalogTTL); ok {
-			if cfg, configured := m.providers[modelcatalog.NormalizeProviderKey(providerName)]; configured {
+			if configured {
 				models = modelcatalog.VisibleForAccess(providerName, cfg.BaseURL, cfg.APIKey, models)
 			}
 			v.setModels(models, m.activeProvider, m.activeModel)
@@ -714,11 +738,13 @@ func (v *modelSetupPaneView) loadProvider(m *bubbleModel, force bool) tea.Cmd {
 			return nil
 		}
 	}
-	cfg, configured := m.providers[modelcatalog.NormalizeProviderKey(providerName)]
 	if configured {
 		if model.ProviderHasUsableAuth(providerName, cfg.BaseURL, cfg.APIKey) {
 			return v.beginFetch(m.ctx, m.application.Models, providerName, cfg, m.runtimeConfig.ModelDiscoveryTimeout)
 		}
+		v.missingAuth = true
+	} else {
+		v.unconfigured = true
 	}
 	v.setModels(nil, m.activeProvider, m.activeModel)
 	v.syncReasoningForSelection(v.reasoningPreference)

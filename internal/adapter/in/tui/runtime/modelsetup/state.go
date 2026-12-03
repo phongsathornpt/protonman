@@ -1,15 +1,18 @@
 package modelsetup
 
 import (
+	"strings"
+
 	"github.com/phongsathornpt/protonman/internal/adapter/out/model"
 	"github.com/phongsathornpt/protonman/pkg/proton-sdk/domain"
 )
 
-func ActiveProviderName(names []string, index int) string {
-	if index < 0 || index >= len(names) {
+func ResolveProviderName(provider string) string {
+	trimmed := strings.TrimSpace(provider)
+	if trimmed == "" {
 		return model.DefaultOpenCodeName
 	}
-	return names[index]
+	return trimmed
 }
 
 func ReasoningIndex(choices []domain.ReasoningEffort, desired domain.ReasoningEffort) int {

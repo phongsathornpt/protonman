@@ -285,6 +285,10 @@ func TestProviderSelectSwitchToModels(t *testing.T) {
 	if !bModel.panes.bottom.has(modelSetupViewID) {
 		t.Fatal("expected model setup view opened after pressing 'm'")
 	}
+	mv := bModel.panes.bottom.find(modelSetupViewID).(*modelSetupPaneView)
+	if mv.activeProviderName() != "opencode" {
+		t.Fatalf("model setup provider = %q, want opencode", mv.activeProviderName())
+	}
 }
 
 func TestModelSetupSwitchToProviders(t *testing.T) {
