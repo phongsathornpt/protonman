@@ -1,8 +1,10 @@
 package architecture_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -10,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 type listedPackage struct {
@@ -113,6 +116,44 @@ func listDesktopGioPackages(t *testing.T) map[string]listedPackage {
 	return desktopGioGraph
 }
 
+// runGoList executes `go list` capturing stderr for diagnostics. Under a
+// full-suite parallel run (notably -race ./...) the shared module/build
+// caches are heavily contended and a single invocation can fail transiently
+// (lock timeouts, resource pressure); retry once after a short pause before
+// failing the suite, and always surface the child's stderr so a genuine
+// load failure (missing module, broken file) is visible in the output.
+//
+// GOFLAGS is scrubbed from the child environment: it is the caller's shell
+// preference (e.g. -mod=vendor in a developer profile), not a repository
+// property, and inheriting it makes the package graph load fail before any
+// contract is evaluated. The test pins its own invocation deterministically.
+func runGoList(root string, args []string) ([]byte, error) {
+	env := make([]string, 0, len(os.Environ()))
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, "GOFLAGS=") {
+			env = append(env, kv)
+		}
+	}
+	var stderr bytes.Buffer
+	var output []byte
+	var err error
+	for attempt := range 2 {
+		stderr.Reset()
+		cmd := exec.Command("go", args...)
+		cmd.Dir = root
+		cmd.Env = env
+		cmd.Stderr = &stderr
+		output, err = cmd.Output()
+		if err == nil {
+			return output, nil
+		}
+		if attempt == 0 {
+			time.Sleep(2 * time.Second)
+		}
+	}
+	return nil, fmt.Errorf("go list %s: %w (stderr: %s)", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
+}
+
 func loadPackages(root string) (map[string]listedPackage, error) {
 	return loadPackageGraph(root, "")
 }
@@ -125,11 +166,9 @@ func loadPackageGraph(root string, tags string) (map[string]listedPackage, error
 		args = append(args, "-tags="+tags)
 	}
 	args = append(args, "./...")
-	cmd := exec.Command("go", args...)
-	cmd.Dir = root
-	output, err := cmd.Output()
+	output, err := runGoList(root, args)
 	if err != nil {
-		return nil, fmt.Errorf("go list %s: %w", strings.Join(args, " "), err)
+		return nil, err
 	}
 	dec := json.NewDecoder(strings.NewReader(string(output)))
 	packages := map[string]listedPackage{}
