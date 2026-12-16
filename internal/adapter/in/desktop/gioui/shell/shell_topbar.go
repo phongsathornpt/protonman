@@ -80,8 +80,20 @@ func (s *Shell) layoutTopBar(gtx layout.Context, snapshot controller.Snapshot, w
 								})
 							}),
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return s.layoutIconActionButton(gtx, &s.inspectorToggle, uikit.KindInspector, "Toggle inspector", func() {
-									s.inspectorComponent.ToggleForWidth(windowWidth, s.sidebarData.Visible())
+								return s.layoutIconActionButton(gtx, &s.settingsActionButton, uikit.KindSettings, "Open Settings (⌘,)", s.openSettingsModal)
+							}),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return uikit.Inset{Left: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+									return s.layoutIconActionButton(gtx, &s.communityActionButton, uikit.KindBrandLogo, "Open Protonman repository on GitHub", func() {
+										openBrowserURL("https://github.com/phongsathornpt/protonman")
+									})
+								})
+							}),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return uikit.Inset{Left: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+									return s.layoutIconActionButton(gtx, &s.inspectorToggle, uikit.KindInspector, "Toggle inspector", func() {
+										s.inspectorComponent.ToggleForWidth(windowWidth, s.sidebarData.Visible())
+									})
 								})
 							}),
 						)

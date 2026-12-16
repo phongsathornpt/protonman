@@ -117,6 +117,42 @@ func TestMCPIntegrationsPanelAndPresetsLayout(t *testing.T) {
 	}
 }
 
+// Selecting an integration row clears EditorKey; the next sync must populate
+// the editor even though the snapshot revision has not changed, otherwise the
+// edit form opens blank.
+func TestSyncMCPIntegrationEditorsPopulatesSelectedRowAtSameRevision(t *testing.T) {
+	component := New()
+	items := []MCPIntegration{{
+		Name: "docs", Command: "docs-server", Args: []string{"--stdio"}, Env: []string{"DOCS_TOKEN"},
+	}}
+	component.SyncMCPIntegrationEditors(1, items)
+
+	component.mcp.SelectedName = "docs"
+	component.mcp.EditorKey = ""
+	component.mcp.FormVisible = true
+	component.SyncMCPIntegrationEditors(1, items)
+
+	if got := component.mcp.NameEditor.Text(); got != "docs" {
+		t.Fatalf("name editor = %q, want docs", got)
+	}
+	if got := component.mcp.CommandEditor.Text(); got != "docs-server" {
+		t.Fatalf("command editor = %q, want docs-server", got)
+	}
+	if got := component.mcp.ArgsEditor.Text(); got != `["--stdio"]` {
+		t.Fatalf("args editor = %q, want [\"--stdio\"]", got)
+	}
+	if got := component.mcp.EnvEditor.Text(); got != `["DOCS_TOKEN"]` {
+		t.Fatalf("env editor = %q, want [\"DOCS_TOKEN\"]", got)
+	}
+
+	// Subsequent syncs at the same revision must preserve an in-progress draft.
+	component.mcp.NameEditor.SetText("docs-draft")
+	component.SyncMCPIntegrationEditors(1, items)
+	if got := component.mcp.NameEditor.Text(); got != "docs-draft" {
+		t.Fatalf("draft overwritten at same revision: %q", got)
+	}
+}
+
 // A busy session must disable the destructive MCP actions, otherwise a delete
 // or reconnect can be issued while the agent is mid-turn.
 func TestMCPPanelDisablesActionsWhileBusy(t *testing.T) {

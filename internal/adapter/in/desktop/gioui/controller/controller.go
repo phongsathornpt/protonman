@@ -465,14 +465,62 @@ func (c *controller) SelectSessionForAgent(agentID, sessionID string) {
 	c.RefreshActiveSession(true)
 }
 
-// SelectProject selects the project that owns Protonman sessions in the sidebar.
+// SelectProject selects the project that owns Protonman sessions in the sidebar,
+// scopes the list to it, and auto-selects that project's most recently active
+// session. A project with no sessions clears the active selection.
 func (c *controller) SelectProject(projectID string) {
+	projectID = strings.TrimSpace(projectID)
+	if projectID == "" {
+		return
+	}
 	c.mu.Lock()
+	previousSessionID := c.state.ActiveSessionID
+	previousAgentID := c.state.ActiveAgentID
 	c.state.ActiveProjectID = projectID
+	latest, ok := latestSessionForProject(c.state.Sessions, projectID)
+	if ok {
+		desktopstate.Apply(&c.state, desktopstate.Event{
+			Kind:      desktopstate.EventSessionSelected,
+			AgentID:   latest.AgentID,
+			SessionID: latest.ID,
+		})
+	} else {
+		c.state.ActiveSessionID = ""
+		c.state.ActiveAgentID = ""
+	}
+	activeSessionID := c.state.ActiveSessionID
+	activeAgentID := c.state.ActiveAgentID
+	c.pruneInactiveSessionHistoryLocked(activeSessionID, previousSessionID,
+		desktopstate.SessionRef{AgentID: activeAgentID, SessionID: activeSessionID},
+		desktopstate.SessionRef{AgentID: previousAgentID, SessionID: previousSessionID},
+	)
 	c.revision++
 	c.snapshotCache = SnapshotCache{}
 	c.mu.Unlock()
 	c.notify()
+	c.loadSessionHistory(activeSessionID)
+	c.RefreshActiveSession(true)
+}
+
+func latestSessionForProject(sessions []desktopstate.SessionState, projectID string) (desktopstate.SessionState, bool) {
+	var latest desktopstate.SessionState
+	found := false
+	for _, session := range sessions {
+		if session.ProjectID != projectID {
+			continue
+		}
+		if !found {
+			latest, found = session, true
+			continue
+		}
+		switch {
+		case session.LastActivityAt.After(latest.LastActivityAt):
+			latest = session
+		case session.LastActivityAt.Equal(latest.LastActivityAt) && (session.ID < latest.ID || (session.ID == latest.ID && session.AgentID < latest.AgentID)):
+			latest = session
+		}
+	}
+	return latest, found
 }
 
 // DeleteSessionAsync removes a session without blocking the UI goroutine.

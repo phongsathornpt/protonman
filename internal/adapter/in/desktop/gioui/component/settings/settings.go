@@ -217,7 +217,7 @@ func (c *Component) LayoutProviderCard(gtx layout.Context, input ProviderCardInp
 											return chrome.Inset(gtx, layout.Inset{Left: 8}, func(gtx layout.Context) layout.Dimensions {
 												return chrome.RoundedSurface(gtx, unit.Dp(4), chrome.Colors.Primary, func(gtx layout.Context) layout.Dimensions {
 													return chrome.Inset(gtx, layout.Inset{Top: 1, Bottom: 1, Left: 6, Right: 6}, func(gtx layout.Context) layout.Dimensions {
-														return chrome.Label(gtx, "Active Default", unit.Sp(10), font.SemiBold, color.NRGBA{R: 255, G: 255, B: 255, A: 255}, 1)
+														return chrome.Label(gtx, "Active Default", unit.Sp(10), font.SemiBold, chrome.Colors.OnPrimary, 1)
 													})
 												})
 											})
