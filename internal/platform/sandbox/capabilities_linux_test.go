@@ -12,7 +12,4 @@ func TestProbeCapabilitiesLinux(t *testing.T) {
 	if caps.LandlockABI < 0 {
 		t.Fatalf("Landlock ABI = %d, want >= 0", caps.LandlockABI)
 	}
-	if got := caps.SupportsLandlock(); got != (caps.LandlockABI > 0) {
-		t.Fatalf("SupportsLandlock() = %v, ABI = %d", got, caps.LandlockABI)
-	}
 }

@@ -14,7 +14,6 @@ const (
 	GlyphToolDenied  = UnicodeToolDenied
 	GlyphWeb         = UnicodeWeb
 	GlyphRead        = UnicodeRead
-	GlyphImage       = UnicodeImage
 	GlyphDir         = UnicodeDir
 	GlyphSearch      = UnicodeSearch
 	GlyphExec        = UnicodeExec
@@ -44,7 +43,6 @@ var (
 	ToolStyle               = lipgloss.NewStyle().Foreground(AccentTool)
 	SystemStyle             = lipgloss.NewStyle().Foreground(AccentSystem)
 	MutedStyle              = lipgloss.NewStyle().Foreground(ColorTextMuted)
-	StatusStyle             = lipgloss.NewStyle().Foreground(AccentSystem)
 	InfoStyle               = lipgloss.NewStyle().Foreground(AccentInfo)
 	WarningStyle            = lipgloss.NewStyle().Foreground(WarningColor)
 	SuccessStyle            = lipgloss.NewStyle().Foreground(AccentSuccess)
@@ -55,10 +53,6 @@ var (
 	SelectionStyle          = lipgloss.NewStyle().Bold(true).Foreground(ColorFocus)
 	ActivityStyle           = lipgloss.NewStyle().Bold(true).Foreground(ColorFocus)
 	PaneTitleStyle          = lipgloss.NewStyle().Bold(true).Foreground(ColorTextPrimary)
-	PromptIdleStyle         = lipgloss.NewStyle().Foreground(ColorTextPrimary).BorderForeground(ColorBorder)
-	PromptFocusedStyle      = lipgloss.NewStyle().Foreground(ColorTextPrimary).BorderForeground(ColorBorderFocus)
-	PromptWarningStyle      = lipgloss.NewStyle().Foreground(ColorTextPrimary).BorderForeground(ColorWarning)
-	PromptErrorStyle        = lipgloss.NewStyle().Foreground(ColorTextPrimary).BorderForeground(ColorDanger)
 	TodoPendingStyle        = lipgloss.NewStyle().Foreground(ColorTextMuted)
 	TodoActiveStyle         = lipgloss.NewStyle().Foreground(ColorFocus)
 	TodoCompletedStyle      = lipgloss.NewStyle().Foreground(ColorSuccess)
@@ -66,11 +60,8 @@ var (
 	ToolTargetStyle         = lipgloss.NewStyle().Bold(true).Foreground(ColorTextSecondary)
 	ToolDirStyle            = lipgloss.NewStyle().Foreground(AccentTool)
 	ToolSummaryStyle        = lipgloss.NewStyle().Foreground(ColorTextMuted)
-	FileBadgeStyle          = lipgloss.NewStyle().Foreground(ColorTextMuted)
 	ToolExcerptStyle        = lipgloss.NewStyle().Foreground(ColorTextMuted).Italic(true)
 	ToolFoldStyle           = lipgloss.NewStyle().Italic(true).Foreground(ColorTextMuted)
-	HeroLabelStyle          = lipgloss.NewStyle().Foreground(ColorTextMuted).Bold(true)
-	HeroKeyStyle            = lipgloss.NewStyle().Foreground(AccentUser).Bold(true)
 	DiffAddStyle            = lipgloss.NewStyle().Foreground(AccentSuccess)
 	DiffDeleteStyle         = lipgloss.NewStyle().Foreground(AccentError)
 	DiffHunkStyle           = lipgloss.NewStyle().Foreground(ColorTextSecondary)
@@ -93,7 +84,6 @@ var (
 	ModalStyle              = lipgloss.NewStyle().Padding(0, 1)
 	ThoughtHeaderStyle      = lipgloss.NewStyle().Foreground(ColorTextSecondary)
 	ThoughtBodyStyle        = lipgloss.NewStyle().Foreground(ColorTextMuted)
-	DiffLineNoStyle         = lipgloss.NewStyle().Foreground(ColorTextMuted)
 	DiffFrameStyle          = lipgloss.NewStyle().Foreground(ColorBorder)
 	NavHighlightStyle       = lipgloss.NewStyle().Bold(true).Foreground(ColorFocus)
 
@@ -111,7 +101,6 @@ var (
 	ComposerAttachmentPill     = lipgloss.NewStyle().Foreground(ColorTextPrimary).Background(ColorBorderSubtle).Padding(0, 1)
 	ComposerAttachmentRemove   = lipgloss.NewStyle().Foreground(ColorTextMuted).Bold(true)
 	ComposerKeyHintStyle       = lipgloss.NewStyle().Foreground(ColorTextMuted)
-	ComposerKeyFocusStyle      = lipgloss.NewStyle().Foreground(AccentUser).Bold(true)
 	ComposerContextMetricStyle = lipgloss.NewStyle().Foreground(ColorTextSecondary)
 )
 

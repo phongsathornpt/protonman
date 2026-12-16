@@ -10,7 +10,6 @@ var (
 
 	ColorPrimary      = DefaultDarkPalette.Brand
 	ColorPrimaryHover = DefaultDarkPalette.BrandHover
-	ColorPrimaryDark  = DefaultDarkPalette.BrandStrong
 
 	ColorSuccess = DefaultDarkPalette.Success
 	ColorWarning = DefaultDarkPalette.Warning
@@ -33,5 +32,4 @@ var (
 
 	CommandColor = ColorPrimaryHover
 	WarningColor = ColorWarning
-	PromptBorder = ColorBorder
 )

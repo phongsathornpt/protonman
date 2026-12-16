@@ -24,7 +24,6 @@ import (
 //   - ShapeFull: interactive chips/pills and circular elements
 const (
 	ShapeNone       unit.Dp = 0
-	ShapeExtraSmall unit.Dp = 3
 	ShapeSmall      unit.Dp = 6
 	ShapeMedium     unit.Dp = 8
 	ShapeLarge      unit.Dp = 12
@@ -70,18 +69,17 @@ const (
 // Text tokens, following the Material type scale names the desktop mirrors.
 // LabelSmall stays at 12sp: it is the floor for readable metadata on desktop.
 const (
-	TextDisplaySmall   unit.Sp = 30
-	TextHeadlineMedium unit.Sp = 24
-	TextHeadlineSmall  unit.Sp = 20
-	TextTitleLarge     unit.Sp = 18
-	TextTitleMedium    unit.Sp = 16
-	TextTitleSmall     unit.Sp = 14
-	TextBodyLarge      unit.Sp = 16
-	TextBodyMedium     unit.Sp = 14
-	TextBodySmall      unit.Sp = 12
-	TextLabelLarge     unit.Sp = 14
-	TextLabelMedium    unit.Sp = 13
-	TextLabelSmall     unit.Sp = 12
+	TextDisplaySmall  unit.Sp = 30
+	TextHeadlineSmall unit.Sp = 20
+	TextTitleLarge    unit.Sp = 18
+	TextTitleMedium   unit.Sp = 16
+	TextTitleSmall    unit.Sp = 14
+	TextBodyLarge     unit.Sp = 16
+	TextBodyMedium    unit.Sp = 14
+	TextBodySmall     unit.Sp = 12
+	TextLabelLarge    unit.Sp = 14
+	TextLabelMedium   unit.Sp = 13
+	TextLabelSmall    unit.Sp = 12
 )
 
 // Inset applies padding and relaxes the minimum constraints so padded content
