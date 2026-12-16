@@ -420,6 +420,7 @@ func (m *bubbleModel) rebindSessionAgents(sessionID string) {
 	if m.agents.Available() {
 		m.agents = m.agents.ForSession(sessionID)
 		m.agentSnapshot = m.agents.List()
+		m.agentSnapshotGen++
 	}
 	m.agentActivity = make(map[string]AgentActivity)
 	m.activity = runtimeui.ActivityReady

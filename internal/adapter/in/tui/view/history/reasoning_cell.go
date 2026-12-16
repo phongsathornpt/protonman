@@ -2,6 +2,7 @@ package history
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -20,6 +21,57 @@ type ReasoningCell struct {
 	Spinner     string
 	Icons       tuistyle.IconSet
 	Highlighted bool
+
+	streamBuilder strings.Builder
+	streamText    string
+	streamActive  bool
+	renderCache   reasoningRenderCache
+}
+
+// reasoningRenderCache memoizes the streaming render: completed content
+// lines are styled once and reused; only the incomplete last line and the
+// (duration-dependent) header are re-rendered per frame.
+type reasoningRenderCache struct {
+	width       int
+	processed   int
+	processedAt string
+	body        []string
+	headerKey   string
+	headerLines []string
+}
+
+// AppendContent appends a reasoning delta without copying the accumulated
+// content on every token (builder-backed, like AssistantCell.appendDelta).
+func (c *ReasoningCell) AppendContent(delta string) {
+	if delta == "" {
+		return
+	}
+	if !c.streamActive || c.Content != c.streamText {
+		c.streamBuilder.Reset()
+		c.streamBuilder.Grow(len(c.Content) + len(delta))
+		c.streamBuilder.WriteString(c.Content)
+		c.streamActive = true
+	}
+	c.streamBuilder.WriteString(delta)
+	c.Content = c.streamBuilder.String()
+	c.streamText = c.Content
+}
+
+// sealStream detaches the builder once streaming ends (see AssistantCell).
+func (c *ReasoningCell) sealStream() {
+	if !c.streamActive {
+		return
+	}
+	c.streamBuilder = strings.Builder{}
+	c.streamText = ""
+	c.streamActive = false
+}
+
+func (c *ReasoningCell) releaseRenderCache() {
+	if c == nil {
+		return
+	}
+	c.renderCache = reasoningRenderCache{}
 }
 
 func (ReasoningCell) Kind() HistoryCellKind { return HistoryCellReasoning }
@@ -63,26 +115,11 @@ func (c *ReasoningCell) RenderWidth(width int) []string {
 	icons := tuistyle.OrUnicodeIcons(c.Icons)
 
 	if c.Streaming {
-		// During streaming, show active thinking header with spinner
-		duration := c.elapsedDuration()
-		durationStr := ""
-		if duration > 0 {
-			durationStr = " (" + execview.FormatDuration(duration) + ")"
-		}
-		indicator := ""
-		if c.Spinner != "" {
-			indicator = " " + c.Spinner
-		}
-		header := tuistyle.ActivityStyle.Render(icons.Thought+"Thinking"+durationStr) + indicator
-		out := wrapStyledLines(header, width)
-		if c.Expanded && strings.TrimSpace(c.Content) != "" {
-			lines := strings.Split(strings.TrimSpace(c.Content), "\n")
-			for _, line := range lines {
-				for _, wrapped := range safeWrappedLines(line, max(1, width-4)) {
-					out = append(out, tuistyle.ThoughtBodyStyle.Render("  │ "+wrapped))
-				}
-			}
-		}
+		headerLines, body, tail := c.streamingParts(width, icons)
+		out := make([]string, 0, len(headerLines)+len(body)+len(tail))
+		out = append(out, headerLines...)
+		out = append(out, body...)
+		out = append(out, tail...)
 		return out
 	}
 
@@ -121,6 +158,116 @@ func (c *ReasoningCell) RenderWidth(width int) []string {
 		}
 	}
 	return out
+}
+
+// streamingParts renders the streaming header and body incrementally.
+// Completed content lines are styled once and cached in renderCache.body;
+// only the incomplete final raw line is re-rendered. The returned body
+// slice is shared cache — callers must not mutate it.
+func (c *ReasoningCell) streamingParts(width int, icons tuistyle.IconSet) (headerLines []string, body []string, tail []string) {
+	cache := &c.renderCache
+	durationStr := ""
+	if duration := c.elapsedDuration(); duration > 0 {
+		durationStr = " (" + execview.FormatDuration(duration) + ")"
+	}
+	headerKey := strconv.Itoa(width) + "|" + icons.Thought + "|" + durationStr + "|" + c.Spinner
+	if cache.headerKey != headerKey || cache.width != width {
+		indicator := ""
+		if c.Spinner != "" {
+			indicator = " " + c.Spinner
+		}
+		header := tuistyle.ActivityStyle.Render(icons.Thought+"Thinking"+durationStr) + indicator
+		cache.headerLines = wrapStyledLines(header, width)
+		cache.headerKey = headerKey
+		if cache.width != width {
+			cache.body = nil
+			cache.processed = 0
+			cache.processedAt = ""
+			cache.width = width
+		}
+	}
+	headerLines = cache.headerLines
+	if !c.Expanded || strings.TrimSpace(c.Content) == "" {
+		return headerLines, nil, nil
+	}
+	content := strings.TrimSpace(c.Content)
+	completeEnd := strings.LastIndexByte(content, '\n') + 1
+	if cache.processed > completeEnd || !reasoningCachePrefixMatches(content, cache) {
+		cache.body = nil
+		cache.processed = 0
+		cache.processedAt = ""
+	}
+	if cache.processed < completeEnd {
+		segment := content[cache.processed:completeEnd]
+		for offset := 0; offset < len(segment); {
+			relativeEnd := strings.IndexByte(segment[offset:], '\n')
+			if relativeEnd < 0 {
+				break
+			}
+			end := offset + relativeEnd
+			for _, wrapped := range safeWrappedLines(segment[offset:end], max(1, width-4)) {
+				cache.body = append(cache.body, tuistyle.ThoughtBodyStyle.Render("  │ "+wrapped))
+			}
+			offset = end + 1
+		}
+		cache.processed = completeEnd
+		cache.processedAt = assistantCacheTail(content[:completeEnd])
+	}
+	body = cache.body
+	if completeEnd < len(content) {
+		for _, wrapped := range safeWrappedLines(content[completeEnd:], max(1, width-4)) {
+			tail = append(tail, tuistyle.ThoughtBodyStyle.Render("  │ "+wrapped))
+		}
+	}
+	return headerLines, body, tail
+}
+
+func reasoningCachePrefixMatches(content string, cache *reasoningRenderCache) bool {
+	if cache.processed == 0 || cache.processedAt == "" {
+		return true
+	}
+	if cache.processed > len(content) || len(cache.processedAt) > cache.processed {
+		return false
+	}
+	start := cache.processed - len(cache.processedAt)
+	return content[start:cache.processed] == cache.processedAt
+}
+
+// renderTailWidth returns only the newest maxLines lines of the full
+// render plus the total line count, without copying the cached body.
+func (c *ReasoningCell) renderTailWidth(width int, maxLines int) ([]string, int) {
+	if !c.Streaming || maxLines <= 0 {
+		lines := c.RenderWidth(width)
+		return lines, len(lines)
+	}
+	width = max(1, width)
+	icons := tuistyle.OrUnicodeIcons(c.Icons)
+	headerLines, body, tail := c.streamingParts(width, icons)
+	if !c.Expanded {
+		return headerLines, len(headerLines)
+	}
+	total := len(headerLines) + len(body) + len(tail)
+	if len(tail) >= maxLines {
+		return tail[len(tail)-maxLines:], total
+	}
+	need := maxLines - len(tail)
+	var prefix []string
+	if need <= len(body) {
+		prefix = body[len(body)-need:]
+		need = 0
+	} else {
+		prefix = body
+		need -= len(body)
+	}
+	if need > 0 {
+		// Header lines precede the body in the full render.
+		hdrNeed := min(need, len(headerLines))
+		prefix = append(append([]string{}, headerLines[len(headerLines)-hdrNeed:]...), prefix...)
+	}
+	out := make([]string, 0, len(prefix)+len(tail))
+	out = append(out, prefix...)
+	out = append(out, tail...)
+	return out, total
 }
 
 func (c *ReasoningCell) RawLines() []string {

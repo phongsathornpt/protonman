@@ -105,8 +105,11 @@ func (c *AssistantCell) sealStream() {
 	if !c.streamActive {
 		return
 	}
-	c.Text = strings.Clone(c.Text)
-	c.streamBuilder.Reset()
+	// Detach (do not Reset) the builder: Text aliases its backing array, and
+	// dropping the builder value leaves that array owned solely by Text —
+	// no full-text clone is needed. A later appendDelta starts a fresh
+	// builder and copies Text into it.
+	c.streamBuilder = strings.Builder{}
 	c.streamText = ""
 	c.streamActive = false
 	if c.renderCache.processed > 0 && c.renderCache.processed <= len(c.Text) {
@@ -134,37 +137,91 @@ func assistantIncrementalText(text string) string {
 	return text[:end+1]
 }
 
-func (c *AssistantCell) renderAssistantIncremental(text string, width int) []string {
+// assistantRenderParts splits a full render into the cached stable prefix,
+// the freshly-rendered incomplete tail, and the unterminated-fence marker.
+// incremental=true means the cache path was used (stable lines are shared,
+// never copied); false is the '\r' fallback where tail holds every line.
+func (c *AssistantCell) assistantRenderParts(text string, width int) (stable []string, tail []string, marker string, incremental bool) {
 	if strings.ContainsRune(text, '\r') {
 		c.renderCache = assistantRenderCache{}
-		return decorateAssistantLines(textview.RenderMarkdownLines(text, width), 0)
+		return nil, decorateAssistantLines(textview.RenderMarkdownLines(text, width), 0), "", false
 	}
 	cache, completeEnd := c.updateAssistantRenderCache(text, width)
 	stableLen := len(cache.decorated)
 	state := cache.state
-	tail := text[completeEnd:]
-	if tail == "" && !state.InFence() {
+	rest := text[completeEnd:]
+	if rest == "" && !state.InFence() {
 		for stableLen > 0 && cache.lines[stableLen-1] == "" {
 			stableLen--
 		}
 	}
-	if tail == "" && !state.InFence() {
-		return cache.decorated[:stableLen]
-	}
-	out := append([]string(nil), cache.decorated[:stableLen]...)
-	if tail != "" {
-		tailLines := textview.RenderMarkdownLine(tail, width, &state)
-		out = append(out, decorateAssistantLines(tailLines, stableLen)...)
+	stable = cache.decorated[:stableLen]
+	if rest != "" {
+		tail = decorateAssistantLines(textview.RenderMarkdownLine(rest, width, &state), stableLen)
 	}
 	if state.InFence() {
 		label := state.FenceLang()
 		if label == "" {
 			label = "code"
 		}
-		marker := tuistyle.MarkdownCodeGutterStyle.Render("  ╰─ " + label + " (unterminated)")
-		out = append(out, assistantDecoratedLine(marker, len(out)))
+		markerText := tuistyle.MarkdownCodeGutterStyle.Render("  ╰─ " + label + " (unterminated)")
+		marker = assistantDecoratedLine(markerText, stableLen+len(tail))
+	}
+	return stable, tail, marker, true
+}
+
+func (c *AssistantCell) renderAssistantIncremental(text string, width int) []string {
+	stable, tail, marker, incremental := c.assistantRenderParts(text, width)
+	if !incremental {
+		return tail
+	}
+	if len(tail) == 0 && marker == "" {
+		return stable
+	}
+	out := append([]string(nil), stable...)
+	out = append(out, tail...)
+	if marker != "" {
+		out = append(out, marker)
 	}
 	return out
+}
+
+// renderTailWidth returns only the newest maxLines lines of the full
+// render plus the total line count, without copying the stable prefix.
+func (c *AssistantCell) renderTailWidth(width int, maxLines int) ([]string, int) {
+	text := assistantIncrementalText(c.Text)
+	if text == "" || maxLines <= 0 {
+		return nil, 0
+	}
+	stable, tail, marker, incremental := c.assistantRenderParts(text, max(1, width-2))
+	if !incremental {
+		total := len(tail)
+		if total > maxLines {
+			tail = tail[total-maxLines:]
+		}
+		return tail, total
+	}
+	total := len(stable) + len(tail)
+	if marker != "" {
+		total++
+	}
+	// Suffix assembly: take from the tail/marker first, then the end of
+	// the stable prefix (subslice — strings are shared, no line copies).
+	suffix := tail
+	if marker != "" {
+		suffix = append(append([]string{}, tail...), marker)
+	}
+	if len(suffix) >= maxLines {
+		return suffix[len(suffix)-maxLines:], total
+	}
+	need := maxLines - len(suffix)
+	if need > len(stable) {
+		need = len(stable)
+	}
+	out := make([]string, 0, need+len(suffix))
+	out = append(out, stable[len(stable)-need:]...)
+	out = append(out, suffix...)
+	return out, total
 }
 
 func (c *AssistantCell) updateAssistantRenderCache(text string, width int) (*assistantRenderCache, int) {

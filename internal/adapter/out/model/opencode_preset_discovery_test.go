@@ -11,7 +11,52 @@ import (
 	"github.com/phongsathornpt/protonman/internal/core/modelconfig"
 )
 
-func TestOpenCodeInferenceDiscoveryDoesNotProbeModels(t *testing.T) {
+func TestOpenCodeInferenceDiscoveryFetchesCatalog(t *testing.T) {
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "" {
+			t.Errorf("expected no authorization header for empty key, got: %s", r.Header.Get("Authorization"))
+		}
+		requests.Add(1)
+		if r.URL.Path != "/inference/openai/v1/models" {
+			t.Fatalf("path = %q, want /inference/openai/v1/models", r.URL.Path)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"object":"list","data":[
+			{"id":"big-pickle","type":"chat","name":"Big Pickle","api":{"chat-completions":{}}},
+			{"id":"mimo-v2.6-flash-free","type":"chat","name":"MiMo-V2.6-Flash Free","api":{"chat-completions":{}}},
+			{"id":"deepseek-v4.1-flash-free","type":"chat","name":"DeepSeek V4.1 Flash Free","api":{"chat-completions":{}}},
+			{"id":"gpt-6.3-astra","type":"chat","name":"GPT 6.3 Astra","api":{"responses":{}}},
+			{"id":"gemini-3.8-flash","type":"chat","name":"Gemini 3.8 Flash","api":{"generate-content":{}}},
+			{"id":"text-embedding-3-small","type":"embedding","name":"text-embedding-3-small","api":{"embeddings":{}}}
+		]}`))
+	}))
+	defer server.Close()
+
+	models, err := FetchProviderModelsForProtocol(
+		context.Background(),
+		ProviderProtocolOpenAI,
+		server.URL+"/inference/openai/v1",
+		"",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if requests.Load() != 1 {
+		t.Fatalf("inference discovery made %d HTTP requests, want 1", requests.Load())
+	}
+	want := []string{"big-pickle", "mimo-v2.6-flash-free", "deepseek-v4.1-flash-free", "gpt-6.3-astra", "gemini-3.8-flash", "text-embedding-3-small"}
+	if len(models) != len(want) {
+		t.Fatalf("models = %#v, want %v", models, want)
+	}
+	for i, id := range want {
+		if models[i].ID != id {
+			t.Fatalf("models[%d].ID = %q, want %q", i, models[i].ID, id)
+		}
+	}
+}
+
+func TestOpenCodeInferenceDiscoveryFallsBackToSeedWhenEndpointUnavailable(t *testing.T) {
 	var requests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
@@ -28,8 +73,8 @@ func TestOpenCodeInferenceDiscoveryDoesNotProbeModels(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if requests.Load() != 0 {
-		t.Fatalf("inference discovery made %d HTTP requests, want 0", requests.Load())
+	if requests.Load() != 1 {
+		t.Fatalf("inference discovery made %d HTTP requests, want 1", requests.Load())
 	}
 	if len(models) != 3 || models[2].ID != DefaultOpenCodeModel {
 		t.Fatalf("models = %#v", models)
@@ -67,7 +112,7 @@ func TestOpenCodeZenRequiresKeyBeforeDiscovery(t *testing.T) {
 	}
 }
 
-func TestOpenCodeZenDiscoveryUsesBearerAndFiltersUnsupportedModels(t *testing.T) {
+func TestOpenCodeZenDiscoveryUsesBearerAndReturnsFullCatalog(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/zen/v1/models" {
 			t.Fatalf("path = %q, want /zen/v1/models", r.URL.Path)
@@ -89,8 +134,65 @@ func TestOpenCodeZenDiscoveryUsesBearerAndFiltersUnsupportedModels(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(models) != 2 || models[0].ID != "gpt-5.5" || models[1].ID != "claude-sonnet-5" {
-		t.Fatalf("filtered models = %#v", models)
+	if len(models) != 3 || models[0].ID != "gpt-5.5" || models[1].ID != "claude-sonnet-5" || models[2].ID != "gemini-3.8-flash" {
+		t.Fatalf("catalog models = %#v", models)
+	}
+}
+
+func TestOpenCodeZenDiscoveryUsesCatalogMetadata(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/zen/go/v1/models" {
+			t.Fatalf("path = %q, want /zen/go/v1/models", r.URL.Path)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"object":"list","data":[
+			{"id":"gpt-6.3-astra","type":"chat","name":"GPT 6.3 Astra","canonical_id":"openai/gpt-6.3-astra","api":{"responses":{}},"limit":{"context":400000,"input":272000,"output":128000},"modalities":{"input":["text","image/png"]},"capabilities":{"tools":{"supported":true},"reasoning":{"supported":true,"effort":["low","medium","high"]}}},
+			{"id":"claude-sonnet-5","type":"chat","name":"Claude Sonnet 5","api":{"messages":{}}},
+			{"id":"qwen3.6-plus","type":"chat","name":"Qwen3.6 Plus","api":{"messages":{}}},
+			{"id":"qwen3.8-max","type":"chat","name":"Qwen3.8 Max","api":{"chat-completions":{}}},
+			{"id":"mistral-large-4","type":"chat","name":"Mistral Large 4","api":{"chat-completions":{}}},
+			{"id":"muse-wonder-1.0","type":"chat","name":"Muse Wonder 1.0","api":{"responses":{}}},
+			{"id":"gemini-3.8-flash","type":"chat","name":"Gemini 3.8 Flash","api":{"generate-content":{},"interactions":{}}},
+			{"id":"gemini-embedding-2","type":"embedding","name":"Gemini Embedding 2","api":{"embeddings":{}}},
+			{"id":"gpt-image-2.5-sunburst","type":"image","name":"GPT Image","api":{"images":{}}},
+			{"id":"whisper-large-v3","type":"transcription","name":"Whisper","api":{"transcriptions":{}}}
+		]}`))
+	}))
+	defer server.Close()
+
+	models, err := FetchProviderModelsForProtocol(
+		context.Background(),
+		ProviderProtocolOpenAI,
+		server.URL+"/zen/go/v1",
+		"go-key",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"gpt-6.3-astra", "claude-sonnet-5", "qwen3.6-plus", "qwen3.8-max", "mistral-large-4", "muse-wonder-1.0", "gemini-3.8-flash", "gemini-embedding-2", "gpt-image-2.5-sunburst", "whisper-large-v3"}
+	if len(models) != len(want) {
+		t.Fatalf("models = %+v, want IDs %v", models, want)
+	}
+	for i, id := range want {
+		if models[i].ID != id {
+			t.Fatalf("models[%d].ID = %q, want %q", i, models[i].ID, id)
+		}
+	}
+	first := models[0]
+	if first.ContextWindow != 400000 || first.MaxInputTokens != 272000 || first.MaxOutputTokens != 128000 {
+		t.Fatalf("limit metadata = %+v", first)
+	}
+	if first.ToolSupport == nil || !*first.ToolSupport {
+		t.Fatalf("tools metadata = %+v", first.ToolSupport)
+	}
+	if first.VisionSupport == nil || !*first.VisionSupport {
+		t.Fatalf("vision metadata = %+v", first.VisionSupport)
+	}
+	if first.Provider != "openai" {
+		t.Fatalf("provider metadata = %q, want openai", first.Provider)
+	}
+	if first.Reasoning == nil || first.Reasoning.Supported == nil || !*first.Reasoning.Supported || len(first.Reasoning.Levels) != 3 {
+		t.Fatalf("reasoning metadata = %+v", first.Reasoning)
 	}
 }
 

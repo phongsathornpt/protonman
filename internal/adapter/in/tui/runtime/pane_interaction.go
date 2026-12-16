@@ -218,7 +218,10 @@ type paneRenderContext struct {
 	providers          map[string]config.ProviderConfig
 }
 
-func newPaneRenderContext(m *bubbleModel) paneRenderContext {
+// basePaneRenderContext builds the cheap scalar part of a render context.
+// Collections are attached only by the context builder for the pane that
+// actually reads them; slices/maps are shared read-only rather than cloned.
+func (m *bubbleModel) basePaneRenderContext() paneRenderContext {
 	ctx := paneRenderContext{width: defaultBubbleWidth, height: defaultBubbleHeight}
 	if m == nil {
 		return ctx
@@ -230,31 +233,100 @@ func newPaneRenderContext(m *bubbleModel) paneRenderContext {
 	ctx.projectTrusted = m.projectTrusted
 	ctx.hasWorkDir = m.workDir != ""
 	ctx.workDir = m.workDir
-	ctx.todos = tododomain.CloneItems(m.todo)
-	ctx.slashMatches = append([]slashCommand(nil), m.slashMatches()...)
-	ctx.mentionMatches = append([]mentionview.Item(nil), m.mentionMatches()...)
-	ctx.agentSnapshot = append([]agent.AgentStatus(nil), m.agentSnapshot...)
 	ctx.subagentsEnabled = m.subagentsEnabled
 	ctx.keyboardCapability = m.keyboardCapability
-	ctx.providers = make(map[string]config.ProviderConfig, len(m.providers))
-	for name, cfg := range m.providers {
-		ctx.providers[name] = cfg
+	return ctx
+}
+
+func (m *bubbleModel) skillListSnapshot() []skillListItem {
+	if m == nil || m.skills == nil {
+		return nil
 	}
-	ctx.agentActivity = make(map[string]string, len(m.agentActivity))
+	skills := m.skills.List()
+	if len(skills) == 0 {
+		return nil
+	}
+	items := make([]skillListItem, 0, len(skills))
+	for _, item := range skills {
+		items = append(items, skillListItem{
+			name:        item.Name,
+			description: item.Description,
+			scope:       string(item.Scope),
+			active:      m.skills.IsActivated(item.Name),
+		})
+	}
+	return items
+}
+
+func (m *bubbleModel) agentActivityStrings() map[string]string {
+	if m == nil || len(m.agentActivity) == 0 {
+		return nil
+	}
+	activity := make(map[string]string, len(m.agentActivity))
 	for id, state := range m.agentActivity {
-		ctx.agentActivity[id] = state.String()
+		activity[id] = state.String()
 	}
-	if m.skills != nil {
-		for _, item := range m.skills.List() {
-			ctx.skillItems = append(ctx.skillItems, skillListItem{
-				name:        item.Name,
-				description: item.Description,
-				scope:       string(item.Scope),
-				active:      m.skills.IsActivated(item.Name),
-			})
+	return activity
+}
+
+// paneRenderContextForRender builds only what the pane being rendered reads.
+func (m *bubbleModel) paneRenderContextForRender(top bottomPaneView) paneRenderContext {
+	ctx := m.basePaneRenderContext()
+	switch top.(type) {
+	case *skillsPaneView:
+		ctx.skillItems = m.skillListSnapshot()
+	case *todoPaneView:
+		ctx.todos = m.todo
+	case *agentsPaneView:
+		if m != nil {
+			ctx.agentSnapshot = m.agentSnapshot
+			ctx.agentActivity = m.agentActivityStrings()
 		}
 	}
+	return ctx
+}
 
+// paneRenderContextForHandler builds only what the pane handling input reads.
+// Model setup and most list panes ignore the context entirely.
+func (m *bubbleModel) paneRenderContextForHandler(top bottomPaneView) paneRenderContext {
+	ctx := m.basePaneRenderContext()
+	switch top.(type) {
+	case *providerPaneView:
+		if m != nil {
+			ctx.providers = m.providers
+		}
+	case *skillsPaneView:
+		ctx.skillItems = m.skillListSnapshot()
+	case *todoPaneView:
+		if m != nil {
+			ctx.todos = m.todo
+		}
+	case *slashPaneView:
+		if m != nil {
+			ctx.slashMatches = m.slashMatches()
+		}
+	case *mentionPaneView:
+		if m != nil {
+			ctx.mentionMatches = m.mentionMatches()
+		}
+	}
+	return ctx
+}
+
+// newPaneRenderContext is the full context used by tests and rare non-hot
+// paths. Collections are shared read-only instead of cloned per call.
+func newPaneRenderContext(m *bubbleModel) paneRenderContext {
+	ctx := m.basePaneRenderContext()
+	if m == nil {
+		return ctx
+	}
+	ctx.todos = m.todo
+	ctx.slashMatches = m.slashMatches()
+	ctx.mentionMatches = m.mentionMatches()
+	ctx.agentSnapshot = m.agentSnapshot
+	ctx.providers = m.providers
+	ctx.agentActivity = m.agentActivityStrings()
+	ctx.skillItems = m.skillListSnapshot()
 	return ctx
 }
 
