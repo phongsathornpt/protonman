@@ -18,6 +18,7 @@ const (
 	IconStop         Icon = "stop"
 	IconBrandLogo    Icon = "brand-logo"
 	IconSearch       Icon = "search"
+	IconFilter       Icon = "filter"
 	IconClose        Icon = "close"
 	IconChevronDown  Icon = "chevron-down"
 	IconChevronRight Icon = "chevron-right"

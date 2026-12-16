@@ -31,7 +31,11 @@ type MCPInput struct {
 // a draft the user is currently editing.
 func (c *Component) SyncMCPIntegrationEditors(revision uint64, items []MCPIntegration) {
 	mcp := &c.mcp
-	if revision != 0 && mcp.SyncRevisionSet && mcp.SyncRevision == revision {
+	// A freshly selected row has EditorKey cleared while SelectedName is set.
+	// Selecting a row does not change the snapshot revision, so the revision
+	// cache must not short-circuit that pending populate or the form opens blank.
+	needsPopulate := mcp.SelectedName != "" && mcp.SelectedName != mcp.EditorKey
+	if !needsPopulate && revision != 0 && mcp.SyncRevisionSet && mcp.SyncRevision == revision {
 		return
 	}
 	if mcp.IntegrationLive == nil {

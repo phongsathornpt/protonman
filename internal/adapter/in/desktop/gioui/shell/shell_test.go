@@ -445,28 +445,25 @@ func TestLargeMessageDisclosureStateIsBounded(t *testing.T) {
 	}
 }
 
-func TestBuildSidebarRowsGroupsSessionsWithoutChangingOrder(t *testing.T) {
+func TestBuildSidebarRowsBuildsFlatRecencyProjection(t *testing.T) {
+	activity := time.Date(2026, 10, 1, 9, 0, 0, 0, time.UTC)
 	state := desktopstate.State{
 		Projects: []desktopstate.ProjectState{{ID: "p2", Name: "Second"}, {ID: "p1", Name: "First"}},
 		Sessions: []desktopstate.SessionState{
-			{ID: "s1", ProjectID: "p1", AgentID: controller.ProtonmanAgentID, Title: "One", Status: desktopstate.TaskIdle},
-			{ID: "s2", ProjectID: "p2", AgentID: controller.ProtonmanAgentID, Title: "Two", Status: desktopstate.TaskRunning},
-			{ID: "s3", ProjectID: "p1", AgentID: controller.ProtonmanAgentID, Title: "Three", Status: desktopstate.TaskCompleted},
-			{ID: "orphan", ProjectID: "missing", AgentID: controller.ProtonmanAgentID, Title: "Hidden"},
+			{ID: "s1", ProjectID: "p1", AgentID: controller.ProtonmanAgentID, Title: "One", Status: desktopstate.TaskIdle, LastActivityAt: activity.Add(time.Minute)},
+			{ID: "s2", ProjectID: "p2", AgentID: controller.ProtonmanAgentID, Title: "Two", Status: desktopstate.TaskRunning, LastActivityAt: activity.Add(2 * time.Minute)},
+			{ID: "s3", ProjectID: "p1", AgentID: controller.ProtonmanAgentID, Title: "Three", Status: desktopstate.TaskCompleted, LastActivityAt: activity.Add(3 * time.Minute)},
+			{ID: "orphan", ProjectID: "missing", AgentID: controller.ProtonmanAgentID, Title: "Orphan", LastActivityAt: activity},
 		},
 	}
 	rows, cache := buildSidebarRows(state)
-	want := []string{"p2", "s2", "p1", "s1", "s3"}
+	want := []string{"s3", "s2", "s1", "orphan"}
 	if len(rows) != len(want) {
 		t.Fatalf("sidebar rows = %#v, want ids %v", rows, want)
 	}
 	for index, id := range want {
-		actual := rows[index].ProjectID
-		if rows[index].Kind == sidebarSessionRow {
-			actual = rows[index].SessionID
-		}
-		if actual != id {
-			t.Fatalf("sidebar row %d id = %q, want %q", index, actual, id)
+		if rows[index].Kind != sidebarSessionRow || rows[index].SessionID != id {
+			t.Fatalf("sidebar row %d = %+v, want session %q", index, rows[index], id)
 		}
 	}
 	if !cache.matches(state) {

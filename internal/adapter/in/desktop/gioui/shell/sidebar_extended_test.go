@@ -11,6 +11,7 @@ import (
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/unit"
+
 	"github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/controller"
 	desktopstate "github.com/phongsathornpt/protonman/internal/feature/desktop"
 )
@@ -45,45 +46,29 @@ func TestBuildSidebarRowsWithOptions_PinnedAndCustomTitles(t *testing.T) {
 
 	rows, cache := buildSidebarRowsWithOptions(state, pinnedSessions, customTitles)
 
-	// Expected rows:
-	// 0: Pinned header (SessionCount: 1)
-	// 1: Pinned S2 (SessionID: "s2", Pinned: true)
-	// 2: Project Alpha (ProjectID: "p1", SessionCount: 2)
-	// 3: S2 in Alpha (SessionID: "s2", Pinned: true)
-	// 4: S1 in Alpha (SessionID: "s1", Title: "Custom Title For S1", Pinned: false)
-	// 5: Project Beta (ProjectID: "p2", SessionCount: 1)
-	// 6: S3 in Beta (SessionID: "s3")
-
-	if len(rows) != 7 {
-		t.Fatalf("expected 7 rows, got %d: %#v", len(rows), rows)
+	// Flat session projection sorted by recency; project scoping/pinned grouping
+	// happens in DisplayRows.
+	if len(rows) != 3 {
+		t.Fatalf("expected 3 flat session rows, got %d: %#v", len(rows), rows)
+	}
+	if rows[0].Kind != sidebarSessionRow || rows[0].SessionID != "s3" || rows[0].ProjectName != "Project Beta" {
+		t.Fatalf("row 0 = %+v, want newest s3 with project name", rows[0])
+	}
+	if rows[1].SessionID != "s2" || !rows[1].Pinned {
+		t.Fatalf("row 1 = %+v, want pinned s2", rows[1])
+	}
+	if rows[2].SessionID != "s1" || rows[2].Title != "Custom Title For S1" {
+		t.Fatalf("row 2 does not have custom title: %+v", rows[2])
 	}
 
-	if rows[0].Kind != sidebarPinnedHeaderRow || rows[0].Title != "Pinned" || rows[0].SessionCount != 1 {
-		t.Fatalf("row 0 is not pinned header: %+v", rows[0])
-	}
-	if rows[1].Kind != sidebarSessionRow || rows[1].SessionID != "s2" || !rows[1].Pinned {
-		t.Fatalf("row 1 is not pinned session s2: %+v", rows[1])
-	}
-	if rows[2].Kind != sidebarProjectRow || rows[2].ProjectID != "p1" {
-		t.Fatalf("row 2 is not project p1: %+v", rows[2])
-	}
-	if rows[4].SessionID != "s1" || rows[4].Title != "Custom Title For S1" {
-		t.Fatalf("row 4 does not have custom title: %+v", rows[4])
-	}
-
-	// Test cache matching
-	if !cache.matchesWithOptions(state, cache.filterMode, pinnedSessions, customTitles) {
+	if !cache.matchesWithOptions(state, pinnedSessions, customTitles) {
 		t.Fatal("cache should match original inputs")
 	}
-
-	// Cache should invalidate if pinned sessions change
-	if cache.matchesWithOptions(state, cache.filterMode, []string{"s1"}, customTitles) {
+	if cache.matchesWithOptions(state, []string{"s1"}, customTitles) {
 		t.Fatal("cache should not match when pinned sessions change")
 	}
-
-	// Cache should invalidate if custom title changes
 	diffTitles := map[string]string{"s1": "Different Title"}
-	if cache.matchesWithOptions(state, cache.filterMode, pinnedSessions, diffTitles) {
+	if cache.matchesWithOptions(state, pinnedSessions, diffTitles) {
 		t.Fatal("cache should not match when custom titles change")
 	}
 }
@@ -95,7 +80,7 @@ func TestSidebarCacheMatchesProtonOnlySessions(t *testing.T) {
 	}
 	_, cache := buildSidebarRowsWithOptions(state, nil, nil)
 
-	if !cache.matchesWithOptions(state, cache.filterMode, nil, nil) {
+	if !cache.matchesWithOptions(state, nil, nil) {
 		t.Fatal("cache should match identical inputs")
 	}
 }
@@ -107,10 +92,10 @@ func TestSidebarCachePinnedEqualityTreatsNilAndEmptyAlike(t *testing.T) {
 	}
 	_, cache := buildSidebarRowsWithOptions(state, nil, nil)
 
-	if !cache.matchesWithOptions(state, cache.filterMode, []string{}, nil) {
+	if !cache.matchesWithOptions(state, []string{}, nil) {
 		t.Fatal("nil and empty pinned sets should compare equal")
 	}
-	if cache.matchesWithOptions(state, cache.filterMode, []string{"s1"}, nil) {
+	if cache.matchesWithOptions(state, []string{"s1"}, nil) {
 		t.Fatal("cache matched after the pinned set changed")
 	}
 }

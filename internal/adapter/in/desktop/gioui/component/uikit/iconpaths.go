@@ -32,7 +32,12 @@ func LayoutActionIcon(gtx layout.Context, kind IconKind, size unit.Dp, color col
 			width = 1
 		}
 	}
-	paint.FillShape(gtx.Ops, color, clip.Stroke{Path: desktopIconPath(gtx.Ops, kind, float32(px)), Width: width}.Op())
+	path := desktopIconPath(gtx.Ops, kind, float32(px))
+	if kind == KindKebab {
+		paint.FillShape(gtx.Ops, color, clip.Outline{Path: path}.Op())
+	} else {
+		paint.FillShape(gtx.Ops, color, clip.Stroke{Path: path, Width: width}.Op())
+	}
 	return layout.Dimensions{Size: image.Pt(px, px)}
 }
 
@@ -64,6 +69,14 @@ func desktopIconPath(ops *op.Ops, kind IconKind, size float32) clip.PathSpec {
 		path.ArcTo(p(.45, .45), p(.45, .45), 6.283185)
 		path.Close()
 		line(.595, .595, .81, .81)
+	case KindFilter:
+		path.MoveTo(p(.18, .26))
+		path.LineTo(p(.82, .26))
+		path.LineTo(p(.58, .52))
+		path.LineTo(p(.58, .78))
+		path.LineTo(p(.42, .68))
+		path.LineTo(p(.42, .52))
+		path.Close()
 	case KindAdd:
 		line(.5, .22, .5, .78)
 		line(.22, .5, .78, .5)
@@ -94,10 +107,9 @@ func desktopIconPath(ops *op.Ops, kind IconKind, size float32) clip.PathSpec {
 		line(.50, .38, .74, .60)
 	case KindKebab:
 		dot := func(y float32) {
-			path.MoveTo(p(.43, y-.055))
-			path.LineTo(p(.57, y-.055))
-			path.LineTo(p(.57, y+.055))
-			path.LineTo(p(.43, y+.055))
+			center := p(.50, y)
+			path.MoveTo(p(.575, y))
+			path.ArcTo(center, center, 6.283185)
 			path.Close()
 		}
 		dot(.28)

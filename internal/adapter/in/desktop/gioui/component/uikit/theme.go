@@ -30,7 +30,12 @@ func NewTheme(mode string) *Theme {
 
 	baseline := material.NewTheme()
 	baseline.Shaper = text.NewShaper()
-	baseline.Face = font.Typeface("SF Pro, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Inter, system-ui, sans-serif")
+	// Gio normalizes family names (lowercase, spaces stripped) before matching
+	// loaded system faces, so "SF Pro" never resolves: macOS registers the SF
+	// UI family as "System Font" (normalized "systemfont"). Keep the stack to
+	// names fontconfig/fontscan actually expose, with "sans-serif" as the
+	// cross-platform generic fallback.
+	baseline.Face = font.Typeface("System Font, Helvetica Neue, sans-serif")
 	baseline.TextSize = 16
 	baseline.FingerSize = 44
 
