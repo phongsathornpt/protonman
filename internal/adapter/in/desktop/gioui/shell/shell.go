@@ -5,7 +5,6 @@ package shell
 import (
 	"fmt"
 	"image"
-	"image/color"
 	"time"
 
 	"gioui.org/font"
@@ -66,11 +65,21 @@ type Shell struct {
 	conversationDescriptions     uikit.BoundedCache[conversationCacheKey, descriptionCacheEntry]
 	conversationThinkingExpanded map[conversationCacheKey]bool
 	conversationThinkingButtons  map[conversationCacheKey]*widget.Clickable
+	activityExpanded             map[string]bool
+	activityButtons              map[string]*widget.Clickable
+	activityPageAll              map[string]bool
+	transcriptCache              transcriptRowsCache
 	conversationThinkingCache    uikit.BoundedCache[conversationCacheKey, thinkingParseCacheEntry]
 	toolDiffCache                uikit.BoundedCache[string, toolDiffCacheEntry]
 	inspectorComponent           *inspectorcomponent.Component
 	inspectorToggle              widget.Clickable
+	settingsActionButton         widget.Clickable
+	communityActionButton        widget.Clickable
 	composerError                string
+	composerTextCached           string
+	composerTextValid            bool
+	composerMentionsCached       []controller.AgentMention
+	composerMentionsValid        bool
 	activeWorkspace              string
 	mentionActive                bool
 	mentionDismissed             bool
@@ -78,7 +87,22 @@ type Shell struct {
 	mentionContext               conversationcomponent.MentionContext
 	mentionStateDirty            bool
 	mentionWorkspace             string
-	composerHasContent           bool
+	skillPopoverVisible          bool
+	skillChipButton              widget.Clickable
+	skillCloseButton             widget.Clickable
+	skillToggleButtons           map[string]*widget.Clickable
+	skillToggleList              layout.List
+	agentChipButtons             [3]widget.Clickable
+	composerImages               []composerImageAttachment
+	imageRemoveButtons           [maxComposerImages]widget.Clickable
+	attachImageButton            widget.Clickable
+	composerImageDrafts          map[string][]composerImageAttachment
+	composerImageDraftOrder      []string
+	imageTaskPending             bool
+	imageTaskResult              chan composerImageTaskResult
+	pickImageFiles               func() ([]string, error)
+	readClipboardImage           func() (string, bool, error)
+	composerPasteTag             int
 	mentionItems                 []conversationcomponent.MentionItem
 	mentionSelectedIndex         int
 	mentionCache                 workspaceMentionCache
@@ -100,6 +124,16 @@ type Shell struct {
 	activeSessionID              string
 	activeSessionAgentID         string
 	syncRevision                 uint64
+	// Revision-keyed caches for snapshot conversions that Layout would
+	// otherwise rebuild (and allocate) on every frame before the callee's
+	// own revision gate can early-out.
+	mcpSyncRevision       uint64
+	mcpSyncSet            bool
+	providerItemsRevision uint64
+	providerItemsSet      bool
+	cachedProviderItems   []settingscomponent.ProviderItem
+	chromeCache           uikit.Chrome
+	chromeCacheTheme      *Theme
 
 	settingsComponent *settingscomponent.Component
 	runtimeComponent  *runtimecomponent.Component
@@ -128,6 +162,11 @@ func New(theme *Theme, bind Bindings) *Shell {
 		conversationCodeCache:        make(map[conversationCacheKey]conversationCodeCache),
 		conversationResponseCache:    make(map[conversationCacheKey]conversationResponseCache),
 		mentionStateDirty:            true,
+		skillToggleButtons:           make(map[string]*widget.Clickable),
+		skillToggleList:              layout.List{Axis: layout.Vertical},
+		composerImageDrafts:          make(map[string][]composerImageAttachment),
+		pickImageFiles:               defaultPickImageFiles,
+		readClipboardImage:           defaultReadClipboardImagePath,
 		conversationExpanded:         make(map[conversationCacheKey]bool),
 		conversationPage:             make(map[conversationCacheKey]int),
 		conversationExpandButtons:    make(map[conversationCacheKey]*conversationDisclosureButtons),
@@ -199,8 +238,9 @@ func (s *Shell) handleGlobalShortcuts(gtx layout.Context, snapshot controller.Sn
 				s.sidebarData.FocusSearch(gtx)
 			case ",":
 				if s.settingsComponent.IsOpen() {
-					s.closeSettingsModal()
-					gtx.Execute(key.FocusCmd{Tag: s.conversationUI.Editor()})
+					s.settingsComponent.RequestClose(func() {
+						gtx.Execute(key.FocusCmd{Tag: s.conversationUI.Editor()})
+					})
 				} else {
 					s.openSettingsModal()
 					gtx.Execute(key.FocusCmd{Tag: nil})
@@ -228,11 +268,12 @@ func (s *Shell) handleGlobalShortcuts(gtx layout.Context, snapshot controller.Sn
 				}
 			case key.NameEscape:
 				if s.settingsComponent.IsOpen() {
-					s.closeSettingsModal()
-					gtx.Execute(key.FocusCmd{Tag: s.conversationUI.Editor()})
+					s.settingsComponent.HandleEscape(func() {
+						gtx.Execute(key.FocusCmd{Tag: s.conversationUI.Editor()})
+					})
 					break
 				}
-				if s.runtimeComponent.Widgets().ModelPopoverVisible || s.runtimeComponent.Widgets().ReasoningPopoverVisible || s.runtimeComponent.Widgets().PermissionModePopoverVisible {
+				if s.runtimeComponent.Widgets().ModelPopoverVisible || s.runtimeComponent.Widgets().ReasoningPopoverVisible || s.runtimeComponent.Widgets().PermissionModePopoverVisible || s.skillPopoverVisible {
 					s.closePopovers()
 					gtx.Execute(key.FocusCmd{Tag: s.conversationUI.Editor()})
 				}
@@ -273,7 +314,7 @@ func (s *Shell) SetTheme(theme *Theme) {
 // Layout renders one frame from the controller snapshot.
 func (s *Shell) Layout(gtx layout.Context, snapshot controller.Snapshot) layout.Dimensions {
 	s.syncRevision = snapshot.Revision
-	s.syncSessionButtons(snapshot.State, snapshot.Revision)
+	s.syncSessionButtons(snapshot)
 	s.syncConversation(snapshot.State)
 	s.syncRuntimeEditors(snapshot.State)
 	s.syncMCPIntegrationEditors(snapshot.State)
@@ -296,6 +337,9 @@ func (s *Shell) Layout(gtx layout.Context, snapshot controller.Snapshot) layout.
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return s.layoutTopBar(gtx, snapshot, windowWidth)
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return s.layoutGoalStrip(gtx, snapshot)
 			}),
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 				return s.layoutMain(gtx, snapshot, windowWidth)
@@ -394,7 +438,7 @@ func (s *Shell) layoutConversationPane(gtx layout.Context, session desktopstate.
 	}
 
 	children = append(children, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-		return s.layoutConversation(gtx, session, snapshot.HistoryState)
+		return s.layoutConversationWithSnapshot(gtx, session, snapshot)
 	}))
 
 	if permission := activePermission(snapshot.State, session.ID, session.AgentID); permission != nil {
@@ -519,21 +563,6 @@ func (s *Shell) layoutBackgroundAttentionBanner(gtx layout.Context, target backg
 			})
 		})
 	}))
-}
-
-func (s *Shell) taskStatusColors(status desktopstate.TaskStatus) (color.NRGBA, color.NRGBA) {
-	switch status {
-	case desktopstate.TaskRunning:
-		return s.theme.Colors.PrimaryContainer, s.theme.Colors.OnPrimaryContainer
-	case desktopstate.TaskWaitingPermission, desktopstate.TaskWaitingUser:
-		return s.theme.Colors.WarningContainer, s.theme.Colors.OnWarningContainer
-	case desktopstate.TaskCompleted:
-		return s.theme.Colors.SuccessContainer, s.theme.Colors.OnSuccessContainer
-	case desktopstate.TaskFailed:
-		return s.theme.Colors.ErrorContainer, s.theme.Colors.OnErrorContainer
-	default:
-		return s.theme.Colors.SecondaryContainer, s.theme.Colors.OnSecondaryContainer
-	}
 }
 
 func (s *Shell) layoutMainEmptyState(gtx layout.Context, snapshot controller.Snapshot) layout.Dimensions {

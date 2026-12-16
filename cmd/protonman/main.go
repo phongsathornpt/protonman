@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"runtime/debug"
 	"strings"
 	"syscall"
 
@@ -56,6 +57,15 @@ func configureACPMCP(ctx context.Context, cwd string, registry tool.Registry, co
 }
 
 func main() {
+	// Soft heap limit (see cmd/protonman-desktop-gio): bounds retained
+	// startup/list churn memory in long-lived TUI and ACP-server modes.
+	// Explicit GOMEMLIMIT/GOGC environment values always win.
+	if os.Getenv("GOMEMLIMIT") == "" {
+		debug.SetMemoryLimit(64 << 20)
+	}
+	if os.Getenv("GOGC") == "" {
+		debug.SetGCPercent(50)
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
 

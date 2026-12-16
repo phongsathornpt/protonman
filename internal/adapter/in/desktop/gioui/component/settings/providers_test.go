@@ -88,6 +88,12 @@ func TestProviderDeleteClosesFormOnlyOnSuccess(t *testing.T) {
 			component.provider.DeleteButton.Click()
 			component.LayoutProviderForm(providersTestContext(2), input)
 			component.LayoutProviderForm(providersTestContext(3), input)
+			if !component.provider.ConfirmDelete {
+				t.Fatal("Delete Provider must arm the inline confirmation first")
+			}
+			component.provider.ConfirmDeleteButton.Click()
+			component.LayoutProviderForm(providersTestContext(4), input)
+			component.LayoutProviderForm(providersTestContext(5), input)
 
 			// The form resolves its subject from the name field, falling back to
 			// the selected id when the name is blank.
@@ -194,5 +200,76 @@ func TestProvidersPanelRendersSaveError(t *testing.T) {
 	dims := component.LayoutProviders(providersTestContext(1), input)
 	if dims.Size.X <= 0 {
 		t.Fatal("providers panel did not render with a save error present")
+	}
+}
+
+func TestProviderValidationBlocksIncompleteSave(t *testing.T) {
+	component := New()
+	component.OpenProviderForm("", "", "", "openai", "")
+	saves := 0
+	input := providersTestInput(func(p ProviderSaveParams, done func(error)) {
+		saves++
+		done(nil)
+	}, nil)
+	component.LayoutProviderForm(providersTestContext(1), input)
+	component.provider.SaveButton.Click()
+	component.LayoutProviderForm(providersTestContext(2), input)
+	component.LayoutProviderForm(providersTestContext(3), input)
+	if saves != 0 {
+		t.Fatalf("incomplete provider saved %d times, want 0", saves)
+	}
+	if !component.provider.ShowValidation {
+		t.Fatal("incomplete save must surface validation")
+	}
+
+	component.provider.NameEditor.SetText("Acme")
+	component.provider.EndpointEditor.SetText("https://acme.test")
+	component.provider.SaveButton.Click()
+	component.LayoutProviderForm(providersTestContext(4), input)
+	component.LayoutProviderForm(providersTestContext(5), input)
+	if saves != 1 {
+		t.Fatalf("valid provider saved %d times, want 1", saves)
+	}
+}
+
+func TestProviderListGroupsAndGuardsItemSwitch(t *testing.T) {
+	component := New()
+	chrome := agentsTestChrome()
+	items := []ProviderItem{
+		{ID: "protonman", Name: "Protonman", IsConfigured: true, IsActive: true, RequiresKey: true, HasKey: true},
+		{ID: "acme", Name: "Acme", IsConfigured: true},
+		{ID: "opencode", Name: "OpenCode", IsFree: true},
+	}
+	var selected string
+	input := ProvidersInput{
+		Providers: items, Chrome: chrome,
+		OnSelect: func(item ProviderItem) { selected = item.ID },
+	}
+	component.LayoutProviders(providersTestContext(1), input)
+	if component.provider.CardButtons["opencode"] == nil {
+		t.Fatal("preset provider card was not rendered")
+	}
+	component.provider.CardButtons["opencode"].Click()
+	component.LayoutProviders(providersTestContext(2), input)
+	if selected != "opencode" {
+		t.Fatalf("clean switch selected %q, want opencode", selected)
+	}
+
+	// A dirty editor blocks switching to another provider until Discard.
+	component.OpenProviderForm("acme", "Acme", "https://acme.test", "openai", "")
+	component.provider.NameEditor.SetText("Acme edited")
+	selected = ""
+	component.LayoutProviders(providersTestContext(3), input)
+	component.provider.CardButtons["opencode"].Click()
+	component.LayoutProviders(providersTestContext(4), input)
+	if selected != "" || !component.GuardActive() {
+		t.Fatalf("dirty provider switch must wait: selected=%q guard=%v", selected, component.GuardActive())
+	}
+	if component.provider.FormSelectedID != "acme" {
+		t.Fatalf("dirty switch changed selection early to %q", component.provider.FormSelectedID)
+	}
+	component.ConfirmDiscard()
+	if selected != "opencode" {
+		t.Fatalf("Discard must complete switch, selected=%q", selected)
 	}
 }

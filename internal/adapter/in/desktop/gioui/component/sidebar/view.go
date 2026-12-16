@@ -25,12 +25,14 @@ import (
 )
 
 const (
-	sidebarSessionRowMinHeight = 36
-	RowGlyphSize               = 14
-	sidebarMetadataLineHeight  = 14
-	RowIndent                  = 18
-	sidebarGroupTopInset       = 6
-	sidebarGroupBottomInset    = 2
+	sidebarSessionRowMinHeight   = 34
+	RowGlyphSize                 = 14
+	sidebarPinnedHeaderHeight    = 28
+	sidebarProjectMenuItemHeight = 46
+	sidebarRowActionSlotWidth    = 72
+	sidebarToolbarButtonSize     = 28
+	sidebarFilterMenuRowHeight   = 30
+	sidebarActionMenuRowHeight   = 32
 )
 
 func (c *Component) Layout(gtx layout.Context, input ViewInput) layout.Dimensions {
@@ -46,6 +48,9 @@ func (c *Component) LayoutDeleteModal(gtx layout.Context, input ViewInput) layou
 }
 
 func (c *Component) FocusSearch(gtx layout.Context) {
+	c.searchExpanded = true
+	c.projectMenuOpen = false
+	c.filterMenuOpen = false
 	gtx.Execute(key.FocusCmd{Tag: &c.searchEditor})
 }
 
@@ -66,402 +71,444 @@ func (c *Component) layoutSidebar(gtx layout.Context, snapshot Snapshot) layout.
 	}
 	gtx.Execute(op.InvalidateCmd{At: nextMinute})
 
-	allRows := c.Rows(Model{State: snapshot.State, Pinned: snapshot.PinnedSessions, CustomTitles: snapshot.CustomTitles, FilterMode: snapshot.FilterMode, Revision: snapshot.Revision})
-	rows := c.DisplayRows(allRows, c.searchEditor.Text(), snapshot.FilterMode, snapshot.Revision)
+	projectID := activeProjectID(snapshot.State)
+	allRows := c.Rows(Model{State: snapshot.State, Pinned: snapshot.PinnedSessions, CustomTitles: snapshot.CustomTitles, Revision: snapshot.Revision})
+	rows := c.DisplayRows(allRows, c.searchEditor.Text(), snapshot.FilterMode, projectID)
 	if snapshot.State.ActiveSessionID != "" && snapshot.State.ActiveSessionID != c.lastEnsuredSessionID {
 		c.lastEnsuredSessionID = snapshot.State.ActiveSessionID
 	}
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return c.layoutSidebarHeader(gtx, snapshot, rows)
-		}),
-		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			if len(rows) == 0 {
-				emptyText := "No conversations yet. Start one from an existing workspace."
-				hasFilter := false
-				if strings.TrimSpace((&c.searchEditor).Text()) != "" {
-					emptyText = "No conversations matching \"" + (&c.searchEditor).Text() + "\""
-					hasFilter = true
-				} else if snapshot.FilterMode == "running" {
-					emptyText = "No running conversations."
-					hasFilter = true
-				} else if snapshot.FilterMode == "pinned" {
-					emptyText = "No pinned conversations. Hover a session and press the star to pin it."
-					hasFilter = true
-				}
-				if c.ClearFilterButton().Clicked(gtx) {
-					(&c.searchEditor).SetText("")
-					if c.view.Actions.SetFilterMode != nil {
-						c.view.Actions.SetFilterMode("all")
-					}
-				}
-				canCreate := snapshot.Connection == "connected" && !snapshot.CreatingSession
-				if !hasFilter && c.NewSessionButton().Clicked(gtx) && canCreate && c.view.Actions.NewSession != nil {
-					c.view.Actions.NewSession()
-				}
-				return uikit.Inset{Top: 24, Bottom: 24, Left: 16, Right: 16}.Layout(gtx,
-					func(gtx layout.Context) layout.Dimensions {
-						children := []layout.FlexChild{
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return c.view.Chrome.Label(gtx, emptyText, uikit.TextBodySmall, font.Normal, c.view.Chrome.Colors.OnSurfaceVariant, 3)
-							}),
-						}
-						if hasFilter {
-							children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return uikit.Inset{Top: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-									return c.view.Chrome.Button(gtx, c.ClearFilterButton(), "Clear filter", true, nil)
-								})
-							}))
-						} else {
-							children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return uikit.Inset{Top: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-									return c.view.Chrome.Button(gtx, c.NewSessionButton(), "New conversation", canCreate, func() {
-										if canCreate && c.view.Actions.NewSession != nil {
-											c.view.Actions.NewSession()
-										}
-									})
-								})
-							}))
-						}
-						return layout.Flex{Axis: layout.Vertical, Alignment: layout.Start}.Layout(gtx, children...)
-					},
-				)
-			}
-			return (&c.list).Layout(gtx, len(rows), func(gtx layout.Context, index int) layout.Dimensions {
-				return c.layoutSidebarRow(gtx, rows[index], snapshot.State, rowNavContext{rows: rows, index: index})
-			})
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return c.view.Chrome.Divider(gtx)
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return c.layoutSidebarFooter(gtx, snapshot)
-		}),
-	)
-}
 
-func (c *Component) layoutSidebarFooter(gtx layout.Context, snapshot Snapshot) layout.Dimensions {
-	if c.InspectorButton().Clicked(gtx) {
-		c.view.Actions.OpenSettings()
-		gtx.Execute(key.FocusCmd{Tag: nil})
-	}
-
-	if c.CommunityButton().Clicked(gtx) {
-		c.view.Actions.OpenCommunity()
-	}
-
-	statusColor := c.view.Chrome.Colors.OnSuccessContainer
-	statusLabel := "Connected"
-	switch snapshot.Connection {
-	case "connected":
-		statusColor = c.view.Chrome.Colors.OnSuccessContainer
-		statusLabel = "Connected"
-	case "connecting", "reconnecting":
-		statusColor = c.view.Chrome.Colors.OnWarningContainer
-		statusLabel = "Connecting"
-	default:
-		statusColor = c.view.Chrome.Colors.OnErrorContainer
-		statusLabel = "Offline"
-	}
-	status := strings.ToLower(snapshot.Status)
-	if strings.Contains(status, "failed") || (strings.Contains(status, "unavailable") && !strings.Contains(status, "session list unavailable")) || strings.Contains(status, "disconnected") {
-		statusColor = c.view.Chrome.Colors.OnErrorContainer
-		statusLabel = "Offline"
-	}
-
-	return uikit.Inset{Top: 8, Bottom: 8, Left: 10, Right: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle, Spacing: layout.SpaceBetween}.Layout(gtx,
+	headerHeight := 0
+	main := func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						btnGtx := gtx
-						bg := color.NRGBA{}
-						fg := c.view.Chrome.Colors.OnSurfaceVariant
-						if snapshot.SettingsModalOpen {
-							bg = c.view.Chrome.Colors.PrimaryContainer
-							fg = c.view.Chrome.Colors.OnPrimaryContainer
-						} else if c.InspectorButton().Hovered() {
-							bg = c.view.Chrome.Colors.SurfaceContainerHigh
-							fg = c.view.Chrome.Colors.OnSurface
-						}
-						semantic.Button.Add(btnGtx.Ops)
-						semantic.DescriptionOp("Open Settings (⌘,)").Add(btnGtx.Ops)
-						return c.InspectorButton().Layout(btnGtx, func(gtx layout.Context) layout.Dimensions {
-							return c.view.Chrome.RoundedSurface(gtx, uikit.ShapeSmall, bg, func(gtx layout.Context) layout.Dimensions {
-								return uikit.UniformInset(6).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-									return c.view.Chrome.ActionIcon(gtx, uikit.IconSettings, 16, fg)
-								})
-							})
-						})
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return uikit.Inset{Left: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							btnGtx := gtx
-							bg := color.NRGBA{}
-							fg := c.view.Chrome.Colors.OnSurfaceVariant
-							if c.CommunityButton().Hovered() {
-								bg = c.view.Chrome.Colors.SurfaceContainerHigh
-								fg = c.view.Chrome.Colors.OnSurface
-							}
-							semantic.Button.Add(btnGtx.Ops)
-							semantic.DescriptionOp("Open Protonman repository on GitHub").Add(btnGtx.Ops)
-							return c.CommunityButton().Layout(btnGtx, func(gtx layout.Context) layout.Dimensions {
-								return c.view.Chrome.RoundedSurface(gtx, uikit.ShapeSmall, bg, func(gtx layout.Context) layout.Dimensions {
-									return uikit.UniformInset(6).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-										return c.view.Chrome.ActionIcon(gtx, uikit.IconBrandLogo, 16, fg)
-									})
-								})
-							})
-						})
-					}),
-				)
+				dims := c.layoutSidebarHeader(gtx, snapshot, rows)
+				headerHeight = dims.Size.Y
+				return dims
 			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return c.view.Chrome.RoundedSurface(gtx, uikit.ShapeFull, statusColor, func(gtx layout.Context) layout.Dimensions {
-							gtx.Constraints.Min = image.Pt(gtx.Dp(6), gtx.Dp(6))
-							gtx.Constraints.Max = image.Pt(gtx.Dp(6), gtx.Dp(6))
-							return layout.Dimensions{Size: gtx.Constraints.Min}
-						})
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return uikit.Inset{Left: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return c.view.Chrome.Label(gtx, statusLabel, uikit.TextLabelSmall, font.Normal, c.view.Chrome.Colors.OnSurfaceVariant, 1)
-						})
-					}),
-				)
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				if len(rows) == 0 {
+					return c.layoutEmptyState(gtx, snapshot, projectID)
+				}
+				return (&c.list).Layout(gtx, len(rows), func(gtx layout.Context, index int) layout.Dimensions {
+					return c.layoutSidebarRow(gtx, rows[index], snapshot.State, rowNavContext{rows: rows, index: index})
+				})
 			}),
 		)
+	}
+
+	if c.HasActionMenu() {
+		return layout.Stack{Alignment: layout.NW}.Layout(gtx,
+			layout.Stacked(func(gtx layout.Context) layout.Dimensions { return main(gtx) }),
+			layout.Stacked(func(gtx layout.Context) layout.Dimensions {
+				c.actionMenuTop = c.computeActionMenuTop(gtx, rows, headerHeight)
+				return c.layoutActionMenu(gtx)
+			}),
+		)
+	}
+	return main(gtx)
+}
+
+func (c *Component) layoutEmptyState(gtx layout.Context, snapshot Snapshot, projectID string) layout.Dimensions {
+	query := strings.TrimSpace(c.searchEditor.Text())
+	filterMode := normalizeFilterMode(snapshot.FilterMode)
+	emptyText := "No conversations yet. Start one from an existing workspace."
+	hasFilter := false
+	switch {
+	case query != "":
+		emptyText = "No conversations matching \"" + query + "\""
+		hasFilter = true
+	case filterMode == "running":
+		emptyText = "No running conversations."
+		hasFilter = true
+	case filterMode == "pinned":
+		emptyText = "No pinned conversations. Hover a session and press the star to pin it."
+		hasFilter = true
+	case projectID == "":
+		emptyText = "No workspace project is available yet."
+	}
+
+	if c.ClearFilterButton().Clicked(gtx) {
+		c.searchEditor.SetText("")
+		c.searchExpanded = false
+		if c.view.Actions.SetFilterMode != nil {
+			c.view.Actions.SetFilterMode("all")
+		}
+	}
+	canCreate := snapshot.Connection == "connected" && !snapshot.CreatingSession
+	if !hasFilter && c.emptyNewSessionButton.Clicked(gtx) && canCreate {
+		if c.view.Actions.NewSession != nil {
+			c.view.Actions.NewSession()
+		}
+	}
+
+	return uikit.Inset{Top: 24, Bottom: 24, Left: 16, Right: 16}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		children := []layout.FlexChild{
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return c.view.Chrome.Label(gtx, emptyText, uikit.TextBodySmall, font.Normal, c.view.Chrome.Colors.OnSurfaceVariant, 3)
+			}),
+		}
+		if hasFilter {
+			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return uikit.Inset{Top: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return c.view.Chrome.Button(gtx, c.ClearFilterButton(), "Clear filter", true, nil)
+				})
+			}))
+		} else {
+			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return uikit.Inset{Top: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return c.view.Chrome.Button(gtx, &c.emptyNewSessionButton, "New conversation", canCreate, func() {
+						if canCreate && c.view.Actions.NewSession != nil {
+							c.view.Actions.NewSession()
+						}
+					})
+				})
+			}))
+		}
+		return layout.Flex{Axis: layout.Vertical, Alignment: layout.Start}.Layout(gtx, children...)
 	})
 }
 
 func (c *Component) layoutSidebarHeader(gtx layout.Context, snapshot Snapshot, rows []Row) layout.Dimensions {
-	return uikit.Inset{Top: 12, Bottom: 4, Left: 10, Right: 10}.Layout(gtx,
-		func(gtx layout.Context) layout.Dimensions {
-			canCreate := snapshot.Connection == "connected" && !snapshot.CreatingSession
+	canCreate := snapshot.Connection == "connected" && !snapshot.CreatingSession
+	filterMode := normalizeFilterMode(snapshot.FilterMode)
+	filterActive := filterMode != "all" || c.filterMenuOpen
+	filterTip := "Filter conversations"
+	switch filterMode {
+	case "pinned":
+		filterTip = "Filter: Pinned"
+	case "running":
+		filterTip = "Filter: Running"
+	}
 
-			items := []layout.FlexChild{
-				// Brand row: [P] Protonman
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return uikit.Inset{Bottom: 8, Left: 4, Right: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return uikit.Inset{Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-									return c.view.Chrome.ActionIcon(gtx, uikit.IconBrandLogo, 18, c.view.Chrome.Colors.OnSurface)
-								})
-							}),
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return c.view.Chrome.Label(gtx, "Protonman", uikit.TextTitleMedium, font.SemiBold, c.view.Chrome.Colors.OnSurface, 1)
-							}),
-						)
-					})
-				}),
-				// Prominent New Conversation action button (⌘N)
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return uikit.Inset{Bottom: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						btn := c.NewSessionButton()
-						if btn.Clicked(gtx) && canCreate && c.view.Actions.NewSession != nil {
-							c.view.Actions.NewSession()
-						}
-						bg := c.view.Chrome.Colors.SurfaceContainerHigh
-						fg := c.view.Chrome.Colors.OnSurface
-						shortcutFg := c.view.Chrome.Colors.OnSurfaceVariant
-						if btn.Hovered() && canCreate {
-							bg = c.view.Chrome.Colors.SurfaceContainerHighest
-						} else if !canCreate {
-							fg = c.view.Chrome.Colors.OutlineVariant
-							shortcutFg = c.view.Chrome.Colors.OutlineVariant
-						}
-						label := "New conversation"
-						if snapshot.CreatingSession {
-							label = "Starting…"
-						}
-						semantic.Button.Add(gtx.Ops)
-						semantic.DescriptionOp("Start a new chat session (⌘N)").Add(gtx.Ops)
-						return btn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return c.view.Chrome.RoundedSurface(gtx, uikit.ShapeSmall, bg, func(gtx layout.Context) layout.Dimensions {
-								return uikit.Inset{Top: 6, Bottom: 6, Left: 10, Right: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-									return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle, Spacing: layout.SpaceBetween}.Layout(gtx,
-										layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-											return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-												layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-													return uikit.Inset{Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-														return c.view.Chrome.ActionIcon(gtx, uikit.IconCompose, 15, fg)
-													})
-												}),
-												layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-													return c.view.Chrome.Label(gtx, label, uikit.TextLabelSmall, font.SemiBold, fg, 1)
-												}),
-											)
-										}),
-										layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-											return c.view.Chrome.Label(gtx, "⌘N", uikit.TextLabelSmall, font.Normal, shortcutFg, 1)
-										}),
-									)
-								})
-							})
+	return uikit.Inset{Top: 10, Bottom: 6, Left: 8, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		items := []layout.FlexChild{
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return uikit.Inset{Left: 8, Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return c.view.Chrome.ActionIcon(gtx, uikit.IconBrandLogo, 16, c.view.Chrome.Colors.Primary)
 						})
-					})
-				}),
-				// Full-width search bar: Search threads
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return uikit.Inset{Bottom: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return c.layoutSidebarSearch(gtx, rows)
-					})
-				}),
-				// Filter chips row: [★ Pinned] [⚡ Running]
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return uikit.Inset{Bottom: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return c.layoutSidebarFilters(gtx, snapshot)
-					})
-				}),
-				// "Projects" section header with count and collapse-all toggle
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					projectCount := len(snapshot.State.Projects)
-					var projectIDs []string
-					if projectCount > 0 {
-						projectIDs = make([]string, 0, projectCount)
-						for _, p := range snapshot.State.Projects {
-							projectIDs = append(projectIDs, p.ID)
-						}
-					}
-					if c.CollapseAllProjectsButton().Clicked(gtx) {
-						c.ToggleCollapseAllProjects(projectIDs)
-					}
-					allCollapsed := c.AllProjectsCollapsed(projectIDs)
-					collapseIcon := uikit.IconChevronDown
-					collapseTip := "Collapse all projects"
-					if allCollapsed {
-						collapseIcon = uikit.IconChevronRight
-						collapseTip = "Expand all projects"
-					}
-
-					return uikit.Inset{Bottom: 6, Left: 6, Right: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle, Spacing: layout.SpaceBetween}.Layout(gtx,
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-										return c.view.Chrome.Label(gtx, "Projects", uikit.TextLabelSmall, font.SemiBold, c.view.Chrome.Colors.OnSurfaceVariant, 1)
-									}),
-									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-										if projectCount > 0 {
-											return uikit.Inset{Left: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-												return c.view.Chrome.Label(gtx, fmt.Sprintf("%d", projectCount), uikit.TextLabelSmall, font.Normal, c.view.Chrome.Colors.Outline, 1)
-											})
-										}
-										return layout.Dimensions{}
-									}),
-								)
-							}),
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								if projectCount == 0 {
-									return layout.Dimensions{}
-								}
-								btn := c.CollapseAllProjectsButton()
-								bg := color.NRGBA{}
-								fg := c.view.Chrome.Colors.OnSurfaceVariant
-								if btn.Hovered() {
-									bg = c.view.Chrome.Colors.SurfaceContainerHigh
-									fg = c.view.Chrome.Colors.OnSurface
-								}
-								semantic.Button.Add(gtx.Ops)
-								semantic.DescriptionOp(collapseTip).Add(gtx.Ops)
-								return btn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-									return c.view.Chrome.RoundedSurface(gtx, uikit.ShapeSmall, bg, func(gtx layout.Context) layout.Dimensions {
-										return uikit.UniformInset(4).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-											return c.view.Chrome.ActionIcon(gtx, collapseIcon, 12, fg)
-										})
-									})
+					}),
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						return c.view.Chrome.Label(gtx, "Protonman", uikit.TextLabelMedium, font.SemiBold, c.view.Chrome.Colors.OnSurface, 1)
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return uikit.Inset{Left: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return c.layoutToolbarIconButton(gtx, c.NewSessionButton(), uikit.IconCompose, false, canCreate,
+								"New conversation (⌘N)", func() {
+									if canCreate && c.view.Actions.NewSession != nil {
+										c.view.Actions.NewSession()
+									}
 								})
-							}),
-						)
-					})
-				}),
-			}
-			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, items...)
-		},
-	)
+						})
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return uikit.Inset{Left: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return c.layoutToolbarIconButton(gtx, c.SearchToggleButton(), uikit.IconSearch, c.searchExpanded, true,
+								"Search conversations (⌘K)", func() {
+									c.searchExpanded = !c.searchExpanded
+									c.projectMenuOpen = false
+									c.filterMenuOpen = false
+									if c.searchExpanded {
+										gtx.Execute(key.FocusCmd{Tag: &c.searchEditor})
+									} else {
+										c.searchEditor.SetText("")
+										gtx.Execute(key.FocusCmd{Tag: nil})
+									}
+								})
+						})
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return uikit.Inset{Left: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return c.layoutToolbarIconButton(gtx, c.FilterButton(), uikit.IconFilter, filterActive, true,
+								filterTip, func() {
+									c.filterMenuOpen = !c.filterMenuOpen
+									c.projectMenuOpen = false
+								})
+						})
+					}),
+				)
+			}),
+		}
+		if c.searchExpanded {
+			items = append(items, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return uikit.Inset{Top: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return c.layoutSidebarSearch(gtx, rows)
+				})
+			}))
+		}
+		if c.filterMenuOpen {
+			items = append(items, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return uikit.Inset{Top: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return c.layoutFilterMenu(gtx, filterMode)
+				})
+			}))
+		}
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, items...)
+	})
 }
 
-func (c *Component) layoutSidebarFilters(gtx layout.Context, snapshot Snapshot) layout.Dimensions {
-	if c.PinnedFilterButton().Clicked(gtx) && c.view.Actions.SetFilterMode != nil {
-		if snapshot.FilterMode == "pinned" {
-			c.view.Actions.SetFilterMode("all")
-		} else {
-			c.view.Actions.SetFilterMode("pinned")
-		}
+func (c *Component) layoutProjectSwitcher(gtx layout.Context, snapshot Snapshot) layout.Dimensions {
+	btn := c.ProjectSwitcherButton()
+	if btn.Clicked(gtx) {
+		c.projectMenuOpen = !c.projectMenuOpen
+		c.filterMenuOpen = false
 	}
-
-	if c.RunningFilterButton().Clicked(gtx) && c.view.Actions.SetFilterMode != nil {
-		if snapshot.FilterMode == "running" {
-			c.view.Actions.SetFilterMode("all")
-		} else {
-			c.view.Actions.SetFilterMode("running")
+	projectID := activeProjectID(snapshot.State)
+	project, ok := projectByID(snapshot.State, projectID)
+	label := "No workspace"
+	monogram := ""
+	pathTip := ""
+	if ok {
+		label = strings.TrimSpace(project.Name)
+		if label == "" {
+			label = project.ID
 		}
+		monogram = projectMonogram(label)
+		pathTip = projectWorkspacePath(project)
 	}
+	enabled := len(snapshot.State.Projects) > 0
+	btnGtx := gtx
+	if !enabled {
+		btnGtx = btnGtx.Disabled()
+	}
+	btnGtx.Constraints.Min.Y = btnGtx.Dp(sidebarToolbarButtonSize)
 
-	renderChip := func(gtx layout.Context, btn *widget.Clickable, icon uikit.Icon, label string, active bool, desc string) layout.Dimensions {
-		targetActive := float32(0)
-		if active {
-			targetActive = 1
-		}
-		activeT := c.Transition(gtx, "chip_active:"+label, targetActive, 160*time.Millisecond)
-
-		targetHover := float32(0)
-		if btn.Hovered() {
-			targetHover = 1
-		}
-		hoverT := c.Transition(gtx, "chip_hover:"+label, targetHover, 160*time.Millisecond)
-
-		targetBg := color.NRGBA{}
-		targetFg := c.view.Chrome.Colors.OnSurfaceVariant
-		if hoverT > 0 {
-			targetBg = uikit.WithAlpha(c.view.Chrome.Colors.SurfaceContainerHigh, hoverT)
-			targetFg = uikit.InterpolateColor(targetFg, c.view.Chrome.Colors.OnSurface, hoverT)
-		}
-		bg := targetBg
-		fg := targetFg
-		if activeT > 0 {
-			bg = uikit.InterpolateColor(targetBg, c.view.Chrome.Colors.PrimaryContainer, activeT)
-			fg = uikit.InterpolateColor(targetFg, c.view.Chrome.Colors.OnPrimaryContainer, activeT)
-		}
-
-		semantic.Button.Add(gtx.Ops)
-		semantic.SelectedOp(active).Add(gtx.Ops)
-		semantic.DescriptionOp(desc).Add(gtx.Ops)
-		return btn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return c.view.Chrome.RoundedSurface(gtx, uikit.ShapeFull, bg, func(gtx layout.Context) layout.Dimensions {
-				return uikit.Inset{Top: 2, Bottom: 2, Left: 8, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return uikit.Inset{Right: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								return c.view.Chrome.ActionIcon(gtx, icon, 12, fg)
-							})
-						}),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							weight := font.Normal
-							if active || activeT >= 0.5 {
-								weight = font.Medium
+	bg := color.NRGBA{}
+	fg := c.view.Chrome.Colors.OnSurface
+	if c.projectMenuOpen {
+		bg = c.view.Chrome.Colors.SurfaceContainerHigh
+	} else if enabled && btn.Hovered() {
+		bg = c.view.Chrome.Colors.SurfaceContainerHigh
+	} else if enabled && btn.Pressed() {
+		bg = c.view.Chrome.Colors.SurfaceContainerHighest
+	}
+	if !enabled {
+		fg = c.view.Chrome.Colors.OutlineVariant
+	}
+	desc := "Switch project: " + label
+	if pathTip != "" {
+		desc += " (" + pathTip + ")"
+	}
+	semantic.Button.Add(btnGtx.Ops)
+	semantic.EnabledOp(enabled).Add(btnGtx.Ops)
+	semantic.DescriptionOp(desc).Add(btnGtx.Ops)
+	return btn.Layout(btnGtx, func(gtx layout.Context) layout.Dimensions {
+		gtx.Constraints.Min.Y = gtx.Dp(sidebarToolbarButtonSize)
+		return c.view.Chrome.RoundedSurface(gtx, uikit.ShapeMedium, bg, func(gtx layout.Context) layout.Dimensions {
+			return uikit.Inset{Left: 8, Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						if monogram == "" {
+							return layout.Dimensions{}
+						}
+						return uikit.Inset{Right: 7}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							activeT := float32(0)
+							if enabled {
+								activeT = 1
 							}
-							return c.view.Chrome.Label(gtx, label, uikit.TextLabelSmall, weight, fg, 1)
-						}),
-					)
-				})
+							return c.layoutProjectMonogram(gtx, monogram, activeT)
+						})
+					}),
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						return c.view.Chrome.Label(gtx, label, uikit.TextLabelSmall, font.SemiBold, fg, 1)
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return uikit.Inset{Left: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return c.view.Chrome.ActionIcon(gtx, uikit.IconChevronDown, 11, c.view.Chrome.Colors.OnSurfaceVariant)
+						})
+					}),
+				)
 			})
 		})
-	}
+	})
+}
 
-	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return renderChip(gtx, c.PinnedFilterButton(), uikit.IconStar, "Pinned", snapshot.FilterMode == "pinned", "Filter pinned conversations")
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return uikit.Inset{Left: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return renderChip(gtx, c.RunningFilterButton(), uikit.IconTerminal, "Running", snapshot.FilterMode == "running", "Filter running conversations")
+func (c *Component) layoutProjectMenu(gtx layout.Context) layout.Dimensions {
+	snapshot := c.view.Snapshot
+	if len(snapshot.State.Projects) == 0 {
+		return layout.Dimensions{}
+	}
+	activeID := activeProjectID(snapshot.State)
+	height := min(len(snapshot.State.Projects)*int(gtx.Dp(sidebarProjectMenuItemHeight))+gtx.Dp(8), gtx.Dp(260))
+	if height < gtx.Dp(sidebarProjectMenuItemHeight) {
+		height = gtx.Dp(sidebarProjectMenuItemHeight)
+	}
+	gtx.Constraints.Min.Y = height
+	gtx.Constraints.Max.Y = height
+	return c.view.Chrome.BorderSurface(gtx, uikit.ShapeMedium, c.view.Chrome.Colors.SurfaceContainerHigh, c.view.Chrome.Colors.OutlineVariant, 1, func(gtx layout.Context) layout.Dimensions {
+		gtx.Constraints.Min.Y = height
+		gtx.Constraints.Max.Y = height
+		return uikit.Inset{Top: 4, Bottom: 4, Left: 4, Right: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return (&c.projectMenuList).Layout(gtx, len(snapshot.State.Projects), func(gtx layout.Context, index int) layout.Dimensions {
+				project := snapshot.State.Projects[index]
+				return c.layoutProjectMenuRow(gtx, project, project.ID == activeID)
 			})
-		}),
-	)
+		})
+	})
+}
+
+func (c *Component) layoutProjectMenuRow(gtx layout.Context, project desktopstate.ProjectState, active bool) layout.Dimensions {
+	button := c.ProjectMenuButton(project.ID)
+	if button.Clicked(gtx) {
+		if c.view.Actions.SelectProject != nil {
+			c.view.Actions.SelectProject(project.ID)
+		}
+		c.projectMenuOpen = false
+		c.searchExpanded = false
+		c.searchEditor.SetText("")
+	}
+	bg := color.NRGBA{}
+	if active {
+		bg = c.view.Chrome.Colors.PrimaryContainer
+	} else if button.Hovered() {
+		bg = c.view.Chrome.Colors.SurfaceContainerHighest
+	}
+	gtx.Constraints.Min.Y = gtx.Dp(sidebarProjectMenuItemHeight)
+	name := strings.TrimSpace(project.Name)
+	if name == "" {
+		name = project.ID
+	}
+	count := projectSessionCount(c.view.Snapshot.State, project.ID)
+	desc := fmt.Sprintf("Select project %s, %d conversations", name, count)
+	semantic.Button.Add(gtx.Ops)
+	semantic.SelectedOp(active).Add(gtx.Ops)
+	semantic.DescriptionOp(desc).Add(gtx.Ops)
+	return button.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		gtx.Constraints.Min.Y = gtx.Dp(sidebarProjectMenuItemHeight)
+		return c.view.Chrome.RoundedSurface(gtx, uikit.ShapeSmall, bg, func(gtx layout.Context) layout.Dimensions {
+			return uikit.Inset{Top: 6, Bottom: 6, Left: 8, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						activeT := float32(0)
+						if active {
+							activeT = 1
+						}
+						return uikit.Inset{Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return c.layoutProjectMonogram(gtx, projectMonogram(name), activeT)
+						})
+					}),
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						nameColor := c.view.Chrome.Colors.OnSurface
+						pathColor := c.view.Chrome.Colors.OnSurfaceVariant
+						if active {
+							nameColor = c.view.Chrome.Colors.OnPrimaryContainer
+							pathColor = c.view.Chrome.Colors.OnPrimaryContainer
+						}
+						return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return c.view.Chrome.Label(gtx, name, uikit.TextLabelSmall, font.SemiBold, nameColor, 1)
+							}),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return c.view.Chrome.Label(gtx, projectWorkspacePath(project), uikit.TextLabelSmall, font.Normal, pathColor, 1)
+							}),
+						)
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						countColor := c.view.Chrome.Colors.OnSurfaceVariant
+						if active {
+							countColor = c.view.Chrome.Colors.OnPrimaryContainer
+						}
+						return uikit.Inset{Left: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									return c.view.Chrome.Label(gtx, fmt.Sprintf("%d", count), uikit.TextLabelSmall, font.Normal, countColor, 1)
+								}),
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									if !active {
+										return layout.Dimensions{}
+									}
+									return uikit.Inset{Left: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+										return c.view.Chrome.ActionIcon(gtx, uikit.IconCheck, 12, c.view.Chrome.Colors.OnPrimaryContainer)
+									})
+								}),
+							)
+						})
+					}),
+				)
+			})
+		})
+	})
+}
+
+func (c *Component) layoutToolbarIconButton(gtx layout.Context, btn *widget.Clickable, icon uikit.Icon, active, enabled bool, description string, action func()) layout.Dimensions {
+	if enabled && btn.Clicked(gtx) && action != nil {
+		action()
+	}
+	btnGtx := gtx
+	if !enabled {
+		btnGtx = btnGtx.Disabled()
+	}
+	size := btnGtx.Dp(sidebarToolbarButtonSize)
+	btnGtx.Constraints.Min = image.Pt(size, size)
+	btnGtx.Constraints.Max = image.Pt(size, size)
+	bg := color.NRGBA{}
+	fg := c.view.Chrome.Colors.OnSurfaceVariant
+	if !enabled {
+		fg = c.view.Chrome.Colors.OutlineVariant
+	} else if active {
+		bg = c.view.Chrome.Colors.PrimaryContainer
+		fg = c.view.Chrome.Colors.OnPrimaryContainer
+	} else if btn.Pressed() {
+		bg = c.view.Chrome.Colors.SurfaceContainerHighest
+		fg = c.view.Chrome.Colors.OnSurface
+	} else if btn.Hovered() {
+		bg = c.view.Chrome.Colors.SurfaceContainerHigh
+		fg = c.view.Chrome.Colors.OnSurface
+	}
+	semantic.Button.Add(btnGtx.Ops)
+	semantic.EnabledOp(enabled).Add(btnGtx.Ops)
+	semantic.DescriptionOp(description).Add(btnGtx.Ops)
+	dims := btn.Layout(btnGtx, func(gtx layout.Context) layout.Dimensions {
+		gtx.Constraints.Min = image.Pt(size, size)
+		gtx.Constraints.Max = image.Pt(size, size)
+		return c.view.Chrome.RoundedSurface(gtx, uikit.ShapeSmall, bg, func(gtx layout.Context) layout.Dimensions {
+			return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return c.view.Chrome.ActionIcon(gtx, icon, 15, fg)
+			})
+		})
+	})
+	if enabled && btnGtx.Focused(btn) {
+		widget.Border{Color: c.view.Chrome.Colors.Primary, CornerRadius: uikit.ShapeSmall, Width: 1}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Dimensions{Size: dims.Size}
+		})
+	}
+	return dims
+}
+
+func (c *Component) layoutFilterMenu(gtx layout.Context, current string) layout.Dimensions {
+	options := []struct {
+		mode  string
+		label string
+	}{
+		{"all", "All conversations"},
+		{"pinned", "Pinned"},
+		{"running", "Running"},
+	}
+	for _, option := range options {
+		btn := c.FilterOptionButton(option.mode)
+		if btn.Clicked(gtx) {
+			if c.view.Actions.SetFilterMode != nil {
+				c.view.Actions.SetFilterMode(option.mode)
+			}
+			c.filterMenuOpen = false
+		}
+	}
+	return c.view.Chrome.BorderSurface(gtx, uikit.ShapeMedium, c.view.Chrome.Colors.SurfaceContainerHigh, c.view.Chrome.Colors.OutlineVariant, 1, func(gtx layout.Context) layout.Dimensions {
+		return uikit.Inset{Top: 4, Bottom: 4, Left: 4, Right: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			children := make([]layout.FlexChild, 0, len(options))
+			for _, option := range options {
+				option := option
+				children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					btn := c.FilterOptionButton(option.mode)
+					active := option.mode == current
+					return c.layoutMenuRow(gtx, btn, option.label, active, false, sidebarFilterMenuRowHeight, "Filter conversations: "+option.label)
+				}))
+			}
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+		})
+	})
 }
 
 func (c *Component) layoutSidebarSearch(gtx layout.Context, rows []Row) layout.Dimensions {
@@ -471,7 +518,8 @@ func (c *Component) layoutSidebarSearch(gtx layout.Context, rows []Row) layout.D
 			break
 		}
 		if e, ok := evt.(key.Event); ok && e.State == key.Press {
-			(&c.searchEditor).SetText("")
+			c.searchEditor.SetText("")
+			c.searchExpanded = false
 			gtx.Execute(key.FocusCmd{Tag: nil})
 		}
 	}
@@ -484,7 +532,8 @@ func (c *Component) layoutSidebarSearch(gtx layout.Context, rows []Row) layout.D
 			for _, r := range rows {
 				if r.Kind == SessionRow {
 					c.view.Actions.SelectSession(r.AgentID, r.SessionID)
-					(&c.searchEditor).SetText("")
+					c.searchEditor.SetText("")
+					c.searchExpanded = false
 					gtx.Execute(key.FocusCmd{Tag: nil})
 					break
 				}
@@ -511,11 +560,11 @@ func (c *Component) layoutSidebarSearch(gtx layout.Context, rows []Row) layout.D
 		}
 	}
 	if c.SearchClearButton().Clicked(gtx) {
-		(&c.searchEditor).SetText("")
+		c.searchEditor.SetText("")
 	}
 
 	gtx.Constraints.Min.Y = gtx.Dp(28)
-	isFocused := gtx.Focused((&c.searchEditor))
+	isFocused := gtx.Focused(&c.searchEditor)
 	borderColor := color.NRGBA{}
 	borderWidth := 0
 	iconColor := c.view.Chrome.Colors.OnSurfaceVariant
@@ -534,26 +583,23 @@ func (c *Component) layoutSidebarSearch(gtx layout.Context, rows []Row) layout.D
 					})
 				}),
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					ed := material.Editor(c.view.Chrome.Material, (&c.searchEditor), "Search threads…")
+					ed := material.Editor(c.view.Chrome.Material, &c.searchEditor, "Search all conversations…")
 					ed.TextSize = uikit.TextBodySmall
 					ed.Color = c.view.Chrome.Colors.OnSurface
 					ed.HintColor = c.view.Chrome.Colors.OnSurfaceVariant
 					return ed.Layout(gtx)
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					if (&c.searchEditor).Text() != "" {
+					if c.searchEditor.Text() != "" {
 						return uikit.Inset{Left: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 							semantic.Button.Add(gtx.Ops)
 							semantic.DescriptionOp("Clear conversation search").Add(gtx.Ops)
 							return c.layoutMiniIconButton(gtx, c.SearchClearButton(), "×", c.view.Chrome.Colors.OnSurfaceVariant)
 						})
 					}
-					if !isFocused {
-						return uikit.Inset{Left: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return c.view.Chrome.Label(gtx, "⌘K", uikit.TextLabelSmall, font.Normal, c.view.Chrome.Colors.Outline, 1)
-						})
-					}
-					return layout.Dimensions{}
+					return uikit.Inset{Left: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return c.view.Chrome.Label(gtx, "Esc", uikit.TextLabelSmall, font.Normal, c.view.Chrome.Colors.Outline, 1)
+					})
 				}),
 			)
 		})
@@ -565,203 +611,106 @@ type rowNavContext struct {
 	index int
 }
 
+func (c *Component) layoutPinnedHeaderRow(gtx layout.Context, row Row) layout.Dimensions {
+	button := c.PinnedButton()
+	if button.Clicked(gtx) {
+		c.TogglePinned()
+	}
+	chevronKind := uikit.IconChevronDown
+	if c.PinnedCollapsed() {
+		chevronKind = uikit.IconChevronRight
+	}
+	return uikit.Inset{Top: 4, Bottom: 2, Left: 8, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return button.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Min.Y = gtx.Dp(sidebarPinnedHeaderHeight)
+			background := color.NRGBA{}
+			foreground := c.view.Chrome.Colors.OnSurfaceVariant
+			if button.Hovered() {
+				background = c.view.Chrome.Colors.SurfaceContainerHigh
+				foreground = c.view.Chrome.Colors.OnSurface
+			}
+			return c.view.Chrome.RoundedSurface(gtx, uikit.ShapeSmall, background, func(gtx layout.Context) layout.Dimensions {
+				return uikit.Inset{Top: 4, Bottom: 4, Left: 8, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return uikit.Inset{Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return c.view.Chrome.ActionIcon(gtx, chevronKind, RowGlyphSize, c.view.Chrome.Colors.OnSurfaceVariant)
+							})
+						}),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return uikit.Inset{Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return c.view.Chrome.ActionIcon(gtx, uikit.IconStar, RowGlyphSize, c.view.Chrome.Colors.Primary)
+							})
+						}),
+						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+							return c.view.Chrome.Label(gtx, "Pinned", uikit.TextLabelSmall, font.SemiBold, foreground, 1)
+						}),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							if row.SessionCount > 0 {
+								return c.layoutCountPill(gtx, row.SessionCount)
+							}
+							return layout.Dimensions{}
+						}),
+					)
+				})
+			})
+		})
+	})
+}
+
+func (c *Component) layoutProjectHeaderRow(gtx layout.Context, row Row, activeProjectID string) layout.Dimensions {
+	button := c.ProjectHeaderButton(row.ProjectID)
+	if button.Clicked(gtx) {
+		c.ToggleProject(row.ProjectID)
+		c.filterMenuOpen = false
+		c.projectMenuOpen = false
+	}
+	expanded := c.ProjectExpanded(row.ProjectID)
+	chevron := uikit.IconChevronRight
+	if expanded {
+		chevron = uikit.IconChevronDown
+	}
+	background := color.NRGBA{}
+	foreground := c.view.Chrome.Colors.OnSurfaceVariant
+	if row.ProjectID == activeProjectID {
+		foreground = c.view.Chrome.Colors.OnSurface
+	}
+	if button.Hovered() || button.Pressed() {
+		background = c.view.Chrome.Colors.SurfaceContainerHigh
+		foreground = c.view.Chrome.Colors.OnSurface
+	}
+	semantic.Button.Add(gtx.Ops)
+	semantic.DescriptionOp(fmt.Sprintf("Toggle project %s, %d conversations", row.ProjectName, row.SessionCount)).Add(gtx.Ops)
+	return uikit.Inset{Top: 4, Bottom: 2, Left: 8, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return button.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Min.Y = gtx.Dp(28)
+			return c.view.Chrome.RoundedSurface(gtx, uikit.ShapeSmall, background, func(gtx layout.Context) layout.Dimensions {
+				return uikit.Inset{Top: 4, Bottom: 4, Left: 6, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return uikit.Inset{Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return c.view.Chrome.ActionIcon(gtx, chevron, 12, c.view.Chrome.Colors.OnSurfaceVariant)
+							})
+						}),
+						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+							return c.view.Chrome.Label(gtx, row.ProjectName, uikit.TextLabelSmall, font.SemiBold, foreground, 1)
+						}),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return c.layoutCountPill(gtx, row.SessionCount)
+						}),
+					)
+				})
+			})
+		})
+	})
+}
+
 func (c *Component) layoutSidebarRow(gtx layout.Context, row Row, state desktopstate.State, nav ...rowNavContext) layout.Dimensions {
 	if row.Kind == PinnedHeaderRow {
-		button := c.PinnedButton()
-		if button.Clicked(gtx) {
-			c.TogglePinned()
-		}
-		chevronKind := uikit.IconChevronDown
-		if c.PinnedCollapsed() {
-			chevronKind = uikit.IconChevronRight
-		}
-		return uikit.Inset{Top: sidebarGroupTopInset, Bottom: sidebarGroupBottomInset, Left: 8, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return button.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				gtx.Constraints.Min.Y = gtx.Dp(28)
-				background := color.NRGBA{}
-				foreground := c.view.Chrome.Colors.OnSurfaceVariant
-				if button.Hovered() {
-					background = c.view.Chrome.Colors.SurfaceContainerHigh
-					foreground = c.view.Chrome.Colors.OnSurface
-				}
-				return c.view.Chrome.RoundedSurface(gtx, uikit.ShapeSmall, background, func(gtx layout.Context) layout.Dimensions {
-					return uikit.Inset{Top: 4, Bottom: 4, Left: 8, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return uikit.Inset{Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-									return c.view.Chrome.ActionIcon(gtx, chevronKind, RowGlyphSize, c.view.Chrome.Colors.OnSurfaceVariant)
-								})
-							}),
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return uikit.Inset{Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-									return c.view.Chrome.ActionIcon(gtx, uikit.IconStar, RowGlyphSize, c.view.Chrome.Colors.Primary)
-								})
-							}),
-							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-								return c.view.Chrome.Label(gtx, "Pinned", uikit.TextLabelSmall, font.SemiBold, foreground, 1)
-							}),
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								if row.SessionCount > 0 {
-									return c.layoutCountPill(gtx, row.SessionCount)
-								}
-								return layout.Dimensions{}
-							}),
-						)
-					})
-				})
-			})
-		})
+		return c.layoutPinnedHeaderRow(gtx, row)
 	}
-
-	if row.Kind == ProjectRow {
-		button := c.ProjectButton(row.ProjectID)
-		newBtn := c.ProjectNewButton(row.ProjectID)
-		emptyNewBtn := c.ProjectEmptyNewButton(row.ProjectID)
-		selected := state.ActiveProjectID == row.ProjectID && state.ActiveSessionID == ""
-		isCollapsed := c.ProjectCollapsed(row.ProjectID)
-		isActiveProject := state.ActiveProjectID == row.ProjectID
-		if !isActiveProject && state.ActiveSessionID != "" {
-			for _, s := range state.Sessions {
-				if s.ID == state.ActiveSessionID && s.ProjectID == row.ProjectID {
-					isActiveProject = true
-					break
-				}
-			}
-		}
-		if newBtn.Clicked(gtx) || emptyNewBtn.Clicked(gtx) {
-			if c.view.Actions.SelectProject != nil {
-				c.view.Actions.SelectProject(row.ProjectID)
-			}
-			if c.view.Actions.NewSession != nil {
-				c.view.Actions.NewSession()
-			}
-		} else if button.Clicked(gtx) {
-			c.ToggleProject(row.ProjectID)
-		}
-		chevronKind := uikit.IconChevronDown
-		if isCollapsed {
-			chevronKind = uikit.IconChevronRight
-		}
-		isHovered := button != nil && button.Hovered()
-		isFocused := button != nil && gtx.Focused(button)
-		isNewHovered := newBtn != nil && newBtn.Hovered()
-
-		targetProjHover := float32(0)
-		if isHovered || isFocused || isNewHovered {
-			targetProjHover = 1
-		}
-		projHoverT := c.Transition(gtx, "proj_hover:"+row.ProjectID, targetProjHover, 160*time.Millisecond)
-
-		targetProjActive := float32(0)
-		if isActiveProject {
-			targetProjActive = 1
-		}
-		projActiveT := c.Transition(gtx, "proj_active:"+row.ProjectID, targetProjActive, 160*time.Millisecond)
-
-		targetProjSelected := float32(0)
-		if selected {
-			targetProjSelected = 1
-		}
-		projSelectedT := c.Transition(gtx, "proj_selected:"+row.ProjectID, targetProjSelected, 160*time.Millisecond)
-
-		return uikit.Inset{Top: sidebarGroupTopInset, Bottom: sidebarGroupBottomInset, Left: 8, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			dims := button.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				gtx.Constraints.Min.Y = gtx.Dp(28)
-				semantic.Button.Add(gtx.Ops)
-				semantic.SelectedOp(selected).Add(gtx.Ops)
-				semantic.DescriptionOp(fmt.Sprintf("Select workspace %s, %d conversations", row.Title, row.SessionCount)).Add(gtx.Ops)
-
-				var background color.NRGBA
-				if projSelectedT > 0 {
-					background = uikit.WithAlpha(c.view.Chrome.Colors.SurfaceContainerHighest, projSelectedT)
-				} else if projHoverT > 0 {
-					background = uikit.WithAlpha(c.view.Chrome.Colors.SurfaceContainerHigh, projHoverT)
-				}
-
-				fgT := projHoverT
-				if projActiveT > fgT {
-					fgT = projActiveT
-				}
-				if projSelectedT > fgT {
-					fgT = projSelectedT
-				}
-				foreground := uikit.InterpolateColor(c.view.Chrome.Colors.OnSurfaceVariant, c.view.Chrome.Colors.OnSurface, fgT)
-				weight := font.Medium
-				if isActiveProject || selected || projActiveT >= 0.5 || projSelectedT >= 0.5 {
-					weight = font.SemiBold
-				}
-
-				return c.view.Chrome.RoundedSurface(gtx, uikit.ShapeSmall, background, func(gtx layout.Context) layout.Dimensions {
-					return uikit.Inset{Top: 4, Bottom: 4, Left: 8, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return uikit.Inset{Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-									return c.view.Chrome.ActionIcon(gtx, chevronKind, RowGlyphSize, c.view.Chrome.Colors.OnSurfaceVariant)
-								})
-							}),
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return uikit.Inset{Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-									return c.layoutProjectMonogram(gtx, projectMonogram(row.Title), projActiveT)
-								})
-							}),
-							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-								return c.view.Chrome.Label(gtx, row.Title, uikit.TextLabelSmall, weight, foreground, 1)
-							}),
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-										if projHoverT <= 0 {
-											return layout.Dimensions{}
-										}
-										return uikit.Inset{Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-											stack := paint.PushOpacity(gtx.Ops, projHoverT)
-											dims := c.layoutRowAction(gtx, newBtn, uikit.IconPlus, c.view.Chrome.Colors.OnSurfaceVariant, fmt.Sprintf("New session in %s", row.Title))
-											stack.Pop()
-											return dims
-										})
-									}),
-									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-										if row.SessionCount > 0 {
-											return c.layoutCountPill(gtx, row.SessionCount)
-										}
-										return layout.Dimensions{}
-									}),
-								)
-							}),
-						)
-					})
-				})
-			})
-			if isFocused {
-				widget.Border{Color: c.view.Chrome.Colors.Primary, CornerRadius: uikit.ShapeSmall, Width: 1}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return layout.Dimensions{Size: dims.Size}
-				})
-			}
-			if !isCollapsed && row.SessionCount == 0 {
-				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return layout.Dimensions{Size: dims.Size}
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return uikit.Inset{Top: 4, Bottom: 6, Left: unit.Dp(RowIndent), Right: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return c.view.Chrome.Label(gtx, "No conversations yet", uikit.TextLabelSmall, font.Normal, c.view.Chrome.Colors.OnSurfaceVariant, 1)
-								}),
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return uikit.Inset{Left: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-										semantic.Button.Add(gtx.Ops)
-										semantic.DescriptionOp(fmt.Sprintf("Start first conversation in %s", row.Title)).Add(gtx.Ops)
-										return c.layoutMiniButton(gtx, emptyNewBtn, "+ New", c.view.Chrome.Colors.Primary)
-									})
-								}),
-							)
-						})
-					}),
-				)
-			}
-			return dims
-		})
+	if row.Kind == ProjectHeaderRow {
+		return c.layoutProjectHeaderRow(gtx, row, activeProjectID(state))
 	}
 
 	widgetKey := row.SessionKey
@@ -770,87 +719,76 @@ func (c *Component) layoutSidebarRow(gtx layout.Context, row Row, state desktops
 	}
 	button := c.SessionButton(widgetKey)
 	pinBtn := c.PinButton(widgetKey)
-	renameBtn := c.RenameButton(widgetKey)
-	deleteBtn := c.DeleteButton(widgetKey)
+	menuBtn := c.MenuButton(widgetKey)
 	selected := state.ActiveSessionID == row.SessionID && (state.ActiveAgentID == "" || state.ActiveAgentID == row.AgentID)
-	isRenaming := (&c.interaction).EditingSessionID == row.SessionID && (&c.interaction).EditingAgentID == row.AgentID
+	isRenaming := c.interaction.EditingSessionID == row.SessionID && c.interaction.EditingAgentID == row.AgentID
 
 	if pinBtn.Clicked(gtx) {
 		c.view.Actions.TogglePin(row.AgentID, row.SessionID)
-	} else if renameBtn.Clicked(gtx) {
-		(&c.interaction).EditingSessionID = row.SessionID
-		(&c.interaction).EditingAgentID = row.AgentID
-		c.RenameEditor().SetText(row.Title)
-		c.RenameEditor().SetCaret(len(row.Title), len(row.Title))
-		gtx.Execute(key.FocusCmd{Tag: c.RenameEditor()})
-	} else if deleteBtn.Clicked(gtx) {
-		(&c.interaction).DeletingSessionID = row.SessionID
-		(&c.interaction).DeletingAgentID = row.AgentID
-		(&c.interaction).DeletingSessionTitle = row.Title
-	} else if button != nil && button.Clicked(gtx) {
+	} else if menuBtn.Clicked(gtx) {
+		c.interaction.MenuSessionID = row.SessionID
+		c.interaction.MenuAgentID = row.AgentID
+		c.interaction.MenuSessionTitle = row.Title
+		c.projectMenuOpen = false
+		c.filterMenuOpen = false
+	} else if button.Clicked(gtx) {
 		c.lastEnsuredSessionID = row.SessionID
 		c.view.Actions.SelectSession(row.AgentID, row.SessionID)
 	}
 
-	if button != nil {
+	for {
+		evt, ok := gtx.Event(key.Filter{Focus: button, Name: key.NameDeleteBackward})
+		if !ok {
+			break
+		}
+		if e, ok := evt.(key.Event); ok && e.State == key.Press {
+			c.interaction.DeletingSessionID = row.SessionID
+			c.interaction.DeletingAgentID = row.AgentID
+			c.interaction.DeletingSessionTitle = row.Title
+		}
+	}
+	if len(nav) > 0 {
+		allRows := nav[0].rows
+		currentIndex := nav[0].index
 		for {
-			evt, ok := gtx.Event(key.Filter{Focus: button, Name: key.NameDeleteBackward})
+			evt, ok := gtx.Event(key.Filter{Focus: button, Name: key.NameDownArrow})
 			if !ok {
 				break
 			}
 			if e, ok := evt.(key.Event); ok && e.State == key.Press {
-				(&c.interaction).DeletingSessionID = row.SessionID
-				(&c.interaction).DeletingAgentID = row.AgentID
-				(&c.interaction).DeletingSessionTitle = row.Title
-			}
-		}
-
-		if len(nav) > 0 {
-			allRows := nav[0].rows
-			currentIndex := nav[0].index
-
-			for {
-				evt, ok := gtx.Event(key.Filter{Focus: button, Name: key.NameDownArrow})
-				if !ok {
-					break
-				}
-				if e, ok := evt.(key.Event); ok && e.State == key.Press {
-					for i := currentIndex + 1; i < len(allRows); i++ {
-						if allRows[i].Kind == SessionRow {
-							targetKey := allRows[i].SessionKey
-							if targetKey == "" {
-								targetKey = SessionWidgetKey(allRows[i].SessionID, allRows[i].AgentID)
-							}
-							targetBtn := c.SessionButton(targetKey)
-							gtx.Execute(key.FocusCmd{Tag: targetBtn})
-							break
+				for i := currentIndex + 1; i < len(allRows); i++ {
+					if allRows[i].Kind == SessionRow {
+						targetKey := allRows[i].SessionKey
+						if targetKey == "" {
+							targetKey = SessionWidgetKey(allRows[i].SessionID, allRows[i].AgentID)
 						}
+						gtx.Execute(key.FocusCmd{Tag: c.SessionButton(targetKey)})
+						break
 					}
 				}
 			}
-
-			for {
-				evt, ok := gtx.Event(key.Filter{Focus: button, Name: key.NameUpArrow})
-				if !ok {
-					break
-				}
-				if e, ok := evt.(key.Event); ok && e.State == key.Press {
-					foundPrev := false
-					for i := currentIndex - 1; i >= 0; i-- {
-						if allRows[i].Kind == SessionRow {
-							targetKey := allRows[i].SessionKey
-							if targetKey == "" {
-								targetKey = SessionWidgetKey(allRows[i].SessionID, allRows[i].AgentID)
-							}
-							targetBtn := c.SessionButton(targetKey)
-							gtx.Execute(key.FocusCmd{Tag: targetBtn})
-							foundPrev = true
-							break
+		}
+		for {
+			evt, ok := gtx.Event(key.Filter{Focus: button, Name: key.NameUpArrow})
+			if !ok {
+				break
+			}
+			if e, ok := evt.(key.Event); ok && e.State == key.Press {
+				foundPrev := false
+				for i := currentIndex - 1; i >= 0; i-- {
+					if allRows[i].Kind == SessionRow {
+						targetKey := allRows[i].SessionKey
+						if targetKey == "" {
+							targetKey = SessionWidgetKey(allRows[i].SessionID, allRows[i].AgentID)
 						}
+						gtx.Execute(key.FocusCmd{Tag: c.SessionButton(targetKey)})
+						foundPrev = true
+						break
 					}
-					if !foundPrev {
-						gtx.Execute(key.FocusCmd{Tag: &c.searchEditor})
-					}
+				}
+				if !foundPrev {
+					c.searchExpanded = true
+					gtx.Execute(key.FocusCmd{Tag: &c.searchEditor})
 				}
 			}
 		}
@@ -864,7 +802,7 @@ func (c *Component) layoutSidebarRow(gtx layout.Context, row Row, state desktops
 			}
 			if e, ok := evt.(key.Event); ok && e.State == key.Press {
 				newTitle := strings.TrimSpace(c.RenameEditor().Text())
-				(&c.interaction).EditingSessionID = ""
+				c.interaction.EditingSessionID = ""
 				c.view.Actions.RenameSession(row.AgentID, row.SessionID, newTitle)
 			}
 		}
@@ -874,44 +812,36 @@ func (c *Component) layoutSidebarRow(gtx layout.Context, row Row, state desktops
 				break
 			}
 			if e, ok := evt.(key.Event); ok && e.State == key.Press {
-				(&c.interaction).EditingSessionID = ""
+				c.interaction.EditingSessionID = ""
 			}
 		}
 		if c.RenameConfirmButton().Clicked(gtx) {
 			newTitle := strings.TrimSpace(c.RenameEditor().Text())
-			(&c.interaction).EditingSessionID = ""
+			c.interaction.EditingSessionID = ""
 			c.view.Actions.RenameSession(row.AgentID, row.SessionID, newTitle)
 		}
 		if c.RenameCancelButton().Clicked(gtx) {
-			(&c.interaction).EditingSessionID = ""
+			c.interaction.EditingSessionID = ""
 		}
 	}
 
-	gtx.Constraints.Min.Y = gtx.Dp(sidebarSessionRowMinHeight)
-	subtitle := SessionSubtitle(row, gtx.Now)
-	statusLabel := StatusLabel(row.Status)
-	isFocused := button != nil && gtx.Focused(button)
+	subtitle := c.rowSubtitle(row, gtx.Now)
+	statusLabel := row.StatusText
+	if statusLabel == "" && row.Status != "" {
+		statusLabel = StatusLabel(row.Status)
+	}
+	description := c.rowDescription(row, subtitle, statusLabel)
+	isFocused := gtx.Focused(button)
 
-	return uikit.Inset{Top: 1, Bottom: 1, Left: unit.Dp(RowIndent), Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	return uikit.Inset{Top: 1, Bottom: 1, Left: 6, Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		dims := button.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			gtx.Constraints.Min.Y = gtx.Dp(sidebarSessionRowMinHeight)
+			gtx.Constraints.Min.Y = gtx.Dp(sidebarSessionRowMinHeight - 2)
 			semantic.Button.Add(gtx.Ops)
 			semantic.SelectedOp(selected).Add(gtx.Ops)
-			description := row.Title
-			if subtitle != "" {
-				description += ", " + subtitle
-			}
-			if statusLabel != "" {
-				description += ", " + statusLabel
-			}
 			semantic.DescriptionOp(description).Add(gtx.Ops)
-			isHovered := button != nil && button.Hovered()
-			isActionHovered := (pinBtn != nil && pinBtn.Hovered()) ||
-				(renameBtn != nil && renameBtn.Hovered()) ||
-				(deleteBtn != nil && deleteBtn.Hovered())
-
+			isActionHovered := pinBtn.Hovered() || menuBtn.Hovered()
 			targetHover := float32(0)
-			if isHovered || isFocused || isActionHovered {
+			if button.Hovered() || isFocused || isActionHovered {
 				targetHover = 1
 			}
 			hoverT := c.Transition(gtx, "hover:"+widgetKey, targetHover, 160*time.Millisecond)
@@ -931,142 +861,120 @@ func (c *Component) layoutSidebarRow(gtx layout.Context, row Row, state desktops
 			} else if hoverT > 0 {
 				background = uikit.WithAlpha(c.view.Chrome.Colors.SurfaceContainerHigh, hoverT)
 			}
+			if button.Pressed() {
+				background = c.view.Chrome.Colors.SurfaceContainerHighest
+			}
 
 			foreground := c.view.Chrome.Colors.OnSurface
 			metaColor := c.view.Chrome.Colors.OnSurfaceVariant
 			return c.view.Chrome.RoundedSurface(gtx, uikit.ShapeMedium, background, func(gtx layout.Context) layout.Dimensions {
-				cardChildren := []layout.FlexChild{
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						if isRenaming {
-							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-								layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-									ed := material.Editor(c.view.Chrome.Material, c.RenameEditor(), "Session title…")
-									ed.TextSize = uikit.TextBodySmall
-									ed.Color = foreground
-									return ed.Layout(gtx)
-								}),
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return uikit.Inset{Left: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-										return c.layoutMiniIconButton(gtx, c.RenameConfirmButton(), "✓", c.view.Chrome.Colors.Primary)
-									})
-								}),
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return uikit.Inset{Left: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-										return c.layoutMiniIconButton(gtx, c.RenameCancelButton(), "✕", c.view.Chrome.Colors.OnSurfaceVariant)
-									})
-								}),
-							)
-						}
-						weight := font.Normal
-						if selected || activeT >= 0.5 {
-							weight = font.SemiBold
-						}
+				innerInset := uikit.Inset{Top: 4, Bottom: 4, Left: 8, Right: 2}
+				if row.Nested {
+					innerInset.Left = 16
+				}
+				if isRenaming {
+					dims := innerInset.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-								return c.view.Chrome.Label(gtx, row.Title, uikit.TextBodySmall, weight, foreground, 1)
+								ed := material.Editor(c.view.Chrome.Material, c.RenameEditor(), "Session title…")
+								ed.TextSize = uikit.TextBodySmall
+								ed.Color = foreground
+								ed.HintColor = metaColor
+								return ed.Layout(gtx)
 							}),
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								slotWidth := gtx.Dp(66)
-								slotHeight := gtx.Dp(20)
-								gtx.Constraints.Min.X = slotWidth
-								gtx.Constraints.Max.X = slotWidth
-
-								// If unhovered and unpinned, return the reserved slot width to keep title width constant
-								if hoverT <= 0 && !row.Pinned {
-									return layout.Dimensions{Size: image.Pt(slotWidth, slotHeight)}
-								}
-
-								pinTint := c.view.Chrome.Colors.OnSurfaceVariant
-								pinDesc := "Pin conversation"
-								if row.Pinned {
-									pinTint = c.view.Chrome.Colors.Primary
-									pinDesc = "Unpin conversation"
-								}
-
-								return layout.E.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-									return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-										layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-											return uikit.Inset{Right: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-												if row.Pinned {
-													return c.layoutRowAction(gtx, pinBtn, uikit.IconStar, pinTint, pinDesc)
-												}
-												if hoverT <= 0 {
-													return layout.Dimensions{Size: image.Pt(gtx.Dp(20), slotHeight)}
-												}
-												stack := paint.PushOpacity(gtx.Ops, hoverT)
-												dims := c.layoutRowAction(gtx, pinBtn, uikit.IconStar, pinTint, pinDesc)
-												stack.Pop()
-												return dims
-											})
-										}),
-										layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-											return uikit.Inset{Right: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-												if hoverT <= 0 {
-													return layout.Dimensions{Size: image.Pt(gtx.Dp(20), slotHeight)}
-												}
-												stack := paint.PushOpacity(gtx.Ops, hoverT)
-												dims := c.layoutRowAction(gtx, renameBtn, uikit.IconCompose, c.view.Chrome.Colors.OnSurfaceVariant, "Rename conversation")
-												stack.Pop()
-												return dims
-											})
-										}),
-										layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-											if hoverT <= 0 {
-												return layout.Dimensions{Size: image.Pt(gtx.Dp(20), slotHeight)}
-											}
-											stack := paint.PushOpacity(gtx.Ops, hoverT)
-											dims := c.layoutRowAction(gtx, deleteBtn, uikit.IconTrash, c.view.Chrome.Colors.OnErrorContainer, "Delete conversation")
-											stack.Pop()
-											return dims
-										}),
-									)
+								return uikit.Inset{Left: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+									return c.layoutMiniIconButton(gtx, c.RenameConfirmButton(), "✓", c.view.Chrome.Colors.Primary)
+								})
+							}),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return uikit.Inset{Left: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+									return c.layoutMiniIconButton(gtx, c.RenameCancelButton(), "✕", c.view.Chrome.Colors.OnSurfaceVariant)
 								})
 							}),
 						)
-					}),
-				}
-				{
-					// The metadata line always renders, even when both the
-					// subtitle and status are empty, so a row never changes
-					// height as a session moves between idle and running.
-					cardChildren = append(cardChildren, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return uikit.Inset{Top: 3}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							gtx.Constraints.Min.Y = gtx.Dp(sidebarMetadataLineHeight)
-							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle, Spacing: layout.SpaceBetween}.Layout(gtx,
-								layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-									return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-										layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-											badge := agentBadgeLabel(row)
-											if badge == "" {
-												return layout.Dimensions{}
-											}
-											return uikit.Inset{Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-												return c.layoutAgentBadge(gtx, badge)
-											})
-										}),
-										layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-											if subtitle == "" {
-												return layout.Dimensions{}
-											}
-											return c.view.Chrome.Label(gtx, subtitle, uikit.TextLabelSmall, font.Normal, metaColor, 1)
-										}),
-									)
-								}),
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									if statusLabel == "" {
-										return layout.Dimensions{}
-									}
-									return uikit.Inset{Left: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-										return c.view.Chrome.TaskStatus(gtx, statusLabel, desktopstate.TaskStatus(row.Status))
-									})
-								}),
-							)
-						})
-					}))
+					})
+					return dims
 				}
 
-				dims := uikit.Inset{Top: 4, Bottom: 4, Left: 10, Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Vertical}.Layout(gtx, cardChildren...)
+				weight := font.Normal
+				if selected || activeT >= 0.5 {
+					weight = font.SemiBold
+				}
+				dims := innerInset.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return uikit.Inset{Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return c.layoutStatusDot(gtx, row.Status)
+							})
+						}),
+						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+							return c.view.Chrome.Label(gtx, row.Title, uikit.TextBodySmall, weight, foreground, 1)
+						}),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							badge := agentBadgeLabel(row)
+							if badge == "" {
+								return layout.Dimensions{}
+							}
+							return uikit.Inset{Left: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return c.layoutAgentBadge(gtx, badge)
+							})
+						}),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							if !row.ShowProject || strings.TrimSpace(row.ProjectName) == "" {
+								return layout.Dimensions{}
+							}
+							return uikit.Inset{Left: 6, Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return c.view.Chrome.Label(gtx, row.ProjectName, uikit.TextLabelSmall, font.Normal, metaColor, 1)
+							})
+						}),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							slotWidth := gtx.Dp(sidebarRowActionSlotWidth)
+							slotHeight := gtx.Dp(24)
+							gtx.Constraints.Min.X = slotWidth
+							gtx.Constraints.Max.X = slotWidth
+							if hoverT <= 0 && !row.Pinned && subtitle == "" {
+								return layout.Dimensions{Size: image.Pt(slotWidth, slotHeight)}
+							}
+							pinTint := c.view.Chrome.Colors.OnSurfaceVariant
+							pinDesc := "Pin conversation"
+							if row.Pinned {
+								pinTint = c.view.Chrome.Colors.Primary
+								pinDesc = "Unpin conversation"
+							}
+							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.End}.Layout(gtx,
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									if hoverT > 0 || subtitle == "" || row.Pinned {
+										return layout.Dimensions{}
+									}
+									return uikit.Inset{Right: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+										return c.view.Chrome.Label(gtx, subtitle, uikit.TextLabelSmall, font.Normal, metaColor, 1)
+									})
+								}),
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									if row.Pinned {
+										return c.layoutRowAction(gtx, pinBtn, uikit.IconStar, pinTint, pinDesc)
+									}
+									if hoverT <= 0 {
+										return layout.Dimensions{}
+									}
+									stack := paint.PushOpacity(gtx.Ops, hoverT)
+									dims := c.layoutRowAction(gtx, pinBtn, uikit.IconStar, pinTint, pinDesc)
+									stack.Pop()
+									return dims
+								}),
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									if hoverT <= 0 {
+										return layout.Dimensions{}
+									}
+									stack := paint.PushOpacity(gtx.Ops, hoverT)
+									dims := c.layoutRowAction(gtx, menuBtn, uikit.IconKebab, c.view.Chrome.Colors.OnSurfaceVariant, "Conversation actions")
+									stack.Pop()
+									return dims
+								}),
+							)
+						}),
+					)
 				})
 
 				if activeT > 0 {
@@ -1106,6 +1014,195 @@ func (c *Component) layoutSidebarRow(gtx layout.Context, row Row, state desktops
 	})
 }
 
+func (c *Component) layoutStatusDot(gtx layout.Context, status string) layout.Dimensions {
+	dot := c.statusDotColor(status)
+	return c.view.Chrome.RoundedSurface(gtx, uikit.ShapeFull, dot, func(gtx layout.Context) layout.Dimensions {
+		gtx.Constraints.Min = image.Pt(gtx.Dp(6), gtx.Dp(6))
+		gtx.Constraints.Max = image.Pt(gtx.Dp(6), gtx.Dp(6))
+		return layout.Dimensions{Size: gtx.Constraints.Min}
+	})
+}
+
+func (c *Component) statusDotColor(status string) color.NRGBA {
+	switch desktopstate.TaskStatus(status) {
+	case desktopstate.TaskRunning:
+		return c.view.Chrome.Colors.Primary
+	case desktopstate.TaskWaitingPermission, desktopstate.TaskWaitingUser:
+		return c.view.Chrome.Colors.OnWarningContainer
+	case desktopstate.TaskCompleted:
+		return c.view.Chrome.Colors.OnSuccessContainer
+	case desktopstate.TaskFailed:
+		return c.view.Chrome.Colors.OnErrorContainer
+	default:
+		return c.view.Chrome.Colors.Outline
+	}
+}
+
+// computeActionMenuTop anchors the action menu just below its session row,
+// clamped inside the sidebar body so it never spills into the footer.
+func (c *Component) computeActionMenuTop(gtx layout.Context, rows []Row, headerHeight int) int {
+	if headerHeight <= 0 {
+		headerHeight = gtx.Dp(56)
+	}
+	rowHeight := gtx.Dp(sidebarSessionRowMinHeight)
+	top := headerHeight + gtx.Dp(8)
+	index := -1
+	for i, row := range rows {
+		if row.Kind != SessionRow || row.SessionID != c.interaction.MenuSessionID {
+			continue
+		}
+		if c.interaction.MenuAgentID == "" || row.AgentID == c.interaction.MenuAgentID {
+			index = i
+			break
+		}
+	}
+	if index >= 0 {
+		offset := 0
+		for i := 0; i <= index && i < len(rows); i++ {
+			height := rowHeight
+			if rows[i].Kind != SessionRow {
+				height = gtx.Dp(32)
+			}
+			if i < c.list.Position.First {
+				continue
+			}
+			offset += height
+		}
+		top = headerHeight + offset - c.list.Position.Offset + gtx.Dp(4)
+	}
+	panelHeight := gtx.Dp(118)
+	minTop := headerHeight + gtx.Dp(4)
+	maxTop := gtx.Constraints.Max.Y - panelHeight - gtx.Dp(44)
+	if top > maxTop {
+		top = maxTop
+	}
+	if top < minTop {
+		top = minTop
+	}
+	return top
+}
+
+func (c *Component) layoutActionMenu(gtx layout.Context) layout.Dimensions {
+	if c.ActionMenuScrim().Clicked(gtx) {
+		c.closeActionMenu()
+	}
+	for {
+		evt, ok := gtx.Event(key.Filter{Name: key.NameEscape})
+		if !ok {
+			break
+		}
+		if e, ok := evt.(key.Event); ok && e.State == key.Press {
+			c.closeActionMenu()
+		}
+	}
+	if c.ActionMenuRenameButton().Clicked(gtx) {
+		id, agentID := c.interaction.MenuSessionID, c.interaction.MenuAgentID
+		title := c.interaction.MenuSessionTitle
+		c.closeActionMenu()
+		c.interaction.EditingSessionID = id
+		c.interaction.EditingAgentID = agentID
+		c.RenameEditor().SetText(title)
+		c.RenameEditor().SetCaret(len(title), len(title))
+		gtx.Execute(key.FocusCmd{Tag: c.RenameEditor()})
+	}
+	if c.ActionMenuDeleteButton().Clicked(gtx) {
+		id, agentID := c.interaction.MenuSessionID, c.interaction.MenuAgentID
+		title := c.interaction.MenuSessionTitle
+		c.closeActionMenu()
+		c.interaction.DeletingSessionID = id
+		c.interaction.DeletingAgentID = agentID
+		c.interaction.DeletingSessionTitle = title
+	}
+	if !c.HasActionMenu() {
+		return layout.Dimensions{Size: gtx.Constraints.Max}
+	}
+
+	return layout.Stack{Alignment: layout.NW}.Layout(gtx,
+		layout.Expanded(func(gtx layout.Context) layout.Dimensions {
+			paint.FillShape(gtx.Ops, color.NRGBA{A: 90}, clip.Rect{Max: gtx.Constraints.Max}.Op())
+			return c.ActionMenuScrim().Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Dimensions{Size: gtx.Constraints.Max}
+			})
+		}),
+		layout.Stacked(func(gtx layout.Context) layout.Dimensions {
+			top := c.actionMenuTop
+			if top <= 0 {
+				top = gtx.Dp(64)
+			}
+			return uikit.Inset{Top: gtx.Metric.PxToDp(top), Left: 12, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				if gtx.Constraints.Max.X > 0 {
+					gtx.Constraints.Min.X = gtx.Constraints.Max.X
+				}
+				return c.view.Chrome.BorderSurface(gtx, uikit.ShapeMedium, c.view.Chrome.Colors.SurfaceContainerHigh, c.view.Chrome.Colors.OutlineVariant, 1, func(gtx layout.Context) layout.Dimensions {
+					return uikit.Inset{Top: 8, Bottom: 8, Left: 8, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return uikit.Inset{Bottom: 6, Left: 4, Right: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+									return c.view.Chrome.Label(gtx, c.interaction.MenuSessionTitle, uikit.TextLabelSmall, font.SemiBold, c.view.Chrome.Colors.OnSurfaceVariant, 1)
+								})
+							}),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return c.layoutMenuRow(gtx, c.ActionMenuRenameButton(), "Rename", false, false, sidebarActionMenuRowHeight, "Rename conversation")
+							}),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return c.layoutMenuRow(gtx, c.ActionMenuDeleteButton(), "Delete", false, true, sidebarActionMenuRowHeight, "Delete conversation")
+							}),
+						)
+					})
+				})
+			})
+		}),
+	)
+}
+
+func (c *Component) layoutMenuRow(gtx layout.Context, button *widget.Clickable, label string, active, danger bool, height unit.Dp, description string) layout.Dimensions {
+	gtx.Constraints.Min.Y = gtx.Dp(height)
+	background := color.NRGBA{}
+	foreground := c.view.Chrome.Colors.OnSurface
+	if danger {
+		foreground = c.view.Chrome.Colors.OnErrorContainer
+	}
+	if active {
+		background = c.view.Chrome.Colors.PrimaryContainer
+		foreground = c.view.Chrome.Colors.OnPrimaryContainer
+	} else if button.Pressed() {
+		background = c.view.Chrome.Colors.SurfaceContainerHighest
+	} else if button.Hovered() {
+		background = c.view.Chrome.Colors.SurfaceContainerHighest
+	}
+	semantic.Button.Add(gtx.Ops)
+	semantic.SelectedOp(active).Add(gtx.Ops)
+	semantic.DescriptionOp(description).Add(gtx.Ops)
+	return button.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		gtx.Constraints.Min.Y = gtx.Dp(height)
+		return c.view.Chrome.RoundedSurface(gtx, uikit.ShapeSmall, background, func(gtx layout.Context) layout.Dimensions {
+			return uikit.Inset{Left: 8, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						weight := font.Medium
+						if active {
+							weight = font.SemiBold
+						}
+						return c.view.Chrome.Label(gtx, label, uikit.TextLabelSmall, weight, foreground, 1)
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						if !active {
+							return layout.Dimensions{}
+						}
+						return c.view.Chrome.ActionIcon(gtx, uikit.IconCheck, 12, foreground)
+					}),
+				)
+			})
+		})
+	})
+}
+
+func (c *Component) closeActionMenu() {
+	c.interaction.MenuSessionID = ""
+	c.interaction.MenuAgentID = ""
+	c.interaction.MenuSessionTitle = ""
+}
+
 // layoutRowAction renders one hover-revealed session action as a compact icon
 // button. The tint is kept on hover so destructive and pinned states stay
 // legible instead of collapsing to a generic surface color.
@@ -1117,8 +1214,8 @@ func (c *Component) layoutRowAction(gtx layout.Context, button *widget.Clickable
 	semantic.Button.Add(gtx.Ops)
 	semantic.DescriptionOp(description).Add(gtx.Ops)
 	return button.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		gtx.Constraints.Min = image.Pt(gtx.Dp(20), gtx.Dp(20))
-		gtx.Constraints.Max = image.Pt(gtx.Dp(20), gtx.Dp(20))
+		gtx.Constraints.Min = image.Pt(gtx.Dp(24), gtx.Dp(24))
+		gtx.Constraints.Max = image.Pt(gtx.Dp(24), gtx.Dp(24))
 		return c.view.Chrome.RoundedSurface(gtx, uikit.ShapeSmall, background, func(gtx layout.Context) layout.Dimensions {
 			return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return c.view.Chrome.ActionIcon(gtx, icon, 12, tint)
@@ -1193,8 +1290,8 @@ func (c *Component) layoutMiniIconButton(gtx layout.Context, button *widget.Clic
 		foreground = c.view.Chrome.Colors.OnSurface
 	}
 	dims := button.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		gtx.Constraints.Min = image.Pt(gtx.Dp(22), gtx.Dp(22))
-		gtx.Constraints.Max = image.Pt(gtx.Dp(22), gtx.Dp(22))
+		gtx.Constraints.Min = image.Pt(gtx.Dp(24), gtx.Dp(24))
+		gtx.Constraints.Max = image.Pt(gtx.Dp(24), gtx.Dp(24))
 		return c.view.Chrome.RoundedSurface(gtx, uikit.ShapeSmall, background, func(gtx layout.Context) layout.Dimensions {
 			return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				if label == "✕" || label == "×" {
@@ -1253,22 +1350,6 @@ func (c *Component) layoutCountPill(gtx layout.Context, count int) layout.Dimens
 	})
 }
 
-func (c *Component) layoutMiniButton(gtx layout.Context, button *widget.Clickable, label string, fg color.NRGBA) layout.Dimensions {
-	dims := button.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		gtx.Constraints.Min.Y = gtx.Dp(24)
-		background := c.view.Chrome.Colors.SurfaceContainer
-		if button.Hovered() {
-			background = c.view.Chrome.Colors.SurfaceContainerHighest
-		}
-		return c.view.Chrome.RoundedSurface(gtx, uikit.ShapeSmall, background, func(gtx layout.Context) layout.Dimensions {
-			return uikit.Inset{Top: 3, Bottom: 3, Left: 8, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return c.view.Chrome.Label(gtx, label, uikit.TextLabelSmall, font.Medium, fg, 1)
-			})
-		})
-	})
-	return dims
-}
-
 func (c *Component) clearDeleteTarget() {
 	c.interaction.DeletingSessionID = ""
 	c.interaction.DeletingAgentID = ""
@@ -1322,7 +1403,7 @@ func (c *Component) layoutDeleteModal(gtx layout.Context) layout.Dimensions {
 						}),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							return uikit.Inset{Top: 8, Bottom: 16}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								msg := fmt.Sprintf("Are you sure you want to delete %q? This will delete all conversation turns and cannot be undone.", (&c.interaction).DeletingSessionTitle)
+								msg := fmt.Sprintf("Are you sure you want to delete %q? This will delete all conversation turns and cannot be undone.", c.interaction.DeletingSessionTitle)
 								return c.view.Chrome.Label(gtx, msg, uikit.TextBodyMedium, font.Normal, c.view.Chrome.Colors.OnSurfaceVariant, 3)
 							})
 						}),

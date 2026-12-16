@@ -4,6 +4,7 @@ package inspector
 
 import (
 	"fmt"
+	"image"
 	"strings"
 	"unicode/utf8"
 
@@ -12,6 +13,7 @@ import (
 	"gioui.org/layout"
 	"gioui.org/unit"
 	"gioui.org/widget"
+	"github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/component/uikit"
 )
 
 type TodoItem struct{ Status, Text string }
@@ -102,9 +104,9 @@ func (c *Component) LayoutGoal(gtx layout.Context, goal string, chrome Chrome) l
 					if !hasGoal {
 						return layout.Dimensions{}
 					}
-					return chrome.RoundedSurface(gtx, unit.Dp(4), chrome.Colors.PrimaryContainer, func(gtx layout.Context) layout.Dimensions {
+					return chrome.RoundedSurface(gtx, uikit.ShapeSmall, chrome.Colors.PrimaryContainer, func(gtx layout.Context) layout.Dimensions {
 						return chrome.Inset(gtx, layout.Inset{Top: 2, Bottom: 2, Left: 8, Right: 8}, func(gtx layout.Context) layout.Dimensions {
-							return chrome.Label(gtx, "ACTIVE", unit.Sp(11), font.Bold, chrome.Colors.OnPrimaryContainer, 1)
+							return chrome.Label(gtx, "ACTIVE", uikit.TextLabelSmall, font.Bold, chrome.Colors.OnPrimaryContainer, 1)
 						})
 					})
 				}),
@@ -118,11 +120,11 @@ func (c *Component) LayoutGoal(gtx layout.Context, goal string, chrome Chrome) l
 				textColor = chrome.Colors.OnSurfaceVariant
 			}
 			return chrome.Inset(gtx, layout.Inset{Top: 8}, func(gtx layout.Context) layout.Dimensions {
-				return chrome.BorderSurface(gtx, unit.Dp(8), bg, border, 1, func(gtx layout.Context) layout.Dimensions {
+				return chrome.BorderSurface(gtx, uikit.ShapeMedium, bg, border, 1, func(gtx layout.Context) layout.Dimensions {
 					return chrome.Inset(gtx, layout.Inset{Top: 10, Bottom: 10, Left: 12, Right: 12}, func(gtx layout.Context) layout.Dimensions {
 						return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return chrome.Label(gtx, goal, unit.Sp(14), font.Normal, textColor, 8)
+								return chrome.Label(gtx, goal, uikit.TextTitleSmall, font.Normal, textColor, 8)
 							}),
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 								tip := "Goals are managed by the connected agent."
@@ -130,7 +132,7 @@ func (c *Component) LayoutGoal(gtx layout.Context, goal string, chrome Chrome) l
 									tip = "Directs autonomous planning, subagents, and task plans."
 								}
 								return chrome.Inset(gtx, layout.Inset{Top: 6}, func(gtx layout.Context) layout.Dimensions {
-									return chrome.Label(gtx, tip, unit.Sp(11), font.Normal, chrome.Colors.OnSurfaceVariant, 2)
+									return chrome.Label(gtx, tip, uikit.TextLabelSmall, font.Normal, chrome.Colors.OnSurfaceVariant, 2)
 								})
 							}),
 						)
@@ -161,9 +163,9 @@ func (c *Component) LayoutTodoSource(gtx layout.Context, source TodoSource, chro
 				if view.revisionLabel == "" {
 					return layout.Dimensions{}
 				}
-				return chrome.RoundedSurface(gtx, unit.Dp(4), chrome.Colors.SurfaceContainerLow, func(gtx layout.Context) layout.Dimensions {
+				return chrome.RoundedSurface(gtx, uikit.ShapeSmall, chrome.Colors.SurfaceContainerLow, func(gtx layout.Context) layout.Dimensions {
 					return chrome.Inset(gtx, layout.Inset{Top: 2, Bottom: 2, Left: 8, Right: 8}, func(gtx layout.Context) layout.Dimensions {
-						return chrome.Label(gtx, view.revisionLabel, unit.Sp(11), font.Normal, chrome.Colors.OnSurfaceVariant, 1)
+						return chrome.Label(gtx, view.revisionLabel, uikit.TextLabelSmall, font.Normal, chrome.Colors.OnSurfaceVariant, 1)
 					})
 				})
 			}),
@@ -178,18 +180,18 @@ func (c *Component) LayoutTodoSource(gtx layout.Context, source TodoSource, chro
 			return chrome.Inset(gtx, layout.Inset{Top: 6, Bottom: 8}, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return chrome.Label(gtx, view.progressLabel, unit.Sp(11), font.Medium, chrome.Colors.OnSurfaceVariant, 1)
+						return chrome.Label(gtx, view.progressLabel, uikit.TextLabelSmall, font.Medium, chrome.Colors.OnSurfaceVariant, 1)
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return chrome.Inset(gtx, layout.Inset{Top: 4}, func(gtx layout.Context) layout.Dimensions {
 							gtx.Constraints.Min.Y, gtx.Constraints.Max.Y = gtx.Dp(6), gtx.Dp(6)
-							return chrome.RoundedSurface(gtx, unit.Dp(4), chrome.Colors.SurfaceContainerLowest, func(gtx layout.Context) layout.Dimensions {
+							return chrome.RoundedSurface(gtx, uikit.ShapeSmall, chrome.Colors.SurfaceContainerLowest, func(gtx layout.Context) layout.Dimensions {
 								width := gtx.Constraints.Max.X * view.percent / 100
 								if width < gtx.Dp(6) && view.completed > 0 {
 									width = gtx.Dp(6)
 								}
 								gtx.Constraints.Min.X, gtx.Constraints.Max.X = width, width
-								return chrome.RoundedSurface(gtx, unit.Dp(4), chrome.Colors.Primary, func(gtx layout.Context) layout.Dimensions { return layout.Dimensions{Size: gtx.Constraints.Min} })
+								return chrome.RoundedSurface(gtx, uikit.ShapeSmall, chrome.Colors.Primary, func(gtx layout.Context) layout.Dimensions { return layout.Dimensions{Size: gtx.Constraints.Min} })
 							})
 						})
 					}),
@@ -270,22 +272,27 @@ func layoutTodoItem(gtx layout.Context, item cachedTodoItem, chrome Chrome) layo
 	}
 	semantic.DescriptionOp(item.semantic).Add(gtx.Ops)
 	return chrome.Inset(gtx, layout.Inset{Top: 3, Bottom: 3}, func(gtx layout.Context) layout.Dimensions {
-		return chrome.BorderSurface(gtx, unit.Dp(4), chrome.Colors.SurfaceContainerLowest, border, 1, func(gtx layout.Context) layout.Dimensions {
+		return chrome.BorderSurface(gtx, uikit.ShapeSmall, chrome.Colors.SurfaceContainerLowest, border, 1, func(gtx layout.Context) layout.Dimensions {
 			return chrome.Inset(gtx, layout.Inset{Top: 6, Bottom: 6, Left: 8, Right: 8}, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						gtx.Constraints.Min.X = gtx.Dp(24)
-						markerColor := chrome.Colors.OutlineVariant
-						if marker == "✓" {
-							markerColor = chrome.Colors.OnSuccessContainer
+						switch marker {
+						case "✓":
+							return chrome.ActionIcon(gtx, uikit.IconCheck, 14, chrome.Colors.OnSuccessContainer)
+						case "◐":
+							return chrome.ActionIcon(gtx, uikit.IconBolt, 14, chrome.Colors.Primary)
+						default:
+							size := gtx.Dp(8)
+							gtx.Constraints.Min = image.Pt(size, size)
+							gtx.Constraints.Max = image.Pt(size, size)
+							return chrome.RoundedSurface(gtx, uikit.ShapeFull, chrome.Colors.OutlineVariant, func(gtx layout.Context) layout.Dimensions {
+								return layout.Dimensions{Size: image.Pt(size, size)}
+							})
 						}
-						if marker == "◐" {
-							markerColor = chrome.Colors.Primary
-						}
-						return chrome.Label(gtx, marker, unit.Sp(16), font.Bold, markerColor, 1)
 					}),
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						return chrome.Label(gtx, item.text, unit.Sp(14), font.Normal, textColor, 3)
+						return chrome.Label(gtx, item.text, uikit.TextTitleSmall, font.Normal, textColor, 3)
 					}),
 				)
 			})
@@ -310,9 +317,9 @@ func (c *Component) LayoutMemorySource(gtx layout.Context, source MemorySource, 
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return panelTitle(gtx, chrome, "Durable Memory") }),
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return layout.Spacer{}.Layout(gtx) }),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return chrome.RoundedSurface(gtx, unit.Dp(4), chrome.Colors.SurfaceContainerLow, func(gtx layout.Context) layout.Dimensions {
+				return chrome.RoundedSurface(gtx, uikit.ShapeSmall, chrome.Colors.SurfaceContainerLow, func(gtx layout.Context) layout.Dimensions {
 					return chrome.Inset(gtx, layout.Inset{Top: 2, Bottom: 2, Left: 8, Right: 8}, func(gtx layout.Context) layout.Dimensions {
-						return chrome.Label(gtx, fmt.Sprintf("%d stored", total), unit.Sp(11), font.Normal, chrome.Colors.OnSurfaceVariant, 1)
+						return chrome.Label(gtx, fmt.Sprintf("%d stored", total), uikit.TextLabelSmall, font.Normal, chrome.Colors.OnSurfaceVariant, 1)
 					})
 				})
 			}),
@@ -413,7 +420,7 @@ func buildMemoryListItem(entry MemoryEntry) (memoryListItem, bool) {
 	}
 	metadata := memoryMetadata(entry)
 	if metadata != "" {
-		metadata = "● " + metadata
+		metadata = metadata
 	}
 	return memoryListItem{
 		kind:     kind,
@@ -427,26 +434,26 @@ func buildMemoryListItem(entry MemoryEntry) (memoryListItem, bool) {
 func layoutMemoryListItem(gtx layout.Context, item memoryListItem, chrome Chrome) layout.Dimensions {
 	if item.isHeader {
 		return chrome.Inset(gtx, layout.Inset{Top: 6, Bottom: 2}, func(gtx layout.Context) layout.Dimensions {
-			return chrome.Label(gtx, item.title, unit.Sp(12), font.SemiBold, chrome.Colors.OnSurfaceVariant, 1)
+			return chrome.Label(gtx, item.title, uikit.TextLabelSmall, font.SemiBold, chrome.Colors.OnSurfaceVariant, 1)
 		})
 	}
 	semantic.DescriptionOp(item.semantic).Add(gtx.Ops)
 	return chrome.Inset(gtx, layout.Inset{Top: 3, Bottom: 3}, func(gtx layout.Context) layout.Dimensions {
-		return chrome.BorderSurface(gtx, unit.Dp(4), chrome.Colors.SurfaceContainerLowest, chrome.Colors.OutlineVariant, 1, func(gtx layout.Context) layout.Dimensions {
+		return chrome.BorderSurface(gtx, uikit.ShapeSmall, chrome.Colors.SurfaceContainerLowest, chrome.Colors.OutlineVariant, 1, func(gtx layout.Context) layout.Dimensions {
 			return chrome.Inset(gtx, layout.Inset{Top: 8, Bottom: 8, Left: 10, Right: 10}, func(gtx layout.Context) layout.Dimensions {
 				children := make([]layout.FlexChild, 0, 3)
 				children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return chrome.RoundedSurface(gtx, unit.Dp(4), chrome.Colors.SecondaryContainer, func(gtx layout.Context) layout.Dimensions {
+							return chrome.RoundedSurface(gtx, uikit.ShapeSmall, chrome.Colors.SecondaryContainer, func(gtx layout.Context) layout.Dimensions {
 								return chrome.Inset(gtx, layout.Inset{Top: 1, Bottom: 1, Left: 6, Right: 6}, func(gtx layout.Context) layout.Dimensions {
-									return chrome.Label(gtx, item.kind, unit.Sp(11), font.Bold, chrome.Colors.OnSecondaryContainer, 1)
+									return chrome.Label(gtx, item.kind, uikit.TextLabelSmall, font.Bold, chrome.Colors.OnSecondaryContainer, 1)
 								})
 							})
 						}),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							return chrome.Inset(gtx, layout.Inset{Left: 6}, func(gtx layout.Context) layout.Dimensions {
-								return chrome.Label(gtx, item.key, unit.Sp(14), font.SemiBold, chrome.Colors.OnSurface, 1)
+								return chrome.Label(gtx, item.key, uikit.TextTitleSmall, font.SemiBold, chrome.Colors.OnSurface, 1)
 							})
 						}),
 					)
@@ -454,14 +461,14 @@ func layoutMemoryListItem(gtx layout.Context, item memoryListItem, chrome Chrome
 				if item.value != "" {
 					children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return chrome.Inset(gtx, layout.Inset{Top: 4}, func(gtx layout.Context) layout.Dimensions {
-							return chrome.Label(gtx, item.value, unit.Sp(12), font.Normal, chrome.Colors.OnSurfaceVariant, 5)
+							return chrome.Label(gtx, item.value, uikit.TextLabelSmall, font.Normal, chrome.Colors.OnSurfaceVariant, 5)
 						})
 					}))
 				}
 				if item.metadata != "" {
 					children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return chrome.Inset(gtx, layout.Inset{Top: 4}, func(gtx layout.Context) layout.Dimensions {
-							return chrome.Label(gtx, item.metadata, unit.Sp(11), font.Normal, chrome.Colors.Outline, 1)
+							return chrome.Label(gtx, item.metadata, uikit.TextLabelSmall, font.Normal, chrome.Colors.Outline, 1)
 						})
 					}))
 				}
@@ -483,14 +490,14 @@ func memoryMetadata(entry MemoryEntry) string {
 }
 
 func panelTitle(gtx layout.Context, chrome Chrome, title string) layout.Dimensions {
-	return chrome.Label(gtx, title, unit.Sp(16), font.SemiBold, chrome.Colors.OnSurface, 2)
+	return chrome.Label(gtx, title, uikit.TextTitleMedium, font.SemiBold, chrome.Colors.OnSurface, 2)
 }
 
 func emptyPanel(gtx layout.Context, chrome Chrome, text string, lines int) layout.Dimensions {
 	return chrome.Inset(gtx, layout.Inset{Top: 8}, func(gtx layout.Context) layout.Dimensions {
-		return chrome.BorderSurface(gtx, unit.Dp(8), chrome.Colors.SurfaceContainerLowest, chrome.Colors.OutlineVariant, 1, func(gtx layout.Context) layout.Dimensions {
+		return chrome.BorderSurface(gtx, uikit.ShapeMedium, chrome.Colors.SurfaceContainerLowest, chrome.Colors.OutlineVariant, 1, func(gtx layout.Context) layout.Dimensions {
 			return chrome.Inset(gtx, layout.Inset{Top: 10, Bottom: 10, Left: 12, Right: 12}, func(gtx layout.Context) layout.Dimensions {
-				return chrome.Label(gtx, text, unit.Sp(14), font.Normal, chrome.Colors.OnSurfaceVariant, lines)
+				return chrome.Label(gtx, text, uikit.TextTitleSmall, font.Normal, chrome.Colors.OnSurfaceVariant, lines)
 			})
 		})
 	})
@@ -596,7 +603,7 @@ func (c *Component) LayoutRuntime(gtx layout.Context, input RuntimePanelInput) l
 			})
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return chrome.Label(gtx, "Reasoning", unit.Sp(12), font.SemiBold, chrome.Colors.OnSurfaceVariant, 1)
+			return chrome.Label(gtx, "Reasoning", uikit.TextLabelSmall, font.SemiBold, chrome.Colors.OnSurfaceVariant, 1)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return c.layoutChoiceGrid(gtx, choiceGridInput{
@@ -605,7 +612,7 @@ func (c *Component) LayoutRuntime(gtx layout.Context, input RuntimePanelInput) l
 			})
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return chrome.Label(gtx, "Low concurrency", unit.Sp(12), font.SemiBold, chrome.Colors.OnSurfaceVariant, 1)
+			return chrome.Label(gtx, "Low concurrency", uikit.TextLabelSmall, font.SemiBold, chrome.Colors.OnSurfaceVariant, 1)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return c.layoutChoiceGrid(gtx, choiceGridInput{
@@ -614,7 +621,7 @@ func (c *Component) LayoutRuntime(gtx layout.Context, input RuntimePanelInput) l
 			})
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return chrome.Label(gtx, "Permission mode", unit.Sp(12), font.SemiBold, chrome.Colors.OnSurfaceVariant, 1)
+			return chrome.Label(gtx, "Permission mode", uikit.TextLabelSmall, font.SemiBold, chrome.Colors.OnSurfaceVariant, 1)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			mode := input.SelectedPermissionMode
@@ -627,7 +634,7 @@ func (c *Component) LayoutRuntime(gtx layout.Context, input RuntimePanelInput) l
 			})
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return chrome.Label(gtx, status, unit.Sp(12), font.Normal, chrome.Colors.OnSurfaceVariant, 2)
+			return chrome.Label(gtx, status, uikit.TextLabelSmall, font.Normal, chrome.Colors.OnSurfaceVariant, 2)
 		}),
 	}
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
@@ -698,9 +705,9 @@ func (c *Component) layoutChoiceButton(gtx layout.Context, value string, selecte
 		background = chrome.Colors.SurfaceContainerHighest
 	}
 	return button.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return chrome.BorderSurface(gtx, unit.Dp(6), background, border, int(borderWidth), func(gtx layout.Context) layout.Dimensions {
+		return chrome.BorderSurface(gtx, uikit.ShapeSmall, background, border, int(borderWidth), func(gtx layout.Context) layout.Dimensions {
 			return chrome.Inset(gtx, layout.Inset{Top: 8, Bottom: 8, Left: 10, Right: 10}, func(gtx layout.Context) layout.Dimensions {
-				return chrome.Label(gtx, value, unit.Sp(12), font.Medium, foreground, 1)
+				return chrome.Label(gtx, value, uikit.TextLabelSmall, font.Medium, foreground, 1)
 			})
 		})
 	})

@@ -6,10 +6,11 @@ import "testing"
 
 func TestIconVocabularyResolves(t *testing.T) {
 	icons := []Icon{
-		IconSidebar, IconInspector, IconSearch, IconClose,
-		IconChevronDown, IconChevronRight, IconChevronUp,
-		IconKebab, IconStar, IconSettings, IconCompose,
+		IconSidebar, IconInspector, IconSearch, IconFilter, IconImage, IconClose,
+		IconChevronDown, IconChevronLeft, IconChevronRight, IconChevronUp,
+		IconKebab, IconStar, IconSettings, IconCompose, IconEdit,
 		IconFolder, IconArchive, IconDiscord, IconTerminal,
+		IconInfo, IconBolt, IconWarning, IconEye, IconEyeOff,
 		IconCheck, IconCopy, IconTrash, IconPlus,
 		IconBrandLogo, IconSend, IconStop,
 	}

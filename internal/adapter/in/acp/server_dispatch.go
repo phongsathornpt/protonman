@@ -72,7 +72,9 @@ func (s *Server) dispatch(ctx context.Context, request RPCRequest, output io.Wri
 		s.mu.Lock()
 		s.sessions[sessionID] = sess
 		s.sessionDirectories[sessionID] = cloneDirectories(directories)
+		s.touchSessionLocked(sessionID)
 		s.mu.Unlock()
+		s.evictIdleSessions(ctx, sessionID)
 		notify := &RPCNotification{JSONRPC: "2.0", Method: "session/update", Params: map[string]any{"sessionId": sessionID, "update": map[string]any{"sessionUpdate": "available_commands_update", "availableCommands": DefaultAvailableCommands()}}}
 		return SessionNewResult{SessionID: sessionID, Modes: DefaultSessionModes(sess.service.Mode().String()), ConfigOptions: s.sessionConfigOptions(ctx, sess)}, notify, nil
 	case "session/load":

@@ -280,6 +280,17 @@ func (s *Server) setSessionPermissionMode(ctx context.Context, sess *Session, mo
 }
 
 func (s *Server) updateSessionRuntime(ctx context.Context, sess *Session, mutate func(*SessionRuntimeSettings)) error {
+	if err := s.applySessionRuntime(ctx, sess, mutate); err != nil {
+		return err
+	}
+	return sess.saveStateDetached(ctx)
+}
+
+// applySessionRuntime rebuilds the session runner for mutated runtime
+// settings without persisting. Restore paths use it directly: re-saving the
+// settings that were just read from disk would stamp UpdatedAt=now and make
+// untouched sessions look freshly active in listings.
+func (s *Server) applySessionRuntime(ctx context.Context, sess *Session, mutate func(*SessionRuntimeSettings)) error {
 	control, ok := sessionRuntimeControlFor(s)
 	if !ok || control.build == nil {
 		return fmt.Errorf("session runtime reconfiguration is unavailable")
@@ -319,12 +330,12 @@ func (s *Server) updateSessionRuntime(ctx context.Context, sess *Session, mutate
 	sess.reasoningEffort = effort
 	storeSessionRuntime(sess, next)
 	sess.mu.Unlock()
-	return sess.saveStateDetached(ctx)
+	return nil
 }
 
 func (s *Server) reconfigureSessionRuntime(ctx context.Context, sess *Session, next SessionRuntimeSettings) error {
 	next = normalizeSessionRuntime(next)
-	return s.updateSessionRuntime(ctx, sess, func(current *SessionRuntimeSettings) {
+	return s.applySessionRuntime(ctx, sess, func(current *SessionRuntimeSettings) {
 		*current = next
 	})
 }

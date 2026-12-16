@@ -29,7 +29,9 @@ var iconSheetKinds = []IconKind{
 	KindKebab, KindStar, KindSettings,
 	KindCompose, KindFolder, KindArchive,
 	KindDiscord, KindBrandLogo, KindTerminal,
-	KindCheck, KindCopy, KindTrash,
+	KindCheck, KindCopy, KindTrash, KindFilter,
+	KindImage, KindEdit, KindInfo, KindBolt, KindWarning,
+	KindChevronLeft, KindEye, KindEyeOff,
 }
 
 // TestIconSheetRender pins every glyph to a rendered PNG sheet. Geometry edits

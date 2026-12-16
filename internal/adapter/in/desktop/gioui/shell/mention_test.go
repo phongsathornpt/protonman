@@ -54,6 +54,14 @@ func TestParseMentionContext(t *testing.T) {
 
 func TestMatchMentionItems(t *testing.T) {
 	agents := conversationcomponent.DefaultMentionAgents()
+	if len(agents) != 3 {
+		t.Fatalf("default mention agents = %d, want strength/agility/intelligence only", len(agents))
+	}
+	for _, agent := range agents {
+		if agent.Name == "universal" {
+			t.Fatal("universal must not be offered as a delegated subagent mention")
+		}
+	}
 	workspaceFiles := []MentionItem{
 		{Kind: MentionItemKindFile, Name: "main.go", Description: "1 KB", PrefixTag: "[file]"},
 		{Kind: MentionItemKindFile, Name: "internal/adapter/app.go", Description: "2 KB", PrefixTag: "[file]"},
@@ -109,6 +117,24 @@ func TestExpandMentions(t *testing.T) {
 	if err := os.WriteFile(imgPath, []byte("fake-png-bytes"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+
+	t.Run("universal is not a delegated agent mention", func(t *testing.T) {
+		mentions := controller.ExtractAgentMentions("@universal please keep working")
+		if len(mentions) != 0 {
+			t.Fatalf("ExtractAgentMentions(@universal) = %#v, want none", mentions)
+		}
+	})
+
+	t.Run("extract and remove multiple agent mentions", func(t *testing.T) {
+		text := "ask @strength to fix, then @agility to inspect"
+		mentions := controller.ExtractAgentMentions(text)
+		if len(mentions) != 2 || mentions[0].Profile != "strength" || mentions[1].Profile != "agility" {
+			t.Fatalf("mentions = %#v, want strength then agility", mentions)
+		}
+		if got := controller.RemoveAgentMentions(text, "strength"); got != "ask to fix, then @agility to inspect" {
+			t.Fatalf("Removed strength = %q", got)
+		}
+	})
 
 	t.Run("agent mention", func(t *testing.T) {
 		expanded, err := controller.ExpandMentions("please ask @strength to fix", tmpDir)

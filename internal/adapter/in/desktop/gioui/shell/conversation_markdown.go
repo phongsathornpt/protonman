@@ -139,6 +139,7 @@ func (s *Shell) layoutCodeCard(gtx layout.Context, key conversationCacheKey, lan
 		if s.codeCopyButtons == nil {
 			s.codeCopyButtons = make(map[string]*widget.Clickable)
 		}
+		pruneButtonMap(s.codeCopyButtons)
 		s.codeCopyButtons[keyStr] = copyBtn
 	}
 
@@ -155,8 +156,12 @@ func (s *Shell) layoutCodeCard(gtx layout.Context, key conversationCacheKey, lan
 
 	copied := false
 	if s.codeCopiedAt != nil {
-		if t, ok := s.codeCopiedAt[keyStr]; ok && time.Since(t) < 2*time.Second {
-			copied = true
+		if t, ok := s.codeCopiedAt[keyStr]; ok {
+			if time.Since(t) < 2*time.Second {
+				copied = true
+			} else {
+				delete(s.codeCopiedAt, keyStr)
+			}
 		}
 	}
 
@@ -180,13 +185,24 @@ func (s *Shell) layoutCodeCard(gtx layout.Context, key conversationCacheKey, lan
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 								btnText := "Copy"
 								btnColor := s.theme.Colors.OnSurfaceVariant
+								icon := uikit.KindCopy
 								if copied {
-									btnText = "✓ Copied"
+									btnText = "Copied"
 									btnColor = s.theme.Colors.OnSuccessContainer
+									icon = uikit.KindCheck
 								}
 								return copyBtn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 									return uikit.Inset{Top: 2, Bottom: 2, Left: 6, Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-										return s.layoutLabel(gtx, btnText, textLabelSmall, font.Medium, btnColor, 1)
+										return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+											layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+												return uikit.LayoutActionIcon(gtx, icon, 12, btnColor)
+											}),
+											layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+												return uikit.Inset{Left: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+													return s.layoutLabel(gtx, btnText, textLabelSmall, font.Medium, btnColor, 1)
+												})
+											}),
+										)
 									})
 								})
 							}),

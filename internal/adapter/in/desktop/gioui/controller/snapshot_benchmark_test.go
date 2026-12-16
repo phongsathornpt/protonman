@@ -76,6 +76,7 @@ func BenchmarkControllerSnapshotAfterTimelineRevision(b *testing.B) {
 		controller.mu.Lock()
 		controller.state.Sessions[0].Timeline[len(timeline)-1].Text = nextText
 		controller.revision++
+		controller.timelineRevision++
 		if !controller.advanceSnapshotCacheForTimelineLocked(controller.state.ActiveSessionID) {
 			controller.snapshotCache = SnapshotCache{}
 		}
@@ -100,6 +101,7 @@ func BenchmarkControllerSnapshotAfterStreamRevision(b *testing.B) {
 		controller.mu.Lock()
 		controller.state.Sessions[0].Timeline[0].Text = nextText
 		controller.revision++
+		controller.timelineRevision++
 		if !controller.advanceSnapshotCacheForTimelineLocked(controller.state.ActiveSessionID) {
 			controller.snapshotCache = SnapshotCache{}
 		}

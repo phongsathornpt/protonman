@@ -17,6 +17,46 @@ import (
 	desktopstate "github.com/phongsathornpt/protonman/internal/feature/desktop"
 )
 
+func TestSelectProjectAutoSelectsLatestSession(t *testing.T) {
+	now := time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC)
+	ctrl := &controller{
+		ctx:       context.Background(),
+		histories: make(map[string]HistoryState),
+		state: desktopstate.State{
+			ActiveProjectID: "p1",
+			ActiveSessionID: "p1-old",
+			ActiveAgentID:   ProtonmanAgentID,
+			Projects: []desktopstate.ProjectState{
+				{ID: "p1", Name: "Alpha"},
+				{ID: "p2", Name: "Beta"},
+			},
+			Sessions: []desktopstate.SessionState{
+				{ID: "p1-old", ProjectID: "p1", AgentID: ProtonmanAgentID, LastActivityAt: now},
+				{ID: "p2-old", ProjectID: "p2", AgentID: ProtonmanAgentID, LastActivityAt: now.Add(-time.Hour)},
+				{ID: "p2-new", ProjectID: "p2", AgentID: ProtonmanAgentID, LastActivityAt: now.Add(time.Minute)},
+				{ID: "p2-tie-b", ProjectID: "p2", AgentID: ProtonmanAgentID, LastActivityAt: now.Add(2 * time.Minute)},
+				{ID: "p2-tie-a", ProjectID: "p2", AgentID: ProtonmanAgentID, LastActivityAt: now.Add(2 * time.Minute)},
+			},
+		},
+	}
+	ctrl.SelectProject("p2")
+	if ctrl.state.ActiveProjectID != "p2" {
+		t.Fatalf("ActiveProjectID = %q, want p2", ctrl.state.ActiveProjectID)
+	}
+	if ctrl.state.ActiveSessionID != "p2-tie-a" {
+		t.Fatalf("ActiveSessionID = %q, want latest p2-tie-a (tie broken by ID)", ctrl.state.ActiveSessionID)
+	}
+
+	ctrl.state.Projects = append(ctrl.state.Projects, desktopstate.ProjectState{ID: "empty", Name: "Empty"})
+	ctrl.SelectProject("empty")
+	if ctrl.state.ActiveProjectID != "empty" {
+		t.Fatalf("ActiveProjectID = %q, want empty", ctrl.state.ActiveProjectID)
+	}
+	if ctrl.state.ActiveSessionID != "" || ctrl.state.ActiveAgentID != "" {
+		t.Fatalf("active session = %q/%q, want cleared for empty project", ctrl.state.ActiveAgentID, ctrl.state.ActiveSessionID)
+	}
+}
+
 func TestProjectSessionsBuildsLiveWorkspaceIndex(t *testing.T) {
 	current := desktopstate.State{
 		ActiveSessionID: "session-one",
@@ -279,7 +319,12 @@ func TestSnapshotCacheAdvancesForTimelineRevisionWithoutMutatingPriorSnapshot(t 
 	controller.mu.Lock()
 	controller.state.Sessions[0].Timeline[0].Text = "after"
 	controller.state.Sessions[0].HistoryTruncated = true
-	controller.revision++
+	// Three classified timeline-only bumps: the cache must advance across the
+	// whole gap (delta equality), not just a single revision step.
+	for range 3 {
+		controller.revision++
+		controller.timelineRevision++
+	}
 	if !controller.advanceSnapshotCacheForTimelineLocked("session-1") {
 		controller.mu.Unlock()
 		t.Fatal("timeline-only revision did not advance the current snapshot cache")

@@ -21,8 +21,8 @@ func TestVisibilityOverrideAndSessionReset(t *testing.T) {
 
 func TestPanelCountTracksTab(t *testing.T) {
 	component := New()
-	if got := component.PanelCount(Snapshot{}); got != 3 {
-		t.Fatalf("plan panel count = %d, want 3", got)
+	if got := component.PanelCount(Snapshot{}); got != 2 {
+		t.Fatalf("plan panel count = %d, want 2 (goal + task plan)", got)
 	}
 	component.SetActiveTab(1)
 	if got := component.PanelCount(Snapshot{}); got != 1 {

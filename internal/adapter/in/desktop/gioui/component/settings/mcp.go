@@ -4,7 +4,6 @@ package settings
 
 import (
 	"encoding/json"
-	"fmt"
 	"strings"
 
 	"gioui.org/font"
@@ -18,6 +17,7 @@ import (
 
 type MCPInput struct {
 	Integrations           []MCPIntegration
+	Compact                bool
 	Updating, Reconnecting bool
 	Connected, SessionBusy bool
 	Error                  string
@@ -31,7 +31,8 @@ type MCPInput struct {
 // a draft the user is currently editing.
 func (c *Component) SyncMCPIntegrationEditors(revision uint64, items []MCPIntegration) {
 	mcp := &c.mcp
-	if revision != 0 && mcp.SyncRevisionSet && mcp.SyncRevision == revision {
+	needsPopulate := mcp.SelectedName != "" && mcp.SelectedName != mcp.EditorKey
+	if !needsPopulate && revision != 0 && mcp.SyncRevisionSet && mcp.SyncRevision == revision {
 		return
 	}
 	if mcp.IntegrationLive == nil {
@@ -66,8 +67,12 @@ func (c *Component) SyncMCPIntegrationEditors(revision uint64, items []MCPIntegr
 		mcp.EditorKey = item.Name
 		mcp.NameEditor.SetText(item.Name)
 		mcp.CommandEditor.SetText(item.Command)
-		mcp.ArgsEditor.SetText(mcpJSONList(item.Args))
-		mcp.EnvEditor.SetText(mcpJSONList(item.Env))
+		mcp.ArgsEditor.SetText(mcpArgsText(item.Args))
+		mcp.EnvEditor.SetText(mcpEnvText(item.Env))
+		mcp.initialName = mcp.NameEditor.Text()
+		mcp.initialCommand = mcp.CommandEditor.Text()
+		mcp.initialArgs = mcp.ArgsEditor.Text()
+		mcp.initialEnv = mcp.EnvEditor.Text()
 		c.setMCPSyncRevision(revision)
 		return
 	}
@@ -82,17 +87,77 @@ func (c *Component) setMCPSyncRevision(revision uint64) {
 	}
 }
 
+func (c *Component) ClearMCPIntegrationEditors() { c.clearMCPEditors() }
+
 func (c *Component) clearMCPEditors() {
 	c.mcp.NameEditor.SetText("")
 	c.mcp.CommandEditor.SetText("")
 	c.mcp.ArgsEditor.SetText("")
 	c.mcp.EnvEditor.SetText("")
 	c.mcp.ConfirmDelete = false
+	c.mcp.coreBaselineReset()
 }
 
-func (c *Component) ClearMCPIntegrationEditors() { c.clearMCPEditors() }
+func (m *MCPWidgets) coreBaselineReset() {
+	m.initialName, m.initialCommand, m.initialArgs, m.initialEnv = "", "", "", ""
+}
 
-func mcpJSONList(values []string) string {
+func (m *MCPWidgets) dirty() bool {
+	if !m.FormVisible {
+		return false
+	}
+	return m.NameEditor.Text() != m.initialName ||
+		m.CommandEditor.Text() != m.initialCommand ||
+		m.ArgsEditor.Text() != m.initialArgs ||
+		m.EnvEditor.Text() != m.initialEnv
+}
+
+func mcpArgsText(args []string) string {
+	if len(args) == 0 {
+		return ""
+	}
+	return strings.Join(args, "\n")
+}
+
+func mcpEnvText(env []string) string {
+	if len(env) == 0 {
+		return ""
+	}
+	return strings.Join(env, "\n")
+}
+
+func parseMCPArgLines(raw string) []string {
+	var values []string
+	for _, line := range strings.Split(strings.ReplaceAll(raw, "\r\n", "\n"), "\n") {
+		line = strings.TrimSpace(line)
+		if line != "" {
+			values = append(values, line)
+		}
+	}
+	return values
+}
+
+func parseMCPEnvLines(raw string) []string {
+	tokens := strings.FieldsFunc(raw, func(r rune) bool {
+		return r == '\n' || r == '\r' || r == ',' || r == ' ' || r == '\t'
+	})
+	values := make([]string, 0, len(tokens))
+	seen := make(map[string]struct{}, len(tokens))
+	for _, token := range tokens {
+		token = strings.TrimSpace(token)
+		if token == "" {
+			continue
+		}
+		if _, exists := seen[token]; exists {
+			continue
+		}
+		seen[token] = struct{}{}
+		values = append(values, token)
+	}
+	return values
+}
+
+func encodeMCPList(values []string) string {
 	if len(values) == 0 {
 		return "[]"
 	}
@@ -103,70 +168,169 @@ func mcpJSONList(values []string) string {
 	return string(encoded)
 }
 
-// LayoutMCP owns the MCP settings view, form state, and destructive-action flow.
+func (c *Component) openNewMCPForm() {
+	mcp := &c.mcp
+	mcp.FormVisible = true
+	mcp.SelectedName = ""
+	mcp.EditorKey = ""
+	mcp.ConfirmDelete = false
+	mcp.ShowValidation = false
+	c.clearMCPEditors()
+}
+
+func (c *Component) closeMCPForm() {
+	mcp := &c.mcp
+	mcp.FormVisible, mcp.SelectedName, mcp.EditorKey, mcp.ConfirmDelete, mcp.ShowValidation = false, "", "", false, false
+	c.clearMCPEditors()
+}
+
+// LayoutMCP owns the MCP master-detail page and sticky reconnect footer.
 func (c *Component) LayoutMCP(gtx layout.Context, input MCPInput) layout.Dimensions {
+	gtx = fillSettingsConstraints(gtx)
+	body := layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+		gtx = fillSettingsConstraints(gtx)
+		if input.Compact {
+			if c.mcp.FormVisible {
+				return c.layoutMCPEditorPane(gtx, input, true)
+			}
+			return c.layoutMCPListPane(gtx, input)
+		}
+		listWidth := gtx.Dp(unit.Dp(252))
+		return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				gtx.Constraints.Min.X = listWidth
+				gtx.Constraints.Max.X = listWidth
+				return c.layoutMCPListPane(gtx, input)
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layoutSettingsVerticalDivider(gtx, input.Chrome)
+			}),
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				if c.mcp.FormVisible {
+					return c.layoutMCPEditorPane(gtx, input, false)
+				}
+				return c.layoutMCPEmptyPane(gtx, input.Chrome)
+			}),
+		)
+	})
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		body,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return c.layoutMCPFooter(gtx, input)
+		}),
+	)
+}
+
+func (c *Component) layoutMCPListPane(gtx layout.Context, input MCPInput) layout.Dimensions {
+	gtx = fillSettingsConstraints(gtx)
 	mcp, chrome := &c.mcp, input.Chrome
-	items := input.Integrations
 	enabled := !input.Updating && !input.Reconnecting
 	children := []layout.FlexChild{
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return chrome.PanelTitle(gtx, "MCP integrations") }),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			summary := "No MCP integrations configured"
-			if len(items) == 1 {
-				summary = "1 active MCP integration · Select an integration card to edit"
-			} else if len(items) > 1 {
-				summary = fmt.Sprintf("%d active MCP integrations · Select an integration card to edit", len(items))
-			}
-			return chrome.Inset(gtx, layout.Inset{Top: 2, Bottom: 10}, func(gtx layout.Context) layout.Dimensions {
-				return chrome.Label(gtx, summary, unit.Sp(12), font.Normal, chrome.Colors.OnSurfaceVariant, 2)
+			return uikit.Inset{Top: 12, Bottom: 8, Left: 14, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						return layoutSettingsSectionLabel(gtx, chrome, "MCP INTEGRATIONS")
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return layoutSettingsOutlineButton(gtx, chrome, &mcp.FormToggleButton, "+ Add", enabled, func() {
+							c.navigate(func() { c.openNewMCPForm() })
+						})
+					}),
+				)
 			})
 		}),
 	}
-	if len(items) == 0 && !mcp.FormVisible {
-		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return chrome.Inset(gtx, layout.Inset{Bottom: 8}, func(gtx layout.Context) layout.Dimensions {
-				return chrome.BorderSurface(gtx, unit.Dp(8), chrome.Colors.Surface, chrome.Colors.OutlineVariant, 1, func(gtx layout.Context) layout.Dimensions {
-					return chrome.Inset(gtx, layout.Inset{Top: 14, Bottom: 14, Left: 16, Right: 16}, func(gtx layout.Context) layout.Dimensions {
-						return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return chrome.Label(gtx, "No MCP integrations configured", unit.Sp(14), font.SemiBold, chrome.Colors.OnSurface, 1)
-							}),
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return chrome.Inset(gtx, layout.Inset{Top: 4}, func(gtx layout.Context) layout.Dimensions {
-									return chrome.Label(gtx, "Add a stdio server definition below to connect external tools like GitHub, Memory, or Filesystem to your Protonman sessions.", unit.Sp(12), font.Normal, chrome.Colors.OnSurfaceVariant, 3)
-								})
-							}),
-						)
+	children = append(children, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+		if gtx.Constraints.Max.X > 0 {
+			gtx.Constraints.Min.X = gtx.Constraints.Max.X
+		}
+		rows := len(input.Integrations)
+		if rows == 0 {
+			rows = 1
+		}
+		c.mcpList.Axis = layout.Vertical
+		return c.mcpList.Layout(gtx, rows, func(gtx layout.Context, index int) layout.Dimensions {
+			if len(input.Integrations) == 0 {
+				return uikit.Inset{Left: 12, Right: 12, Bottom: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return chrome.BorderSurface(gtx, uikit.ShapeLarge, chrome.Colors.SurfaceContainerLow, chrome.Colors.OutlineVariant, 1, func(gtx layout.Context) layout.Dimensions {
+						return uikit.Inset{Top: 14, Bottom: 14, Left: 14, Right: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									return chrome.Label(gtx, "No MCP integrations configured", uikit.TextLabelLarge, font.SemiBold, chrome.Colors.OnSurface, 1)
+								}),
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									return uikit.Inset{Top: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+										return chrome.Label(gtx, "Add a stdio server definition to connect external tools like GitHub, Memory, or Filesystem to your Protonman sessions.", uikit.TextLabelSmall, font.Normal, chrome.Colors.OnSurfaceVariant, 3)
+									})
+								}),
+							)
+						})
 					})
+				})
+			}
+			item := input.Integrations[index]
+			return uikit.Inset{Left: 12, Right: 12, Bottom: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				selected := item.Name == mcp.SelectedName && mcp.FormVisible
+				return c.LayoutMCPIntegrationRow(gtx, item, selected, enabled, chrome)
+			})
+		})
+	}))
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+}
+
+func (c *Component) layoutMCPEditorPane(gtx layout.Context, input MCPInput, compact bool) layout.Dimensions {
+	gtx = fillSettingsConstraints(gtx)
+	enabled := !input.Updating && !input.Reconnecting
+	children := make([]layout.FlexChild, 0, 2)
+	if compact {
+		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return uikit.Inset{Top: 6, Bottom: 2, Left: 10, Right: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layoutSettingsBackRow(gtx, input.Chrome, &c.mcp.BackButton, "MCP Integrations", func() {
+					c.navigate(func() { c.closeMCPForm() })
 				})
 			})
 		}))
 	}
-	for _, item := range items {
-		item := item
-		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return c.LayoutMCPIntegrationRow(gtx, item, item.Name == mcp.SelectedName && mcp.FormVisible, enabled, chrome)
-		}))
+	topInset := unit.Dp(14)
+	if compact {
+		topInset = 4
 	}
-	if enabled && mcp.FormToggleButton.Clicked(gtx) {
-		mcp.FormVisible, mcp.SelectedName, mcp.EditorKey, mcp.ConfirmDelete = true, "", "", false
-		c.clearMCPEditors()
-		gtx.Execute(op.InvalidateCmd{})
-	}
-	if !mcp.FormVisible {
-		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return chrome.Inset(gtx, layout.Inset{Top: 6, Bottom: 8}, func(gtx layout.Context) layout.Dimensions {
-				return chrome.Button(gtx, &mcp.FormToggleButton, "+ Add MCP Integration", enabled, nil)
+	children = append(children, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+		if gtx.Constraints.Max.X > 0 {
+			gtx.Constraints.Min.X = gtx.Constraints.Max.X
+		}
+		c.mcpForm.Axis = layout.Vertical
+		return c.mcpForm.Layout(gtx, 1, func(gtx layout.Context, _ int) layout.Dimensions {
+			if gtx.Constraints.Max.X > 0 {
+				gtx.Constraints.Min.X = gtx.Constraints.Max.X
+			}
+			return uikit.Inset{Top: topInset, Bottom: 18, Left: 14, Right: 16}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return c.layoutMCPConfigurationCard(gtx, input, enabled, compact)
 			})
-		}))
-	}
-	if mcp.FormVisible {
-		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return chrome.Inset(gtx, layout.Inset{Top: 10, Bottom: 8}, func(gtx layout.Context) layout.Dimensions {
-				return c.layoutMCPConfigurationCard(gtx, input, enabled)
-			})
-		}))
-	}
+		})
+	}))
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+}
+
+func (c *Component) layoutMCPEmptyPane(gtx layout.Context, chrome Chrome) layout.Dimensions {
+	gtx = fillSettingsConstraints(gtx)
+	return uikit.Inset{Top: 28, Bottom: 20, Left: 24, Right: 24}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return chrome.Label(gtx, "Select an integration", uikit.TextTitleMedium, font.SemiBold, chrome.Colors.OnSurface, 1)
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return uikit.Inset{Top: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return chrome.Label(gtx, "Choose an MCP integration from the list to edit its command, arguments, or environment keys, or add a new stdio server.", uikit.TextLabelSmall, font.Normal, chrome.Colors.OnSurfaceVariant, 3)
+				})
+			}),
+		)
+	})
+}
+
+func (c *Component) layoutMCPFooter(gtx layout.Context, input MCPInput) layout.Dimensions {
+	mcp, chrome := &c.mcp, input.Chrome
 	reconnectEnabled := input.Connected && !input.Updating && !input.Reconnecting && !input.SessionBusy
 	reconnectLabel := "Reconnect ACP"
 	if input.Reconnecting {
@@ -183,165 +347,246 @@ func (c *Component) LayoutMCP(gtx layout.Context, input MCPInput) layout.Dimensi
 	case input.SessionBusy:
 		status = "Reconnect is unavailable while a session is active"
 	}
-	children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-		return chrome.Inset(gtx, layout.Inset{Top: 12, Bottom: 8}, func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle, Spacing: layout.SpaceBetween}.Layout(gtx,
-				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					return chrome.Inset(gtx, layout.Inset{Right: 12}, func(gtx layout.Context) layout.Dimensions {
-						return chrome.Label(gtx, status, unit.Sp(11), font.Normal, statusColor, 3)
-					})
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return chrome.Button(gtx, &mcp.ReconnectButton, reconnectLabel, reconnectEnabled, input.OnReconnect)
-				}),
-			)
-		})
-	}))
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		layout.Rigid(chrome.Divider),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return uikit.Inset{Top: 10, Bottom: 12, Left: 16, Right: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						return uikit.Inset{Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return chrome.Label(gtx, status, uikit.TextLabelSmall, font.Normal, statusColor, 3)
+						})
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return layoutSettingsOutlineButton(gtx, chrome, &mcp.ReconnectButton, reconnectLabel, reconnectEnabled, input.OnReconnect)
+					}),
+				)
+			})
+		}),
+	)
 }
 
-func (c *Component) layoutMCPConfigurationCard(gtx layout.Context, input MCPInput, enabled bool) layout.Dimensions {
+func (c *Component) layoutMCPConfigurationCard(gtx layout.Context, input MCPInput, enabled, compact bool) layout.Dimensions {
 	mcp, chrome := &c.mcp, input.Chrome
 	isEditing := mcp.SelectedName != ""
 	title := "Add New MCP Integration"
 	if isEditing {
 		title = "Edit MCP: " + mcp.SelectedName
 	}
-	canRemove := enabled && isEditing
-	canSave := enabled && strings.TrimSpace(mcp.NameEditor.Text()) != "" && strings.TrimSpace(mcp.CommandEditor.Text()) != ""
 	if gtx.Constraints.Max.X > 0 {
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
 	}
-	return chrome.BorderSurface(gtx, unit.Dp(8), chrome.Colors.SurfaceContainerHigh, chrome.Colors.OutlineVariant, 1, func(gtx layout.Context) layout.Dimensions {
-		if gtx.Constraints.Max.X > 0 {
-			gtx.Constraints.Min.X = gtx.Constraints.Max.X
-		}
-		return chrome.Inset(gtx, layout.Inset{Top: 16, Bottom: 16, Left: 16, Right: 16}, func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle, Spacing: layout.SpaceBetween}.Layout(gtx,
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return chrome.Label(gtx, title, unit.Sp(16), font.Bold, chrome.Colors.OnSurface, 1)
-						}),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							if mcp.CloseButton.Clicked(gtx) {
-								mcp.FormVisible, mcp.SelectedName, mcp.EditorKey, mcp.ConfirmDelete = false, "", "", false
-								c.clearMCPEditors()
-								gtx.Execute(op.InvalidateCmd{})
-							}
-							return chrome.ActionIcon(gtx, uikit.IconClose, 12, chrome.Colors.OnSurfaceVariant)
-						}),
-					)
+	children := []layout.FlexChild{
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					return chrome.Label(gtx, title, uikit.TextTitleMedium, font.SemiBold, chrome.Colors.OnSurface, 1)
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					if isEditing {
+					if compact {
 						return layout.Dimensions{}
 					}
-					return chrome.Inset(gtx, layout.Inset{Top: 10}, func(gtx layout.Context) layout.Dimensions { return c.LayoutMCPPresets(gtx, enabled, chrome) })
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return chrome.Inset(gtx, layout.Inset{Top: 8, Bottom: 10}, func(gtx layout.Context) layout.Dimensions {
-						return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
-							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-								return chrome.Editor(gtx, "Name", &mcp.NameEditor, enabled)
-							}),
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions { return layout.Spacer{Width: unit.Dp(12)}.Layout(gtx) }),
-							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-								return chrome.Editor(gtx, "Command", &mcp.CommandEditor, enabled)
-							}),
-						)
-					})
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return chrome.Inset(gtx, layout.Inset{Bottom: 10}, func(gtx layout.Context) layout.Dimensions {
-						return chrome.Editor(gtx, "Arguments (flags or space-separated, e.g. -y @modelcontextprotocol/server-github)", &mcp.ArgsEditor, enabled)
-					})
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return chrome.Inset(gtx, layout.Inset{Bottom: 6}, func(gtx layout.Context) layout.Dimensions {
-						return chrome.Editor(gtx, "Environment keys (space or comma-separated, e.g. GITHUB_TOKEN)", &mcp.EnvEditor, enabled)
-					})
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return chrome.Inset(gtx, layout.Inset{Bottom: 4}, func(gtx layout.Context) layout.Dimensions {
-						return chrome.Label(gtx, "Environment values are read from the Protonman process at runtime and never persisted to disk.", unit.Sp(11), font.Normal, chrome.Colors.OnSurfaceVariant, 2)
-					})
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return c.layoutMCPActions(gtx, input, enabled, canRemove, canSave)
+					if enabled && mcp.CloseButton.Clicked(gtx) {
+						c.navigate(func() { c.closeMCPForm() })
+					}
+					return layoutSettingsIconButton(gtx, chrome, &mcp.CloseButton, uikit.IconClose, unit.Dp(28), "Close MCP editor", enabled)
 				}),
 			)
-		})
-	})
-}
-
-func (c *Component) layoutMCPActions(gtx layout.Context, input MCPInput, enabled, canRemove, canSave bool) layout.Dimensions {
-	mcp, chrome := &c.mcp, input.Chrome
-	if mcp.ConfirmDelete {
-		return chrome.Inset(gtx, layout.Inset{Top: 12}, func(gtx layout.Context) layout.Dimensions {
-			return chrome.BorderSurface(gtx, unit.Dp(4), chrome.Colors.ErrorContainer, chrome.Colors.ErrorContainer, 1, func(gtx layout.Context) layout.Dimensions {
-				return chrome.Inset(gtx, layout.Inset{Top: 10, Bottom: 10, Left: 12, Right: 12}, func(gtx layout.Context) layout.Dimensions {
+		}),
+	}
+	if !isEditing {
+		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return uikit.Inset{Top: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return c.LayoutMCPPresets(gtx, enabled, chrome)
+			})
+		}))
+	}
+	name := strings.TrimSpace(mcp.NameEditor.Text())
+	command := strings.TrimSpace(mcp.CommandEditor.Text())
+	nameError := ""
+	if mcp.ShowValidation && name == "" {
+		nameError = "Name is required."
+	}
+	commandError := ""
+	if mcp.ShowValidation && command == "" {
+		commandError = "Command is required."
+	}
+	envError := ""
+	if mcp.ShowValidation {
+		for _, key := range parseMCPEnvLines(mcp.EnvEditor.Text()) {
+			if strings.Contains(key, "=") {
+				envError = "Use variable names only; values are read from the process environment."
+				break
+			}
+		}
+	}
+	nameField := func(gtx layout.Context) layout.Dimensions {
+		return layoutSettingsEditor(gtx, chrome, "Name", "", &mcp.NameEditor, enabled, unit.Dp(38), nameError)
+	}
+	commandField := func(gtx layout.Context) layout.Dimensions {
+		return layoutSettingsEditor(gtx, chrome, "Command", "", &mcp.CommandEditor, enabled, unit.Dp(38), commandError)
+	}
+	argsHeight := unit.Dp(76)
+	envHeight := unit.Dp(62)
+	if compact {
+		argsHeight = 60
+		envHeight = 48
+	}
+	children = append(children,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return uikit.Inset{Top: 12, Bottom: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				if gtx.Constraints.Max.X < gtx.Dp(380) {
 					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions { return nameField(gtx) }),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return chrome.Label(gtx, "Delete this MCP integration? This cannot be undone.", unit.Sp(12), font.SemiBold, chrome.Colors.OnErrorContainer, 2)
-						}),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return chrome.Inset(gtx, layout.Inset{Top: 8}, func(gtx layout.Context) layout.Dimensions {
-								return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle, Spacing: layout.SpaceBetween}.Layout(gtx,
-									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-										return chrome.Button(gtx, &mcp.CancelDeleteButton, "Cancel", enabled, func() { mcp.ConfirmDelete = false })
-									}),
-									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-										return chrome.DangerButton(gtx, &mcp.ConfirmDeleteButton, "Confirm Delete", enabled, func() {
-											target := mcp.SelectedName
-											c.closeMCPForm()
-											if input.OnRemove != nil {
-												input.OnRemove(target)
-											}
-										})
-									}),
-								)
-							})
+							return uikit.Inset{Top: 10}.Layout(gtx, commandField)
 						}),
 					)
-				})
-			})
-		})
-	}
-	return chrome.Inset(gtx, layout.Inset{Top: 14}, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				if !canRemove {
-					return layout.Dimensions{}
 				}
-				return chrome.DangerButton(gtx, &mcp.RemoveButton, "Remove integration", canRemove, func() { mcp.ConfirmDelete = true })
-			}),
-			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return layout.Spacer{}.Layout(gtx) }),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return nameField(gtx) }),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions { return layout.Spacer{Width: unit.Dp(10)}.Layout(gtx) }),
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return commandField(gtx) }),
+				)
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return uikit.Inset{Bottom: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return chrome.Inset(gtx, layout.Inset{Right: 8}, func(gtx layout.Context) layout.Dimensions {
-							return chrome.Button(gtx, &mcp.CancelButton, "Cancel", enabled, func() { c.closeMCPForm(); gtx.Execute(op.InvalidateCmd{}) })
-						})
+						return layoutSettingsEditor(gtx, chrome, "Arguments", "", &mcp.ArgsEditor, enabled, argsHeight, "")
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return chrome.PrimaryButton(gtx, &mcp.SaveButton, "Save integration", canSave, func() {
-							name, command, args, env := mcp.NameEditor.Text(), mcp.CommandEditor.Text(), mcp.ArgsEditor.Text(), mcp.EnvEditor.Text()
-							c.closeMCPForm()
-							if input.OnSave != nil {
-								input.OnSave(name, command, args, env)
-							}
+						return uikit.Inset{Top: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return chrome.Label(gtx, "One argument per line; spaces are preserved.", uikit.TextLabelSmall, font.Normal, chrome.Colors.OnSurfaceVariant, 1)
 						})
 					}),
 				)
-			}),
-		)
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return uikit.Inset{Bottom: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return layoutSettingsEditor(gtx, chrome, "Environment variable names", "", &mcp.EnvEditor, enabled, envHeight, envError)
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return uikit.Inset{Top: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return chrome.Label(gtx, "Variable names only; values come from the process environment.", uikit.TextLabelSmall, font.Normal, chrome.Colors.OnSurfaceVariant, 1)
+						})
+					}),
+				)
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return c.layoutMCPActions(gtx, input, enabled)
+		}),
+	)
+	return chrome.BorderSurface(gtx, uikit.ShapeLarge, chrome.Colors.SurfaceContainerLow, chrome.Colors.OutlineVariant, 1, func(gtx layout.Context) layout.Dimensions {
+		return uikit.Inset{Top: 16, Bottom: 16, Left: 16, Right: 16}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+		})
 	})
 }
 
-func (c *Component) closeMCPForm() {
-	c.mcp.FormVisible, c.mcp.SelectedName, c.mcp.EditorKey, c.mcp.ConfirmDelete = false, "", "", false
-	c.clearMCPEditors()
+func (c *Component) layoutMCPActions(gtx layout.Context, input MCPInput, enabled bool) layout.Dimensions {
+	mcp, chrome := &c.mcp, input.Chrome
+	isEditing := mcp.SelectedName != ""
+	if mcp.ConfirmDelete && isEditing {
+		return chrome.BorderSurface(gtx, uikit.ShapeSmall, chrome.Colors.ErrorContainer, chrome.Colors.ErrorContainer, 1, func(gtx layout.Context) layout.Dimensions {
+			return uikit.Inset{Top: 10, Bottom: 10, Left: 12, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return chrome.Label(gtx, "Delete this MCP integration? This cannot be undone.", uikit.TextLabelSmall, font.SemiBold, chrome.Colors.OnErrorContainer, 2)
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return uikit.Inset{Top: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									return chrome.Button(gtx, &mcp.CancelDeleteButton, "Cancel", enabled, func() { mcp.ConfirmDelete = false })
+								}),
+								layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return layout.Spacer{}.Layout(gtx) }),
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									return chrome.DangerButton(gtx, &mcp.ConfirmDeleteButton, "Confirm Delete", enabled, func() {
+										target := mcp.SelectedName
+										c.closeMCPForm()
+										if input.OnRemove != nil {
+											input.OnRemove(target)
+										}
+									})
+								}),
+							)
+						})
+					}),
+				)
+			})
+		})
+	}
+	save := func(gtx layout.Context) layout.Dimensions {
+		return chrome.PrimaryButton(gtx, &mcp.SaveButton, "Save integration", enabled, func() {
+			mcp.ShowValidation = true
+			name := strings.TrimSpace(mcp.NameEditor.Text())
+			command := strings.TrimSpace(mcp.CommandEditor.Text())
+			envKeys := parseMCPEnvLines(mcp.EnvEditor.Text())
+			invalid := name == "" || command == "" || strings.Contains(mcp.EnvEditor.Text(), "=")
+			if invalid {
+				return
+			}
+			argsJSON := encodeMCPList(parseMCPArgLines(mcp.ArgsEditor.Text()))
+			envJSON := encodeMCPList(envKeys)
+			c.closeMCPForm()
+			if input.OnSave != nil {
+				input.OnSave(name, command, argsJSON, envJSON)
+			}
+		})
+	}
+	cancel := func(gtx layout.Context) layout.Dimensions {
+		return chrome.Button(gtx, &mcp.CancelButton, "Cancel", enabled, func() {
+			c.closeMCPForm()
+			gtx.Execute(op.InvalidateCmd{})
+		})
+	}
+	deleteButton := func(gtx layout.Context) layout.Dimensions {
+		if !isEditing {
+			return layout.Dimensions{}
+		}
+		return chrome.DangerButton(gtx, &mcp.RemoveButton, "Remove integration", enabled, func() {
+			mcp.ConfirmDelete = true
+		})
+	}
+	if gtx.Constraints.Max.X > 0 && gtx.Constraints.Max.X < gtx.Dp(340) {
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				if !isEditing {
+					return layout.Dimensions{}
+				}
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Rigid(deleteButton),
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return layout.Spacer{}.Layout(gtx) }),
+				)
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return uikit.Inset{Top: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions { return layout.Spacer{}.Layout(gtx) }),
+						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return layout.Spacer{}.Layout(gtx) }),
+						layout.Rigid(cancel),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return uikit.Inset{Left: 8}.Layout(gtx, save)
+						}),
+					)
+				})
+			}),
+		)
+	}
+	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+		layout.Rigid(deleteButton),
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return layout.Spacer{}.Layout(gtx) }),
+		layout.Rigid(cancel),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return uikit.Inset{Left: 8}.Layout(gtx, save)
+		}),
+	)
 }
 
 func compactMCPError(value string, maxRunes int) string {

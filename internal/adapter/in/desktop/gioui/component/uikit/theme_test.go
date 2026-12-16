@@ -9,7 +9,7 @@ import (
 )
 
 func TestThemeTextContrast(t *testing.T) {
-	for _, mode := range []string{"light", "dark", "macos-light", "macos-dark", "slate-light", "slate-dark"} {
+	for _, mode := range []string{"latte", "frappe", "macchiato", "mocha"} {
 		t.Run(mode, func(t *testing.T) {
 			theme := NewTheme(mode)
 			pairs := []struct {
@@ -63,4 +63,21 @@ func linearChannel(value uint8) float64 {
 		return channel / 12.92
 	}
 	return math.Pow((channel+0.055)/1.055, 2.4)
+}
+
+func TestCatppuccinAccentAndLegacyFlavorMapping(t *testing.T) {
+	latte := ColorsForMode("latte")
+	mocha := ColorsForMode("mocha")
+	if latte.Primary != rgba(0x8839ef) {
+		t.Fatalf("latte accent = %#v, want Catppuccin Mauve #8839ef", latte.Primary)
+	}
+	if mocha.Primary != rgba(0xcba6f7) {
+		t.Fatalf("mocha accent = %#v, want Catppuccin Mauve #cba6f7", mocha.Primary)
+	}
+	if ColorsForMode("slate-dark") != ColorsForMode("mocha") {
+		t.Fatal("legacy slate-dark should resolve to Mocha")
+	}
+	if ColorsForMode("macos-light") != ColorsForMode("latte") {
+		t.Fatal("legacy macos-light should resolve to Latte")
+	}
 }

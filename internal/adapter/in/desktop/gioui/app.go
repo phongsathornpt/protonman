@@ -5,6 +5,8 @@ package gioui
 import (
 	"context"
 	"os"
+	"runtime/debug"
+	"sync/atomic"
 	"time"
 
 	"gioui.org/app"
@@ -59,8 +61,13 @@ func Run(ctx context.Context, mcpIntegrations application.MCPIntegrations, prefe
 	// the shell and this function's theme bookkeeping. The poller below merely
 	// requests a frame; the actual check happens in FrameEvent.
 	var view *shell.Shell
+	// systemThemeActive mirrors configuredTheme == "system" for the poller
+	// goroutine; without it the poller would force a full frame every tick
+	// even when the theme cannot change.
+	var systemThemeActive atomic.Bool
 	applyTheme := func(newConfigured string) {
 		configuredTheme = uikit.NormalizeThemeMode(newConfigured)
+		systemThemeActive.Store(configuredTheme == "system")
 		systemDark = uikit.IsSystemDarkMode()
 		view.SetSystemDark(systemDark)
 		resolved := uikit.ResolveThemeMode(configuredTheme, systemDark)
@@ -105,10 +112,17 @@ func Run(ctx context.Context, mcpIntegrations application.MCPIntegrations, prefe
 	})
 
 	view.SetSystemDark(systemDark)
+	systemThemeActive.Store(configuredTheme == "system")
 
 	// A "system" theme follows the OS appearance. The poller only requests a
 	// repaint; FrameEvent performs the (rate-limited) OS check on the event-loop
-	// goroutine so the shell is never mutated concurrently with Layout.
+	// goroutine so the shell is never mutated concurrently with Layout. The
+	// same poller returns heap pages to the OS after sustained frame idle:
+	// live heap is small, but arena pages touched by transients otherwise
+	// stay resident until the scavenger dribbles them back.
+	var lastFrameNano atomic.Int64
+	var lastIdleFreeNano atomic.Int64
+	lastFrameNano.Store(time.Now().UnixNano())
 	go func() {
 		ticker := time.NewTicker(themePollInterval)
 		defer ticker.Stop()
@@ -117,7 +131,15 @@ func Run(ctx context.Context, mcpIntegrations application.MCPIntegrations, prefe
 			case <-windowContext.Done():
 				return
 			case <-ticker.C:
-				window.Invalidate()
+				if systemThemeActive.Load() {
+					window.Invalidate()
+				}
+				now := time.Now()
+				if now.Sub(time.Unix(0, lastFrameNano.Load())) >= 30*time.Second &&
+					now.UnixNano()-lastIdleFreeNano.Load() >= int64(30*time.Second) &&
+					lastIdleFreeNano.CompareAndSwap(lastIdleFreeNano.Load(), now.UnixNano()) {
+					go debug.FreeOSMemory()
+				}
 			}
 		}
 	}()
@@ -132,6 +154,7 @@ func Run(ctx context.Context, mcpIntegrations application.MCPIntegrations, prefe
 				applyTheme("system")
 			}
 		case app.FrameEvent:
+			lastFrameNano.Store(time.Now().UnixNano())
 			if configuredTheme == "system" && time.Since(lastThemeCheck) >= themePollInterval {
 				lastThemeCheck = time.Now()
 				applyTheme("system")

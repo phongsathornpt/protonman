@@ -571,6 +571,37 @@ func TestFinishSessionHistoryAppliesStagedEvents(t *testing.T) {
 	}
 }
 
+func TestHistoryReplayChunksBecomeSeparateTimelineItems(t *testing.T) {
+	controller := newTestController()
+	controller.state.ActiveSessionID = "session-1"
+	controller.contextRefresh = &sessionRefreshTracker{inFlight: map[string]bool{"session-1": true}}
+	controller.memoryRefresh = &sessionRefreshTracker{inFlight: map[string]bool{"session-1": true}}
+	controller.runtimeRefresh = &sessionRefreshTracker{inFlight: map[string]bool{"session-1": true}}
+	controller.histories["session-1"] = HistoryStateLoading
+
+	// Replay sends one whole stored message per notification; consecutive
+	// assistant messages must not merge into a single timeline item.
+	controller.handleACPEvent(sessionChunkEvent("session-1", "agent_message_chunk", "Historical tool read failed [permission_denied]: no permission prompt is configured"))
+	controller.handleACPEvent(sessionChunkEvent("session-1", "agent_message_chunk", "Historical tool git failed [permission_denied]: no permission prompt is configured"))
+	controller.handleACPEvent(sessionChunkEvent("session-1", "agent_message_chunk", "file README.md"))
+
+	controller.finishSessionHistoryLoad(controller.client, "session-1", nil)
+
+	got := controller.state.Sessions[0].Timeline
+	if len(got) != 3 {
+		t.Fatalf("replayed timeline items = %d, want 3 separate items: %#v", len(got), got)
+	}
+	for index, want := range []string{
+		"Historical tool read failed [permission_denied]: no permission prompt is configured",
+		"Historical tool git failed [permission_denied]: no permission prompt is configured",
+		"file README.md",
+	} {
+		if got[index].Text != want || got[index].Kind != desktopstate.TimelineAssistant {
+			t.Fatalf("item %d = %#v, want assistant %q", index, got[index], want)
+		}
+	}
+}
+
 func TestFinishSessionHistoryTrimsOverflowedStagingToRecentEvents(t *testing.T) {
 	controller := newTestController()
 	controller.state.ActiveSessionID = "session-1"
@@ -1041,23 +1072,31 @@ func TestUpsertTimelineItemLockedMergeAndAppend(t *testing.T) {
 		{ID: "assistant-1", Kind: desktopstate.TimelineAssistant, Text: "hello"},
 	}}
 
-	delta := upsertTimelineItemLocked(session, desktopstate.TimelineItem{
+	c := &controller{}
+	delta := c.upsertTimelineItemLocked(session, desktopstate.TimelineItem{
 		ID: "assistant-1", Kind: desktopstate.TimelineAssistant, Text: " world",
 	})
 	if len(session.Timeline) != 1 || session.Timeline[0].Text != "hello world" {
 		t.Fatalf("merged timeline = %#v", session.Timeline)
 	}
+	if session.Timeline[0].Rev == 0 {
+		t.Fatalf("merged timeline item has no revision: %#v", session.Timeline[0])
+	}
+	mergedRev := session.Timeline[0].Rev
 	if want := len(" world"); delta != want {
 		t.Fatalf("merge delta = %d, want %d", delta, want)
 	}
 
 	appended := desktopstate.TimelineItem{ID: "tool-1", Kind: desktopstate.TimelineTool, Title: "read", Status: "completed"}
 	before := len(session.Timeline)
-	if delta := upsertTimelineItemLocked(session, appended); delta != timelineItemSize(appended) {
+	if delta := c.upsertTimelineItemLocked(session, appended); delta != timelineItemSize(appended) {
 		t.Fatalf("append delta = %d, want %d", delta, timelineItemSize(appended))
 	}
 	if len(session.Timeline) != before+1 || session.Timeline[before].ID != "tool-1" {
 		t.Fatalf("appended timeline = %#v", session.Timeline)
+	}
+	if rev := session.Timeline[before].Rev; rev == 0 || rev == mergedRev {
+		t.Fatalf("appended timeline item revision = %d, want fresh non-zero distinct from merged %d", rev, mergedRev)
 	}
 }
 

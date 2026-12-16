@@ -17,9 +17,13 @@ import (
 )
 
 // Shape tokens. Corner radii are the only radius vocabulary the desktop uses.
+// Assignment rule:
+//   - ShapeSmall: inline badges, compact row/icon actions
+//   - ShapeMedium: inputs, buttons, sidebar rows, popover panels
+//   - ShapeExtraLarge: cards, modals, and the composer surface
+//   - ShapeFull: interactive chips/pills and circular elements
 const (
 	ShapeNone       unit.Dp = 0
-	ShapeExtraSmall unit.Dp = 3
 	ShapeSmall      unit.Dp = 6
 	ShapeMedium     unit.Dp = 8
 	ShapeLarge      unit.Dp = 12
@@ -63,19 +67,19 @@ const (
 )
 
 // Text tokens, following the Material type scale names the desktop mirrors.
+// LabelSmall stays at 12sp: it is the floor for readable metadata on desktop.
 const (
-	TextDisplaySmall   unit.Sp = 30
-	TextHeadlineMedium unit.Sp = 24
-	TextHeadlineSmall  unit.Sp = 20
-	TextTitleLarge     unit.Sp = 18
-	TextTitleMedium    unit.Sp = 16
-	TextTitleSmall     unit.Sp = 14
-	TextBodyLarge      unit.Sp = 16
-	TextBodyMedium     unit.Sp = 14
-	TextBodySmall      unit.Sp = 12
-	TextLabelLarge     unit.Sp = 14
-	TextLabelMedium    unit.Sp = 12
-	TextLabelSmall     unit.Sp = 11
+	TextDisplaySmall  unit.Sp = 30
+	TextHeadlineSmall unit.Sp = 20
+	TextTitleLarge    unit.Sp = 18
+	TextTitleMedium   unit.Sp = 16
+	TextTitleSmall    unit.Sp = 14
+	TextBodyLarge     unit.Sp = 16
+	TextBodyMedium    unit.Sp = 14
+	TextBodySmall     unit.Sp = 12
+	TextLabelLarge    unit.Sp = 14
+	TextLabelMedium   unit.Sp = 13
+	TextLabelSmall    unit.Sp = 12
 )
 
 // Inset applies padding and relaxes the minimum constraints so padded content
@@ -113,6 +117,12 @@ func InterpolateColor(c1, c2 color.NRGBA, t float32) color.NRGBA {
 		B: uint8(float32(c1.B)*inv + float32(c2.B)*t + 0.5),
 		A: uint8(float32(c1.A)*inv + float32(c2.A)*t + 0.5),
 	}
+}
+
+// Darken blends c toward black by amount in [0.0, 1.0] while preserving alpha.
+// It gives pressed/active controls a tactile tint in both light and dark themes.
+func Darken(c color.NRGBA, amount float32) color.NRGBA {
+	return InterpolateColor(c, color.NRGBA{A: c.A}, amount)
 }
 
 // WithAlpha returns c with its alpha channel multiplied by factor in [0.0, 1.0].

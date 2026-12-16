@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"gioui.org/io/input"
+	"gioui.org/io/key"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/unit"
@@ -158,8 +159,8 @@ func TestInspectorProtonmanStreamlinedTabs(t *testing.T) {
 	// Protonman session should have 3 panels in Plan tab (Goal, Todo, Runtime)
 	view.inspectorComponent.SetActiveTab(0)
 	count := view.inspectorComponent.PanelCount(inspectorcomponent.Snapshot{})
-	if count != 3 {
-		t.Fatalf("Plan tab panel count = %d, want 3", count)
+	if count != 2 {
+		t.Fatalf("Plan tab panel count = %d, want 2", count)
 	}
 
 	// Render all panels in Plan tab
@@ -204,6 +205,7 @@ func TestSettingsModalOwnsTheWindowAcrossEveryTab(t *testing.T) {
 		settingscomponent.GeneralTab,
 		settingscomponent.ProvidersTab,
 		settingscomponent.MCPTab,
+		settingscomponent.AboutTab,
 	} {
 		sh.settingsComponent.SetActiveTab(tab)
 		var ops op.Ops
@@ -224,5 +226,52 @@ func TestSettingsModalOwnsTheWindowAcrossEveryTab(t *testing.T) {
 	sh.closeSettingsModal()
 	if sh.settingsComponent.IsOpen() {
 		t.Fatal("closeSettingsModal did not close the settings modal")
+	}
+}
+
+func TestSettingsEscapeWithDirtyEditorArmsGuard(t *testing.T) {
+	sh := New(NewTheme("dark"), Bindings{})
+	snapshot := controller.Snapshot{
+		Theme: "slate-dark", Status: "Connected",
+		State: desktopstate.State{
+			ActiveSessionID: "session-1",
+			Sessions:        []desktopstate.SessionState{{ID: "session-1", Title: "Test"}},
+			Providers: []desktopstate.ProviderState{
+				{ID: "acme", Name: "Acme", Protocol: "openai", BaseURL: "https://acme.test", IsConfigured: true},
+			},
+		},
+	}
+	sh.openSettingsModal()
+	sh.settingsComponent.SetActiveTab(settingscomponent.ProvidersTab)
+	sh.openProviderForm("acme", "Acme", "https://acme.test", "openai", "")
+	sh.settingsComponent.ProviderWidgets().NameEditor.SetText("Acme edited")
+
+	var ops op.Ops
+	var router input.Router
+	draw := func() {
+		ops.Reset()
+		gtx := layout.Context{
+			Ops:         &ops,
+			Constraints: layout.Exact(image.Pt(1180, 760)),
+			Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+			Now:         time.Unix(1, 0),
+			Source:      router.Source(),
+		}
+		sh.Layout(gtx, snapshot)
+		router.Frame(gtx.Ops)
+	}
+	draw()
+	draw()
+	router.Queue(key.Event{Name: key.NameEscape, State: key.Press})
+	draw()
+	if !sh.settingsComponent.IsOpen() {
+		t.Fatal("Escape with dirty edits must not close the settings modal")
+	}
+	if !sh.settingsComponent.GuardActive() {
+		t.Fatal("Escape with dirty edits must arm the inline unsaved-changes guard")
+	}
+	sh.settingsComponent.ConfirmDiscard()
+	if sh.settingsComponent.IsOpen() {
+		t.Fatal("Discard should close the clean modal")
 	}
 }

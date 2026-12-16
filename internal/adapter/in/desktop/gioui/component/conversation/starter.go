@@ -3,11 +3,14 @@
 package conversation
 
 import (
+	"image"
 	"image/color"
 
 	"gioui.org/font"
 	"gioui.org/layout"
 	"gioui.org/unit"
+
+	"github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/component/uikit"
 )
 
 type StarterPrompt struct {
@@ -27,10 +30,10 @@ const (
 )
 
 var starterPrompts = [...]StarterPrompt{
-	{Icon: StarterSearch, Title: "Explain codebase", Description: "Understand architecture & workflows", Prompt: "Explain the architecture, structure, and main workflows of this project."},
-	{Icon: StarterFolder, Title: "Find & fix bugs", Description: "Inspect changes & resolve edge cases", Prompt: "Inspect recent changes, find any bugs or edge cases, and propose fixes."},
-	{Icon: StarterTerminal, Title: "Run tests & verify", Description: "Execute test suite & analyze results", Prompt: "Run standard repository verification tests and report any failures."},
-	{Icon: StarterCompose, Title: "Refactor & optimize", Description: "Improve code clarity & performance", Prompt: "Help me refactor and optimize code for clarity, performance, and maintainability."},
+	{Icon: StarterSearch, Title: "Explore code", Description: "Trace architecture, entry points, and workflows", Prompt: "Explore this codebase: trace the architecture, entry points, and main workflows."},
+	{Icon: StarterCompose, Title: "Implement a change", Description: "Plan and implement a focused code change", Prompt: "Help me implement a focused change in this codebase."},
+	{Icon: StarterTerminal, Title: "Debug an issue", Description: "Reproduce the failure and isolate the root cause", Prompt: "Help me debug an issue: reproduce the failure, isolate the root cause, and propose a fix."},
+	{Icon: StarterFolder, Title: "Review changes", Description: "Inspect the current diff for bugs and risks", Prompt: "Review the current changes for bugs, risks, and missing verification."},
 }
 
 func StarterPrompts() []StarterPrompt { return starterPrompts[:] }
@@ -57,20 +60,32 @@ func (c *Component) LayoutStarterCard(gtx layout.Context, index int, chrome Star
 		background, border = chrome.SurfaceContainerHighest, chrome.Primary
 	}
 	return button.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return chrome.BorderSurface(gtx, unit.Dp(8), background, border, 1, func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Top: 10, Bottom: 10, Left: 12, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return chrome.BorderSurface(gtx, uikit.ShapeLarge, background, border, 1, func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Top: 12, Bottom: 12, Left: 12, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return layout.Inset{Right: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return chrome.Icon(gtx, prompt.Icon, 20, chrome.Primary) })
+						return layout.Inset{Right: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							size := gtx.Dp(30)
+							gtx.Constraints.Min = image.Pt(size, size)
+							gtx.Constraints.Max = image.Pt(size, size)
+							bg := uikit.WithAlpha(chrome.Primary, 0.14)
+							return chrome.BorderSurface(gtx, uikit.ShapeSmall, bg, uikit.WithAlpha(chrome.Primary, 0.35), 1, func(gtx layout.Context) layout.Dimensions {
+								gtx.Constraints.Min = image.Pt(size, size)
+								gtx.Constraints.Max = image.Pt(size, size)
+								return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+									return chrome.Icon(gtx, prompt.Icon, 16, chrome.Primary)
+								})
+							})
+						})
 					}),
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 						return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return chrome.Label(gtx, prompt.Title, unit.Sp(14), font.SemiBold, chrome.OnSurface, 1)
+								return chrome.Label(gtx, prompt.Title, uikit.TextLabelLarge, font.SemiBold, chrome.OnSurface, 1)
 							}),
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 								return layout.Inset{Top: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-									return chrome.Label(gtx, prompt.Description, unit.Sp(12), font.Normal, chrome.OnSurfaceVariant, 2)
+									return chrome.Label(gtx, prompt.Description, uikit.TextLabelSmall, font.Normal, chrome.OnSurfaceVariant, 2)
 								})
 							}),
 						)

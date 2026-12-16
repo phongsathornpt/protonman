@@ -43,12 +43,25 @@ func toolCategoryIcon(title string) uikit.IconKind {
 }
 
 func (s *Shell) toolDiffInfo(toolKey, text string) toolDiffCacheEntry {
-	if cached, ok := s.toolDiffCache.Get(toolKey); ok && cached.source == text {
+	return s.toolDiffInfoRev(toolKey, text, 0)
+}
+
+// toolDiffInfoRev is toolDiffInfo with a TimelineItem revision: a matching
+// non-zero revision proves the text unchanged without a full comparison.
+func (s *Shell) toolDiffInfoRev(toolKey, text string, rev uint64) toolDiffCacheEntry {
+	if cached, ok := s.toolDiffCache.Get(toolKey); ok &&
+		((rev != 0 && cached.rev == rev) || (rev == 0 && cached.source == text)) {
 		return cached
 	}
 	res := conversationcomponent.ToolDiffInfo(nil, toolKey, text)
+	retained := res.Source
+	if rev != 0 {
+		// Rev-keyed hits never read source; don't pin the full tool output.
+		retained = ""
+	}
 	entry := toolDiffCacheEntry{
-		source:    res.Source,
+		source:    retained,
+		rev:       rev,
 		isDiff:    res.IsDiff,
 		filename:  res.Filename,
 		additions: res.Additions,
@@ -106,8 +119,13 @@ func (s *Shell) layoutToolItem(gtx layout.Context, sessionID string, index int, 
 		}
 	}
 
-	if diff := s.toolDiffInfo(toolKey, item.Text); diff.isDiff {
-		return s.layoutDiffToolItem(gtx, cacheKey, toolKey, item, diff, statusLabel, statusBg, statusFg)
+	// Diff classification is skipped while output streams: the text changes
+	// every flush, so the cache would miss and re-analyze anyway, and the
+	// plain running layout is correct until the tool completes.
+	if !item.Streaming {
+		if diff := s.toolDiffInfoRev(toolKey, item.Text, item.Rev); diff.isDiff {
+			return s.layoutDiffToolItem(gtx, cacheKey, toolKey, item, diff, statusLabel, statusBg, statusFg)
+		}
 	}
 
 	expanded, hasExplicit := s.toolExpanded[toolKey]
@@ -211,7 +229,7 @@ func (s *Shell) layoutToolOutputBody(gtx layout.Context, key conversationCacheKe
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return uikit.Inset{Top: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return s.layoutLabel(gtx, text, textBodySmall, font.Normal, s.theme.Colors.OnSurfaceVariant, 0)
+					return s.layoutMonoLabel(gtx, text, textBodySmall, font.Normal, s.theme.Colors.OnSurfaceVariant, 0)
 				})
 			}),
 		)
@@ -222,7 +240,7 @@ func (s *Shell) layoutToolOutputBody(gtx layout.Context, key conversationCacheKe
 	if !expanded {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return s.layoutLabel(gtx, largeMessagePreview(text), textBodySmall, font.Normal, s.theme.Colors.OnSurfaceVariant, largeMessagePreviewLines)
+				return s.layoutMonoLabel(gtx, largeMessagePreview(text), textBodySmall, font.Normal, s.theme.Colors.OnSurfaceVariant, largeMessagePreviewLines)
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return s.layoutButton(gtx, &pages.collapse, "Show full output", true, func() {
@@ -251,7 +269,7 @@ func (s *Shell) layoutToolOutputBody(gtx layout.Context, key conversationCacheKe
 			)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return s.layoutLabel(gtx, pageText, textBodySmall, font.Normal, s.theme.Colors.OnSurfaceVariant, 0)
+			return s.layoutMonoLabel(gtx, pageText, textBodySmall, font.Normal, s.theme.Colors.OnSurfaceVariant, 0)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			label := "Part " + strconv.Itoa(current+1) + " of " + strconv.Itoa(pageCount)
@@ -440,7 +458,7 @@ func (s *Shell) layoutDiffLine(gtx layout.Context, line string) layout.Dimension
 
 	content := func(gtx layout.Context) layout.Dimensions {
 		return uikit.Inset{Top: 1, Bottom: 1, Left: 4, Right: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return s.layoutLabel(gtx, line, textBodySmall, font.Normal, lineColor, 1)
+			return s.layoutMonoLabel(gtx, line, textBodySmall, font.Normal, lineColor, 1)
 		})
 	}
 
