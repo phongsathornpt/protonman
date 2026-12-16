@@ -107,8 +107,19 @@ func (s *Shell) syncPermissionButtons(state desktopstate.State) {
 	}
 }
 
+// timelineItemRevMatches compares by revision when both items are versioned
+// (the common case: controller-minted Revs), falling back to full equality
+// for unversioned items. Revision equality plus ID equality implies content
+// equality because every content mutation mints a fresh Rev.
+func timelineItemRevMatches(a, b desktopstate.TimelineItem) bool {
+	if a.Rev != 0 && b.Rev != 0 {
+		return a.Rev == b.Rev && a.ID == b.ID
+	}
+	return a == b
+}
+
 func (s *Shell) conversationDescription(key conversationCacheKey, item desktopstate.TimelineItem) string {
-	if cached, ok := s.conversationDescriptions.Get(key); ok && cached.source == item {
+	if cached, ok := s.conversationDescriptions.Get(key); ok && timelineItemRevMatches(cached.source, item) {
 		return cached.description
 	}
 	description := conversationItemDescription(item)

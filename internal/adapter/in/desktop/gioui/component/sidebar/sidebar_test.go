@@ -56,7 +56,7 @@ func TestDisplayRowsBuildsMultiProjectTreeAndFlattensSearch(t *testing.T) {
 		{Kind: SessionRow, ProjectID: "p2", ProjectName: "Beta", SessionID: "s3", Title: "Migration rollback plan", Status: "Idle"},
 	}
 
-	tree := component.DisplayRows(rows, "", "all", "p1", 1)
+	tree := component.DisplayRows(rows, "", "all", "p1")
 	if len(tree) != 4 || tree[0].Kind != ProjectHeaderRow || tree[0].ProjectID != "p1" || tree[0].SessionCount != 2 {
 		t.Fatalf("project tree = %#v, want active p1 header + 2 sessions + collapsed p2 header", tree)
 	}
@@ -64,15 +64,15 @@ func TestDisplayRowsBuildsMultiProjectTreeAndFlattensSearch(t *testing.T) {
 		t.Fatalf("tree order = %#v", tree)
 	}
 	component.ToggleProject("p2")
-	expanded := component.DisplayRows(rows, "", "all", "p1", 1)
+	expanded := component.DisplayRows(rows, "", "all", "p1")
 	if len(expanded) != 5 || expanded[4].SessionID != "s3" {
 		t.Fatalf("expanded tree = %#v, want p2 session visible", expanded)
 	}
-	if cached := component.DisplayRows(rows, "", "all", "p1", 1); &expanded[0] != &cached[0] {
+	if cached := component.DisplayRows(rows, "", "all", "p1"); &expanded[0] != &cached[0] {
 		t.Fatal("unchanged presentation did not reuse display rows")
 	}
 
-	matched := component.DisplayRows(rows, "migration", "all", "p1", 1)
+	matched := component.DisplayRows(rows, "migration", "all", "p1")
 	if len(matched) != 2 || matched[0].SessionID != "s2" || matched[1].SessionID != "s3" {
 		t.Fatalf("search rows = %#v, want flat matches across all projects", matched)
 	}
@@ -91,7 +91,7 @@ func TestDisplayRowsFiltersAndPinnedDeduplication(t *testing.T) {
 		{Kind: SessionRow, ProjectID: "p1", ProjectName: "P1", SessionID: "idle", Title: "Idle", Status: "Idle"},
 	}
 
-	all := component.DisplayRows(rows, "", "all", "p1", 4)
+	all := component.DisplayRows(rows, "", "all", "p1")
 	if len(all) != 5 || all[0].Kind != PinnedHeaderRow || all[0].SessionCount != 1 || all[1].SessionID != "pinned-idle" {
 		t.Fatalf("all rows = %#v, want Pinned header + pinned row once + project tree", all)
 	}
@@ -105,17 +105,17 @@ func TestDisplayRowsFiltersAndPinnedDeduplication(t *testing.T) {
 	}
 
 	component.SetPinnedCollapsed(true)
-	collapsed := component.DisplayRows(rows, "", "all", "p1", 4)
+	collapsed := component.DisplayRows(rows, "", "all", "p1")
 	if len(collapsed) != 4 || collapsed[0].Kind != PinnedHeaderRow {
 		t.Fatalf("collapsed rows = %#v, want pinned header + project tree", collapsed)
 	}
 	component.SetPinnedCollapsed(false)
 
-	running := component.DisplayRows(rows, "", "running", "p1", 4)
+	running := component.DisplayRows(rows, "", "running", "p1")
 	if len(running) != 1 || running[0].SessionID != "running" {
 		t.Fatalf("running filter rows = %#v, want flat running result only", running)
 	}
-	pinned := component.DisplayRows(rows, "", "pinned", "p1", 4)
+	pinned := component.DisplayRows(rows, "", "pinned", "p1")
 	if len(pinned) != 1 || pinned[0].SessionID != "pinned-idle" {
 		t.Fatalf("pinned filter rows = %#v, want only pinned session once", pinned)
 	}
@@ -435,22 +435,22 @@ func TestProjectExpansionRemembersOverridesAndAutoExpandsActive(t *testing.T) {
 		{Kind: SessionRow, ProjectID: "p1", ProjectName: "Alpha", SessionID: "s1", Title: "One"},
 		{Kind: SessionRow, ProjectID: "p2", ProjectName: "Beta", SessionID: "s2", Title: "Two"},
 	}
-	first := component.DisplayRows(rows, "", "all", "p1", 1)
+	first := component.DisplayRows(rows, "", "all", "p1")
 	if len(first) != 3 || first[0].ProjectID != "p1" || first[1].SessionID != "s1" || first[2].ProjectID != "p2" {
 		t.Fatalf("tree = %#v, want p1 expanded and p2 collapsed", first)
 	}
 	component.ToggleProject("p2")
-	expanded := component.DisplayRows(rows, "", "all", "p1", 1)
+	expanded := component.DisplayRows(rows, "", "all", "p1")
 	if len(expanded) != 4 || expanded[3].SessionID != "s2" {
 		t.Fatalf("expanded tree = %#v, want p2 visible after toggle", expanded)
 	}
 	component.ToggleProject("p1")
-	collapsed := component.DisplayRows(rows, "", "all", "p1", 1)
+	collapsed := component.DisplayRows(rows, "", "all", "p1")
 	if len(collapsed) != 3 || collapsed[0].ProjectID != "p1" || collapsed[1].ProjectID != "p2" || collapsed[2].SessionID != "s2" {
 		t.Fatalf("collapsed tree = %#v, want p1 collapsed and p2 still expanded", collapsed)
 	}
 	// Switching the active project to a collapsed project auto-expands it.
-	active := component.DisplayRows(rows, "", "all", "p1", 1)
+	active := component.DisplayRows(rows, "", "all", "p1")
 	if len(active) != 3 {
 		t.Fatalf("active tree = %#v", active)
 	}

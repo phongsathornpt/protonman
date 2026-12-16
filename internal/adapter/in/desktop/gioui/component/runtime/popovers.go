@@ -5,8 +5,9 @@ package runtime
 import (
 	"fmt"
 	"image/color"
-	"sort"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"gioui.org/font"
 	"gioui.org/io/key"
@@ -119,14 +120,23 @@ func (c *Component) LayoutModelPopover(gtx layout.Context, input ModelPopoverInp
 		}
 	}
 
-	filteredModels := make([]string, 0, len(rawModels))
+	// Single pass: filter and build list items together. The previous
+	// two-pass version materialized filteredModels and copied it into
+	// modelItems, and lowercased every model name per frame to substring
+	// match; foldContainsRunes matches case-insensitively without copying.
+	queryRunes := []rune(searchQuery)
+	modelItems := make([]modelPopoverListItem, 0, len(rawModels))
 	for _, m := range rawModels {
 		mTrimmed := strings.TrimSpace(m)
 		if mTrimmed == "" {
 			continue
 		}
-		if searchQuery == "" || strings.Contains(strings.ToLower(mTrimmed), searchQuery) {
-			filteredModels = append(filteredModels, mTrimmed)
+		if len(queryRunes) == 0 || foldContainsRunes(mTrimmed, queryRunes) {
+			modelItems = append(modelItems, modelPopoverListItem{
+				kind:    modelItemEntry,
+				modelID: mTrimmed,
+				isFree:  false,
+			})
 		}
 	}
 
@@ -166,55 +176,6 @@ func (c *Component) LayoutModelPopover(gtx layout.Context, input ModelPopoverInp
 					}))
 				}
 
-				supportsFreeGrouping := false && modelcatalogpolicy.HasAnyFreeModel(rawModels)
-				var modelItems []modelPopoverListItem
-				if supportsFreeGrouping {
-					freeFiltered, otherFiltered := modelcatalogpolicy.PartitionModels(filteredModels)
-					sort.Slice(freeFiltered, func(i, j int) bool {
-						return strings.ToLower(freeFiltered[i]) < strings.ToLower(freeFiltered[j])
-					})
-					sort.Slice(otherFiltered, func(i, j int) bool {
-						return strings.ToLower(otherFiltered[i]) < strings.ToLower(otherFiltered[j])
-					})
-
-					if len(freeFiltered) > 0 {
-						modelItems = append(modelItems, modelPopoverListItem{
-							kind:  modelItemHeader,
-							title: "Free Models",
-							count: len(freeFiltered),
-						})
-						for _, m := range freeFiltered {
-							modelItems = append(modelItems, modelPopoverListItem{
-								kind:    modelItemEntry,
-								modelID: m,
-								isFree:  true,
-							})
-						}
-					}
-					if len(otherFiltered) > 0 {
-						modelItems = append(modelItems, modelPopoverListItem{
-							kind:  modelItemHeader,
-							title: "Other Models",
-							count: len(otherFiltered),
-						})
-						for _, m := range otherFiltered {
-							modelItems = append(modelItems, modelPopoverListItem{
-								kind:    modelItemEntry,
-								modelID: m,
-								isFree:  false,
-							})
-						}
-					}
-				} else {
-					for _, m := range filteredModels {
-						modelItems = append(modelItems, modelPopoverListItem{
-							kind:    modelItemEntry,
-							modelID: m,
-							isFree:  false,
-						})
-					}
-				}
-
 				effectiveSelectedModel := currentModel
 				if !strings.EqualFold(activeProvider, currentProvider) {
 					effectiveSelectedModel = ""
@@ -226,7 +187,7 @@ func (c *Component) LayoutModelPopover(gtx layout.Context, input ModelPopoverInp
 					if len(rawModels) == 0 {
 						return c.layoutAgentModelsEmptyState(gtx, agentName, input.Enabled, chrome, input.OnRefreshRuntime)
 					}
-					if len(filteredModels) == 0 {
+					if len(modelItems) == 0 {
 						return c.layoutModelSearchNoMatch(gtx, c.widgets.ModelSearchEditor.Text(), chrome)
 					}
 					return c.layoutAgentModelsList(gtx, modelItems, modelListInput{
@@ -581,6 +542,38 @@ type modelListInput struct {
 	Chrome     Chrome
 	OnSetModel func(provider, model string)
 	OnClose    func()
+}
+
+// foldContainsRunes reports whether s contains the (already lowercased)
+// query runes under Unicode simple folding, without allocating a lowercased
+// copy of s. Only rune-boundary alignments are tried, matching the semantics
+// of strings.Contains(strings.ToLower(s), query) for valid UTF-8.
+func foldContainsRunes(s string, query []rune) bool {
+	if len(query) == 0 {
+		return true
+	}
+	for start := 0; start < len(s); {
+		matched := true
+		pos := start
+		for _, qr := range query {
+			if pos >= len(s) {
+				matched = false
+				break
+			}
+			sr, size := utf8.DecodeRuneInString(s[pos:])
+			if unicode.ToLower(sr) != qr {
+				matched = false
+				break
+			}
+			pos += size
+		}
+		if matched {
+			return true
+		}
+		_, size := utf8.DecodeRuneInString(s[start:])
+		start += size
+	}
+	return false
 }
 
 func (c *Component) layoutAgentModelsList(gtx layout.Context, items []modelPopoverListItem, in modelListInput) layout.Dimensions {

@@ -59,6 +59,7 @@ type descriptionCacheEntry struct {
 
 type toolDiffCacheEntry struct {
 	source    string
+	rev       uint64
 	isDiff    bool
 	filename  string
 	additions int
@@ -69,6 +70,7 @@ type toolDiffCacheEntry struct {
 
 type thinkingParseCacheEntry struct {
 	source string
+	rev    uint64
 	parsed parsedAssistantMessage
 }
 

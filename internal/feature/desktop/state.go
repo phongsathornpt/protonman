@@ -39,6 +39,12 @@ type TimelineItem struct {
 	Text      string
 	Status    string
 	Streaming bool
+	// Rev identifies this item's content version. It is assigned by the
+	// reducer/controller on append (non-zero, unique per mutation) and bumped
+	// on every content change, so render caches can compare ints instead of
+	// whole texts. Zero means "unversioned" (e.g. transient/test items);
+	// caches must fall back to full comparison for those.
+	Rev uint64
 }
 
 // SubagentState is the desktop projection of a delegated agent participant.
@@ -335,7 +341,11 @@ func applyEvent(state *State, event Event) {
 		state.QuestionInbox = removeQuestion(state.QuestionInbox, event.RequestID, event.AgentID)
 	case EventTimelineAppended:
 		if session := sessionByID(state, event.SessionID, event.AgentID); session != nil {
-			session.Timeline = append(session.Timeline, event.Item)
+			item := event.Item
+			if item.Rev == 0 {
+				item.Rev = 1
+			}
+			session.Timeline = append(session.Timeline, item)
 		}
 	case EventTimelineUpserted:
 		if session := sessionByID(state, event.SessionID, event.AgentID); session != nil {
@@ -570,10 +580,15 @@ func upsertTimeline(session *SessionState, item TimelineItem) {
 	if item.ID != "" {
 		for i := range session.Timeline {
 			if session.Timeline[i].ID == item.ID && session.Timeline[i].Kind == item.Kind {
-				session.Timeline[i] = MergeTimelineItem(session.Timeline[i], item)
+				merged := MergeTimelineItem(session.Timeline[i], item)
+				merged.Rev = session.Timeline[i].Rev + 1
+				session.Timeline[i] = merged
 				return
 			}
 		}
+	}
+	if item.Rev == 0 {
+		item.Rev = 1
 	}
 	session.Timeline = append(session.Timeline, item)
 }

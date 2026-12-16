@@ -197,6 +197,7 @@ func (c *controller) handleACPEventFrom(source *acpclient.Client, event acpclien
 	}
 	c.applyTimelineEventLocked(timelineEvent)
 	c.revision++
+	c.timelineRevision++
 	c.mu.Unlock()
 	c.notify()
 	if update.Kind == "tool_call_update" && terminalToolStatus(update.Status) {
@@ -362,9 +363,12 @@ func (c *controller) flushMessageStream(streamKey messageStreamKey, expected *me
 	expected.timer = nil
 	if c.flushMessageStreamLocked(expected) {
 		c.revision++
-		if !c.advanceSnapshotCacheForTimelineLocked(expected.sessionID, expected.agentID) {
-			c.snapshotCache = SnapshotCache{}
-		}
+		c.timelineRevision++
+		// Best-effort eager advance; Snapshot re-validates via delta equality
+		// and falls back to a full build when other state moved. A failed
+		// advance here must not clear the cache: a timeline-only burst in
+		// another session still leaves it advanceable for the active one.
+		c.advanceSnapshotCacheForTimelineLocked(expected.sessionID, expected.agentID)
 		c.mu.Unlock()
 		c.notify()
 		return
@@ -403,6 +407,7 @@ func (c *controller) flushMessageStreamLocked(buffer *messageStreamBuffer) bool 
 	}
 	item.Streaming = true
 	if changed {
+		item.Rev = c.nextItemRev()
 		if grown > 4096 || c.timelineBytes[sessionKey] > maxSessionTimelineBytes || len(session.Timeline) > maxSessionTimelineItems {
 			c.pruneSessionTimelineTrustedLocked(session)
 		}
@@ -509,10 +514,11 @@ func (c *controller) applyTimelineEventLocked(event desktopstate.Event) {
 	var delta int
 	switch event.Kind {
 	case desktopstate.EventTimelineAppended:
+		event.Item.Rev = c.nextItemRev()
 		session.Timeline = append(session.Timeline, event.Item)
 		delta = timelineItemSize(event.Item)
 	case desktopstate.EventTimelineUpserted:
-		delta = upsertTimelineItemLocked(session, event.Item)
+		delta = c.upsertTimelineItemLocked(session, event.Item)
 	default:
 		return
 	}
@@ -525,7 +531,7 @@ func (c *controller) applyTimelineEventLocked(event desktopstate.Event) {
 // it locates, merges, and measures the item in a single pass, and it searches
 // the retained tail where streamed and tool items live so a tool-call update is
 // usually O(1) instead of rescanning the whole timeline twice.
-func upsertTimelineItemLocked(session *desktopstate.SessionState, item desktopstate.TimelineItem) int {
+func (c *controller) upsertTimelineItemLocked(session *desktopstate.SessionState, item desktopstate.TimelineItem) int {
 	if item.ID != "" {
 		for index := len(session.Timeline) - 1; index >= 0; index-- {
 			previous := session.Timeline[index]
@@ -533,12 +539,20 @@ func upsertTimelineItemLocked(session *desktopstate.SessionState, item desktopst
 				continue
 			}
 			merged := desktopstate.MergeTimelineItem(previous, item)
+			merged.Rev = c.nextItemRev()
 			session.Timeline[index] = merged
 			return timelineItemSize(merged) - timelineItemSize(previous)
 		}
 	}
+	item.Rev = c.nextItemRev()
 	session.Timeline = append(session.Timeline, item)
 	return timelineItemSize(item)
+}
+
+// nextItemRev mints a fresh TimelineItem revision. Caller must hold c.mu.
+func (c *controller) nextItemRev() uint64 {
+	c.timelineRevCounter++
+	return c.timelineRevCounter
 }
 
 func (c *controller) applyStagedHistoryEventsLocked(sessionID string, events []desktopstate.Event, agentIDs ...string) {
@@ -584,6 +598,7 @@ func (c *controller) applyStagedHistoryEventsLocked(sessionID string, events []d
 		if !keep {
 			continue
 		}
+		bounded.Item.Rev = c.nextItemRev()
 		session.Timeline = append(session.Timeline, bounded.Item)
 		c.timelineBytes[sessionKey] += timelineItemSize(bounded.Item)
 	}

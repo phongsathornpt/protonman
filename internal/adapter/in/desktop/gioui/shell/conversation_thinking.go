@@ -35,11 +35,19 @@ func parseAssistantThinking(text string) parsedAssistantMessage {
 }
 
 func (s *Shell) parsedThinking(key conversationCacheKey, text string) parsedAssistantMessage {
-	if cached, ok := s.conversationThinkingCache.Get(key); ok && cached.source == text {
+	return s.parsedThinkingRev(key, text, 0)
+}
+
+// parsedThinkingRev is parsedThinking with a TimelineItem revision: a
+// matching non-zero revision proves the text is unchanged without comparing
+// the (potentially megabyte-sized) source string per frame.
+func (s *Shell) parsedThinkingRev(key conversationCacheKey, text string, rev uint64) parsedAssistantMessage {
+	if cached, ok := s.conversationThinkingCache.Get(key); ok &&
+		((rev != 0 && cached.rev == rev) || (rev == 0 && cached.source == text)) {
 		return cached.parsed
 	}
 	parsed := parseAssistantThinking(text)
-	s.conversationThinkingCache.Put(key, thinkingParseCacheEntry{source: text, parsed: parsed})
+	s.conversationThinkingCache.Put(key, thinkingParseCacheEntry{source: text, rev: rev, parsed: parsed})
 	return parsed
 }
 
@@ -49,6 +57,7 @@ func (s *Shell) layoutThinkingBlock(gtx layout.Context, key conversationCacheKey
 	}
 	btn := s.conversationThinkingButtons[key]
 	if btn == nil {
+		pruneButtonMap(s.conversationThinkingButtons)
 		btn = new(widget.Clickable)
 		s.conversationThinkingButtons[key] = btn
 	}

@@ -21,6 +21,26 @@ const (
 	iconGridUnits     = 24.0
 )
 
+// iconCallCache replays recorded icon ops instead of rebuilding the vector
+// path (MoveTo/LineTo/ArcTo subdivision) on every call — icons render several
+// times per visible item per frame. Keyed by every input the recorded ops
+// depend on: kind, pixel size, stroke width, and color. Confined to the Gio
+// layout goroutine like the shell's other caches; cleared wholesale if the
+// key space ever grows past the cap.
+type iconCallKey struct {
+	kind  IconKind
+	px    int
+	width float32
+	color color.NRGBA
+}
+
+type iconCall struct {
+	ops  op.Ops
+	call op.CallOp
+}
+
+var iconCallCache = make(map[iconCallKey]*iconCall)
+
 func LayoutActionIcon(gtx layout.Context, kind IconKind, size unit.Dp, color color.NRGBA) layout.Dimensions {
 	px := gtx.Dp(size)
 	gtx.Constraints.Min = image.Pt(px, px)
@@ -35,12 +55,24 @@ func LayoutActionIcon(gtx layout.Context, kind IconKind, size unit.Dp, color col
 			width = 1
 		}
 	}
-	path := desktopIconPath(gtx.Ops, kind, float32(px))
-	if kind == KindKebab {
-		paint.FillShape(gtx.Ops, color, clip.Outline{Path: path}.Op())
-	} else {
-		paint.FillShape(gtx.Ops, color, clip.Stroke{Path: path, Width: width}.Op())
+	key := iconCallKey{kind: kind, px: px, width: width, color: color}
+	entry, ok := iconCallCache[key]
+	if !ok {
+		if len(iconCallCache) >= 1024 {
+			clear(iconCallCache)
+		}
+		entry = &iconCall{}
+		record := op.Record(&entry.ops)
+		path := desktopIconPath(&entry.ops, kind, float32(px))
+		if kind == KindKebab {
+			paint.FillShape(&entry.ops, color, clip.Outline{Path: path}.Op())
+		} else {
+			paint.FillShape(&entry.ops, color, clip.Stroke{Path: path, Width: width}.Op())
+		}
+		entry.call = record.Stop()
+		iconCallCache[key] = entry
 	}
+	entry.call.Add(gtx.Ops)
 	return layout.Dimensions{Size: image.Pt(px, px)}
 }
 

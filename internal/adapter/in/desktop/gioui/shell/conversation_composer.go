@@ -27,6 +27,39 @@ import (
 
 // The composer: input editor, action buttons, context chips, and per-session
 // draft persistence.
+
+// composerText returns the editor contents without paying Editor().Text()'s
+// full copy on every frame (it is read several times per Layout). The cache
+// is invalidated at every mutation site: Change/Select events, paste insert,
+// and programmatic SetText via setComposerText.
+func (s *Shell) composerText() string {
+	if s.composerTextValid {
+		return s.composerTextCached
+	}
+	text := s.conversationUI.Editor().Text()
+	s.composerTextCached = text
+	s.composerTextValid = true
+	return text
+}
+
+func (s *Shell) invalidateComposerText() {
+	s.composerTextValid = false
+	s.composerMentionsValid = false
+}
+
+// composerMentions caches agent-mention extraction over composerText: the
+// extraction converts the whole draft to runes, which layout otherwise paid
+// a second time per frame for the chip row.
+func (s *Shell) composerMentions() []controller.AgentMention {
+	if s.composerMentionsValid {
+		return s.composerMentionsCached
+	}
+	mentions := controller.ExtractAgentMentions(s.composerText())
+	s.composerMentionsCached = mentions
+	s.composerMentionsValid = true
+	return mentions
+}
+
 func (s *Shell) layoutComposer(gtx layout.Context, session desktopstate.SessionState, snapshot controller.Snapshot) layout.Dimensions {
 	s.pollComposerImageTasks(gtx)
 	busy := controller.SessionBusy(session.Status)
@@ -95,9 +128,11 @@ func (s *Shell) layoutComposer(gtx layout.Context, session desktopstate.SessionS
 			switch event.(type) {
 			case widget.ChangeEvent:
 				s.composerError = ""
+				s.invalidateComposerText()
 				s.mentionStateDirty = true
 				s.refreshMentionState(session.Workspace)
 			case widget.SelectEvent:
+				s.invalidateComposerText()
 				s.mentionStateDirty = true
 				s.refreshMentionState(session.Workspace)
 			}
@@ -111,8 +146,8 @@ func (s *Shell) layoutComposer(gtx layout.Context, session desktopstate.SessionS
 		}
 	}
 
-	composerText := s.conversationUI.Editor().Text()
-	agentMentions := controller.ExtractAgentMentions(composerText)
+	composerText := s.composerText()
+	agentMentions := s.composerMentions()
 	sendable := strings.TrimSpace(composerText) != "" || len(s.composerImages) > 0
 
 	outerInset := uikit.Inset{Top: 6, Bottom: 16, Left: 16, Right: 16}
@@ -339,7 +374,7 @@ func (s *Shell) layoutComposerEditor(gtx layout.Context, enabled, compact bool) 
 				return s.conversationUI.Editor().Layout(gtx, s.theme.Material.Shaper, s.theme.TextFont(font.Normal), textBodyMedium, textCall, selectionCall)
 			}),
 		}
-		if strings.TrimSpace(s.conversationUI.Editor().Text()) == "" && !gtx.Focused(s.conversationUI.Editor()) {
+		if strings.TrimSpace(s.composerText()) == "" && !gtx.Focused(s.conversationUI.Editor()) {
 			children = append(children, layout.Stacked(func(gtx layout.Context) layout.Dimensions {
 				return s.layoutLabel(gtx, "Message Protonman…", textBodyMedium, font.Normal, s.theme.Colors.OnSurfaceVariant, 1)
 			}))
@@ -378,6 +413,7 @@ func (s *Shell) handleComposerPasteEvents(gtx layout.Context, workspace string) 
 			continue
 		}
 		if s.conversationUI.Editor().Insert(string(content)) > 0 {
+			s.invalidateComposerText()
 			s.mentionStateDirty = true
 			s.refreshMentionState(workspace)
 		}

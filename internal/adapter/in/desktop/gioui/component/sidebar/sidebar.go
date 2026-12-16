@@ -33,15 +33,18 @@ const (
 // section heading. The sidebar lists one flat session list scoped to the
 // active project; search expands that scope across all projects.
 type Row struct {
-	Kind           RowKind
-	ProjectID      string
-	ProjectName    string
-	SessionID      string
-	SessionKey     string
-	AgentID        string
-	Title          string
-	Subtitle       string
-	Status         string
+	Kind        RowKind
+	ProjectID   string
+	ProjectName string
+	SessionID   string
+	SessionKey  string
+	AgentID     string
+	Title       string
+	Subtitle    string
+	Status      string
+	// StatusText is StatusLabel(Status) precomputed at row build: status is
+	// part of the rows-cache identity, so it cannot go stale between rebuilds.
+	StatusText     string
 	SessionCount   int
 	LastActivityAt time.Time
 	Pinned         bool
@@ -78,7 +81,7 @@ type RowsCache struct {
 type displayCache struct {
 	valid            bool
 	rows             []Row
-	sourceRevision   uint64
+	generation       uint64
 	collapseRevision uint64
 	query            string
 	filterMode       string
@@ -177,8 +180,14 @@ type ViewInput struct {
 // Component owns sidebar projection caches, Gio widgets, interaction state,
 // and rendering-local caches.
 type Component struct {
-	rowsCache             RowsCache
+	rowsCache RowsCache
+	// rowsGeneration advances only when Rows actually rebuilds (never on a
+	// matches() hit). DisplayRows and SyncSessionButtons key on it instead of
+	// the controller's global revision, which bumps on every streaming flush
+	// regardless of sidebar-relevant change.
+	rowsGeneration        uint64
 	displayCache          displayCache
+	activityLabelMemo     map[string]activityLabelMemo
 	pinnedCollapsed       bool
 	collapseRevision      uint64
 	list                  layout.List
@@ -194,8 +203,8 @@ type Component struct {
 	projectOrder          []projectCacheEntry
 	projectOverrides      map[string]bool
 	lastActiveProjectID   string
-	buttonRevision        uint64
-	buttonRevisionSet     bool
+	buttonGeneration      uint64
+	buttonGenerationSet   bool
 	pinnedButton          widget.Clickable
 	toggleButton          widget.Clickable
 	visible               bool
@@ -396,8 +405,12 @@ func (c *Component) HasProjectMenuButton(projectID string) bool {
 	return c.projectMenuButtons[projectID] != nil
 }
 
-func (c *Component) SyncSessionButtons(state desktopstate.State, revision uint64) {
-	if revision != 0 && c.buttonRevisionSet && c.buttonRevision == revision {
+// SyncSessionButtons reconciles button maps with the live session set. The
+// generation token should come from RowsGeneration (post-Rows): it advances
+// only when rows rebuild, so per-flush revision bumps skip the rebuild.
+// A zero generation always syncs (no Rows call has happened yet).
+func (c *Component) SyncSessionButtons(state desktopstate.State, generation uint64) {
+	if generation != 0 && c.buttonGenerationSet && c.buttonGeneration == generation {
 		return
 	}
 	clear(c.projectMenuButtonLive)
@@ -428,6 +441,11 @@ func (c *Component) SyncSessionButtons(state desktopstate.State, revision uint64
 	pruneButtons(c.sessionButtons)
 	pruneButtons(c.pinButtons)
 	pruneButtons(c.menuButtons)
+	for key := range c.activityLabelMemo {
+		if _, ok := c.sessionButtonLive[key]; !ok {
+			delete(c.activityLabelMemo, key)
+		}
+	}
 	for key := range c.transitions {
 		if strings.HasPrefix(key, "chip_") {
 			continue
@@ -438,9 +456,9 @@ func (c *Component) SyncSessionButtons(state desktopstate.State, revision uint64
 			delete(c.transitions, key)
 		}
 	}
-	if revision != 0 {
-		c.buttonRevision = revision
-		c.buttonRevisionSet = true
+	if generation != 0 {
+		c.buttonGeneration = generation
+		c.buttonGenerationSet = true
 	}
 }
 
@@ -522,6 +540,14 @@ func (c *Component) EnsureVisible(sessionID string, rows []Row) {
 
 // Rows returns the cached sidebar row projection for model.
 func (c *Component) Rows(model Model) []Row {
+	// Hit check first: an unchanged revision means unchanged state (controller
+	// contract), so the sort-at maintenance below would only re-derive what the
+	// cached rows already encode — at O(sessions) string-key allocations per
+	// frame. Maintenance runs on the miss path, before matches/buildRows.
+	if model.Revision != 0 && c.rowsCache.valid && c.rowsCache.revision == model.Revision {
+		c.projectOrder = c.rowsCache.projects
+		return c.rowsCache.rows
+	}
 	if c.sessionSortAt == nil {
 		c.sessionSortAt = make(map[string]time.Time)
 		c.lastKnownActivity = make(map[string]time.Time)
@@ -554,10 +580,6 @@ func (c *Component) Rows(model Model) []Row {
 		model.sessionSortAt = c.sessionSortAt
 	}
 
-	if model.Revision != 0 && c.rowsCache.valid && c.rowsCache.revision == model.Revision {
-		c.projectOrder = c.rowsCache.projects
-		return c.rowsCache.rows
-	}
 	if c.rowsCache.valid && c.rowsCache.matches(model) {
 		c.rowsCache.revision = model.Revision
 		c.projectOrder = c.rowsCache.projects
@@ -566,13 +588,22 @@ func (c *Component) Rows(model Model) []Row {
 	c.rowsCache = BuildRows(model)
 	c.rowsCache.revision = model.Revision
 	c.projectOrder = c.rowsCache.projects
+	c.rowsGeneration++
 	return c.rowsCache.rows
+}
+
+// RowsGeneration returns the count of actual row rebuilds so far. It is the
+// stable token DisplayRows/SyncSessionButtons consumers should gate on;
+// unlike the controller revision it does not advance on streaming flushes
+// that leave sidebar rows unchanged (matches() hits).
+func (c *Component) RowsGeneration() uint64 {
+	return c.rowsGeneration
 }
 
 // DisplayRows builds the sidebar tree: a global Pinned section plus expandable
 // project sections. Search and status filters switch to flat cross-project
 // results. The returned slice is reused while presentation inputs are unchanged.
-func (c *Component) DisplayRows(rows []Row, query, filterMode, activeProjectID string, sourceRevision uint64) []Row {
+func (c *Component) DisplayRows(rows []Row, query, filterMode, activeProjectID string) []Row {
 	query = strings.ToLower(strings.TrimSpace(query))
 	filterMode = normalizeFilterMode(filterMode)
 	activeProjectID = strings.TrimSpace(activeProjectID)
@@ -584,7 +615,7 @@ func (c *Component) DisplayRows(rows []Row, query, filterMode, activeProjectID s
 		}
 	}
 	cache := &c.displayCache
-	if cache.valid && cache.sourceRevision == sourceRevision && cache.collapseRevision == c.collapseRevision &&
+	if cache.valid && cache.generation == c.rowsGeneration && cache.collapseRevision == c.collapseRevision &&
 		cache.query == query && cache.filterMode == filterMode &&
 		cache.activeProjectID == activeProjectID && cache.pinnedCollapsed == c.pinnedCollapsed {
 		return cache.rows
@@ -609,7 +640,7 @@ func (c *Component) DisplayRows(rows []Row, query, filterMode, activeProjectID s
 			display = append(display, row)
 		}
 		*cache = displayCache{
-			valid: true, rows: display, sourceRevision: sourceRevision,
+			valid: true, rows: display, generation: c.rowsGeneration,
 			collapseRevision: c.collapseRevision, query: query,
 			filterMode: filterMode, activeProjectID: activeProjectID,
 			pinnedCollapsed: c.pinnedCollapsed,
@@ -668,7 +699,7 @@ func (c *Component) DisplayRows(rows []Row, query, filterMode, activeProjectID s
 	}
 
 	*cache = displayCache{
-		valid: true, rows: display, sourceRevision: sourceRevision,
+		valid: true, rows: display, generation: c.rowsGeneration,
 		collapseRevision: c.collapseRevision, query: query,
 		filterMode: filterMode, activeProjectID: activeProjectID,
 		pinnedCollapsed: c.pinnedCollapsed,
@@ -739,7 +770,7 @@ func buildRows(model Model) RowsCache {
 		rows = append(rows, Row{
 			Kind: SessionRow, ProjectID: session.ProjectID, ProjectName: projectName,
 			SessionID: session.ID, SessionKey: storageKey, AgentID: session.AgentID,
-			Title: title, Subtitle: subtitle, Status: string(session.Status),
+			Title: title, Subtitle: subtitle, Status: string(session.Status), StatusText: StatusLabel(string(session.Status)),
 			LastActivityAt: session.LastActivityAt, Pinned: pinned,
 		})
 	}
@@ -936,6 +967,72 @@ func StatusLabel(status string) string {
 	default:
 		return strings.ToUpper(status[:1]) + status[1:]
 	}
+}
+
+// activityLabelMemo caches per-session relative-time labels and semantic
+// descriptions, which otherwise re-run Sprintf/concat per visible row per
+// frame. Entries key on the session storage key (same encoding as
+// SessionWidgetKey, so SyncSessionButtons can-bundle-prune them) and expire
+// by minute bucket: the label only changes when the displayed bucket does.
+type activityLabelMemo struct {
+	activityUnix int64
+	minuteUnix   int64
+	subtitle     string
+	title        string
+	statusText   string
+	description  string
+}
+
+func activityMemoKey(row Row) string {
+	if row.SessionKey != "" {
+		return row.SessionKey
+	}
+	return SessionWidgetKey(row.SessionID, row.AgentID)
+}
+
+func (c *Component) rowSubtitle(row Row, now time.Time) string {
+	if row.LastActivityAt.IsZero() {
+		return ""
+	}
+	if c.activityLabelMemo == nil {
+		c.activityLabelMemo = make(map[string]activityLabelMemo)
+	}
+	key := activityMemoKey(row)
+	activityUnix := row.LastActivityAt.Unix()
+	minuteUnix := now.Truncate(time.Minute).Unix()
+	memo, ok := c.activityLabelMemo[key]
+	if !ok || memo.activityUnix != activityUnix || memo.minuteUnix != minuteUnix {
+		memo.activityUnix = activityUnix
+		memo.minuteUnix = minuteUnix
+		memo.subtitle = ActivityLabel(row.LastActivityAt, now)
+		memo.description = ""
+		c.activityLabelMemo[key] = memo
+	}
+	return memo.subtitle
+}
+
+func (c *Component) rowDescription(row Row, subtitle, statusLabel string) string {
+	if c.activityLabelMemo == nil {
+		c.activityLabelMemo = make(map[string]activityLabelMemo)
+	}
+	key := activityMemoKey(row)
+	memo := c.activityLabelMemo[key]
+	if memo.description != "" && memo.title == row.Title && memo.statusText == statusLabel && memo.subtitle == subtitle {
+		return memo.description
+	}
+	description := row.Title
+	if subtitle != "" {
+		description += ", " + subtitle
+	}
+	if statusLabel != "" {
+		description += ", " + statusLabel
+	}
+	memo.title = row.Title
+	memo.statusText = statusLabel
+	memo.subtitle = subtitle
+	memo.description = description
+	c.activityLabelMemo[key] = memo
+	return description
 }
 
 // SessionSubtitle returns the relative activity label for a row if recorded.

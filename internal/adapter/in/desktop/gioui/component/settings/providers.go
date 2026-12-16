@@ -5,6 +5,7 @@ package settings
 import (
 	"fmt"
 	"image/color"
+	"slices"
 	"strings"
 
 	"gioui.org/font"
@@ -79,6 +80,7 @@ func (c *Component) OpenProviderForm(id, name, endpoint, protocol, defaultModel 
 	c.provider.DiscoveredModels = nil
 	c.provider.SelectedModel = defaultModel
 	c.provider.ModelsDropdownOpen = false
+	c.providerModelsList.Position = layout.Position{}
 	c.provider.ConfirmDelete = false
 	c.provider.ShowValidation = false
 	c.provider.initialName = name
@@ -655,6 +657,14 @@ func (c *Component) layoutTestConnectionRow(gtx layout.Context, in testConnectio
 func (c *Component) layoutModelSelectionDropdown(gtx layout.Context, models []string, enabled bool, chrome Chrome) layout.Dimensions {
 	if enabled && c.provider.ModelsDropdownButton.Clicked(gtx) {
 		c.provider.ModelsDropdownOpen = !c.provider.ModelsDropdownOpen
+		if c.provider.ModelsDropdownOpen {
+			// Start scrolled so the selected model is in the visible window.
+			first := 0
+			if idx := slices.Index(models, c.provider.SelectedModel); idx > 7 {
+				first = idx - 7
+			}
+			c.providerModelsList.Position = layout.Position{First: first}
+		}
 	}
 	current := c.provider.SelectedModel
 	if current == "" && len(models) > 0 {
@@ -695,48 +705,50 @@ func (c *Component) layoutModelSelectionDropdown(gtx layout.Context, models []st
 		}),
 	}
 	if c.provider.ModelsDropdownOpen {
-		rows := make([]layout.FlexChild, 0, min(8, len(models)))
-		for _, m := range models {
-			modelID := m
-			btn := c.ProviderModelSelectButton(modelID)
-			if enabled && btn.Clicked(gtx) {
-				c.provider.SelectedModel = modelID
-				c.provider.ModelsDropdownOpen = false
-			}
-			isSelected := modelID == current
-			rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				bg := color.NRGBA{}
-				fg := chrome.Colors.OnSurface
-				if isSelected {
-					bg = chrome.Colors.PrimaryContainer
-					fg = chrome.Colors.OnPrimaryContainer
-				}
-				return btn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return chrome.RoundedSurface(gtx, uikit.ShapeSmall, bg, func(gtx layout.Context) layout.Dimensions {
-						return uikit.Inset{Top: 5, Bottom: 5, Left: 8, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									if !isSelected || chrome.ActionIcon == nil {
-										return layout.Dimensions{}
-									}
-									return uikit.Inset{Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-										return chrome.ActionIcon(gtx, uikit.IconCheck, 12, fg)
-									})
-								}),
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return chrome.Label(gtx, modelID, uikit.TextLabelSmall, font.Normal, fg, 1)
-								}),
-							)
-						})
-					})
-				})
-			}))
-		}
+		// Virtualized: only visible rows are measured, shaped, and click-polled.
+		// The previous Flex laid out every discovered model per frame and grew
+		// unbounded in height. Height fits ~8 rows; the list scrolls beyond.
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return uikit.Inset{Top: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return chrome.BorderSurface(gtx, uikit.ShapeSmall, chrome.Colors.SurfaceContainerHigh, chrome.Colors.OutlineVariant, 1, func(gtx layout.Context) layout.Dimensions {
 					return uikit.Inset{Top: 4, Bottom: 4, Left: 4, Right: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
+						gtx.Constraints.Min.Y = 0
+						gtx.Constraints.Max.Y = gtx.Dp(31 * 8)
+						c.providerModelsList.Axis = layout.Vertical
+						return c.providerModelsList.Layout(gtx, len(models), func(gtx layout.Context, index int) layout.Dimensions {
+							modelID := models[index]
+							btn := c.ProviderModelSelectButton(modelID)
+							if enabled && btn.Clicked(gtx) {
+								c.provider.SelectedModel = modelID
+								c.provider.ModelsDropdownOpen = false
+							}
+							isSelected := modelID == current
+							bg := color.NRGBA{}
+							fg := chrome.Colors.OnSurface
+							if isSelected {
+								bg = chrome.Colors.PrimaryContainer
+								fg = chrome.Colors.OnPrimaryContainer
+							}
+							return btn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return chrome.RoundedSurface(gtx, uikit.ShapeSmall, bg, func(gtx layout.Context) layout.Dimensions {
+									return uikit.Inset{Top: 5, Bottom: 5, Left: 8, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+										return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+											layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+												if !isSelected || chrome.ActionIcon == nil {
+													return layout.Dimensions{}
+												}
+												return uikit.Inset{Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+													return chrome.ActionIcon(gtx, uikit.IconCheck, 12, fg)
+												})
+											}),
+											layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+												return chrome.Label(gtx, modelID, uikit.TextLabelSmall, font.Normal, fg, 1)
+											}),
+										)
+									})
+								})
+							})
+						})
 					})
 				})
 			})

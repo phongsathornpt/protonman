@@ -93,20 +93,28 @@ func NewTheme(mode string) *Theme {
 	return instance
 }
 
+// colorsByMode caches the contrast-adjusted palette per flavor. Building one
+// runs ~14 ensureContrast searches with math.Pow luminance; the flavors are
+// compile-time constants, so ColorsForMode must never rebuild them per call
+// (settings previews call it per tile per frame).
+var colorsByMode = func() map[string]Colors {
+	byFlavor := make(map[string]Colors, len(catppuccinPalettes)+1)
+	for name, flavor := range catppuccinPalettes {
+		instance := &Theme{}
+		applyCatppuccinTheme(instance, flavor)
+		byFlavor[name] = instance.Colors
+	}
+	byFlavor["system"] = byFlavor["latte"]
+	return byFlavor
+}()
+
 // ColorsForMode resolves a theme mode to its color palette without constructing
 // a material theme. Settings previews use it to render accurate theme swatches.
 func ColorsForMode(mode string) Colors {
-	flavorName := NormalizeThemeMode(mode)
-	if flavorName == "system" {
-		flavorName = "latte"
+	if colors, ok := colorsByMode[NormalizeThemeMode(mode)]; ok {
+		return colors
 	}
-	flavor, ok := catppuccinPalettes[flavorName]
-	if !ok {
-		flavor = catppuccinPalettes["latte"]
-	}
-	instance := &Theme{}
-	applyCatppuccinTheme(instance, flavor)
-	return instance.Colors
+	return colorsByMode["latte"]
 }
 
 func applyCatppuccinTheme(instance *Theme, p catppuccinFlavor) {
