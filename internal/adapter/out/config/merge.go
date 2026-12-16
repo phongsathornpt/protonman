@@ -5,11 +5,83 @@ import (
 	"strings"
 	"time"
 
+	"github.com/phongsathornpt/protonman/internal/core/agentcatalog"
 	"github.com/phongsathornpt/protonman/internal/core/modelconfig"
 	"github.com/phongsathornpt/protonman/internal/core/permission"
 	"github.com/phongsathornpt/protonman/internal/platform/sandbox"
 	"github.com/phongsathornpt/protonman/pkg/proton-sdk/domain"
 )
+
+func mergeAgentDefinition(definitions map[string]AgentDefinitionConfig, rawID string, raw fileAgentDefinition) error {
+	id := agentcatalog.NormalizeID(rawID)
+	if err := agentcatalog.ValidateID(id); err != nil {
+		return fmt.Errorf("agent.definitions.%s: %w", rawID, err)
+	}
+	current, existed := definitions[id]
+	if !existed {
+		if builtin, ok := agentcatalog.BuiltinDefinition(id); ok {
+			current.Mode = string(builtin.Mode)
+			current.Mutating = builtin.Mutating
+		} else {
+			current.Mode = string(agentcatalog.ModeAll)
+			current.Mutating = true
+		}
+	}
+	prefix := "agent.definitions." + rawID
+	if raw.Mode != nil {
+		mode, err := agentcatalog.ParseMode(*raw.Mode)
+		if err != nil {
+			return fmt.Errorf("%s.mode: %w", prefix, err)
+		}
+		current.Mode = string(mode)
+	}
+	if raw.Description != nil {
+		current.Description = strings.TrimSpace(*raw.Description)
+	}
+	if raw.SystemPrompt != nil {
+		current.SystemPrompt = strings.TrimSpace(*raw.SystemPrompt)
+	}
+	if raw.Provider != nil {
+		current.Provider = strings.TrimSpace(*raw.Provider)
+	}
+	if raw.Model != nil {
+		modelValue := strings.TrimSpace(*raw.Model)
+		if hash := strings.IndexByte(modelValue, '#'); hash >= 0 {
+			if raw.Variant == nil {
+				current.Variant = strings.TrimSpace(modelValue[hash+1:])
+			}
+			modelValue = modelValue[:hash]
+		}
+		if raw.Provider == nil && strings.TrimSpace(current.Provider) == "" {
+			if slash := strings.IndexByte(modelValue, '/'); slash > 0 {
+				current.Provider = strings.TrimSpace(modelValue[:slash])
+				modelValue = strings.TrimSpace(modelValue[slash+1:])
+			}
+		}
+		current.Model = modelValue
+	}
+	if raw.Variant != nil {
+		current.Variant = strings.TrimSpace(*raw.Variant)
+	}
+	if (strings.TrimSpace(current.Provider) == "") != (strings.TrimSpace(current.Model) == "") {
+		return fmt.Errorf("%s: provider and model must both be set or both be omitted", prefix)
+	}
+	if raw.ReasoningEffort != nil {
+		effort, err := domain.ParseReasoningEffort(*raw.ReasoningEffort)
+		if err != nil {
+			return fmt.Errorf("%s.reasoning_effort: %w", prefix, err)
+		}
+		current.ReasoningEffort = effort
+	}
+	if raw.Hidden != nil {
+		current.Hidden = *raw.Hidden
+	}
+	if raw.Mutating != nil {
+		current.Mutating = *raw.Mutating
+	}
+	definitions[id] = current
+	return nil
+}
 
 func mergeDocument(document fileDocument, snapshot *Snapshot, source ValueSource) error {
 	if document.Permission.Default != "" {
@@ -97,6 +169,23 @@ func mergeDocument(document fileDocument, snapshot *Snapshot, source ValueSource
 				snapshot.Agent.Subagents[profile] = current
 			}
 		}
+	}
+	if len(document.Agent.Definitions) > 0 {
+		if snapshot.Agent.Definitions == nil {
+			snapshot.Agent.Definitions = make(map[string]AgentDefinitionConfig)
+		}
+		for rawID, raw := range document.Agent.Definitions {
+			if err := mergeAgentDefinition(snapshot.Agent.Definitions, rawID, raw); err != nil {
+				return err
+			}
+		}
+	}
+	if document.Agent.SubagentDepth != nil {
+		if *document.Agent.SubagentDepth <= 0 {
+			return fmt.Errorf("agent.subagent_depth must be positive")
+		}
+		snapshot.Agent.SubagentDepth = *document.Agent.SubagentDepth
+		snapshot.Provenance[FieldAgentSubagentDepth] = source
 	}
 	if document.Agent.MaxToolCalls != nil {
 		if *document.Agent.MaxToolCalls < 0 {

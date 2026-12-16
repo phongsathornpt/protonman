@@ -47,23 +47,37 @@ func (provider fileProvider) config() ProviderConfig {
 }
 
 type fileAgent struct {
-	SubagentsEnabled     *bool                   `json:"subagents_enabled,omitempty"`
-	Subagents            map[string]fileSubagent `json:"subagents,omitempty"`
-	MaxToolCalls         *int                    `json:"max_tool_calls,omitempty"`
-	Profile              *string                 `json:"profile,omitempty"`
-	ReasoningEffort      *string                 `json:"reasoning_effort,omitempty"`
-	MaxLiveSubagents     *int                    `json:"max_live_subagents,omitempty"`
-	MaxRetainedSubagents *int                    `json:"max_retained_subagents,omitempty"`
-	SubagentMaxRuntime   *string                 `json:"subagent_max_runtime,omitempty"`
-	SubagentWaitTimeout  *string                 `json:"subagent_wait_timeout,omitempty"`
-	SubagentQueueTimeout *string                 `json:"subagent_queue_timeout,omitempty"`
-	CompletedResultTTL   *string                 `json:"completed_result_ttl,omitempty"`
+	SubagentsEnabled     *bool                          `json:"subagents_enabled,omitempty"`
+	Subagents            map[string]fileSubagent        `json:"subagents,omitempty"`
+	Definitions          map[string]fileAgentDefinition `json:"definitions,omitempty"`
+	MaxToolCalls         *int                           `json:"max_tool_calls,omitempty"`
+	Profile              *string                        `json:"profile,omitempty"`
+	ReasoningEffort      *string                        `json:"reasoning_effort,omitempty"`
+	MaxLiveSubagents     *int                           `json:"max_live_subagents,omitempty"`
+	MaxRetainedSubagents *int                           `json:"max_retained_subagents,omitempty"`
+	SubagentDepth        *int                           `json:"subagent_depth,omitempty"`
+	SubagentMaxRuntime   *string                        `json:"subagent_max_runtime,omitempty"`
+	SubagentWaitTimeout  *string                        `json:"subagent_wait_timeout,omitempty"`
+	SubagentQueueTimeout *string                        `json:"subagent_queue_timeout,omitempty"`
+	CompletedResultTTL   *string                        `json:"completed_result_ttl,omitempty"`
 }
 
 type fileSubagent struct {
 	Provider        string  `json:"provider,omitempty"`
 	Model           string  `json:"model,omitempty"`
 	ReasoningEffort *string `json:"reasoning_effort,omitempty"`
+}
+
+type fileAgentDefinition struct {
+	Mode            *string `json:"mode,omitempty"`
+	Description     *string `json:"description,omitempty"`
+	SystemPrompt    *string `json:"system_prompt,omitempty"`
+	Provider        *string `json:"provider,omitempty"`
+	Model           *string `json:"model,omitempty"`
+	Variant         *string `json:"variant,omitempty"`
+	ReasoningEffort *string `json:"reasoning_effort,omitempty"`
+	Hidden          *bool   `json:"hidden,omitempty"`
+	Mutating        *bool   `json:"mutating,omitempty"`
 }
 
 type fileRuntime struct {

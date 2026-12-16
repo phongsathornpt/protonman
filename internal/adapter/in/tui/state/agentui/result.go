@@ -11,12 +11,32 @@ import (
 
 func RunFromCall(call tool.Call) PendingRun {
 	var input struct {
-		Profile string `json:"profile"`
-		Task    string `json:"task"`
+		Profile     string `json:"profile"`
+		Task        string `json:"task"`
+		Agent       string `json:"agent"`
+		Description string `json:"description"`
+		Prompt      string `json:"prompt"`
 	}
 	_ = json.Unmarshal(call.Arguments, &input)
-	profile, _ := agentprofile.ParseSubagentProfile(input.Profile)
-	return PendingRun{Profile: profile, Task: strings.TrimSpace(input.Task)}
+	profile, err := agentprofile.ParseSubagentProfile(input.Profile)
+	if err != nil || !profile.Valid() {
+		switch strings.ToLower(strings.TrimSpace(input.Agent)) {
+		case "explore", "agility":
+			profile = agent.ProfileAgility
+		case "intelligence":
+			profile = agent.ProfileIntelligence
+		default:
+			profile = agent.ProfileStrength
+		}
+	}
+	task := strings.TrimSpace(input.Task)
+	if task == "" {
+		task = strings.TrimSpace(input.Description)
+	}
+	if task == "" {
+		task = strings.TrimSpace(input.Prompt)
+	}
+	return PendingRun{Profile: profile, Task: task}
 }
 
 // ParseToolResult parses the subagent structured-output envelope. The boolean
@@ -27,6 +47,7 @@ func ParseToolResult(body string) (ToolResult, bool) {
 	var payload struct {
 		Action      string        `json:"action"`
 		AgentID     string        `json:"agent_id"`
+		SessionID   string        `json:"sessionID"`
 		ResumedFrom string        `json:"resumed_from"`
 		Profile     agent.Profile `json:"profile"`
 		Status      agent.State   `json:"status"`
@@ -53,6 +74,9 @@ func ParseToolResult(body string) (ToolResult, bool) {
 		return ToolResult{}, false
 	}
 	out := ToolResult{Action: strings.TrimSpace(payload.Action), AgentID: payload.AgentID, ResumedFrom: strings.TrimSpace(payload.ResumedFrom), Profile: payload.Profile, State: payload.Status, Reason: strings.TrimSpace(payload.Reason)}
+	if out.AgentID == "" {
+		out.AgentID = strings.TrimSpace(payload.SessionID)
+	}
 	if out.State == "" {
 		out.State = payload.State
 	}

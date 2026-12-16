@@ -11,12 +11,9 @@ func TestDelegationProtocolDefinesExplicitRouting(t *testing.T) {
 		"target is already known",
 		"simple and directed",
 		"small localized edit",
-		"Prefer AGILITY",
-		"several distinct searches",
-		"multiple repository areas",
-		"Prefer STRENGTH",
-		"bounded cleanly",
-		"Prefer INTELLIGENCE",
+		"available subagents",
+		"general for multi-step implementation/research",
+		"explore for read-only repository search",
 		"one active owner",
 		"do not independently repeat the same investigation",
 		"continue only parent work that is independent",
@@ -27,21 +24,27 @@ func TestDelegationProtocolDefinesExplicitRouting(t *testing.T) {
 	}
 }
 
-func TestDelegationProtocolKeepsRuntimeOwnedLifecycle(t *testing.T) {
+func TestDelegationProtocolKeepsBackgroundRuntimeOwnership(t *testing.T) {
 	section := delegationSection(Spec{})
 	for _, want := range []string{
-		"subagent action=spawn",
-		"optional=true",
-		"dependsOn",
+		"always runs in the background",
+		"returns immediately with a sessionID",
+		"Background subagents do not block parent completion",
 		"delivered automatically by the runtime",
-		"Do not poll child state",
-		"runtime owns lifecycle observation",
-		"subagent action=cancel",
-		"subagent action=resume",
+		"Do not sleep, poll, or proactively check",
+		"<background-result kind=\"subagent\">",
+		"Use the wait tool only when",
+		"use cancel with the background id",
+		"same sessionID",
 		"primary agent owns integration and final verification",
 	} {
 		if !strings.Contains(section, want) {
 			t.Fatalf("delegation protocol lost runtime lifecycle contract %q:\n%s", want, section)
+		}
+	}
+	for _, legacy := range []string{"action=spawn", "action=wait", "optional=true", "dependsOn", "action=resume"} {
+		if strings.Contains(section, legacy) {
+			t.Fatalf("delegation protocol retained legacy action contract %q:\n%s", legacy, section)
 		}
 	}
 }

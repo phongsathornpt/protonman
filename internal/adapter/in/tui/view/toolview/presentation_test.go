@@ -494,3 +494,22 @@ func TestSummarizeReadFilePreservesArtifactSummary(t *testing.T) {
 		t.Fatalf("structured summary = %q", got)
 	}
 }
+
+func TestAgentBackgroundToolPresentation(t *testing.T) {
+	target, kind := ExtractTarget("subagent", "", json.RawMessage(`{"agent":"explore","description":"Inspect router behavior","prompt":"inspect"}`))
+	if kind != tool.KindAgent || !strings.Contains(target, "[explore]") || !strings.Contains(target, "Inspect router behavior") {
+		t.Fatalf("target=%q kind=%q", target, kind)
+	}
+	if got := SummarizeOutput("subagent", kind, target, `{"sessionID":"explore-7","status":"running","output":"working in background"}`, nil, false); got != "spawned explore-7 · running" {
+		t.Fatalf("spawn summary=%q", got)
+	}
+	if got := SummarizeOutput("wait", kind, "", `{"timed_out":true,"event":null,"events":[],"cursor":0,"truncated":false,"output":"still running"}`, nil, false); got != "wait timed out" {
+		t.Fatalf("wait summary=%q", got)
+	}
+	if got := SummarizeOutput("wait", kind, "", `{"timed_out":false,"event":{"kind":"agent_completed","agent_id":"explore-7"},"events":[{"kind":"agent_completed","agent_id":"explore-7"}],"cursor":1,"truncated":false,"output":"<background-result kind=\"subagent\">done</background-result>"}`, nil, false); got != "background result received" {
+		t.Fatalf("wait result summary=%q", got)
+	}
+	if got := SummarizeOutput("cancel", kind, "", `{"cancelled":["explore-7"],"finished":[],"missing":[]}`, nil, false); got != "cancelled explore-7" {
+		t.Fatalf("cancel summary=%q", got)
+	}
+}

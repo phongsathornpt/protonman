@@ -196,6 +196,10 @@ func (s *SynthesisCoordinator) resolveUnseenLocked(ctx context.Context, state *s
 			}
 			continue
 		}
+		if s.source.isAgentResultSuppressed(resultRef.AgentID) {
+			state.delivered[resultRef] = struct{}{}
+			continue
+		}
 		result, ok := s.source.LookupResult(resultRef)
 		if !ok {
 			return nil, fmt.Errorf("subagent result %s@%d is unavailable", resultRef.AgentID, resultRef.Version)

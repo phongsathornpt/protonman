@@ -51,13 +51,16 @@ func newMemoryIsolationServer(t *testing.T) *memoryIsolationServer {
 			return
 		default:
 			m.root++
-			first := m.root == 1
+			round := m.root
 			m.mu.Unlock()
 			w.Header().Set("Content-Type", "text/event-stream")
-			if first {
-				writeSSEChunk(w, toolCallChunk("delegate-1", "subagent", `{"action":"spawn","task":"Inspect hello.txt","profile":"agility","timeoutSeconds":30}`))
-			} else {
-				writeSSEChunk(w, textChunk("Delegation complete from automatic child result."))
+			switch round {
+			case 1:
+				writeSSEChunk(w, toolCallChunk("delegate-1", "subagent", `{"agent":"explore","description":"Inspect hello.txt","prompt":"Inspect hello.txt"}`))
+			case 2:
+				writeSSEChunk(w, toolCallChunk("wait-1", "wait", `{}`))
+			default:
+				writeSSEChunk(w, textChunk("Delegation complete from inline child result."))
 			}
 			fmt.Fprint(w, "data: [DONE]\n\n")
 			return

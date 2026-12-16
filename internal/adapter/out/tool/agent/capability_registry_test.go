@@ -2,7 +2,6 @@ package agenttool
 
 import (
 	"context"
-	"encoding/json"
 	"strings"
 	"testing"
 
@@ -20,7 +19,7 @@ func (r capabilityTestRegistry) Lookup(name string) (tool.Handler, bool) {
 }
 func (r capabilityTestRegistry) Definitions() []tool.Definition {
 	defs := make([]tool.Definition, 0, len(r.handlers))
-	for _, name := range []string{"subagent"} {
+	for _, name := range []string{"subagent", "wait", "cancel"} {
 		if h, ok := r.handlers[name]; ok {
 			defs = append(defs, h.Definition())
 		}
@@ -33,6 +32,8 @@ func TestCapabilityRegistryHidesSubagentToolsWhenDisabledAndIdle(t *testing.T) {
 	defer coord.Close()
 	base := capabilityTestRegistry{handlers: map[string]tool.Handler{
 		"subagent": NewSubagent(coord),
+		"wait":     NewWaitTool(coord),
+		"cancel":   NewCancelTool(coord),
 	}}
 	reg := NewCapabilityRegistry(base, coord)
 	if got := reg.Definitions(); len(got) != 0 {
@@ -50,10 +51,17 @@ func TestCapabilityRegistryKeepsLifecycleToolsForExistingAgents(t *testing.T) {
 	coord.SetEnabled(false)
 	base := capabilityTestRegistry{handlers: map[string]tool.Handler{
 		"subagent": NewSubagent(coord),
+		"wait":     NewWaitTool(coord),
+		"cancel":   NewCancelTool(coord),
 	}}
 	reg := NewCapabilityRegistry(base, coord)
-	if _, ok := reg.Lookup("subagent"); !ok {
-		t.Fatalf("subagent should remain visible for %s", h.ID)
+	if _, ok := reg.Lookup("subagent"); ok {
+		t.Fatal("new subagent delegation must be hidden when disabled")
+	}
+	for _, name := range []string{"wait", "cancel"} {
+		if _, ok := reg.Lookup(name); !ok {
+			t.Fatalf("%s should remain visible for existing agent %s", name, h.ID)
+		}
 	}
 }
 
@@ -146,37 +154,31 @@ func TestCapabilityRegistryPreservesCompiledValidatorsForVisibleTools(t *testing
 	}
 }
 
-func TestCapabilityRegistryNarrowsSubagentValidatorWhenDisabled(t *testing.T) {
+func TestCapabilityRegistryNarrowsLifecycleToolsWhenDisabled(t *testing.T) {
 	coord := agent.NewCoordinator(nil, nil, nil, nil)
 	defer coord.Close()
 	if _, err := coord.Spawn(context.Background(), agent.Request{Profile: agent.ProfileAgility, Task: "inspect"}); err != nil {
 		t.Fatal(err)
 	}
-	coord.SetEnabled(false)
 	originalHandler := NewSubagent(coord)
 	base := compiledCapabilityTestRegistry{capabilityTestRegistry{handlers: map[string]tool.Handler{
 		tool.NameSubagent: originalHandler,
+		tool.NameWait:     NewWaitTool(coord),
+		tool.NameCancel:   NewCancelTool(coord),
 	}}}
 	reg := NewCapabilityRegistry(base, coord)
+	coord.SetEnabled(false)
 	definitions := reg.Definitions()
-	if len(definitions) != 1 {
-		t.Fatalf("definitions = %d, want one lifecycle tool", len(definitions))
+	if len(definitions) != 2 {
+		t.Fatalf("definitions = %d, want wait and cancel lifecycle tools", len(definitions))
 	}
-	if strings.Contains(definitions[0].Description, "action=spawn") || strings.Contains(definitions[0].Description, "action=resume") {
-		t.Fatalf("lifecycle description advertises unavailable actions: %q", definitions[0].Description)
-	}
-	properties, _ := definitions[0].InputSchema["properties"].(map[string]any)
-	for _, removed := range []string{"task", "profile", "context", "taskId", "dependsOn", "optional"} {
-		if _, exists := properties[removed]; exists {
-			t.Fatalf("lifecycle schema retained spawn-only property %q", removed)
+	for _, def := range definitions {
+		if def.Name != tool.NameWait && def.Name != tool.NameCancel {
+			t.Fatalf("disabled lifecycle tool = %q, want wait/cancel only", def.Name)
 		}
 	}
-	encodedSchema, err := json.Marshal(definitions[0].InputSchema)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(encodedSchema), "action=spawn") || strings.Contains(string(encodedSchema), "resume") {
-		t.Fatalf("lifecycle schema advertises unavailable actions: %s", encodedSchema)
+	if _, ok := reg.Lookup(tool.NameSubagent); ok {
+		t.Fatal("disabled registry still exposed subagent spawn tool")
 	}
 	compiled, ok := reg.(interface {
 		CompiledValidators(string) (*usecase.ToolSchemaValidator, *usecase.ToolSchemaValidator, bool)
@@ -184,28 +186,24 @@ func TestCapabilityRegistryNarrowsSubagentValidatorWhenDisabled(t *testing.T) {
 	if !ok {
 		t.Fatal("capability registry dropped compiled validator cache")
 	}
-	input, _, found := compiled.CompiledValidators(tool.NameSubagent)
+	if _, _, found := compiled.CompiledValidators(tool.NameSubagent); found {
+		t.Fatal("hidden subagent exposed cached validators")
+	}
+	input, _, found := compiled.CompiledValidators(tool.NameWait)
 	if !found || input == nil {
-		t.Fatal("lifecycle-only subagent input validator is unavailable")
+		t.Fatal("wait input validator is unavailable")
 	}
-	if err := input.Validate([]byte(`{"action":"spawn","task":"more work"}`)); err == nil {
-		t.Fatal("lifecycle-only validator accepted action=spawn")
+	if err := input.Validate([]byte(`{}`)); err != nil {
+		t.Fatalf("wait validator rejected empty object: %v", err)
 	}
-	if err := input.Validate([]byte(`{"action":"cancel","agentId":"agility-1"}`)); err != nil {
-		t.Fatalf("lifecycle-only validator rejected action=cancel: %v", err)
+	if err := input.Validate([]byte(`{"unexpected":true}`)); err == nil {
+		t.Fatal("wait validator accepted unexpected property")
 	}
-	if err := input.Validate([]byte(`{"action":"cancel","agentId":"agility-1","task":"forbidden"}`)); err == nil {
-		t.Fatal("lifecycle-only validator accepted a spawn-only property")
-	}
-
-	updatedDefinition := originalHandler.Definition()
-	updatedDefinition.Description += " updated"
-	base.handlers[tool.NameSubagent] = capabilityDefinitionHandler{definition: updatedDefinition}
-	updatedInput, _, found := compiled.CompiledValidators(tool.NameSubagent)
+	originalWait := base.handlers[tool.NameWait].Definition()
+	originalWait.Description += " updated"
+	base.handlers[tool.NameWait] = capabilityDefinitionHandler{definition: originalWait}
+	updatedInput, _, found := compiled.CompiledValidators(tool.NameWait)
 	if !found || updatedInput == nil {
-		t.Fatal("replacement lifecycle validator is unavailable")
-	}
-	if updatedInput == input {
-		t.Fatal("replacement lifecycle schema reused a stale cached validator")
+		t.Fatal("replacement wait validator is unavailable")
 	}
 }

@@ -27,6 +27,14 @@ type RuntimeContextProvider interface {
 	Finalize(context.Context)
 }
 
+// PreTurnRuntimeContextProvider optionally supplies already-available
+// background context to append to the history before the first model request.
+// It is separated from RuntimeContextProvider so existing providers retain
+// their completion-bound semantics.
+type PreTurnRuntimeContextProvider interface {
+	DrainAtTurnStart(context.Context) ([]model.Message, error)
+}
+
 // WithRuntimeContextProvider enables event-driven runtime context delivery.
 func WithRuntimeContextProvider(provider RuntimeContextProvider) Option {
 	return func(loop *Loop) error {

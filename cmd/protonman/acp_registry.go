@@ -105,7 +105,9 @@ func (r *appRuntime) registryForACPSession(sessionID, cwd string, additionalDire
 			webtool.NewWebFetch(sandboxProfile.Network, webtool.WithWebFetchTimeout(r.config.Runtime.WebFetchTimeout)),
 			todotool.NewTodoForSession(todoStore, sessionID),
 			skilltool.NewActivateSkill(r.skills, ws),
-			agenttool.NewSubagent(r.coordinator),
+			agenttool.NewSubagentWithCatalog(r.coordinator, buildAgentCatalog(r.config.Agent.Definitions)),
+			agenttool.NewWaitTool(r.coordinator),
+			agenttool.NewCancelTool(r.coordinator),
 		),
 	)
 	if err != nil {

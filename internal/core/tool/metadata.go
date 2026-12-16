@@ -33,6 +33,8 @@ var builtinMetadata = map[string]callMetadata{
 	NameTodo:        {Metadata: Metadata{Name: NameTodo, Kind: KindTask, DisplayName: "Tasks"}, title: titleTodo, target: targetTodo},
 	NameSkill:       {Metadata: Metadata{Name: NameSkill, Kind: KindRead, DisplayName: "Skill"}, title: titleActivateSkill, target: targetActivateSkill},
 	NameSubagent:    {Metadata: Metadata{Name: NameSubagent, Kind: KindAgent, DisplayName: "Subagent"}, title: titleSubagent, target: targetSubagent},
+	NameWait:        {Metadata: Metadata{Name: NameWait, Kind: KindAgent, DisplayName: "Wait"}, title: func(map[string]any) string { return "Wait for background work" }, target: func(map[string]any) string { return "background" }},
+	NameCancel:      {Metadata: Metadata{Name: NameCancel, Kind: KindAgent, DisplayName: "Cancel"}, title: func(map[string]any) string { return "Cancel background work" }, target: func(map[string]any) string { return "background work" }},
 	NameAskQuestion: {Metadata: Metadata{Name: NameAskQuestion, Kind: KindQuestion, DisplayName: "Question"}, title: titleAskQuestion, target: targetAskQuestion},
 }
 
@@ -54,7 +56,11 @@ func MetadataForName(name string) (Metadata, bool) {
 }
 
 func titleSubagent(args map[string]any) string {
-	switch strings.ToLower(ExtractString(args, "action")) {
+	action := strings.ToLower(ExtractString(args, "action"))
+	if action == "" && (ExtractString(args, "agent") != "" || ExtractString(args, "description") != "") {
+		return titleDelegateTask(args)
+	}
+	switch action {
 	case ActionSpawn:
 		return titleDelegateTask(args)
 	case ActionWait:
@@ -67,13 +73,16 @@ func titleSubagent(args map[string]any) string {
 		return titleAgentID("Cancel agent", "Cancel agent")(args)
 	case ActionResume:
 		return titleAgentID("Resume agent", "Resume agent")(args)
+	case ActionMessage:
+		return titleAgentID("Message agent", "Message agent")(args)
 	default:
 		return "Subagent"
 	}
 }
 
 func targetSubagent(args map[string]any) string {
-	if strings.EqualFold(ExtractString(args, "action"), ActionSpawn) {
+	action := strings.ToLower(ExtractString(args, "action"))
+	if action == ActionSpawn || (action == "" && (ExtractString(args, "agent") != "" || ExtractString(args, "description") != "")) {
 		return targetDelegateTask(args)
 	}
 	if id := targetAgentID(args); id != "" {
@@ -330,9 +339,10 @@ func targetActivateSkill(args map[string]any) string {
 	return ""
 }
 func titleDelegateTask(args map[string]any) string {
-	task, profile := ExtractString(args, "task"), ExtractString(args, "profile")
-	if profile != "" && task != "" {
-		return fmt.Sprintf("Delegate [%s]: %s", profile, TruncateRunes(task, 30))
+	task := ExtractString(args, "description", "task", "prompt")
+	label := ExtractString(args, "agent", "profile")
+	if label != "" && task != "" {
+		return fmt.Sprintf("Delegate [%s]: %s", label, TruncateRunes(task, 30))
 	}
 	if task != "" {
 		return "Delegate: " + TruncateRunes(task, 30)
@@ -340,12 +350,16 @@ func titleDelegateTask(args map[string]any) string {
 	return "Delegate subtask"
 }
 func targetDelegateTask(args map[string]any) string {
-	task, profile := ExtractString(args, "task"), ExtractString(args, "profile")
-	if profile != "" && task != "" {
-		return fmt.Sprintf("[%s] %s", profile, TruncateRunes(task, 40))
+	task := ExtractString(args, "description", "task", "prompt")
+	label := ExtractString(args, "agent", "profile")
+	if label != "" && task != "" {
+		return fmt.Sprintf("[%s] %s", label, TruncateRunes(task, 40))
 	}
 	if task != "" {
 		return TruncateRunes(task, 40)
+	}
+	if label != "" {
+		return label
 	}
 	return "subagents"
 }

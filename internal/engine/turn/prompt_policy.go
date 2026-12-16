@@ -40,7 +40,7 @@ func (l *Loop) effectivePromptSpec(definitions []tool.Definition, extras []strin
 		case tool.KindTask:
 			spec.Capabilities.Tasks = true
 		case tool.KindAgent:
-			if agentToolCanSpawn(definition) {
+			if definition.Name != tool.NameWait && definition.Name != tool.NameCancel && agentToolCanSpawn(definition) {
 				spec.Capabilities.Agents = true
 			}
 		case tool.KindMCP:

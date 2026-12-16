@@ -14,19 +14,22 @@ const (
 	NameTodo        = "todo"
 	NameSkill       = "skill"
 	NameSubagent    = "subagent"
+	NameWait        = "wait"
+	NameCancel      = "cancel"
 	NameBash        = "bash"
 	NameAskQuestion = "askQuestion"
 )
 
 // Canonical facade actions shared by the public tool capabilities.
 const (
-	ActionGet    = "get"
-	ActionUpdate = "update"
-	ActionSpawn  = "spawn"
-	ActionWait   = "wait"
-	ActionList   = "list"
-	ActionCancel = "cancel"
-	ActionResume = "resume"
+	ActionGet     = "get"
+	ActionUpdate  = "update"
+	ActionSpawn   = "spawn"
+	ActionWait    = "wait"
+	ActionList    = "list"
+	ActionCancel  = "cancel"
+	ActionResume  = "resume"
+	ActionMessage = "message"
 )
 
 const (

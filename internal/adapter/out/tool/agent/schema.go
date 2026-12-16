@@ -116,7 +116,7 @@ func agentLifecycleOutputSchema(action subagentAction) map[string]any {
 		}, "required": []any{"timed_out", "event", "events", "cursor", "truncated"}, "additionalProperties": false}
 	case tool.ActionResume:
 		return resumeAgentOutputSchema()
-	case tool.ActionGet, tool.ActionCancel:
+	case tool.ActionGet, tool.ActionCancel, tool.ActionMessage:
 		return map[string]any{"type": "object", "properties": map[string]any{
 			"agent": agentStatusSchema(), "result": agentResultSchema(),
 		}, "required": []any{"agent", "result"}, "additionalProperties": false}
@@ -143,4 +143,11 @@ func resumeAgentOutputSchema() map[string]any {
 		"required":             []any{"profile", "status"},
 		"additionalProperties": false,
 	}
+}
+
+func messageAgentInputSchema() map[string]any {
+	return map[string]any{"type": "object", "properties": map[string]any{
+		"agentId": map[string]any{"type": "string"},
+		"message": map[string]any{"type": "string", "minLength": 1},
+	}, "required": []string{"agentId", "message"}, "additionalProperties": false}
 }

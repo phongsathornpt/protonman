@@ -96,6 +96,17 @@ func (c *Coordinator) SetModelResolver(resolver *ModelResolver) {
 	c.agentsMu.Unlock()
 }
 
+// SetAgentModelResolver updates explicit agent/model reference resolution for
+// future admissions. Already admitted agents keep their bound model snapshot.
+func (c *Coordinator) SetAgentModelResolver(resolver AgentModelResolverFunc) {
+	if c == nil {
+		return
+	}
+	c.agentsMu.Lock()
+	c.agentModelResolver = resolver
+	c.agentsMu.Unlock()
+}
+
 // LanguageModel returns the proton-sdk model used by child subagents.
 func (c *Coordinator) LanguageModel() port.LanguageModel {
 	c.agentsMu.RLock()

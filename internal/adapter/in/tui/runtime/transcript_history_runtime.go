@@ -66,8 +66,11 @@ func (m *bubbleModel) appendToolCall(call tool.Call) {
 	}
 	if call.Name == tool.NameSubagent {
 		action := extractStringArg(call.Arguments, "action")
-		if action == tool.ActionSpawn {
+		if action == "" || action == tool.ActionSpawn {
 			m.rememberAgentRun(call)
+			if action == "" {
+				m.touchAgentOperation(call.Name, call)
+			}
 			state.StartToolCell(&tuihistory.AgentToolCell{CallID: call.ID, Name: call.Name, Target: target, Running: true, Spinner: m.spinnerIndicator(), Icons: m.icons})
 		} else {
 			m.touchAgentOperation(call.Name, call)

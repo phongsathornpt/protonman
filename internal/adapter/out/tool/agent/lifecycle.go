@@ -41,6 +41,10 @@ func NewResumeAgent(c *agent.Coordinator) tool.Handler {
 	return agentLifecycleHandler{action: subagentActionResume, coordinator: c}
 }
 
+func NewMessageAgent(c *agent.Coordinator) tool.Handler {
+	return agentLifecycleHandler{action: subagentActionMessage, coordinator: c}
+}
+
 func (h agentLifecycleHandler) Definition() tool.Definition {
 	def := tool.Definition{Name: tool.NameSubagent, Kind: tool.KindAgent, ExecutionTimeoutPolicy: tool.ExecutionTimeoutCallerBounded}
 	switch h.action {
@@ -74,6 +78,12 @@ func (h agentLifecycleHandler) Definition() tool.Definition {
 		def.Safety = tool.SafetyContract{MutationDomain: tool.MutationDomainAgentState, MutationSafety: tool.MutationSafetyNone, CheckpointPolicy: tool.CheckpointPolicyNone, Boundary: tool.BoundaryPolicyNone}
 		def.PermissionDetailKey = "agentId"
 		def.InputSchema = agentIDSchema()
+	case subagentActionMessage:
+		def.Description = "Send a follow-up message to a running or retained subagent. Queued messages are processed as additional child turns; a terminal child starts a continuation worker."
+		def.Mutability = tool.MutabilityMutating
+		def.Safety = tool.SafetyContract{MutationDomain: tool.MutationDomainAgentState, MutationSafety: tool.MutationSafetyNone, CheckpointPolicy: tool.CheckpointPolicyNone, Boundary: tool.BoundaryPolicyNone}
+		def.PermissionDetailKey = "agentId"
+		def.InputSchema = messageAgentInputSchema()
 	}
 	def.OutputSchema = agentLifecycleOutputSchema(h.action)
 	return def
@@ -100,6 +110,8 @@ func (h agentLifecycleHandler) Execute(ctx context.Context, call tool.Call) (too
 		return h.resume(ctx, call)
 	case subagentActionCancel:
 		return h.cancel(ctx, call)
+	case subagentActionMessage:
+		return h.message(ctx, call)
 	default:
 		return tool.Result{}, tool.NewToolError(tool.ErrorCodeExecution, "unknown agent lifecycle handler")
 	}
@@ -178,6 +190,26 @@ func (h agentLifecycleHandler) cancel(ctx context.Context, call tool.Call) (tool
 	}
 	status, result, _ := h.coordinator.LookupRef(agent.AgentRef{SessionID: agent.SessionIDFromContext(ctx), AgentID: id})
 	return agentJSONResult(call, fmt.Sprintf("cancel requested · %s · %s", status.ID, status.State), map[string]any{"agent": status, "result": resultPayload(result)})
+}
+
+func (h agentLifecycleHandler) message(ctx context.Context, call tool.Call) (tool.Result, error) {
+	var input struct {
+		AgentID string `json:"agentId"`
+		Message string `json:"message"`
+	}
+	if err := json.Unmarshal(call.Arguments, &input); err != nil {
+		return tool.Result{}, invalidArgs("decode subagent message arguments", err)
+	}
+	if strings.TrimSpace(input.AgentID) == "" || strings.TrimSpace(input.Message) == "" {
+		return tool.Result{}, tool.NewToolError(tool.ErrorCodeInvalidArguments, "agentId and message are required")
+	}
+	turnRef := agent.TurnRefFromContext(ctx)
+	handle, err := h.coordinator.SendMessage(ctx, agent.AgentRef{SessionID: turnRef.SessionID, AgentID: strings.TrimSpace(input.AgentID)}, input.Message)
+	if err != nil {
+		return tool.Result{}, classifyAgentError("message subagent", err)
+	}
+	status, result, _ := h.coordinator.LookupRef(agent.AgentRef{SessionID: turnRef.SessionID, AgentID: handle.ID})
+	return agentJSONResult(call, fmt.Sprintf("message sent to %s", handle.ID), map[string]any{"agent": status, "result": resultPayload(result)})
 }
 
 func decodeAgentID(call tool.Call) (string, error) {

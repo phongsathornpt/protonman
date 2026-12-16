@@ -16,11 +16,46 @@ func summarizeAgentTool(name, body string) string {
 	}
 	action, _ := payload["action"].(string)
 	action = strings.ToLower(strings.TrimSpace(action))
-	if action == "" {
-		call := tool.Call{Name: strings.TrimSpace(name), Arguments: json.RawMessage(`{}`)}
-		if call.Name == "subagent" {
-			action = strings.ToLower(strings.TrimSpace(tool.ExtractString(call.ArgumentsMap(), "action")))
+	// New background-first subagent output: {sessionID, status, output}.
+	if sessionID, _ := payload["sessionID"].(string); sessionID != "" {
+		if status, _ := payload["status"].(string); status != "" {
+			return fmt.Sprintf("spawned %s · %s", sessionID, status)
 		}
+		return "spawned " + sessionID
+	}
+	// Wait output.
+	if _, hasTimedOut := payload["timed_out"].(bool); hasTimedOut && action == "" {
+		output, _ := payload["output"].(string)
+		if strings.Contains(output, "<background-result") {
+			return "background result received"
+		}
+		timedOut, _ := payload["timed_out"].(bool)
+		if timedOut {
+			return "wait timed out"
+		}
+		events, _ := payload["events"].([]any)
+		if len(events) > 1 {
+			return fmt.Sprintf("%d background events", len(events))
+		}
+		if event, ok := payload["event"].(map[string]any); ok {
+			eventID, _ := event["agent_id"].(string)
+			eventKind, _ := event["kind"].(string)
+			if eventID != "" || eventKind != "" {
+				return strings.Trim(strings.Join([]string{eventID, eventKind}, " · "), " ·")
+			}
+		}
+		return "no background activity"
+	}
+	// Cancel output.
+	if cancelled, ok := payload["cancelled"].([]any); ok && action == "" {
+		finished, _ := payload["finished"].([]any)
+		missing, _ := payload["missing"].([]any)
+		if len(cancelled) == 1 && len(finished) == 0 && len(missing) == 0 {
+			if id, _ := cancelled[0].(string); id != "" {
+				return "cancelled " + id
+			}
+		}
+		return fmt.Sprintf("cancelled %d · finished %d · missing %d", len(cancelled), len(finished), len(missing))
 	}
 	if action == tool.ActionList {
 		agents, _ := payload["agents"].([]any)

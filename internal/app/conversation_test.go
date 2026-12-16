@@ -58,13 +58,13 @@ func TestSynthesisBatchMessagesUseStructuredResultPayload(t *testing.T) {
 	if len(messages) != 1 {
 		t.Fatalf("messages=%d, want 1", len(messages))
 	}
-	for _, want := range []string{`"status":"completed"`, `"conclusion":"found reconnect race"`, `"evidence"`, `"changed_targets"`} {
+	for _, want := range []string{`<background-result kind="subagent"`, `sessionID="agility-1"`, `state="completed"`, `found reconnect race`} {
 		if !strings.Contains(messages[0].Content, want) {
 			t.Fatalf("runtime context missing %q: %s", want, messages[0].Content)
 		}
 	}
-	if strings.Contains(messages[0].Content, `"summary"`) {
-		t.Fatalf("runtime context retained legacy summary field: %s", messages[0].Content)
+	if messages[0].Role != model.RoleUser {
+		t.Fatalf("background result role = %s, want user", messages[0].Role)
 	}
 }
 
@@ -76,7 +76,7 @@ func TestSynthesisBatchMessagesAcceptLegacySummaryOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(messages) != 1 || !strings.Contains(messages[0].Content, `"conclusion":"legacy conclusion"`) {
+	if len(messages) != 1 || !strings.Contains(messages[0].Content, `legacy conclusion`) || !strings.Contains(messages[0].Content, `<background-result`) {
 		t.Fatalf("legacy synthesis context=%#v", messages)
 	}
 }
@@ -89,8 +89,8 @@ func TestSynthesisBatchMessagesExposeBoundedFailureBlocker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(messages[0].Content, `"status":"failed"`) || !strings.Contains(messages[0].Content, `"blockers"`) {
-		t.Fatalf("failure context missing status/blocker: %s", messages[0].Content)
+	if !strings.Contains(messages[0].Content, `state="failed"`) || !strings.Contains(messages[0].Content, `xxxxxxxx`) {
+		t.Fatalf("failure context missing state/blocker: %s", messages[0].Content)
 	}
 	if len(messages[0].Content) > runtimeSubagentBlockerBytes+1024 {
 		t.Fatalf("failure context is unexpectedly large: %d bytes", len(messages[0].Content))
@@ -104,7 +104,7 @@ func (blockingRuntimeAgentRunner) Run(ctx context.Context, _ []model.Message, _ 
 	return turn.Result{}, ctx.Err()
 }
 
-func TestSubagentRuntimeContextOptionalChildIsNonBlockingAndFinalized(t *testing.T) {
+func TestSubagentRuntimeContextOptionalChildIsNonBlockingAndNotCanceled(t *testing.T) {
 	coord := agent.NewCoordinator(nil, nil, nil, nil,
 		agent.WithRunnerFactory(func(agent.Profile, *toolcall.Service) (turn.Runner, error) {
 			return blockingRuntimeAgentRunner{}, nil
@@ -128,11 +128,12 @@ func TestSubagentRuntimeContextOptionalChildIsNonBlockingAndFinalized(t *testing
 		t.Fatal("optional child must not hold the completion barrier")
 	}
 	provider.Finalize(ctx)
-	if _, err := coord.Wait(ctx, handle.ID, time.Second); err != nil {
-		t.Fatalf("wait for optional child finalization: %v", err)
+	if status, ok := coord.Get(handle.ID); !ok || status.State.Terminal() {
+		t.Fatalf("background child should keep running after parent finalization: %+v", status)
 	}
-	if status, ok := coord.Get(handle.ID); !ok || !status.State.Terminal() {
-		t.Fatalf("optional child remained live after finalization: %+v", status)
+	_ = coord.Cancel(handle.ID)
+	if _, err := coord.Wait(ctx, handle.ID, time.Second); err != nil {
+		t.Fatalf("wait for canceled background child: %v", err)
 	}
 }
 
@@ -177,7 +178,7 @@ func (immediateRuntimeAgentRunner) Run(context.Context, []model.Message, turn.Si
 	return turn.Result{Message: model.Message{Role: model.RoleAssistant, Content: "done"}}, nil
 }
 
-func TestSubagentRuntimeContextFinalizeCancelsRequiredChild(t *testing.T) {
+func TestSubagentRuntimeContextFinalizeLeavesBackgroundChildRunning(t *testing.T) {
 	coord := agent.NewCoordinator(nil, nil, nil, nil,
 		agent.WithRunnerFactory(func(agent.Profile, *toolcall.Service) (turn.Runner, error) {
 			return blockingRuntimeAgentRunner{}, nil
@@ -193,11 +194,15 @@ func TestSubagentRuntimeContextFinalizeCancelsRequiredChild(t *testing.T) {
 		t.Fatal(err)
 	}
 	provider := newSubagentRuntimeContextProvider(NewAgents(coord))
-	provider.Finalize(ctx)
-	if _, err := coord.Wait(ctx, handle.ID, time.Second); err != nil {
-		t.Fatalf("wait for required child finalization: %v", err)
+	if provider.Pending(ctx) {
+		t.Fatal("background child must not block parent completion")
 	}
-	if status, ok := coord.Get(handle.ID); !ok || status.State != agent.StateCanceled {
-		t.Fatalf("required child state=%v, want canceled", status)
+	provider.Finalize(ctx)
+	if status, ok := coord.Get(handle.ID); !ok || status.State.Terminal() {
+		t.Fatalf("background child state=%v, want still running", status)
+	}
+	_ = coord.Cancel(handle.ID)
+	if _, err := coord.Wait(ctx, handle.ID, time.Second); err != nil {
+		t.Fatalf("wait for canceled child: %v", err)
 	}
 }
