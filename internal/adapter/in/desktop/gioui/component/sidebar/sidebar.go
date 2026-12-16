@@ -26,6 +26,7 @@ type RowKind uint8
 const (
 	SessionRow RowKind = iota
 	PinnedHeaderRow
+	ProjectHeaderRow
 )
 
 // Row is the render-ready sidebar representation of a session or the pinned
@@ -44,6 +45,8 @@ type Row struct {
 	SessionCount   int
 	LastActivityAt time.Time
 	Pinned         bool
+	ShowProject    bool
+	Nested         bool
 }
 
 type projectCacheEntry struct {
@@ -185,8 +188,12 @@ type Component struct {
 	menuButtons           map[string]*widget.Clickable
 	pinButtons            map[string]*widget.Clickable
 	projectMenuButtons    map[string]*widget.Clickable
+	projectHeaderButtons  map[string]*widget.Clickable
 	sessionButtonLive     map[string]struct{}
 	projectMenuButtonLive map[string]struct{}
+	projectOrder          []projectCacheEntry
+	projectOverrides      map[string]bool
+	lastActiveProjectID   string
 	buttonRevision        uint64
 	buttonRevisionSet     bool
 	pinnedButton          widget.Clickable
@@ -237,6 +244,8 @@ func New() *Component {
 		menuButtons:           make(map[string]*widget.Clickable),
 		pinButtons:            make(map[string]*widget.Clickable),
 		projectMenuButtons:    make(map[string]*widget.Clickable),
+		projectHeaderButtons:  make(map[string]*widget.Clickable),
+		projectOverrides:      make(map[string]bool),
 		filterOptionButtons:   make(map[string]*widget.Clickable),
 		sessionButtonLive:     make(map[string]struct{}),
 		projectMenuButtonLive: make(map[string]struct{}),
@@ -297,6 +306,36 @@ func (c *Component) ProjectMenuButton(projectID string) *widget.Clickable {
 		c.projectMenuButtons[projectID] = new(widget.Clickable)
 	}
 	return c.projectMenuButtons[projectID]
+}
+
+func (c *Component) ProjectHeaderButton(projectID string) *widget.Clickable {
+	if c.projectHeaderButtons == nil {
+		c.projectHeaderButtons = make(map[string]*widget.Clickable)
+	}
+	if c.projectHeaderButtons[projectID] == nil {
+		c.projectHeaderButtons[projectID] = new(widget.Clickable)
+	}
+	return c.projectHeaderButtons[projectID]
+}
+
+// ProjectExpanded reports whether projectID's sessions are visible in the tree.
+// The active project auto-expands unless the user explicitly toggled it.
+func (c *Component) ProjectExpanded(projectID string) bool {
+	if c.projectOverrides != nil {
+		if expanded, ok := c.projectOverrides[projectID]; ok {
+			return expanded
+		}
+	}
+	return projectID == c.lastActiveProjectID
+}
+
+func (c *Component) ToggleProject(projectID string) {
+	if c.projectOverrides == nil {
+		c.projectOverrides = make(map[string]bool)
+	}
+	current := c.ProjectExpanded(projectID)
+	c.projectOverrides[projectID] = !current
+	c.collapseRevision++
 }
 
 func (c *Component) RenameEditor() *widget.Editor { return &c.renameEditor }
@@ -516,24 +555,34 @@ func (c *Component) Rows(model Model) []Row {
 	}
 
 	if model.Revision != 0 && c.rowsCache.valid && c.rowsCache.revision == model.Revision {
+		c.projectOrder = c.rowsCache.projects
 		return c.rowsCache.rows
 	}
 	if c.rowsCache.valid && c.rowsCache.matches(model) {
 		c.rowsCache.revision = model.Revision
+		c.projectOrder = c.rowsCache.projects
 		return c.rowsCache.rows
 	}
 	c.rowsCache = BuildRows(model)
 	c.rowsCache.revision = model.Revision
+	c.projectOrder = c.rowsCache.projects
 	return c.rowsCache.rows
 }
 
-// DisplayRows applies project scope, search, status filters, and pinned
-// grouping. The returned slice is reused while all presentation inputs remain
-// unchanged.
+// DisplayRows builds the sidebar tree: a global Pinned section plus expandable
+// project sections. Search and status filters switch to flat cross-project
+// results. The returned slice is reused while presentation inputs are unchanged.
 func (c *Component) DisplayRows(rows []Row, query, filterMode, activeProjectID string, sourceRevision uint64) []Row {
 	query = strings.ToLower(strings.TrimSpace(query))
 	filterMode = normalizeFilterMode(filterMode)
 	activeProjectID = strings.TrimSpace(activeProjectID)
+	if activeProjectID != "" && activeProjectID != c.lastActiveProjectID {
+		c.lastActiveProjectID = activeProjectID
+		if expanded, ok := c.projectOverrides[activeProjectID]; ok && !expanded {
+			delete(c.projectOverrides, activeProjectID)
+			c.collapseRevision++
+		}
+	}
 	cache := &c.displayCache
 	if cache.valid && cache.sourceRevision == sourceRevision && cache.collapseRevision == c.collapseRevision &&
 		cache.query == query && cache.filterMode == filterMode &&
@@ -542,37 +591,81 @@ func (c *Component) DisplayRows(rows []Row, query, filterMode, activeProjectID s
 	}
 
 	searching := query != ""
+	flat := searching || filterMode != "all"
+	display := make([]Row, 0, len(rows)+4)
+	if flat {
+		for _, row := range rows {
+			if row.Kind != SessionRow {
+				continue
+			}
+			if searching && !matchesQuery(row, query) {
+				continue
+			}
+			if !matchesFilter(row, filterMode) {
+				continue
+			}
+			row.ShowProject = true
+			row.Nested = false
+			display = append(display, row)
+		}
+		*cache = displayCache{
+			valid: true, rows: display, sourceRevision: sourceRevision,
+			collapseRevision: c.collapseRevision, query: query,
+			filterMode: filterMode, activeProjectID: activeProjectID,
+			pinnedCollapsed: c.pinnedCollapsed,
+		}
+		return display
+	}
+
 	pinnedRows := make([]Row, 0)
-	mainRows := make([]Row, 0, len(rows))
+	byProject := make(map[string][]Row)
+	counts := make(map[string]int)
 	for _, row := range rows {
 		if row.Kind != SessionRow {
 			continue
 		}
-		if searching {
-			if !matchesQuery(row, query) {
-				continue
-			}
-		} else if activeProjectID != "" && row.ProjectID != activeProjectID {
-			continue
-		}
-		if !matchesFilter(row, filterMode) {
-			continue
-		}
-		if !searching && filterMode == "all" && row.Pinned {
+		counts[row.ProjectID]++
+		if row.Pinned {
+			row.ShowProject = true
+			row.Nested = false
 			pinnedRows = append(pinnedRows, row)
 			continue
 		}
-		mainRows = append(mainRows, row)
+		row.ShowProject = false
+		row.Nested = true
+		byProject[row.ProjectID] = append(byProject[row.ProjectID], row)
 	}
-
-	display := make([]Row, 0, len(pinnedRows)+len(mainRows)+1)
-	if !searching && filterMode == "all" && len(pinnedRows) > 0 {
+	if len(pinnedRows) > 0 {
 		display = append(display, Row{Kind: PinnedHeaderRow, Title: "Pinned", SessionCount: len(pinnedRows)})
 		if !c.pinnedCollapsed {
 			display = append(display, pinnedRows...)
 		}
 	}
-	display = append(display, mainRows...)
+
+	projects := slices.Clone(c.projectOrder)
+	seen := make(map[string]bool, len(projects))
+	for _, project := range projects {
+		seen[project.id] = true
+	}
+	for _, row := range rows {
+		if row.Kind == SessionRow && !seen[row.ProjectID] {
+			seen[row.ProjectID] = true
+			projects = append(projects, projectCacheEntry{id: row.ProjectID, name: row.ProjectName})
+		}
+	}
+	for _, project := range projects {
+		name := strings.TrimSpace(project.name)
+		if name == "" {
+			name = project.id
+		}
+		display = append(display, Row{
+			Kind: ProjectHeaderRow, ProjectID: project.id, ProjectName: name,
+			Title: name, SessionCount: counts[project.id],
+		})
+		if c.ProjectExpanded(project.id) {
+			display = append(display, byProject[project.id]...)
+		}
+	}
 
 	*cache = displayCache{
 		valid: true, rows: display, sourceRevision: sourceRevision,

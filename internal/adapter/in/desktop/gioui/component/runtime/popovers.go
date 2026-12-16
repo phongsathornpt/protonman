@@ -487,7 +487,7 @@ func (c *Component) layoutAgentModelsEmptyState(gtx layout.Context, agentName st
 			return layout.Flex{Axis: layout.Vertical, Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return uikit.Inset{Bottom: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return chrome.Label(gtx, "ⓘ", uikit.TextTitleMedium, font.Normal, chrome.Colors.OnSurfaceVariant, 1)
+						return chrome.ActionIcon(gtx, uikit.IconInfo, 18, chrome.Colors.OnSurfaceVariant)
 					})
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -654,7 +654,7 @@ func (c *Component) layoutModelListItem(gtx layout.Context, modelID string, sele
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						if selected {
 							return uikit.Inset{Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								return chrome.Label(gtx, "✓", uikit.TextLabelMedium, font.Bold, fg, 1)
+								return chrome.ActionIcon(gtx, uikit.IconCheck, 12, fg)
 							})
 						}
 						return layout.Dimensions{}
@@ -780,7 +780,7 @@ func (c *Component) LayoutReasoningPopover(gtx layout.Context, input ReasoningPo
 													layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 														if selected {
 															return uikit.Inset{Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-																return chrome.Label(gtx, "✓", uikit.TextLabelSmall, font.Bold, fg, 1)
+																return chrome.ActionIcon(gtx, uikit.IconCheck, 12, fg)
 															})
 														}
 														return uikit.Inset{Right: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -900,7 +900,7 @@ func (c *Component) LayoutPermissionModePopover(gtx layout.Context, input Permis
 													layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 														if selected {
 															return uikit.Inset{Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-																return chrome.Label(gtx, "✓", uikit.TextLabelSmall, font.Bold, fg, 1)
+																return chrome.ActionIcon(gtx, uikit.IconCheck, 12, fg)
 															})
 														}
 														return uikit.Inset{Right: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {

@@ -4,13 +4,18 @@ package shell
 
 import (
 	"image"
+	"io"
 	"strings"
 
 	"gioui.org/font"
+	"gioui.org/io/clipboard"
+	"gioui.org/io/event"
 	"gioui.org/io/key"
 	"gioui.org/io/semantic"
+	"gioui.org/io/transfer"
 	"gioui.org/layout"
 	"gioui.org/op"
+	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 	"gioui.org/unit"
 	"gioui.org/widget"
@@ -23,6 +28,7 @@ import (
 // The composer: input editor, action buttons, context chips, and per-session
 // draft persistence.
 func (s *Shell) layoutComposer(gtx layout.Context, session desktopstate.SessionState, snapshot controller.Snapshot) layout.Dimensions {
+	s.pollComposerImageTasks(gtx)
 	busy := controller.SessionBusy(session.Status)
 	connected := sessionConnection(snapshot, session.AgentID) == controller.ConnectionConnected
 	loading := snapshot.HistoryState == controller.HistoryStateLoading
@@ -33,6 +39,7 @@ func (s *Shell) layoutComposer(gtx layout.Context, session desktopstate.SessionS
 	s.activeWorkspace = session.Workspace
 	s.conversationUI.Editor().ReadOnly = !canEdit
 	if canEdit {
+		s.handleComposerPasteEvents(gtx, session.Workspace)
 		s.refreshMentionState(session.Workspace)
 		if s.mentionActive && len(s.mentionItems) > 0 {
 			for {
@@ -104,6 +111,10 @@ func (s *Shell) layoutComposer(gtx layout.Context, session desktopstate.SessionS
 		}
 	}
 
+	composerText := s.conversationUI.Editor().Text()
+	agentMentions := controller.ExtractAgentMentions(composerText)
+	sendable := strings.TrimSpace(composerText) != "" || len(s.composerImages) > 0
+
 	outerInset := uikit.Inset{Top: 6, Bottom: 16, Left: 16, Right: 16}
 	if compact {
 		outerInset = uikit.Inset{Top: 4, Bottom: 8, Left: 8, Right: 8}
@@ -130,6 +141,10 @@ func (s *Shell) layoutComposer(gtx layout.Context, session desktopstate.SessionS
 				containerChildren = append(containerChildren, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return s.layoutMentionPopup(gtx)
 				}))
+			} else if s.skillPopoverVisible {
+				containerChildren = append(containerChildren, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return s.layoutSkillsPopover(gtx, session, canSend)
+				}))
 			} else if s.runtimeComponent.Widgets().ModelPopoverVisible {
 				containerChildren = append(containerChildren, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return s.layoutModelPopover(gtx, session, snapshot, canSend)
@@ -151,24 +166,48 @@ func (s *Shell) layoutComposer(gtx layout.Context, session desktopstate.SessionS
 						innerInset = uikit.Inset{Top: 6, Bottom: 6, Left: 10, Right: 10}
 					}
 					return innerInset.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						contentChildren := make([]layout.FlexChild, 0, 5)
+						if len(agentMentions) > 0 {
+							contentChildren = append(contentChildren, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 								return uikit.Inset{Bottom: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-									return s.layoutComposerContextChips(gtx, session, snapshot, canSend)
+									return s.layoutComposerAgentChipRowMentions(gtx, canSend, composerText, agentMentions)
 								})
-							}),
+							}))
+						}
+						if len(s.composerImages) > 0 {
+							contentChildren = append(contentChildren, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return uikit.Inset{Bottom: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+									return s.layoutComposerImageChips(gtx, canEdit, compact)
+								})
+							}))
+						}
+						contentChildren = append(contentChildren,
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 								return s.layoutComposerEditor(gtx, canSend, compact)
 							}),
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 								return uikit.Inset{Top: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-									return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-										layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-											if helper == "" {
-												return layout.Spacer{}.Layout(gtx)
-											}
+									toolbar := make([]layout.FlexChild, 0, 4)
+									importantHelper := s.composerError != "" || busy || loading || !connected
+									if importantHelper && helper != "" {
+										toolbar = append(toolbar, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 											return uikit.Inset{Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-												return s.layoutLabel(gtx, helper, textLabelSmall, font.Normal, helperColor, 1)
+												return s.layoutLabel(gtx, helper, textLabelSmall, font.Normal, helperColor, 2)
+											})
+										}))
+									} else {
+										toolbar = append(toolbar,
+											layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+												return s.layoutComposerContextChips(gtx, session, snapshot, canSend, compact)
+											}),
+											layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return layout.Spacer{}.Layout(gtx) }),
+										)
+									}
+									toolbar = append(toolbar,
+										layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+											attachEnabled := canEdit && !s.imageTaskPending && len(s.composerImages) < maxComposerImages
+											return uikit.Inset{Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+												return s.layoutComposerAttachButton(gtx, attachEnabled, s.imageTaskPending)
 											})
 										}),
 										layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -179,14 +218,16 @@ func (s *Shell) layoutComposer(gtx layout.Context, session desktopstate.SessionS
 											if !compact {
 												label = "Send"
 											}
-											return s.layoutComposerActionButton(gtx, s.conversationUI.SendButton(), label, "Send prompt", canSend && s.composerHasContent, false, func() {
-												s.submitComposer(s.conversationUI.Editor().Text())
+											return s.layoutComposerActionButton(gtx, s.conversationUI.SendButton(), label, "Send prompt", canSend && sendable, false, func() {
+												s.submitComposer(composerText)
 											})
 										}),
 									)
+									return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, toolbar...)
 								})
 							}),
 						)
+						return layout.Flex{Axis: layout.Vertical}.Layout(gtx, contentChildren...)
 					})
 				})
 			}))
@@ -272,280 +313,6 @@ func composerHelper(compact, busy, loading, connected bool) string {
 	}
 }
 
-func (s *Shell) layoutComposerContextChips(gtx layout.Context, session desktopstate.SessionState, snapshot controller.Snapshot, enabled bool) layout.Dimensions {
-	chips := make([]layout.FlexChild, 0, 4)
-	goalLimit, modelLimit := 36, 28
-	reasoningLabel := "Reasoning: "
-	modeLabel := "Mode: "
-	if gtx.Constraints.Max.X < gtx.Dp(760) {
-		goalLimit, modelLimit = 22, 18
-		reasoningLabel = "Effort: "
-		modeLabel = "Mode: "
-	}
-	if gtx.Constraints.Max.X < gtx.Dp(640) {
-		goalLimit, modelLimit = 16, 14
-		reasoningLabel = "Effort: "
-		modeLabel = ""
-	}
-	if gtx.Constraints.Max.X < gtx.Dp(520) {
-		goalLimit, modelLimit = 12, 12
-		reasoningLabel = ""
-		modeLabel = ""
-	}
-	if gtx.Constraints.Max.X < gtx.Dp(380) {
-		goalLimit = 8
-		modelLimit = 10
-		reasoningLabel = ""
-		modeLabel = ""
-	}
-	var contextDescription strings.Builder
-	if goal := strings.TrimSpace(session.Context.Goal); goal != "" {
-		contextDescription.WriteString("Goal: ")
-		contextDescription.WriteString(goal)
-	}
-	agentID := strings.TrimSpace(session.AgentID)
-	if agentID == "" {
-		agentID = strings.TrimSpace(snapshot.State.ActiveAgentID)
-	}
-	if agentID == "" {
-		agentID = controller.ProtonmanAgentID
-	}
-	model := strings.TrimSpace(session.Runtime.Model)
-	if model == "" && snapshot.AgentDefaultModels != nil {
-		model = strings.TrimSpace(snapshot.AgentDefaultModels[agentID])
-	}
-	if model == "" {
-		model = "default"
-	}
-	if contextDescription.Len() > 0 {
-		contextDescription.WriteString(". ")
-	}
-	contextDescription.WriteString("Model: ")
-	contextDescription.WriteString(model)
-
-	reasoning := strings.TrimSpace(session.Runtime.Reasoning)
-	if reasoning == "" {
-		reasoning = "auto"
-	}
-	if contextDescription.Len() > 0 {
-		contextDescription.WriteString(". ")
-	}
-	contextDescription.WriteString("Reasoning: ")
-	contextDescription.WriteString(reasoning)
-
-	mode := strings.TrimSpace(session.Runtime.PermissionMode)
-	if mode == "" {
-		mode = "ask"
-	}
-	displayMode := "Ask"
-	switch mode {
-	case "plan", "deny":
-		displayMode = "Plan"
-	case "always-approve", "auto":
-		displayMode = "Always Approve"
-	default:
-		displayMode = strings.ToUpper(mode[:1]) + mode[1:]
-	}
-	if contextDescription.Len() > 0 {
-		contextDescription.WriteString(". ")
-	}
-	contextDescription.WriteString("Mode: ")
-	contextDescription.WriteString(displayMode)
-
-	if contextDescription.Len() > 0 {
-		semantic.DescriptionOp("Prompt context. " + contextDescription.String()).Add(gtx.Ops)
-	}
-
-	if goal := strings.TrimSpace(session.Context.Goal); goal != "" {
-		chips = append(chips, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return uikit.Inset{Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return s.roundedSurface(gtx, shapeFull, s.theme.Colors.PrimaryContainer, func(gtx layout.Context) layout.Dimensions {
-					return uikit.Inset{Top: 2, Bottom: 2, Left: 8, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return s.layoutLabel(gtx, "Goal: "+compactInspectorText(goal, goalLimit), textLabelSmall, font.Medium, s.theme.Colors.OnPrimaryContainer, 1)
-					})
-				})
-			})
-		}))
-	}
-
-	chips = append(chips, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-		if enabled && s.runtimeComponent.Widgets().ModelChipButton.Clicked(gtx) {
-			if s.runtimeComponent.Widgets().ModelPopoverVisible {
-				s.closePopovers()
-				gtx.Execute(key.FocusCmd{Tag: s.conversationUI.Editor()})
-			} else {
-				s.openModelPopover()
-			}
-			gtx.Execute(op.InvalidateCmd{})
-		}
-		semantic.Button.Add(gtx.Ops)
-		semantic.EnabledOp(enabled).Add(gtx.Ops)
-		semantic.DescriptionOp("Change model (Alt+M)").Add(gtx.Ops)
-		bg := s.theme.Colors.SecondaryContainer
-		fg := s.theme.Colors.OnSecondaryContainer
-		if s.runtimeComponent.Widgets().ModelPopoverVisible {
-			bg = s.theme.Colors.PrimaryContainer
-			fg = s.theme.Colors.OnPrimaryContainer
-		} else if enabled && s.runtimeComponent.Widgets().ModelChipButton.Hovered() {
-			bg = s.theme.Colors.SurfaceContainerHighest
-		}
-		chipGtx := gtx
-		if !enabled {
-			chipGtx = chipGtx.Disabled()
-		}
-		chevronKind := uikit.KindChevronDown
-		if s.runtimeComponent.Widgets().ModelPopoverVisible {
-			chevronKind = uikit.KindChevronUp
-		}
-		return uikit.Inset{Right: 6}.Layout(chipGtx, func(gtx layout.Context) layout.Dimensions {
-			return s.runtimeComponent.Widgets().ModelChipButton.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				dims := s.roundedSurface(gtx, shapeFull, bg, func(gtx layout.Context) layout.Dimensions {
-					return uikit.Inset{Top: 2, Bottom: 2, Left: 8, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return s.layoutLabel(gtx, "Model: "+compactInspectorText(model, modelLimit), textLabelSmall, font.Medium, fg, 1)
-							}),
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return uikit.Inset{Left: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-									return uikit.LayoutActionIcon(gtx, chevronKind, 10, fg)
-								})
-							}),
-						)
-					})
-				})
-				if s.runtimeComponent.Widgets().ModelPopoverVisible {
-					widget.Border{Color: s.theme.Colors.Primary, CornerRadius: shapeFull, Width: 1}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return layout.Dimensions{Size: dims.Size}
-					})
-				}
-				return dims
-			})
-		})
-	}))
-
-	chips = append(chips, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-		if enabled && s.runtimeComponent.Widgets().ReasoningChipButton.Clicked(gtx) {
-			if s.runtimeComponent.Widgets().ReasoningPopoverVisible {
-				s.closePopovers()
-				gtx.Execute(key.FocusCmd{Tag: s.conversationUI.Editor()})
-			} else {
-				s.openReasoningPopover()
-				gtx.Execute(key.FocusCmd{Tag: s.conversationUI.Editor()})
-			}
-			gtx.Execute(op.InvalidateCmd{})
-		}
-		semantic.Button.Add(gtx.Ops)
-		semantic.EnabledOp(enabled).Add(gtx.Ops)
-		semantic.DescriptionOp("Change reasoning effort (Alt+R)").Add(gtx.Ops)
-		bg := s.theme.Colors.TertiaryContainer
-		fg := s.theme.Colors.OnTertiaryContainer
-		if s.runtimeComponent.Widgets().ReasoningPopoverVisible {
-			bg = s.theme.Colors.PrimaryContainer
-			fg = s.theme.Colors.OnPrimaryContainer
-		} else if enabled && s.runtimeComponent.Widgets().ReasoningChipButton.Hovered() {
-			bg = s.theme.Colors.SurfaceContainerHighest
-		}
-		chipGtx := gtx
-		if !enabled {
-			chipGtx = chipGtx.Disabled()
-		}
-		chevronKind := uikit.KindChevronDown
-		if s.runtimeComponent.Widgets().ReasoningPopoverVisible {
-			chevronKind = uikit.KindChevronUp
-		}
-		return uikit.Inset{Right: 6}.Layout(chipGtx, func(gtx layout.Context) layout.Dimensions {
-			return s.runtimeComponent.Widgets().ReasoningChipButton.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				dims := s.roundedSurface(gtx, shapeFull, bg, func(gtx layout.Context) layout.Dimensions {
-					return uikit.Inset{Top: 2, Bottom: 2, Left: 8, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return s.layoutLabel(gtx, reasoningLabel+reasoning, textLabelSmall, font.Medium, fg, 1)
-							}),
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return uikit.Inset{Left: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-									return uikit.LayoutActionIcon(gtx, chevronKind, 10, fg)
-								})
-							}),
-						)
-					})
-				})
-				if s.runtimeComponent.Widgets().ReasoningPopoverVisible {
-					widget.Border{Color: s.theme.Colors.Primary, CornerRadius: shapeFull, Width: 1}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return layout.Dimensions{Size: dims.Size}
-					})
-				}
-				return dims
-			})
-		})
-	}))
-
-	chips = append(chips, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-		if enabled && s.runtimeComponent.Widgets().PermissionModeChipButton.Clicked(gtx) {
-			if s.runtimeComponent.Widgets().PermissionModePopoverVisible {
-				s.closePopovers()
-				gtx.Execute(key.FocusCmd{Tag: s.conversationUI.Editor()})
-			} else {
-				s.openPermissionModePopover()
-				gtx.Execute(key.FocusCmd{Tag: s.conversationUI.Editor()})
-			}
-			gtx.Execute(op.InvalidateCmd{})
-		}
-		semantic.Button.Add(gtx.Ops)
-		semantic.EnabledOp(enabled).Add(gtx.Ops)
-		semantic.DescriptionOp("Change permission mode (Alt+P)").Add(gtx.Ops)
-		bg := s.theme.Colors.SurfaceContainerHigh
-		fg := s.theme.Colors.OnSurface
-		switch mode {
-		case "plan", "deny":
-			bg = s.theme.Colors.SecondaryContainer
-			fg = s.theme.Colors.OnSecondaryContainer
-		case "always-approve", "auto":
-			bg = s.theme.Colors.WarningContainer
-			fg = s.theme.Colors.OnWarningContainer
-		}
-		if s.runtimeComponent.Widgets().PermissionModePopoverVisible {
-			bg = s.theme.Colors.PrimaryContainer
-			fg = s.theme.Colors.OnPrimaryContainer
-		} else if enabled && s.runtimeComponent.Widgets().PermissionModeChipButton.Hovered() {
-			bg = s.theme.Colors.SurfaceContainerHighest
-		}
-		chipGtx := gtx
-		if !enabled {
-			chipGtx = chipGtx.Disabled()
-		}
-		chevronKind := uikit.KindChevronDown
-		if s.runtimeComponent.Widgets().PermissionModePopoverVisible {
-			chevronKind = uikit.KindChevronUp
-		}
-		return uikit.Inset{Right: 6}.Layout(chipGtx, func(gtx layout.Context) layout.Dimensions {
-			return s.runtimeComponent.Widgets().PermissionModeChipButton.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				dims := s.roundedSurface(gtx, shapeFull, bg, func(gtx layout.Context) layout.Dimensions {
-					return uikit.Inset{Top: 2, Bottom: 2, Left: 8, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return s.layoutLabel(gtx, modeLabel+displayMode, textLabelSmall, font.Medium, fg, 1)
-							}),
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return uikit.Inset{Left: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-									return uikit.LayoutActionIcon(gtx, chevronKind, 10, fg)
-								})
-							}),
-						)
-					})
-				})
-				if s.runtimeComponent.Widgets().PermissionModePopoverVisible {
-					widget.Border{Color: s.theme.Colors.Primary, CornerRadius: shapeFull, Width: 1}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return layout.Dimensions{Size: dims.Size}
-					})
-				}
-				return dims
-			})
-		})
-	}))
-
-	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, chips...)
-}
-
 func (s *Shell) layoutComposerEditor(gtx layout.Context, enabled, compact bool) layout.Dimensions {
 	minHeight, maxHeight, verticalInset := gtx.Dp(44), gtx.Dp(180), unit.Dp(8)
 	if compact {
@@ -577,16 +344,53 @@ func (s *Shell) layoutComposerEditor(gtx layout.Context, enabled, compact bool) 
 				return s.layoutLabel(gtx, "Message Protonman…", textBodyMedium, font.Normal, s.theme.Colors.OnSurfaceVariant, 1)
 			}))
 		}
-		return layout.Stack{Alignment: layout.NW}.Layout(gtx, children...)
+		dims := layout.Stack{Alignment: layout.NW}.Layout(gtx, children...)
+		defer clip.Rect(image.Rectangle{Max: dims.Size}).Push(gtx.Ops).Pop()
+		event.Op(gtx.Ops, &s.composerPasteTag)
+		return dims
 	})
+}
+
+func (s *Shell) handleComposerPasteEvents(gtx layout.Context, workspace string) {
+	for {
+		evt, ok := gtx.Event(key.Filter{Focus: s.conversationUI.Editor(), Name: "V", Required: key.ModShortcut})
+		if !ok {
+			break
+		}
+		if e, ok := evt.(key.Event); ok && e.State == key.Press {
+			gtx.Execute(clipboard.ReadCmd{Tag: &s.composerPasteTag})
+			s.startComposerClipboardImagePaste()
+		}
+	}
+	for {
+		evt, ok := gtx.Event(transfer.TargetFilter{Target: &s.composerPasteTag, Type: "application/text"})
+		if !ok {
+			break
+		}
+		data, ok := evt.(transfer.DataEvent)
+		if !ok || data.Open == nil {
+			continue
+		}
+		reader := data.Open()
+		content, err := io.ReadAll(io.LimitReader(reader, 1<<20))
+		_ = reader.Close()
+		if err != nil || len(content) == 0 {
+			continue
+		}
+		if s.conversationUI.Editor().Insert(string(content)) > 0 {
+			s.mentionStateDirty = true
+			s.refreshMentionState(workspace)
+		}
+	}
 }
 
 func (s *Shell) submitComposer(text string) {
 	text = strings.TrimSpace(text)
-	if text == "" {
+	images := s.composerImagePaths()
+	if text == "" && len(images) == 0 {
 		return
 	}
-	expanded, err := controller.ExpandMentions(text, s.activeWorkspace)
+	expanded, err := controller.ExpandPrompt(text, s.activeWorkspace, images)
 	if err != nil {
 		s.composerError = err.Error()
 		return
@@ -596,8 +400,13 @@ func (s *Shell) submitComposer(text string) {
 		s.composerError = "Prompt not sent · " + reason
 		return
 	}
+	key := controller.SessionRefStorageKey(desktopstate.SessionRef{AgentID: s.activeSessionAgentID, SessionID: s.activeSessionID})
 	s.setComposerText("")
-	s.forgetComposerDraft(controller.SessionRefStorageKey(desktopstate.SessionRef{AgentID: s.activeSessionAgentID, SessionID: s.activeSessionID}))
+	s.clearComposerImages()
+	s.mentionActive = false
+	s.mentionItems = nil
+	s.forgetComposerDraft(key)
+	s.forgetComposerImageDraft(key, false)
 	s.conversationUI.Timeline().ScrollToEnd = true
 	s.conversationUI.Timeline().Position = layout.Position{}
 }

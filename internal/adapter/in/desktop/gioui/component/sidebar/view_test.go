@@ -195,7 +195,7 @@ func TestSidebarHeaderRendersProjectSwitcherAndToolbar(t *testing.T) {
 	if !containsLabel(recorder.labels, "Protonman") {
 		t.Fatalf("header labels = %#v, want active project name", recorder.labels)
 	}
-	for _, icon := range []uikit.Icon{uikit.IconCompose, uikit.IconSearch, uikit.IconFilter, uikit.IconChevronDown} {
+	for _, icon := range []uikit.Icon{uikit.IconBrandLogo, uikit.IconCompose, uikit.IconSearch, uikit.IconFilter} {
 		if !containsIcon(recorder.icons, icon) {
 			t.Fatalf("header icons = %#v, want %s", recorder.icons, icon)
 		}

@@ -12,11 +12,13 @@ const (
 	KindInspector
 	KindSearch
 	KindFilter
+	KindImage
 	KindAdd
 	KindSend
 	KindStop
 	KindClose
 	KindChevronDown
+	KindChevronLeft
 	KindChevronRight
 	KindChevronUp
 	KindKebab
@@ -31,6 +33,12 @@ const (
 	KindCheck
 	KindCopy
 	KindTrash
+	KindEdit
+	KindInfo
+	KindBolt
+	KindWarning
+	KindEye
+	KindEyeOff
 )
 
 // ResolveIconKind maps a component-requested icon onto its drawing variant. An
@@ -51,8 +59,10 @@ var iconKindByName = map[Icon]IconKind{
 	IconBrandLogo:    KindBrandLogo,
 	IconSearch:       KindSearch,
 	IconFilter:       KindFilter,
+	IconImage:        KindImage,
 	IconClose:        KindClose,
 	IconChevronDown:  KindChevronDown,
+	IconChevronLeft:  KindChevronLeft,
 	IconChevronRight: KindChevronRight,
 	IconChevronUp:    KindChevronUp,
 	IconKebab:        KindKebab,
@@ -67,4 +77,10 @@ var iconKindByName = map[Icon]IconKind{
 	IconCopy:         KindCopy,
 	IconTrash:        KindTrash,
 	IconPlus:         KindAdd,
+	IconEdit:         KindEdit,
+	IconInfo:         KindInfo,
+	IconBolt:         KindBolt,
+	IconWarning:      KindWarning,
+	IconEye:          KindEye,
+	IconEyeOff:       KindEyeOff,
 }

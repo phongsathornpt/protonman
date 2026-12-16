@@ -5,7 +5,9 @@
 package inspector
 
 import (
+	"fmt"
 	"image/color"
+	"strings"
 
 	"gioui.org/font"
 	"gioui.org/io/semantic"
@@ -25,7 +27,14 @@ const (
 var tabLabels = [...]string{"Plan", "Memory", "Skills"}
 
 type Snapshot struct {
-	Connected bool
+	Connected      bool
+	AgentName      string
+	Goal           string
+	TodoCompleted  int
+	TodoTotal      int
+	Model          string
+	Reasoning      string
+	PermissionMode string
 }
 
 // Chrome is the shared uikit surface; the inspector needs no extra primitives.
@@ -147,10 +156,10 @@ func (c *Component) Layout(gtx layout.Context, input ViewInput, compact bool) la
 }
 
 func (c *Component) layoutPanelCard(gtx layout.Context, chrome Chrome, panel func(layout.Context, int, int) layout.Dimensions, index int) layout.Dimensions {
-	return layout.Inset{Top: 6, Bottom: 6, Left: 6, Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return chrome.BorderSurface(gtx, unit.Dp(12), chrome.Colors.SurfaceContainer, chrome.Colors.OutlineVariant, 1, func(gtx layout.Context) layout.Dimensions {
+	return layout.Inset{Top: 5, Bottom: 5, Left: 8, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return chrome.BorderSurface(gtx, uikit.ShapeLarge, chrome.Colors.SurfaceContainer, chrome.Colors.OutlineVariant, 1, func(gtx layout.Context) layout.Dimensions {
 			semantic.DescriptionOp("Session inspector panel").Add(gtx.Ops)
-			return layout.Inset{Top: 14, Bottom: 14, Left: 14, Right: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Top: 12, Bottom: 12, Left: 12, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				if panel == nil {
 					return layout.Dimensions{}
 				}
@@ -165,7 +174,7 @@ func (c *Component) PanelCount(_ Snapshot) int {
 	case 1, 2:
 		return 1
 	default:
-		return 3
+		return 2
 	}
 }
 
@@ -173,25 +182,105 @@ func (c *Component) layoutHeader(gtx layout.Context, input ViewInput) layout.Dim
 	chrome := input.Chrome
 	status := "Waiting for agent"
 	if input.Snapshot.Connected {
-		status = "Agent connected"
+		status = "Connected"
 	}
-	return layout.Inset{Top: 10, Bottom: 10, Left: 14, Right: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return chrome.Label(gtx, "INSPECTOR", unit.Sp(11), font.Bold, chrome.Colors.OnSurfaceVariant, 1)
-					}),
-					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return layout.Spacer{}.Layout(gtx) }),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return chrome.Label(gtx, status, unit.Sp(11), font.Normal, chrome.Colors.OnSurfaceVariant, 1)
-					}),
-				)
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Top: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return c.layoutTabs(gtx, chrome) })
-			}),
-		)
+	agent := strings.TrimSpace(input.Snapshot.AgentName)
+	if agent != "" {
+		status = agent + " · " + status
+	}
+	children := []layout.FlexChild{
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return chrome.Label(gtx, "INSPECTOR", uikit.TextLabelSmall, font.Bold, chrome.Colors.OnSurfaceVariant, 1)
+				}),
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return layout.Spacer{}.Layout(gtx) }),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return chrome.Label(gtx, status, uikit.TextLabelSmall, font.Normal, chrome.Colors.OnSurfaceVariant, 1)
+				}),
+			)
+		}),
+	}
+	if strings.TrimSpace(input.Snapshot.Goal) != "" || input.Snapshot.TodoTotal > 0 ||
+		strings.TrimSpace(input.Snapshot.Model) != "" || strings.TrimSpace(input.Snapshot.Reasoning) != "" ||
+		strings.TrimSpace(input.Snapshot.PermissionMode) != "" {
+		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Top: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return c.layoutSummary(gtx, input.Snapshot, chrome)
+			})
+		}))
+	}
+	children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Top: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return c.layoutTabs(gtx, chrome) })
+	}))
+	return layout.Inset{Top: 10, Bottom: 10, Left: 12, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+	})
+}
+
+func (c *Component) layoutSummary(gtx layout.Context, snapshot Snapshot, chrome Chrome) layout.Dimensions {
+	goal := strings.TrimSpace(snapshot.Goal)
+	modelLine := strings.TrimSpace(snapshot.Model)
+	if reasoning := strings.TrimSpace(snapshot.Reasoning); reasoning != "" && reasoning != "none" {
+		if modelLine != "" {
+			modelLine += " · "
+		}
+		modelLine += reasoning
+	}
+	if mode := strings.TrimSpace(snapshot.PermissionMode); mode != "" {
+		if modelLine != "" {
+			modelLine += " · "
+		}
+		switch strings.ToLower(mode) {
+		case "plan", "deny":
+			modelLine += "Plan"
+		case "always-approve", "auto":
+			modelLine += "Always Approve"
+		default:
+			modelLine += strings.ToUpper(mode[:1]) + mode[1:]
+		}
+	}
+	if goal == "" && modelLine == "" && snapshot.TodoTotal == 0 {
+		return layout.Dimensions{}
+	}
+	return chrome.BorderSurface(gtx, uikit.ShapeMedium, chrome.Colors.SurfaceContainerLow, chrome.Colors.OutlineVariant, 1, func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Top: 8, Bottom: 8, Left: 10, Right: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			rows := make([]layout.FlexChild, 0, 2)
+			if goal != "" || snapshot.TodoTotal > 0 {
+				rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+							text := goal
+							if text == "" {
+								text = "No active goal"
+							}
+							return chrome.Label(gtx, compactText(text, 64), uikit.TextLabelSmall, font.Medium, chrome.Colors.OnSurface, 1)
+						}),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							if snapshot.TodoTotal <= 0 {
+								return layout.Dimensions{}
+							}
+							return chrome.RoundedSurface(gtx, uikit.ShapeSmall, chrome.Colors.SurfaceContainerHigh, func(gtx layout.Context) layout.Dimensions {
+								return layout.Inset{Top: 1, Bottom: 1, Left: 6, Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+									return chrome.Label(gtx, fmt.Sprintf("%d/%d", snapshot.TodoCompleted, snapshot.TodoTotal), uikit.TextLabelSmall, font.SemiBold, chrome.Colors.OnSurfaceVariant, 1)
+								})
+							})
+						}),
+					)
+				}))
+			}
+			if modelLine != "" {
+				rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					if len(rows) > 0 {
+						gtx.Constraints.Min.Y = 0
+					}
+					return layout.Inset{Top: 3}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return chrome.Label(gtx, modelLine, uikit.TextLabelSmall, font.Normal, chrome.Colors.OnSurfaceVariant, 1)
+					})
+				}))
+			}
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
+		})
 	})
 }
 
@@ -200,7 +289,7 @@ func (c *Component) layoutTabs(gtx layout.Context, chrome Chrome) layout.Dimensi
 	if c.activeTab >= len(tabs) {
 		c.activeTab = 0
 	}
-	return chrome.RoundedSurface(gtx, unit.Dp(12), chrome.Colors.SurfaceContainerLow, func(gtx layout.Context) layout.Dimensions {
+	return chrome.RoundedSurface(gtx, uikit.ShapeMedium, chrome.Colors.SurfaceContainerLow, func(gtx layout.Context) layout.Dimensions {
 		return layout.Inset{Top: 2, Bottom: 2, Left: 2, Right: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			children := make([]layout.FlexChild, 0, len(tabs))
 			for i, label := range tabs {
@@ -217,12 +306,12 @@ func (c *Component) layoutTabs(gtx layout.Context, chrome Chrome) layout.Dimensi
 					} else if button.Hovered() {
 						bg, fg = chrome.Colors.SurfaceContainerHigh, chrome.Colors.OnSurface
 					}
-					gtx.Constraints.Min.Y = gtx.Dp(26)
+					gtx.Constraints.Min.Y = gtx.Dp(28)
 					return button.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return chrome.RoundedSurface(gtx, unit.Dp(6), bg, func(gtx layout.Context) layout.Dimensions {
-							return layout.Inset{Top: 3, Bottom: 3, Left: 4, Right: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return chrome.RoundedSurface(gtx, uikit.ShapeSmall, bg, func(gtx layout.Context) layout.Dimensions {
+							return layout.Inset{Top: 4, Bottom: 4, Left: 4, Right: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 								return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-									return chrome.Label(gtx, label, unit.Sp(11), weight, fg, 1)
+									return chrome.Label(gtx, label, uikit.TextLabelSmall, weight, fg, 1)
 								})
 							})
 						})

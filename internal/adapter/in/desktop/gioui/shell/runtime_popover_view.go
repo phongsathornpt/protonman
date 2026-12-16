@@ -21,6 +21,7 @@ func (s *Shell) openModelPopover() {
 	s.runtimeComponent.Widgets().ReasoningPopoverVisible = false
 	s.runtimeComponent.Widgets().PermissionModePopoverVisible = false
 	s.runtimeComponent.Widgets().ModelSearchFocusPending = true
+	s.skillPopoverVisible = false
 	s.mentionActive = false
 	s.runtimeComponent.Widgets().PopoverActiveProviderTab = ""
 	if s.bind.RefreshRuntime != nil {
@@ -53,6 +54,7 @@ func (s *Shell) openPermissionModePopover() {
 
 func (s *Shell) closePopovers() {
 	s.runtimeComponent.ClosePopovers()
+	s.skillPopoverVisible = false
 	s.runtimeComponent.Widgets().ModelSearchFocusPending = false
 	if s.tailFollowBeforeOverlay && !s.mentionActive {
 		s.conversationUI.Timeline().ScrollToEnd = true
