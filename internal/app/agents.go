@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/phongsathornpt/protonman/internal/core/agentcatalog"
 	"github.com/phongsathornpt/protonman/internal/core/agentprofile"
 	"github.com/phongsathornpt/protonman/internal/core/modelconfig"
 	"github.com/phongsathornpt/protonman/internal/core/permission"
@@ -91,6 +92,46 @@ func BuildSubagentReasoningResolver(configured map[string]modelconfig.SubagentRo
 	return agent.NewReasoningResolver(overrides)
 }
 
+// AgentModelSelectorSpec contains immutable inputs used to build provider-
+// neutral models for explicit model references supplied to subagents or agent
+// definitions.
+type AgentModelSelectorSpec struct {
+	Providers      map[string]modelconfig.Provider
+	SessionID      string
+	RequestTimeout time.Duration
+	ModelFactory   LanguageModelFactory
+}
+
+// BuildAgentModelSelector returns a resolver that builds a model for an
+// explicit provider/model[#variant] reference. Variants are accepted for
+// configuration compatibility; providers without variant support ignore them.
+func BuildAgentModelSelector(spec AgentModelSelectorSpec) agent.AgentModelResolverFunc {
+	return func(rawRef string, fallback port.LanguageModel) (port.LanguageModel, error) {
+		ref, err := agentcatalog.ParseModelRef(rawRef)
+		if err != nil {
+			return nil, err
+		}
+		if ref.Provider == "" || ref.Model == "" {
+			return fallback, nil
+		}
+		if spec.ModelFactory == nil {
+			return nil, fmt.Errorf("language-model factory is unavailable")
+		}
+		providerKey, provider, ok := lookupProvider(spec.Providers, ref.Provider)
+		if !ok {
+			return nil, fmt.Errorf("model %q: provider %q is not configured", rawRef, ref.Provider)
+		}
+		languageModel := spec.ModelFactory.Build(LanguageModelRequest{
+			ProviderName: providerKey, ProviderType: provider.Type, BaseURL: provider.BaseURL, APIKey: provider.APIKey,
+			ModelID: ref.Model, SessionID: spec.SessionID, AgentProfile: "subagent", RequestTimeout: spec.RequestTimeout,
+		})
+		if languageModel == nil {
+			return nil, fmt.Errorf("model %q: provider %q requires credentials", rawRef, providerKey)
+		}
+		return languageModel, nil
+	}
+}
+
 func lookupProvider(providers map[string]modelconfig.Provider, requested string) (string, modelconfig.Provider, bool) {
 	requested = strings.TrimSpace(requested)
 	if provider, ok := providers[requested]; ok {
@@ -158,6 +199,44 @@ func (a Agents) CancelByParent(parentID string) int {
 	}
 	return a.coordinator.CancelByParent(parentID)
 }
+func (a Agents) SendMessage(ctx context.Context, agentID, message string) (agent.Handle, error) {
+	if a.coordinator == nil {
+		return agent.Handle{}, fmt.Errorf("subagent coordinator is unavailable")
+	}
+	return a.coordinator.SendMessage(ctx, agent.AgentRef{SessionID: a.sessionID, AgentID: strings.TrimSpace(agentID)}, message)
+}
+
+func (a Agents) LookupResult(agentID string) (*agent.Result, bool) {
+	if a.coordinator == nil {
+		return nil, false
+	}
+	_, result, ok := a.coordinator.LookupRef(agent.AgentRef{SessionID: a.sessionID, AgentID: strings.TrimSpace(agentID)})
+	return result, ok && result != nil
+}
+
+func (a Agents) CancelAgent(id string) error {
+	if a.coordinator == nil {
+		return fmt.Errorf("subagent coordinator is unavailable")
+	}
+	return a.coordinator.Cancel(strings.TrimSpace(id))
+}
+
+func (a Agents) HasAgent(id string) bool {
+	if a.coordinator == nil {
+		return false
+	}
+	if a.sessionID != "" {
+		_, ok := a.coordinator.GetRef(agent.AgentRef{SessionID: a.sessionID, AgentID: id})
+		return ok
+	}
+	for _, status := range a.coordinator.List() {
+		if status.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
 func (a Agents) SetLanguageModel(languageModel port.LanguageModel) {
 	if a.coordinator != nil {
 		a.coordinator.SetLanguageModel(languageModel)

@@ -3,17 +3,18 @@ package agent
 import (
 	"context"
 	"fmt"
-	"github.com/phongsathornpt/protonman/internal/base/runtimepolicy"
-	"github.com/phongsathornpt/protonman/internal/feature/skill"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/phongsathornpt/protonman/internal/base/runtimepolicy"
+	"github.com/phongsathornpt/protonman/internal/core/agentcatalog"
 	"github.com/phongsathornpt/protonman/internal/core/permission"
 	"github.com/phongsathornpt/protonman/internal/core/tool"
 	"github.com/phongsathornpt/protonman/internal/core/workspace"
 	"github.com/phongsathornpt/protonman/internal/engine/toolcall"
 	"github.com/phongsathornpt/protonman/internal/engine/turn"
+	"github.com/phongsathornpt/protonman/internal/feature/skill"
 	"github.com/phongsathornpt/protonman/pkg/proton-sdk/domain"
 	"github.com/phongsathornpt/protonman/pkg/proton-sdk/port"
 )
@@ -106,6 +107,9 @@ type AgentStatus struct {
 	ID          string    `json:"id"`
 	ParentID    string    `json:"parent_id,omitempty"`
 	Profile     Profile   `json:"profile"`
+	Agent       string    `json:"agent,omitempty"`
+	Description string    `json:"description,omitempty"`
+	Depth       int       `json:"depth,omitempty"`
 	Provider    string    `json:"provider,omitempty"`
 	Model       string    `json:"model,omitempty"`
 	Task        string    `json:"task"`
@@ -137,29 +141,34 @@ type childToolRuntime struct {
 }
 
 type agentEntry struct {
-	status          AgentStatus
-	request         Request
-	languageModel   port.LanguageModel
-	reasoningEffort domain.ReasoningEffort
-	toolRuntime     childToolRuntime
-	dependencies    []*agentEntry
-	cancel          context.CancelFunc
-	done            chan struct{}
-	started         chan struct{}
-	result          Result
-	resultRef       ResultRef
-	err             error
+	status            AgentStatus
+	request           Request
+	languageModel     port.LanguageModel
+	reasoningEffort   domain.ReasoningEffort
+	toolRuntime       childToolRuntime
+	dependencies      []*agentEntry
+	cancel            context.CancelFunc
+	done              chan struct{}
+	started           chan struct{}
+	result            Result
+	resultRef         ResultRef
+	inbox             *messageInbox
+	err               error
+	completionPending atomic.Bool
 }
 
 // Coordinator manages subagent execution in bounded, cancellable goroutines.
 type Coordinator struct {
-	languageModel     port.LanguageModel
-	modelResolver     *ModelResolver
-	reasoningResolver *ReasoningResolver
-	parentRegistry    tool.Registry
-	skillRegistry     *skill.Registry
-	workspace         *workspace.Workspace
-	policy            *permission.Policy
+	languageModel      port.LanguageModel
+	modelResolver      *ModelResolver
+	agentModelResolver AgentModelResolverFunc
+	reasoningResolver  *ReasoningResolver
+	catalog            *agentcatalog.Catalog
+	maxDepth           int
+	parentRegistry     tool.Registry
+	skillRegistry      *skill.Registry
+	workspace          *workspace.Workspace
+	policy             *permission.Policy
 
 	permissionMode        permission.Mode
 	prompt                toolcall.PermissionPrompt
@@ -203,9 +212,13 @@ type Coordinator struct {
 	resultEventMu        sync.Mutex
 	resultEventMailboxes map[string]*resultEventMailbox
 
-	seq     uint64
-	closed  atomic.Bool
-	enabled atomic.Bool
+	suppressedMu     sync.RWMutex
+	suppressedAgents map[string]struct{}
+
+	seq       uint64
+	resultSeq atomic.Uint64
+	closed    atomic.Bool
+	enabled   atomic.Bool
 }
 
 // Option configures a Coordinator.
@@ -231,6 +244,34 @@ func WithMaxConcurrency(n int) Option {
 // WithModelResolver configures optional per-profile model routing for new subagents.
 func WithModelResolver(resolver *ModelResolver) Option {
 	return func(c *Coordinator) { c.modelResolver = resolver }
+}
+
+// AgentModelResolverFunc resolves an explicit provider/model reference to a
+// provider-neutral language model. It is supplied at the composition boundary
+// so the coordinator never learns provider credentials or protocols.
+type AgentModelResolverFunc func(ref string, fallback port.LanguageModel) (port.LanguageModel, error)
+
+// WithAgentModelResolver configures explicit agent/model reference resolution.
+func WithAgentModelResolver(resolver AgentModelResolverFunc) Option {
+	return func(c *Coordinator) { c.agentModelResolver = resolver }
+}
+
+// WithAgentCatalog configures the immutable agent definition catalog.
+func WithAgentCatalog(catalog *agentcatalog.Catalog) Option {
+	return func(c *Coordinator) {
+		if catalog != nil {
+			c.catalog = catalog
+		}
+	}
+}
+
+// WithSubagentDepth bounds nested subagent generation. Depth 1 is a direct child.
+func WithSubagentDepth(limit int) Option {
+	return func(c *Coordinator) {
+		if limit > 0 {
+			c.maxDepth = limit
+		}
+	}
 }
 
 // WithReasoningEffort overrides portable profile reasoning for subagents.
@@ -413,8 +454,13 @@ func NewCoordinator(
 		activityMailboxes:     make(map[string]*activityMailbox),
 		resultEventMailboxes:  make(map[string]*resultEventMailbox),
 		resultStore:           newMemoryResultStore(),
+		suppressedAgents:      make(map[string]struct{}),
+		maxDepth:              runtimepolicy.AgentDepthLimit,
 		eventQueue:            make(chan Event, defaultEventQueueSize),
 		closeDone:             make(chan struct{}),
+	}
+	if catalog, err := agentcatalog.DefaultCatalog(); err == nil {
+		c.catalog = catalog
 	}
 	c.enabled.Store(true)
 	for _, opt := range options {

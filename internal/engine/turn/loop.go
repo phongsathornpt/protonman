@@ -370,6 +370,11 @@ func (l *Loop) Run(ctx context.Context, messages []model.Message, sink Sink) (Re
 	}
 
 	history, promptExtras, projectInstructions := l.prepareTurnInput(ctx, messages)
+	if preTurn, ok := l.runtimeContext.(PreTurnRuntimeContextProvider); ok {
+		if pending, drainErr := preTurn.DrainAtTurnStart(ctx); drainErr == nil && len(pending) > 0 {
+			history = append(history, model.EnsureMessageIDs(pending)...)
+		}
+	}
 	turnMessages := make([]model.Message, 0, 4)
 	committedRounds := 0
 	committedVerification := VerificationState{}

@@ -13,15 +13,15 @@ func TestE2ESubagentDelegationSuccess(t *testing.T) {
 	server.SetupWorkspaceConfig(t, home)
 
 	res := runProton(t, runOptions{
-		args: []string{"-y", "-p", `/call subagent {"action":"spawn","task":"Explore repository structure","profile":"agility","timeoutSeconds":30}`},
+		args: []string{"-y", "-p", `/call subagent {"agent":"explore","description":"Explore repository","prompt":"Explore repository structure"}`},
 		dir:  ws,
 		env:  []string{"PROTONMAN_HOME=" + home},
 	})
 	if res.exitCode != 0 {
 		t.Fatalf("delegation failed: %s %s", res.stdout, res.stderr)
 	}
-	if !strings.Contains(res.stdout, "spawned agility-") || !strings.Contains(res.stdout, "agility · queued") {
-		t.Fatalf("missing async subagent handle: %s", res.stdout)
+	if !strings.Contains(res.stdout, "background") || !strings.Contains(res.stdout, "sessionID: explore-") {
+		t.Fatalf("missing background subagent handle: %s", res.stdout)
 	}
 }
 
@@ -29,36 +29,44 @@ func TestE2ESubagentDelegationInvalidArguments(t *testing.T) {
 	ws := newTestWorkspace(t)
 	home := newTestHome(t)
 
-	// 1. Missing task
+	// 1. Missing prompt
 	resMissing := runProton(t, runOptions{
-		args: []string{"-y", "-p", `/call subagent {"action":"spawn","profile":"agility"}`},
+		args: []string{"-y", "-p", `/call subagent {"agent":"explore","description":"Inspect"}`},
 		dir:  ws,
 		env:  []string{"PROTONMAN_HOME=" + home},
 	})
-	if resMissing.exitCode == 0 || !strings.Contains(resMissing.stdout+resMissing.stderr, "task is required") {
-		t.Fatalf("expected task required error, got: %s %s", resMissing.stdout, resMissing.stderr)
+	if resMissing.exitCode == 0 || !strings.Contains(resMissing.stdout+resMissing.stderr, "prompt") {
+		t.Fatalf("expected prompt required error, got: %s %s", resMissing.stdout, resMissing.stderr)
 	}
 
-	// 2. Unknown profile
-	resProfile := runProton(t, runOptions{
-		args: []string{"-y", "-p", `/call subagent {"action":"spawn","task":"Do work","profile":"unknown_profile_xyz"}`},
+	// 2. Unknown agent
+	resAgent := runProton(t, runOptions{
+		args: []string{"-y", "-p", `/call subagent {"agent":"unknown_agent_xyz","description":"Do work","prompt":"Inspect"}`},
 		dir:  ws,
 		env:  []string{"PROTONMAN_HOME=" + home},
 	})
-	if resProfile.exitCode == 0 || !strings.Contains(resProfile.stdout+resProfile.stderr, "value must be one of") {
-		t.Fatalf("expected unknown profile error, got: %s %s", resProfile.stdout, resProfile.stderr)
+	if resAgent.exitCode == 0 || !strings.Contains(resAgent.stdout+resAgent.stderr, "unknown agent") {
+		t.Fatalf("expected unknown agent error, got: %s %s", resAgent.stdout, resAgent.stderr)
 	}
 }
 
-func TestE2ESubagentDelegationRejectsExcessiveTimeout(t *testing.T) {
+func TestE2ESubagentDelegationRejectsPrimaryAndBadModel(t *testing.T) {
 	ws := newTestWorkspace(t)
 	home := newTestHome(t)
-	res := runProton(t, runOptions{
-		args: []string{"-y", "-p", `/call subagent {"action":"spawn","task":"Do work","profile":"agility","timeoutSeconds":86401}`},
+	resPrimary := runProton(t, runOptions{
+		args: []string{"-y", "-p", `/call subagent {"agent":"universal","description":"Do work","prompt":"Inspect"}`},
 		dir:  ws,
 		env:  []string{"PROTONMAN_HOME=" + home},
 	})
-	if res.exitCode == 0 || !strings.Contains(res.stdout+res.stderr, "timeoutSeconds") {
-		t.Fatalf("expected timeout validation error, got: %s %s", res.stdout, res.stderr)
+	if resPrimary.exitCode == 0 || !strings.Contains(resPrimary.stdout+resPrimary.stderr, "cannot run as a subagent") {
+		t.Fatalf("expected primary agent rejection, got: %s %s", resPrimary.stdout, resPrimary.stderr)
+	}
+	resModel := runProton(t, runOptions{
+		args: []string{"-y", "-p", `/call subagent {"agent":"explore","description":"Do work","prompt":"Inspect","model":"invalid-ref"}`},
+		dir:  ws,
+		env:  []string{"PROTONMAN_HOME=" + home},
+	})
+	if resModel.exitCode == 0 || !strings.Contains(resModel.stdout+resModel.stderr, "provider/model") {
+		t.Fatalf("expected invalid model rejection, got: %s %s", resModel.stdout, resModel.stderr)
 	}
 }

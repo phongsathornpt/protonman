@@ -48,7 +48,7 @@ func TestEffectivePromptSpecOmitsDelegationWhenOnlyLifecycleActionsArePublished(
 		t.Fatal("lifecycle-only subagent tool enabled delegation prompt")
 	}
 	got := prompt.Render(spec)
-	for _, unavailable := range []string{"# Delegation Protocol", "subagent action=spawn", "subagent action=resume"} {
+	for _, unavailable := range []string{"# Delegation Protocol", "Use subagent with agent, description, and prompt", "Use the wait tool", "use cancel with the background id"} {
 		if strings.Contains(got, unavailable) {
 			t.Fatalf("prompt advertises unavailable action %q:\n%s", unavailable, got)
 		}

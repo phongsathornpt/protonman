@@ -114,7 +114,7 @@ Important boundaries include:
 
 The engine is orchestration, not an outbound adapter:
 
-- `prompt/` composes capability-driven system prompts using deterministic, cache-aware ordered sections. The managed prompt currently uses Prompt ABI v16; see [`system-prompt.md`](system-prompt.md) for ordering and prefix-cache invariants.
+- `prompt/` composes capability-driven system prompts using deterministic, cache-aware ordered sections. The managed prompt currently uses Prompt ABI v17; see [`system-prompt.md`](system-prompt.md) for ordering and prefix-cache invariants.
 - `toolcall/` validates and authorizes model-originated tool calls before execution.
 - `turn/` owns the bounded multi-round model/tool state machine, streaming, grounding,
   progress-aware tool safety budgets, tool-result budgets, repeated-call protection, reasoning policy, verification state, and ephemeral event-driven runtime context delivery. Runtime-context finalization is a terminal-turn invariant: it runs on success, failure, and cancellation so turn-owned asynchronous work and consumer state cannot outlive their parent.
@@ -162,7 +162,7 @@ Driven adapters implement infrastructure-facing ports:
 - `memoryfs/`: file-backed memory repository implementing the `core/memory` port.
 - `model/`: provider presets, discovery, catalog normalization, SDK adaptation, and narrowly scoped provider-specific wrappers. Models can use a shared provider+endpoint+model low-concurrency scheduler here for bounded admission, low concurrency, adaptive pacing, and route-wide provider cooldowns. The default `auto` policy currently recommends it for OpenCode free models; `/low on` can force the same provider-neutral scheduler for any active provider/model and `/low off` bypasses it. Replay-safe stream recovery is a separate wrapper: OpenCode free models keep timeouts plus the full retry budget with open-retry ownership, while all other models use a bounded generic replay-safe retry for pre-commit incomplete streams and empty finishes.
 - `sessionfs/`: file-backed session repository and agent lifecycle persistence.
-- `tool/agent/`: subagent lifecycle tool and capability publication.
+- `tool/agent/`: subagent lifecycle tools (`subagent`, `wait`, `cancel`), capability publication, and agent catalog filtering. Code Mode (`execute` JavaScript runtime) is intentionally not part of Protonman's tool surface.
 - `tool/builtin/`: workspace coding tools (`read`, `math`, `grep`, `find`, `ls`, `git`, `bash`, `edit`).
 - `tool/mcp/`: external MCP discovery, validation, and registration.
 - `tool/skill/`: skill activation tool.

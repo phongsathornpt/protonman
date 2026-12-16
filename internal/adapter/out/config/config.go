@@ -46,19 +46,36 @@ type ModelConfig = modelconfig.Selection
 // SubagentModelConfig is the persisted per-profile model/reasoning override.
 type SubagentModelConfig = modelconfig.SubagentRoute
 
+// AgentDefinitionConfig is the persisted OpenCode-style custom agent
+// definition. Empty fields are inherited from the built-in definition (if the
+// ID matches one) or left to runtime defaults.
+type AgentDefinitionConfig struct {
+	Mode            string                 `json:"mode,omitempty"`
+	Description     string                 `json:"description,omitempty"`
+	SystemPrompt    string                 `json:"system_prompt,omitempty"`
+	Provider        string                 `json:"provider,omitempty"`
+	Model           string                 `json:"model,omitempty"`
+	Variant         string                 `json:"variant,omitempty"`
+	ReasoningEffort domain.ReasoningEffort `json:"reasoning_effort,omitempty"`
+	Hidden          bool                   `json:"hidden,omitempty"`
+	Mutating        bool                   `json:"mutating,omitempty"`
+}
+
 // AgentConfig specifies autonomous agent execution settings.
 type AgentConfig struct {
-	SubagentsEnabled     bool                           `json:"subagents_enabled"`
-	Subagents            map[string]SubagentModelConfig `json:"subagents,omitempty"`
-	MaxToolCalls         int                            `json:"max_tool_calls"`
-	Profile              string                         `json:"profile"`
-	ReasoningEffort      domain.ReasoningEffort         `json:"reasoning_effort"`
-	MaxLiveSubagents     int                            `json:"max_live_subagents"`
-	MaxRetainedSubagents int                            `json:"max_retained_subagents"`
-	SubagentMaxRuntime   time.Duration                  `json:"-"`
-	SubagentWaitTimeout  time.Duration                  `json:"-"`
-	SubagentQueueTimeout time.Duration                  `json:"-"`
-	CompletedResultTTL   time.Duration                  `json:"-"`
+	SubagentsEnabled     bool                             `json:"subagents_enabled"`
+	Subagents            map[string]SubagentModelConfig   `json:"subagents,omitempty"`
+	MaxToolCalls         int                              `json:"max_tool_calls"`
+	Profile              string                           `json:"profile"`
+	ReasoningEffort      domain.ReasoningEffort           `json:"reasoning_effort"`
+	MaxLiveSubagents     int                              `json:"max_live_subagents"`
+	MaxRetainedSubagents int                              `json:"max_retained_subagents"`
+	Definitions          map[string]AgentDefinitionConfig `json:"definitions,omitempty"`
+	SubagentDepth        int                              `json:"subagent_depth,omitempty"`
+	SubagentMaxRuntime   time.Duration                    `json:"-"`
+	SubagentWaitTimeout  time.Duration                    `json:"-"`
+	SubagentQueueTimeout time.Duration                    `json:"-"`
+	CompletedResultTTL   time.Duration                    `json:"-"`
 }
 
 // RuntimeConfig specifies execution and network time bounds.
@@ -102,6 +119,7 @@ const (
 	FieldAgentSubagentsEnabled = "agent.subagents_enabled"
 	FieldAgentReasoningEffort  = "agent.reasoning_effort"
 	FieldAgentMaxToolCalls     = "agent.max_tool_calls"
+	FieldAgentSubagentDepth    = "agent.subagent_depth"
 	FieldUIPermissionMode      = "ui.permission_mode"
 	FieldSkillsActive          = "skills.active"
 )

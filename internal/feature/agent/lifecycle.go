@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/phongsathornpt/protonman/internal/base/runtimepolicy"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -12,7 +11,10 @@ import (
 
 	"github.com/phongsathornpt/protonman/internal/base/contextutil"
 	"github.com/phongsathornpt/protonman/internal/base/failure"
+	"github.com/phongsathornpt/protonman/internal/base/runtimepolicy"
+	"github.com/phongsathornpt/protonman/internal/core/agentcatalog"
 	"github.com/phongsathornpt/protonman/internal/engine/toolcall"
+	"github.com/phongsathornpt/protonman/pkg/proton-sdk/domain"
 	"github.com/phongsathornpt/protonman/pkg/proton-sdk/port"
 )
 
@@ -28,9 +30,40 @@ func (c *Coordinator) Spawn(ctx context.Context, req Request) (Handle, error) {
 	}
 	req.SessionID = strings.TrimSpace(req.SessionID)
 	req.ParentID = strings.TrimSpace(req.ParentID)
+	req.Agent = strings.TrimSpace(req.Agent)
+	req.Description = strings.TrimSpace(req.Description)
+	req.Model = strings.TrimSpace(req.Model)
 	req.DependsOn = normalizeDependencyIDs(req.DependsOn)
+	if req.Depth <= 0 {
+		req.Depth = 1
+	}
+	var definition agentcatalog.Definition
+	hasDefinition := false
+	if req.Agent != "" && c.catalog != nil {
+		def, ok := c.catalog.Get(req.Agent)
+		if !ok {
+			return Handle{}, fmt.Errorf("unknown agent: %s", req.Agent)
+		}
+		if !def.SpawnableAsSubagent() {
+			return Handle{}, fmt.Errorf("agent %s cannot run as a subagent", req.Agent)
+		}
+		definition, hasDefinition = def, true
+		req.Agent = def.ID
+		if !req.Profile.IsSubagent() {
+			req.Profile = profileForDefinition(def)
+		}
+		if strings.TrimSpace(req.SystemPrompt) == "" {
+			req.SystemPrompt = def.SystemPrompt
+		}
+		if req.Model == "" && def.Model != nil {
+			req.Model = def.Model.String()
+		}
+	}
 	if err := req.Validate(); err != nil {
 		return Handle{}, fmt.Errorf("invalid subagent request: %w", err)
+	}
+	if c.maxDepth > 0 && req.Depth > c.maxDepth {
+		return Handle{}, fmt.Errorf("%w (%d)", ErrDepthLimit, c.maxDepth)
 	}
 	c.agentsMu.Lock()
 	if !c.enabled.Load() {
@@ -56,20 +89,42 @@ func (c *Coordinator) Spawn(ctx context.Context, req Request) (Handle, error) {
 	if c.modelResolver != nil {
 		boundModel = c.modelResolver.Resolve(req.Profile, boundModel)
 	}
+	if req.Model != "" && c.agentModelResolver != nil {
+		resolvedModel, resolveErr := c.agentModelResolver(req.Model, boundModel)
+		if resolveErr != nil {
+			c.agentsMu.Unlock()
+			return Handle{}, resolveErr
+		}
+		if resolvedModel != nil {
+			boundModel = resolvedModel
+		}
+	}
 	providerName, modelID := languageModelIdentity(boundModel)
 	boundReasoning := c.reasoningEffort
 	if c.reasoningResolver != nil {
 		boundReasoning = c.reasoningResolver.Resolve(req.Profile, boundReasoning)
 	}
+	if req.ReasoningEffort.Valid() && req.ReasoningEffort != "" {
+		boundReasoning = req.ReasoningEffort
+	} else if hasDefinition && definition.ReasoningEffort != "" {
+		if spec, ok := SpecForProfile(req.Profile); !ok || definition.ReasoningEffort != spec.Reasoning {
+			boundReasoning = definition.ReasoningEffort
+		}
+	}
 
 	id := strings.TrimSpace(req.ID)
 	if id == "" {
-		id = fmt.Sprintf("%s-%d", req.Profile, atomic.AddUint64(&c.seq, 1))
+		prefix := req.Agent
+		if prefix == "" {
+			prefix = string(req.Profile)
+		}
+		id = fmt.Sprintf("%s-%d", prefix, atomic.AddUint64(&c.seq, 1))
 		req.ID = id
 	} else if _, exists := c.agents[id]; exists {
 		c.agentsMu.Unlock()
 		return Handle{}, fmt.Errorf("subagent %q already exists", id)
 	}
+	c.clearSuppressedAgent(id)
 
 	dependencies, dependencyErr := c.resolveDependenciesLocked(req)
 	if dependencyErr != nil {
@@ -81,7 +136,7 @@ func (c *Coordinator) Spawn(ctx context.Context, req Request) (Handle, error) {
 	runCtx, runCancel := context.WithCancel(c.rootCtx)
 	queuedEvent := LifecycleEvent{
 		Kind: LifecycleAgentQueued, Version: 1, At: queuedAt, SessionID: req.SessionID, ParentID: req.ParentID,
-		AgentID: id, Profile: req.Profile, Task: req.Task, TaskID: req.TaskID, DependsOn: append([]string(nil), req.DependsOn...), Optional: req.Optional, Provider: providerName, Model: modelID, ResumedFrom: req.ResumedFrom,
+		AgentID: id, Profile: req.Profile, Agent: req.Agent, Description: req.Description, Depth: req.Depth, Task: req.Task, TaskID: req.TaskID, DependsOn: append([]string(nil), req.DependsOn...), Optional: req.Optional, Provider: providerName, Model: modelID, ResumedFrom: req.ResumedFrom,
 		Request: &req,
 	}
 	if err := c.persistLifecycleEvent(ctx, queuedEvent); err != nil {
@@ -102,14 +157,16 @@ func (c *Coordinator) Spawn(ctx context.Context, req Request) (Handle, error) {
 	entry := &agentEntry{
 		request: req, languageModel: boundModel, reasoningEffort: boundReasoning, toolRuntime: runtimeSpec, status: queuedStatus,
 		dependencies: dependencies, cancel: runCancel, done: make(chan struct{}), started: make(chan struct{}),
+		inbox: newMessageInbox(),
 	}
+	entry.completionPending.Store(true)
 	c.agents[id] = entry
 	// Add while admission is still serialized with Close so Wait can never
 	// observe a zero counter for a child that has already been admitted.
 	c.wg.Add(1)
 	c.agentsMu.Unlock()
 
-	c.emit(runCtx, Event{Kind: EventAgentQueued, SessionID: req.SessionID, AgentID: id, ParentID: req.ParentID, Profile: req.Profile, TaskID: req.TaskID, Message: req.Task})
+	c.emit(runCtx, Event{Kind: EventAgentQueued, SessionID: req.SessionID, AgentID: id, ParentID: req.ParentID, Profile: req.Profile, Agent: req.Agent, Description: req.Description, TaskID: req.TaskID, Message: req.Task})
 	go c.runEntry(runCtx, entry, req, queuedAt)
 	return Handle{SessionID: req.SessionID, ID: id, Profile: req.Profile}, nil
 }
@@ -118,6 +175,7 @@ func (c *Coordinator) runEntry(runCtx context.Context, entry *agentEntry, req Re
 	defer c.wg.Done()
 	defer entry.cancel()
 	defer close(entry.done)
+	defer entry.inbox.close()
 
 	if err := c.waitDependencies(runCtx, entry.dependencies); err != nil {
 		c.finishEntry(entry, req, queuedAt, time.Time{}, time.Time{}, err)
@@ -190,8 +248,9 @@ func (c *Coordinator) runEntry(runCtx context.Context, entry *agentEntry, req Re
 	}
 	defer execCancel()
 
-	c.emit(execCtx, Event{Kind: EventAgentStarted, SessionID: req.SessionID, AgentID: req.ID, ParentID: req.ParentID, Profile: req.Profile, TaskID: req.TaskID, Message: req.Task, QueueDuration: queueDuration})
-	res, runErr := c.executeWithRuntime(execCtx, req, entry.languageModel, entry.reasoningEffort, entry.toolRuntime)
+	c.emit(execCtx, Event{Kind: EventAgentStarted, SessionID: req.SessionID, AgentID: req.ID, ParentID: req.ParentID, Profile: req.Profile, Agent: req.Agent, Description: req.Description, TaskID: req.TaskID, Message: req.Task, QueueDuration: queueDuration})
+	execCtx = WithTurnRef(execCtx, TurnRef{SessionID: req.SessionID, TurnID: req.ID, Depth: req.Depth})
+	res, runErr := c.executeWithRuntime(execCtx, req, entry.languageModel, entry.reasoningEffort, entry.toolRuntime, entry.inbox)
 	if errors.Is(runErr, context.DeadlineExceeded) && runCtx.Err() == nil && execCtx.Err() != nil {
 		runErr = executionTimeoutError()
 	}
@@ -218,13 +277,15 @@ func (c *Coordinator) runEntry(runCtx context.Context, entry *agentEntry, req Re
 		eventKind = EventAgentFailed
 	}
 	emitCtx, emitDone := contextutil.DetachedTimeout(execCtx, runtimepolicy.AgentLifecycleEmitTimeout)
-	c.emit(emitCtx, Event{Kind: eventKind, SessionID: req.SessionID, AgentID: req.ID, ParentID: req.ParentID, Profile: req.Profile, TaskID: req.TaskID, QueueDuration: res.QueueDuration, Duration: res.Duration, TotalDuration: res.TotalDuration, Err: runErr})
+	c.emit(emitCtx, Event{Kind: eventKind, SessionID: req.SessionID, AgentID: req.ID, ParentID: req.ParentID, Profile: req.Profile, Agent: req.Agent, Description: req.Description, TaskID: req.TaskID, ResultVersion: entry.resultRef.Version, QueueDuration: res.QueueDuration, Duration: res.Duration, TotalDuration: res.TotalDuration, Err: runErr})
 	emitDone()
+	entry.completionPending.Store(false)
 }
 
 func (c *Coordinator) finishEntry(entry *agentEntry, req Request, admittedAt, queueStartedAt, startedAt time.Time, err error) {
+	defer entry.inbox.close()
 	now := time.Now()
-	res := Result{SessionID: req.SessionID, AgentID: req.ID, Profile: req.Profile, Provider: entry.status.Provider, Model: entry.status.Model, TotalDuration: now.Sub(admittedAt), Err: err}
+	res := Result{SessionID: req.SessionID, AgentID: req.ID, Profile: req.Profile, Agent: req.Agent, Description: req.Description, Provider: entry.status.Provider, Model: entry.status.Model, TotalDuration: now.Sub(admittedAt), Err: err}
 	if !queueStartedAt.IsZero() {
 		res.QueueDuration = now.Sub(queueStartedAt)
 	}
@@ -236,7 +297,8 @@ func (c *Coordinator) finishEntry(entry *agentEntry, req Request, admittedAt, qu
 		res.Err = transitionErr
 	}
 	c.emitStoredResult(c.rootCtx, entry, req, res)
-	c.emit(c.rootCtx, Event{Kind: EventAgentFailed, SessionID: req.SessionID, AgentID: req.ID, ParentID: req.ParentID, Profile: req.Profile, TaskID: req.TaskID, QueueDuration: res.QueueDuration, Duration: res.Duration, TotalDuration: res.TotalDuration, Err: err})
+	c.emit(c.rootCtx, Event{Kind: EventAgentFailed, SessionID: req.SessionID, AgentID: req.ID, ParentID: req.ParentID, Profile: req.Profile, Agent: req.Agent, Description: req.Description, TaskID: req.TaskID, QueueDuration: res.QueueDuration, Duration: res.Duration, TotalDuration: res.TotalDuration, Err: err})
+	entry.completionPending.Store(false)
 	if startedAt.IsZero() {
 		close(entry.started)
 	}
@@ -285,7 +347,7 @@ func (c *Coordinator) storeTerminal(ctx context.Context, entry *agentEntry, res 
 	}
 	entry.result = compactRetainedResult(res)
 	entry.err = err
-	entry.resultRef = ResultRef{SessionID: event.SessionID, AgentID: event.AgentID, Version: event.Version}
+	entry.resultRef = ResultRef{SessionID: event.SessionID, AgentID: event.AgentID, Version: c.resultSeq.Add(1)}
 	if c.resultStore != nil {
 		c.resultStore.Put(entry.resultRef, entry.result)
 	}
@@ -447,3 +509,21 @@ func (c *Coordinator) blockingResult(id string, profile Profile) (Result, error)
 }
 
 // Close cancels all non-terminal subagents and waits for workers to exit.
+
+func profileForDefinition(def agentcatalog.Definition) Profile {
+	switch def.ID {
+	case "explore", string(ProfileAgility):
+		return ProfileAgility
+	case string(ProfileIntelligence):
+		return ProfileIntelligence
+	case string(ProfileStrength):
+		return ProfileStrength
+	}
+	if !def.Mutating {
+		return ProfileAgility
+	}
+	if def.ReasoningEffort == domain.ReasoningHigh {
+		return ProfileIntelligence
+	}
+	return ProfileStrength
+}

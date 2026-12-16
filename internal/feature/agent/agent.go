@@ -9,9 +9,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/phongsathornpt/protonman/internal/adapter/out/model"
 	agentprofile "github.com/phongsathornpt/protonman/internal/core/agentprofile"
 	"github.com/phongsathornpt/protonman/internal/core/tool"
 	"github.com/phongsathornpt/protonman/internal/engine/turn"
+	"github.com/phongsathornpt/protonman/pkg/proton-sdk/domain"
 )
 
 // Profile is the core-owned agent-profile vocabulary (strict clean
@@ -79,18 +81,25 @@ type ActivityWaitResult struct {
 const MaxAgentDependencies = 64
 
 type Request struct {
-	SessionID    string        `json:"session_id,omitempty"`
-	ID           string        `json:"id,omitempty"`
-	ParentID     string        `json:"parent_id,omitempty"`
-	Profile      Profile       `json:"profile"`
-	Task         string        `json:"task"`
-	TaskID       string        `json:"task_id,omitempty"`
-	Context      string        `json:"context,omitempty"`
-	DependsOn    []string      `json:"depends_on,omitempty"`
-	Optional     bool          `json:"optional,omitempty"`
-	Timeout      time.Duration `json:"timeout,omitempty"`
-	QueueTimeout time.Duration `json:"queue_timeout,omitempty"`
-	ResumedFrom  string        `json:"resumed_from,omitempty"`
+	SessionID       string                 `json:"session_id,omitempty"`
+	ID              string                 `json:"id,omitempty"`
+	ParentID        string                 `json:"parent_id,omitempty"`
+	Profile         Profile                `json:"profile"`
+	Agent           string                 `json:"agent,omitempty"`
+	Description     string                 `json:"description,omitempty"`
+	SystemPrompt    string                 `json:"-"`
+	Model           string                 `json:"model,omitempty"`
+	ReasoningEffort domain.ReasoningEffort `json:"reasoning_effort,omitempty"`
+	Depth           int                    `json:"depth,omitempty"`
+	Task            string                 `json:"task"`
+	TaskID          string                 `json:"task_id,omitempty"`
+	Context         string                 `json:"context,omitempty"`
+	DependsOn       []string               `json:"depends_on,omitempty"`
+	Optional        bool                   `json:"optional,omitempty"`
+	Timeout         time.Duration          `json:"timeout,omitempty"`
+	QueueTimeout    time.Duration          `json:"queue_timeout,omitempty"`
+	ResumedFrom     string                 `json:"resumed_from,omitempty"`
+	History         []model.Message        `json:"-"`
 }
 
 // Validate checks request invariants before dispatch.
@@ -135,6 +144,8 @@ type Result struct {
 	SessionID      string                 `json:"session_id,omitempty"`
 	AgentID        string                 `json:"agent_id"`
 	Profile        Profile                `json:"profile"`
+	Agent          string                 `json:"agent,omitempty"`
+	Description    string                 `json:"description,omitempty"`
 	Provider       string                 `json:"provider,omitempty"`
 	Model          string                 `json:"model,omitempty"`
 	Conclusion     string                 `json:"conclusion,omitempty"`
@@ -148,6 +159,7 @@ type Result struct {
 	QueueDuration  time.Duration          `json:"queue_duration"`
 	Duration       time.Duration          `json:"duration"`
 	TotalDuration  time.Duration          `json:"total_duration"`
+	Conversation   []model.Message        `json:"-"`
 	Err            error                  `json:"-"`
 }
 
@@ -178,9 +190,15 @@ type Event struct {
 	AgentID       string        `json:"agent_id"`
 	ParentID      string        `json:"parent_id,omitempty"`
 	Profile       Profile       `json:"profile"`
+	Agent         string        `json:"agent,omitempty"`
+	Description   string        `json:"description,omitempty"`
 	TaskID        string        `json:"task_id,omitempty"`
 	Message       string        `json:"message,omitempty"`
 	Call          *tool.Call    `json:"call,omitempty"`
+	ProgressKind  string        `json:"progress_kind,omitempty"`
+	Text          string        `json:"text,omitempty"`
+	ToolStatus    string        `json:"tool_status,omitempty"`
+	ToolOutput    string        `json:"tool_output,omitempty"`
 	ResultVersion uint64        `json:"result_version,omitempty"`
 	QueueDuration time.Duration `json:"queue_duration,omitempty"`
 	Duration      time.Duration `json:"duration,omitempty"`

@@ -72,3 +72,38 @@ func TestApplyToolResultClearsActivityForTerminalAgent(t *testing.T) {
 		t.Fatal("expected FinishedAt to be set for completed agent")
 	}
 }
+
+func TestApplyToolResultSupportsBackgroundSpawnEnvelope(t *testing.T) {
+	tracker := Tracker{}
+	state := history.NewHistoryState(100)
+	call, err := tool.NewCall("call-new", tool.NameSubagent, []byte(`{"agent":"explore","description":"Find handlers","prompt":"find all handlers"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tracker.RememberRun(call)
+	result := tool.Result{CallID: call.ID, ToolName: call.Name}
+	body := `{"sessionID":"explore-7","status":"running","output":"The subagent is working in the background"}`
+	if !tracker.ApplyToolResult(tool.NameSubagent, result, body, state) {
+		t.Fatal("expected background spawn result to be applied")
+	}
+	cell := state.AgentRun("explore-7")
+	if cell == nil {
+		t.Fatal("expected explore-7 agent cell")
+	}
+	if cell.State != "running" || cell.Task != "Find handlers" {
+		t.Fatalf("cell state=%q task=%q", cell.State, cell.Task)
+	}
+	if cell.Activity == "" {
+		t.Fatal("expected running activity")
+	}
+}
+
+func TestParseToolResultSupportsBackgroundSessionID(t *testing.T) {
+	parsed, ok := ParseToolResult(`{"sessionID":"general-3","status":"running","output":"working"}`)
+	if !ok {
+		t.Fatal("structured output should parse")
+	}
+	if parsed.AgentID != "general-3" || parsed.State != "running" {
+		t.Fatalf("parsed = %+v", parsed)
+	}
+}

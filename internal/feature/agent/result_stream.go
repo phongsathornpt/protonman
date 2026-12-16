@@ -111,6 +111,9 @@ func (c *Coordinator) recordResultEvent(ev Event) {
 	if ref.SessionID != "" || ref.TurnID != "" {
 		c.recordResultEventLocked(activityScopeKey(ref), ev)
 	}
+	if ref.SessionID != "" && ref.TurnID != "" {
+		c.recordResultEventLocked(activityScopeKey(TurnRef{SessionID: ref.SessionID}), ev)
+	}
 	c.resultEventMu.Unlock()
 	c.pruneResultEventMailboxes(time.Now())
 }
