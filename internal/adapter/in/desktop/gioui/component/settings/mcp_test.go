@@ -26,6 +26,7 @@ func mcpTestChrome() Chrome {
 		return target.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return layout.Dimensions{} })
 	}
 	return Chrome{
+		Material: testTheme,
 		Label: func(layout.Context, string, unit.Sp, font.Weight, color.NRGBA, int) layout.Dimensions {
 			return layout.Dimensions{}
 		},
@@ -138,11 +139,11 @@ func TestSyncMCPIntegrationEditorsPopulatesSelectedRowAtSameRevision(t *testing.
 	if got := component.mcp.CommandEditor.Text(); got != "docs-server" {
 		t.Fatalf("command editor = %q, want docs-server", got)
 	}
-	if got := component.mcp.ArgsEditor.Text(); got != `["--stdio"]` {
-		t.Fatalf("args editor = %q, want [\"--stdio\"]", got)
+	if got := component.mcp.ArgsEditor.Text(); got != "--stdio" {
+		t.Fatalf("args editor = %q, want --stdio", got)
 	}
-	if got := component.mcp.EnvEditor.Text(); got != `["DOCS_TOKEN"]` {
-		t.Fatalf("env editor = %q, want [\"DOCS_TOKEN\"]", got)
+	if got := component.mcp.EnvEditor.Text(); got != "DOCS_TOKEN" {
+		t.Fatalf("env editor = %q, want DOCS_TOKEN", got)
 	}
 
 	// Subsequent syncs at the same revision must preserve an in-progress draft.
@@ -150,6 +151,111 @@ func TestSyncMCPIntegrationEditorsPopulatesSelectedRowAtSameRevision(t *testing.
 	component.SyncMCPIntegrationEditors(1, items)
 	if got := component.mcp.NameEditor.Text(); got != "docs-draft" {
 		t.Fatalf("draft overwritten at same revision: %q", got)
+	}
+}
+
+func TestMCPArgsEnvParsingAndFieldConversion(t *testing.T) {
+	args := parseMCPArgLines("-y\n@modelcontextprotocol/server-github\n\n--flag value")
+	wantArgs := []string{"-y", "@modelcontextprotocol/server-github", "--flag value"}
+	if len(args) != len(wantArgs) {
+		t.Fatalf("args = %#v, want %#v", args, wantArgs)
+	}
+	for i := range args {
+		if args[i] != wantArgs[i] {
+			t.Fatalf("args[%d] = %q, want %q", i, args[i], wantArgs[i])
+		}
+	}
+	env := parseMCPEnvLines("GITHUB_TOKEN\nOTHER_KEY, GITHUB_TOKEN  THIRD_KEY")
+	if len(env) != 3 || env[0] != "GITHUB_TOKEN" || env[1] != "OTHER_KEY" || env[2] != "THIRD_KEY" {
+		t.Fatalf("env = %#v", env)
+	}
+	if got := encodeMCPList(args); got != `["-y","@modelcontextprotocol/server-github","--flag value"]` {
+		t.Fatalf("encoded args = %q", got)
+	}
+	if got := encodeMCPList(nil); got != "[]" {
+		t.Fatalf("encoded empty = %q, want []", got)
+	}
+}
+
+func TestMCPHumanizedFormSavesJSONAndValidates(t *testing.T) {
+	component := New()
+	component.mcp.FormVisible = true
+	component.mcp.SelectedName = ""
+	component.ClearMCPIntegrationEditors()
+	chrome := mcpTestChrome()
+	input := MCPInput{Chrome: chrome, OnSave: nil}
+
+	var savedName, savedCommand, savedArgs, savedEnv string
+	saves := 0
+	input.OnSave = func(name, command, args, env string) {
+		saves++
+		savedName, savedCommand, savedArgs, savedEnv = name, command, args, env
+	}
+	gtx := mcpTestContext(new(op.Ops))
+	component.LayoutMCP(gtx, input)
+	component.mcp.SaveButton.Click()
+	component.LayoutMCP(mcpTestContext(new(op.Ops)), input)
+	component.LayoutMCP(mcpTestContext(new(op.Ops)), input)
+	if saves != 0 || !component.mcp.ShowValidation {
+		t.Fatalf("blank MCP form saves=%d validation=%v, want 0 and true", saves, component.mcp.ShowValidation)
+	}
+	if !component.mcp.FormVisible {
+		t.Fatal("invalid form should stay open")
+	}
+
+	component.mcp.NameEditor.SetText("github")
+	component.mcp.CommandEditor.SetText("npx")
+	component.mcp.ArgsEditor.SetText("-y\n@modelcontextprotocol/server-github")
+	component.mcp.EnvEditor.SetText("GITHUB_TOKEN\nSECOND_TOKEN")
+	component.LayoutMCP(mcpTestContext(new(op.Ops)), input)
+	component.mcp.SaveButton.Click()
+	component.LayoutMCP(mcpTestContext(new(op.Ops)), input)
+	component.LayoutMCP(mcpTestContext(new(op.Ops)), input)
+	if saves != 1 {
+		t.Fatalf("saves = %d, want 1", saves)
+	}
+	if savedName != "github" || savedCommand != "npx" {
+		t.Fatalf("saved = (%q, %q)", savedName, savedCommand)
+	}
+	if savedArgs != `["-y","@modelcontextprotocol/server-github"]` {
+		t.Fatalf("saved args = %q", savedArgs)
+	}
+	if savedEnv != `["GITHUB_TOKEN","SECOND_TOKEN"]` {
+		t.Fatalf("saved env = %q", savedEnv)
+	}
+	if component.mcp.FormVisible {
+		t.Fatal("valid save should close the form")
+	}
+}
+
+func TestMCPDirtyItemSwitchGuarded(t *testing.T) {
+	component := New()
+	chrome := mcpTestChrome()
+	items := []MCPIntegration{
+		{Name: "docs", Command: "docs-server", Args: []string{"--stdio"}},
+		{Name: "filesystem", Command: "npx", Args: []string{"-y", "server-filesystem"}},
+	}
+	component.SyncMCPIntegrationEditors(1, items)
+	component.mcp.SelectedName = "docs"
+	component.mcp.EditorKey = ""
+	component.mcp.FormVisible = true
+	component.SyncMCPIntegrationEditors(1, items)
+	component.mcp.NameEditor.SetText("docs-draft")
+	component.mcp.ShowValidation = false
+	input := MCPInput{Integrations: items, Chrome: chrome}
+
+	component.LayoutMCP(mcpTestContext(new(op.Ops)), input)
+	component.mcp.IntegrationButtons["filesystem"].Click()
+	component.LayoutMCP(mcpTestContext(new(op.Ops)), input)
+	if !component.GuardActive() {
+		t.Fatal("dirty MCP item switch must arm the guard")
+	}
+	if component.mcp.SelectedName != "docs" {
+		t.Fatalf("dirty switch changed selection early to %q", component.mcp.SelectedName)
+	}
+	component.ConfirmDiscard()
+	if component.mcp.SelectedName != "filesystem" {
+		t.Fatalf("Discard must complete item switch, selected=%q", component.mcp.SelectedName)
 	}
 }
 

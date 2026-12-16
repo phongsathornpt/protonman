@@ -65,6 +65,8 @@ type Shell struct {
 	conversationDescriptions     uikit.BoundedCache[conversationCacheKey, descriptionCacheEntry]
 	conversationThinkingExpanded map[conversationCacheKey]bool
 	conversationThinkingButtons  map[conversationCacheKey]*widget.Clickable
+	activityExpanded             map[string]bool
+	activityButtons              map[string]*widget.Clickable
 	conversationThinkingCache    uikit.BoundedCache[conversationCacheKey, thinkingParseCacheEntry]
 	toolDiffCache                uikit.BoundedCache[string, toolDiffCacheEntry]
 	inspectorComponent           *inspectorcomponent.Component
@@ -79,7 +81,22 @@ type Shell struct {
 	mentionContext               conversationcomponent.MentionContext
 	mentionStateDirty            bool
 	mentionWorkspace             string
-	composerHasContent           bool
+	skillPopoverVisible          bool
+	skillChipButton              widget.Clickable
+	skillCloseButton             widget.Clickable
+	skillToggleButtons           map[string]*widget.Clickable
+	skillToggleList              layout.List
+	agentChipButtons             [3]widget.Clickable
+	composerImages               []composerImageAttachment
+	imageRemoveButtons           [maxComposerImages]widget.Clickable
+	attachImageButton            widget.Clickable
+	composerImageDrafts          map[string][]composerImageAttachment
+	composerImageDraftOrder      []string
+	imageTaskPending             bool
+	imageTaskResult              chan composerImageTaskResult
+	pickImageFiles               func() ([]string, error)
+	readClipboardImage           func() (string, bool, error)
+	composerPasteTag             int
 	mentionItems                 []conversationcomponent.MentionItem
 	mentionSelectedIndex         int
 	mentionCache                 workspaceMentionCache
@@ -129,6 +146,11 @@ func New(theme *Theme, bind Bindings) *Shell {
 		conversationCodeCache:        make(map[conversationCacheKey]conversationCodeCache),
 		conversationResponseCache:    make(map[conversationCacheKey]conversationResponseCache),
 		mentionStateDirty:            true,
+		skillToggleButtons:           make(map[string]*widget.Clickable),
+		skillToggleList:              layout.List{Axis: layout.Vertical},
+		composerImageDrafts:          make(map[string][]composerImageAttachment),
+		pickImageFiles:               defaultPickImageFiles,
+		readClipboardImage:           defaultReadClipboardImagePath,
 		conversationExpanded:         make(map[conversationCacheKey]bool),
 		conversationPage:             make(map[conversationCacheKey]int),
 		conversationExpandButtons:    make(map[conversationCacheKey]*conversationDisclosureButtons),
@@ -200,8 +222,9 @@ func (s *Shell) handleGlobalShortcuts(gtx layout.Context, snapshot controller.Sn
 				s.sidebarData.FocusSearch(gtx)
 			case ",":
 				if s.settingsComponent.IsOpen() {
-					s.closeSettingsModal()
-					gtx.Execute(key.FocusCmd{Tag: s.conversationUI.Editor()})
+					s.settingsComponent.RequestClose(func() {
+						gtx.Execute(key.FocusCmd{Tag: s.conversationUI.Editor()})
+					})
 				} else {
 					s.openSettingsModal()
 					gtx.Execute(key.FocusCmd{Tag: nil})
@@ -229,11 +252,12 @@ func (s *Shell) handleGlobalShortcuts(gtx layout.Context, snapshot controller.Sn
 				}
 			case key.NameEscape:
 				if s.settingsComponent.IsOpen() {
-					s.closeSettingsModal()
-					gtx.Execute(key.FocusCmd{Tag: s.conversationUI.Editor()})
+					s.settingsComponent.HandleEscape(func() {
+						gtx.Execute(key.FocusCmd{Tag: s.conversationUI.Editor()})
+					})
 					break
 				}
-				if s.runtimeComponent.Widgets().ModelPopoverVisible || s.runtimeComponent.Widgets().ReasoningPopoverVisible || s.runtimeComponent.Widgets().PermissionModePopoverVisible {
+				if s.runtimeComponent.Widgets().ModelPopoverVisible || s.runtimeComponent.Widgets().ReasoningPopoverVisible || s.runtimeComponent.Widgets().PermissionModePopoverVisible || s.skillPopoverVisible {
 					s.closePopovers()
 					gtx.Execute(key.FocusCmd{Tag: s.conversationUI.Editor()})
 				}
@@ -297,6 +321,9 @@ func (s *Shell) Layout(gtx layout.Context, snapshot controller.Snapshot) layout.
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return s.layoutTopBar(gtx, snapshot, windowWidth)
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return s.layoutGoalStrip(gtx, snapshot)
 			}),
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 				return s.layoutMain(gtx, snapshot, windowWidth)
@@ -395,7 +422,7 @@ func (s *Shell) layoutConversationPane(gtx layout.Context, session desktopstate.
 	}
 
 	children = append(children, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-		return s.layoutConversation(gtx, session, snapshot.HistoryState)
+		return s.layoutConversationWithSnapshot(gtx, session, snapshot)
 	}))
 
 	if permission := activePermission(snapshot.State, session.ID, session.AgentID); permission != nil {

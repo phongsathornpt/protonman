@@ -4,7 +4,7 @@ package uikit
 
 import (
 	"image/color"
-	"strings"
+	"math"
 
 	"gioui.org/font"
 	"gioui.org/text"
@@ -20,13 +20,56 @@ type Theme struct {
 	Colors   Colors
 }
 
+type catppuccinFlavor struct {
+	dark                                                         bool
+	base, mantle, crust                                          uint32
+	surface0, surface1, surface2                                 uint32
+	overlay0, subtext0, subtext1, text                           uint32
+	mauve, blue, green, yellow, red, peach, teal, lavender, pink uint32
+}
+
+var catppuccinPalettes = map[string]catppuccinFlavor{
+	"latte": {
+		dark: false, base: 0xeff1f5, mantle: 0xe6e9ef, crust: 0xdce0e8,
+		surface0: 0xccd0da, surface1: 0xbcc0cc, surface2: 0xacb0be,
+		overlay0: 0x9ca0b0, subtext0: 0x6c6f85, subtext1: 0x5c5f77, text: 0x4c4f69,
+		mauve: 0x8839ef, blue: 0x1e66f5, green: 0x40a02b, yellow: 0xdf8e1d,
+		red: 0xd20f39, peach: 0xfe640b, teal: 0x179299, lavender: 0x7287fd, pink: 0xea76cb,
+	},
+	"frappe": {
+		dark: true, base: 0x303446, mantle: 0x292c3c, crust: 0x232634,
+		surface0: 0x414559, surface1: 0x51576d, surface2: 0x626880,
+		overlay0: 0x737994, subtext0: 0xa5adce, subtext1: 0xb5bfe2, text: 0xc6d0f5,
+		mauve: 0xca9ee6, blue: 0x8caaee, green: 0xa6d189, yellow: 0xe5c890,
+		red: 0xe78284, peach: 0xef9f76, teal: 0x81c8be, lavender: 0xbabbf1, pink: 0xf4b8e4,
+	},
+	"macchiato": {
+		dark: true, base: 0x24273a, mantle: 0x1e2030, crust: 0x181926,
+		surface0: 0x363a4f, surface1: 0x494d64, surface2: 0x5b6078,
+		overlay0: 0x6e738d, subtext0: 0xa5adcb, subtext1: 0xb8c0e0, text: 0xcad3f5,
+		mauve: 0xc6a0f6, blue: 0x8aadf4, green: 0xa6da95, yellow: 0xeed49f,
+		red: 0xed8796, peach: 0xf5a97f, teal: 0x8bd5ca, lavender: 0xb7bdf8, pink: 0xf5bde6,
+	},
+	"mocha": {
+		dark: true, base: 0x1e1e2e, mantle: 0x181825, crust: 0x11111b,
+		surface0: 0x313244, surface1: 0x45475a, surface2: 0x585b70,
+		overlay0: 0x6c7086, subtext0: 0xa6adc8, subtext1: 0xbac2de, text: 0xcdd6f4,
+		mauve: 0xcba6f7, blue: 0x89b4fa, green: 0xa6e3a1, yellow: 0xf9e2af,
+		red: 0xf38ba8, peach: 0xfab387, teal: 0x94e2d5, lavender: 0xb4befe, pink: 0xf5c2e7,
+	},
+}
+
 // NewTheme resolves the requested mode into a Theme. An unrecognised mode falls
-// back to the macOS-family palette so a bad preference can never produce an
-// unstyled frame.
+// back to Catppuccin Latte so a bad preference can never produce an unstyled frame.
 func NewTheme(mode string) *Theme {
-	norm := strings.ToLower(strings.TrimSpace(mode))
-	isSlate := strings.HasPrefix(norm, "slate")
-	dark := strings.Contains(norm, "dark")
+	flavorName := NormalizeThemeMode(mode)
+	if flavorName == "system" {
+		flavorName = "latte"
+	}
+	flavor, ok := catppuccinPalettes[flavorName]
+	if !ok {
+		flavor = catppuccinPalettes["latte"]
+	}
 
 	baseline := material.NewTheme()
 	baseline.Shaper = text.NewShaper()
@@ -40,19 +83,7 @@ func NewTheme(mode string) *Theme {
 	baseline.FingerSize = 44
 
 	instance := &Theme{Material: baseline}
-	if isSlate {
-		if dark {
-			applySlateDarkTheme(instance)
-		} else {
-			applySlateLightTheme(instance)
-		}
-	} else {
-		if dark {
-			applyMacOSDarkTheme(instance)
-		} else {
-			applyMacOSLightTheme(instance)
-		}
-	}
+	applyCatppuccinTheme(instance, flavor)
 	baseline.Palette = material.Palette{
 		Bg:         instance.Colors.Surface,
 		Fg:         instance.Colors.OnSurface,
@@ -60,6 +91,156 @@ func NewTheme(mode string) *Theme {
 		ContrastFg: instance.Colors.OnPrimary,
 	}
 	return instance
+}
+
+// ColorsForMode resolves a theme mode to its color palette without constructing
+// a material theme. Settings previews use it to render accurate theme swatches.
+func ColorsForMode(mode string) Colors {
+	flavorName := NormalizeThemeMode(mode)
+	if flavorName == "system" {
+		flavorName = "latte"
+	}
+	flavor, ok := catppuccinPalettes[flavorName]
+	if !ok {
+		flavor = catppuccinPalettes["latte"]
+	}
+	instance := &Theme{}
+	applyCatppuccinTheme(instance, flavor)
+	return instance.Colors
+}
+
+func applyCatppuccinTheme(instance *Theme, p catppuccinFlavor) {
+	c := &instance.Colors
+	c.Surface = rgba(p.base)
+	c.SurfaceDim = rgba(p.mantle)
+	c.SurfaceBright = rgba(p.base)
+	if p.dark {
+		c.SurfaceContainerLowest = rgba(p.crust)
+		c.SurfaceContainerLow = mixColor(rgba(p.base), rgba(p.surface0), 0.35)
+		c.SurfaceContainer = mixColor(rgba(p.base), rgba(p.surface0), 0.55)
+		c.SurfaceContainerHigh = rgba(p.surface0)
+		c.SurfaceContainerHighest = rgba(p.surface1)
+	} else {
+		c.SurfaceBright = mixColor(rgba(p.base), color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff}, 0.6)
+		c.SurfaceContainerLowest = mixColor(rgba(p.base), color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff}, 0.75)
+		c.SurfaceContainerLow = mixColor(rgba(p.base), color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff}, 0.35)
+		c.SurfaceContainer = rgba(p.base)
+		c.SurfaceContainerHigh = rgba(p.mantle)
+		c.SurfaceContainerHighest = rgba(p.surface0)
+	}
+	c.OnSurface = ensureContrast(rgba(p.text), c.Surface, 4.8, p.dark)
+	c.OnSurfaceVariant = ensureContrast(rgba(p.subtext0), c.SurfaceContainerHigh, 4.6, p.dark)
+	c.Outline = rgba(p.overlay0)
+	c.OutlineVariant = mixColor(rgba(p.surface0), rgba(p.surface1), 0.45)
+
+	c.Primary = rgba(p.mauve)
+	if p.dark {
+		c.OnPrimary = rgba(p.base)
+	} else {
+		c.OnPrimary = color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff}
+	}
+	c.OnPrimary = ensureContrast(c.OnPrimary, c.Primary, 4.6, p.dark)
+	c.PrimaryContainer = mixColor(rgba(p.base), rgba(p.mauve), ternaryFloat(p.dark, 0.28, 0.20))
+	c.OnPrimaryContainer = ensureContrast(mixColor(rgba(p.mauve), rgba(p.text), 0.58), c.PrimaryContainer, 4.6, p.dark)
+	c.InversePrimary = rgba(p.lavender)
+
+	c.Secondary = rgba(p.blue)
+	c.OnSecondary = ensureContrast(ternaryColor(p.dark, rgba(p.base), color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff}), c.Secondary, 4.6, p.dark)
+	c.SecondaryContainer = mixColor(rgba(p.base), rgba(p.blue), ternaryFloat(p.dark, 0.24, 0.16))
+	c.OnSecondaryContainer = ensureContrast(mixColor(rgba(p.blue), rgba(p.text), 0.55), c.SecondaryContainer, 4.6, p.dark)
+
+	c.Tertiary = rgba(p.pink)
+	c.OnTertiary = ensureContrast(ternaryColor(p.dark, rgba(p.base), color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff}), c.Tertiary, 4.6, p.dark)
+	c.TertiaryContainer = mixColor(rgba(p.base), rgba(p.pink), ternaryFloat(p.dark, 0.22, 0.16))
+	c.OnTertiaryContainer = ensureContrast(mixColor(rgba(p.pink), rgba(p.text), 0.55), c.TertiaryContainer, 4.6, p.dark)
+
+	c.ErrorContainer = mixColor(rgba(p.base), rgba(p.red), ternaryFloat(p.dark, 0.24, 0.15))
+	c.OnErrorContainer = ensureContrast(mixColor(rgba(p.red), rgba(p.text), 0.52), c.ErrorContainer, 4.6, p.dark)
+	c.SuccessContainer = mixColor(rgba(p.base), rgba(p.green), ternaryFloat(p.dark, 0.22, 0.15))
+	c.OnSuccessContainer = ensureContrast(mixColor(rgba(p.green), rgba(p.text), 0.52), c.SuccessContainer, 4.6, p.dark)
+	c.WarningContainer = mixColor(rgba(p.base), rgba(p.yellow), ternaryFloat(p.dark, 0.22, 0.17))
+	c.OnWarningContainer = ensureContrast(mixColor(rgba(p.yellow), rgba(p.text), 0.58), c.WarningContainer, 4.6, p.dark)
+
+	c.Strength = rgba(p.peach)
+	c.StrengthContainer = mixColor(rgba(p.base), rgba(p.peach), ternaryFloat(p.dark, 0.24, 0.16))
+	c.OnStrengthContainer = ensureContrast(mixColor(rgba(p.peach), rgba(p.text), 0.55), c.StrengthContainer, 4.6, p.dark)
+	c.Agility = rgba(p.teal)
+	c.AgilityContainer = mixColor(rgba(p.base), rgba(p.teal), ternaryFloat(p.dark, 0.22, 0.16))
+	c.OnAgilityContainer = ensureContrast(mixColor(rgba(p.teal), rgba(p.text), 0.55), c.AgilityContainer, 4.6, p.dark)
+	c.Intelligence = rgba(p.lavender)
+	c.IntelligenceContainer = mixColor(rgba(p.base), rgba(p.lavender), ternaryFloat(p.dark, 0.24, 0.16))
+	c.OnIntelligenceContainer = ensureContrast(mixColor(rgba(p.lavender), rgba(p.text), 0.55), c.IntelligenceContainer, 4.6, p.dark)
+
+	c.DiffAdded = rgba(p.green)
+	c.DiffAddedContainer = c.SuccessContainer
+	c.OnDiffAddedContainer = c.OnSuccessContainer
+	c.DiffDeleted = rgba(p.red)
+	c.DiffDeletedContainer = c.ErrorContainer
+	c.OnDiffDeletedContainer = c.OnErrorContainer
+}
+
+func ternaryFloat(dark bool, darkValue, lightValue float32) float32 {
+	if dark {
+		return darkValue
+	}
+	return lightValue
+}
+
+func ternaryColor(dark bool, darkValue, lightValue color.NRGBA) color.NRGBA {
+	if dark {
+		return darkValue
+	}
+	return lightValue
+}
+
+func mixColor(a, b color.NRGBA, t float32) color.NRGBA {
+	if t <= 0 {
+		return a
+	}
+	if t >= 1 {
+		return b
+	}
+	inv := 1 - t
+	return color.NRGBA{
+		R: uint8(float32(a.R)*inv + float32(b.R)*t + 0.5),
+		G: uint8(float32(a.G)*inv + float32(b.G)*t + 0.5),
+		B: uint8(float32(a.B)*inv + float32(b.B)*t + 0.5),
+		A: 0xff,
+	}
+}
+
+func ensureContrast(fg, bg color.NRGBA, target float64, darkBackground bool) color.NRGBA {
+	if colorContrastRatio(fg, bg) >= target {
+		return fg
+	}
+	targetColor := color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff}
+	if !darkBackground {
+		targetColor = color.NRGBA{R: 0x00, G: 0x00, B: 0x00, A: 0xff}
+	}
+	for step := 1; step <= 20; step++ {
+		candidate := mixColor(fg, targetColor, float32(step)/20*0.95)
+		if colorContrastRatio(candidate, bg) >= target {
+			return candidate
+		}
+	}
+	return targetColor
+}
+
+func colorContrastRatio(fg, bg color.NRGBA) float64 {
+	light := math.Max(colorRelativeLuminance(fg), colorRelativeLuminance(bg))
+	dark := math.Min(colorRelativeLuminance(fg), colorRelativeLuminance(bg))
+	return (light + 0.05) / (dark + 0.05)
+}
+
+func colorRelativeLuminance(value color.NRGBA) float64 {
+	channel := func(v uint8) float64 {
+		c := float64(v) / 255
+		if c <= 0.04045 {
+			return c / 12.92
+		}
+		return math.Pow((c+0.055)/1.055, 2.4)
+	}
+	return 0.2126*channel(value.R) + 0.7152*channel(value.G) + 0.0722*channel(value.B)
 }
 
 // TextFont returns the UI face at the requested weight.
@@ -81,214 +262,13 @@ func rgba(value uint32) color.NRGBA {
 	}
 }
 
-func applyMacOSDarkTheme(instance *Theme) {
-	instance.Colors.Surface = rgba(0x1e1e20)
-	instance.Colors.SurfaceDim = rgba(0x18181a)
-	instance.Colors.SurfaceBright = rgba(0x2c2c2e)
-	instance.Colors.SurfaceContainerLowest = rgba(0x18181a)
-	instance.Colors.SurfaceContainerLow = rgba(0x141416)
-	instance.Colors.SurfaceContainer = rgba(0x252527)
-	instance.Colors.SurfaceContainerHigh = rgba(0x2c2c2e)
-	instance.Colors.SurfaceContainerHighest = rgba(0x3a3a3c)
-	instance.Colors.OnSurface = rgba(0xf5f5f7)
-	instance.Colors.OnSurfaceVariant = rgba(0xa1a1a6)
-	instance.Colors.Outline = rgba(0x48484a)
-	instance.Colors.OutlineVariant = rgba(0x2c2c2e)
-	instance.Colors.Primary = rgba(0x0a84ff)
-	instance.Colors.OnPrimary = rgba(0x001228)
-	instance.Colors.PrimaryContainer = rgba(0x142c4d)
-	instance.Colors.OnPrimaryContainer = rgba(0xbce0fd)
-	instance.Colors.InversePrimary = rgba(0x0071e3)
-	instance.Colors.Secondary = rgba(0x98989d)
-	instance.Colors.OnSecondary = rgba(0x000000)
-	instance.Colors.SecondaryContainer = rgba(0x2c2c2e)
-	instance.Colors.OnSecondaryContainer = rgba(0xe5e5ea)
-	instance.Colors.Tertiary = rgba(0xbf5af2)
-	instance.Colors.OnTertiary = rgba(0x250638)
-	instance.Colors.TertiaryContainer = rgba(0x381e54)
-	instance.Colors.OnTertiaryContainer = rgba(0xf3e8ff)
-	instance.Colors.ErrorContainer = rgba(0x441b1d)
-	instance.Colors.OnErrorContainer = rgba(0xffa198)
-	instance.Colors.SuccessContainer = rgba(0x133820)
-	instance.Colors.OnSuccessContainer = rgba(0x7ee787)
-	instance.Colors.WarningContainer = rgba(0x3d2e05)
-	instance.Colors.OnWarningContainer = rgba(0xf6e05e)
-
-	// Subagents
-	instance.Colors.Strength = rgba(0xff9f0a)
-	instance.Colors.StrengthContainer = rgba(0x431b06)
-	instance.Colors.OnStrengthContainer = rgba(0xfdba74)
-	instance.Colors.Agility = rgba(0x64d2ff)
-	instance.Colors.AgilityContainer = rgba(0x0a332c)
-	instance.Colors.OnAgilityContainer = rgba(0x5eead4)
-	instance.Colors.Intelligence = rgba(0xbf5af2)
-	instance.Colors.IntelligenceContainer = rgba(0x2e1065)
-	instance.Colors.OnIntelligenceContainer = rgba(0xddd6fe)
-
-	// Diffs
-	instance.Colors.DiffAdded = rgba(0x30d158)
-	instance.Colors.DiffAddedContainer = rgba(0x133820)
-	instance.Colors.OnDiffAddedContainer = rgba(0x7ee787)
-	instance.Colors.DiffDeleted = rgba(0xff453a)
-	instance.Colors.DiffDeletedContainer = rgba(0x441b1d)
-	instance.Colors.OnDiffDeletedContainer = rgba(0xffa198)
-}
-
-func applyMacOSLightTheme(instance *Theme) {
-	instance.Colors.Surface = rgba(0xffffff)
-	instance.Colors.SurfaceDim = rgba(0xf2f2f7)
-	instance.Colors.SurfaceBright = rgba(0xffffff)
-	instance.Colors.SurfaceContainerLowest = rgba(0xffffff)
-	instance.Colors.SurfaceContainerLow = rgba(0xe5e5ea)
-	instance.Colors.SurfaceContainer = rgba(0xffffff)
-	instance.Colors.SurfaceContainerHigh = rgba(0xe4e6ea)
-	instance.Colors.SurfaceContainerHighest = rgba(0xdcdfe4)
-	instance.Colors.OnSurface = rgba(0x1d1d1f)
-	instance.Colors.OnSurfaceVariant = rgba(0x59595e)
-	instance.Colors.Outline = rgba(0xc7c7cc)
-	instance.Colors.OutlineVariant = rgba(0xe5e5ea)
-	instance.Colors.Primary = rgba(0x0071e3)
-	instance.Colors.OnPrimary = rgba(0xffffff)
-	instance.Colors.PrimaryContainer = rgba(0xe5f1ff)
-	instance.Colors.OnPrimaryContainer = rgba(0x0055b3)
-	instance.Colors.InversePrimary = rgba(0x58a6ff)
-	instance.Colors.Secondary = rgba(0x6e6e73)
-	instance.Colors.OnSecondary = rgba(0xffffff)
-	instance.Colors.SecondaryContainer = rgba(0xe8eaed)
-	instance.Colors.OnSecondaryContainer = rgba(0x1d1d1f)
-	instance.Colors.Tertiary = rgba(0xaf52de)
-	instance.Colors.OnTertiary = rgba(0xffffff)
-	instance.Colors.TertiaryContainer = rgba(0xf5eafd)
-	instance.Colors.OnTertiaryContainer = rgba(0x611c91)
-	instance.Colors.ErrorContainer = rgba(0xfeeceb)
-	instance.Colors.OnErrorContainer = rgba(0xc01e17)
-	instance.Colors.SuccessContainer = rgba(0xe8f8ed)
-	instance.Colors.OnSuccessContainer = rgba(0x156d2c)
-	instance.Colors.WarningContainer = rgba(0xfff4e0)
-	instance.Colors.OnWarningContainer = rgba(0x854400)
-
-	// Subagents
-	instance.Colors.Strength = rgba(0xe65100)
-	instance.Colors.StrengthContainer = rgba(0xfff0e0)
-	instance.Colors.OnStrengthContainer = rgba(0x872b00)
-	instance.Colors.Agility = rgba(0x007a70)
-	instance.Colors.AgilityContainer = rgba(0xe0f7f4)
-	instance.Colors.OnAgilityContainer = rgba(0x004d47)
-	instance.Colors.Intelligence = rgba(0x7b1fa2)
-	instance.Colors.IntelligenceContainer = rgba(0xf3e5f5)
-	instance.Colors.OnIntelligenceContainer = rgba(0x4a148c)
-
-	// Diffs
-	instance.Colors.DiffAdded = rgba(0x1a7f37)
-	instance.Colors.DiffAddedContainer = rgba(0xe8f8ed)
-	instance.Colors.OnDiffAddedContainer = rgba(0x156d2c)
-	instance.Colors.DiffDeleted = rgba(0xcf222e)
-	instance.Colors.DiffDeletedContainer = rgba(0xfeeceb)
-	instance.Colors.OnDiffDeletedContainer = rgba(0xc01e17)
-}
-
-func applySlateDarkTheme(instance *Theme) {
-	instance.Colors.Surface = rgba(0x0d1117)
-	instance.Colors.SurfaceDim = rgba(0x080b0f)
-	instance.Colors.SurfaceBright = rgba(0x1c2128)
-	instance.Colors.SurfaceContainerLowest = rgba(0x080b0f)
-	instance.Colors.SurfaceContainerLow = rgba(0x13171f)
-	instance.Colors.SurfaceContainer = rgba(0x161b22)
-	instance.Colors.SurfaceContainerHigh = rgba(0x21262d)
-	instance.Colors.SurfaceContainerHighest = rgba(0x30363d)
-	instance.Colors.OnSurface = rgba(0xf0f4f9)
-	instance.Colors.OnSurfaceVariant = rgba(0x9ca3af)
-	instance.Colors.Outline = rgba(0x484f58)
-	instance.Colors.OutlineVariant = rgba(0x21262d)
-	instance.Colors.Primary = rgba(0x58a6ff)
-	instance.Colors.OnPrimary = rgba(0x0a1628)
-	instance.Colors.PrimaryContainer = rgba(0x172b4d)
-	instance.Colors.OnPrimaryContainer = rgba(0xbfdbfe)
-	instance.Colors.InversePrimary = rgba(0x2563eb)
-	instance.Colors.Secondary = rgba(0x94a3b8)
-	instance.Colors.OnSecondary = rgba(0x0f172a)
-	instance.Colors.SecondaryContainer = rgba(0x21262d)
-	instance.Colors.OnSecondaryContainer = rgba(0xe2e8f0)
-	instance.Colors.Tertiary = rgba(0xd8b4fe)
-	instance.Colors.OnTertiary = rgba(0x3b0764)
-	instance.Colors.TertiaryContainer = rgba(0x381e54)
-	instance.Colors.OnTertiaryContainer = rgba(0xf3e8ff)
-	instance.Colors.ErrorContainer = rgba(0x441b1d)
-	instance.Colors.OnErrorContainer = rgba(0xffa198)
-	instance.Colors.SuccessContainer = rgba(0x133820)
-	instance.Colors.OnSuccessContainer = rgba(0x7ee787)
-	instance.Colors.WarningContainer = rgba(0x3d2e05)
-	instance.Colors.OnWarningContainer = rgba(0xf6e05e)
-
-	// Subagents
-	instance.Colors.Strength = rgba(0xf97316)
-	instance.Colors.StrengthContainer = rgba(0x431b06)
-	instance.Colors.OnStrengthContainer = rgba(0xfdba74)
-	instance.Colors.Agility = rgba(0x14b8a6)
-	instance.Colors.AgilityContainer = rgba(0x0a332c)
-	instance.Colors.OnAgilityContainer = rgba(0x5eead4)
-	instance.Colors.Intelligence = rgba(0xa855f7)
-	instance.Colors.IntelligenceContainer = rgba(0x2e1065)
-	instance.Colors.OnIntelligenceContainer = rgba(0xddd6fe)
-
-	// Diffs
-	instance.Colors.DiffAdded = rgba(0x3fb950)
-	instance.Colors.DiffAddedContainer = rgba(0x133820)
-	instance.Colors.OnDiffAddedContainer = rgba(0x7ee787)
-	instance.Colors.DiffDeleted = rgba(0xf85149)
-	instance.Colors.DiffDeletedContainer = rgba(0x441b1d)
-	instance.Colors.OnDiffDeletedContainer = rgba(0xffa198)
-}
-
-func applySlateLightTheme(instance *Theme) {
-	instance.Colors.Surface = rgba(0xf6f8fa)
-	instance.Colors.SurfaceDim = rgba(0xeaeef2)
-	instance.Colors.SurfaceBright = rgba(0xffffff)
-	instance.Colors.SurfaceContainerLowest = rgba(0xffffff)
-	instance.Colors.SurfaceContainerLow = rgba(0xf3f5f8)
-	instance.Colors.SurfaceContainer = rgba(0xffffff)
-	instance.Colors.SurfaceContainerHigh = rgba(0xebeff4)
-	instance.Colors.SurfaceContainerHighest = rgba(0xe1e6eb)
-	instance.Colors.OnSurface = rgba(0x1f2328)
-	instance.Colors.OnSurfaceVariant = rgba(0x57606a)
-	instance.Colors.Outline = rgba(0x8c959f)
-	instance.Colors.OutlineVariant = rgba(0xd0d7de)
-	instance.Colors.Primary = rgba(0x0969da)
-	instance.Colors.OnPrimary = rgba(0xffffff)
-	instance.Colors.PrimaryContainer = rgba(0xddf4ff)
-	instance.Colors.OnPrimaryContainer = rgba(0x0969da)
-	instance.Colors.InversePrimary = rgba(0x58a6ff)
-	instance.Colors.Secondary = rgba(0x57606a)
-	instance.Colors.OnSecondary = rgba(0xffffff)
-	instance.Colors.SecondaryContainer = rgba(0xebf0f4)
-	instance.Colors.OnSecondaryContainer = rgba(0x24292f)
-	instance.Colors.Tertiary = rgba(0x8250df)
-	instance.Colors.OnTertiary = rgba(0xffffff)
-	instance.Colors.TertiaryContainer = rgba(0xfbefff)
-	instance.Colors.OnTertiaryContainer = rgba(0x6639ba)
-	instance.Colors.ErrorContainer = rgba(0xffebe9)
-	instance.Colors.OnErrorContainer = rgba(0xcf222e)
-	instance.Colors.SuccessContainer = rgba(0xdafbe1)
-	instance.Colors.OnSuccessContainer = rgba(0x1a7f37)
-	instance.Colors.WarningContainer = rgba(0xfff8c5)
-	instance.Colors.OnWarningContainer = rgba(0x7d4e00)
-
-	// Subagents
-	instance.Colors.Strength = rgba(0xc2410c)
-	instance.Colors.StrengthContainer = rgba(0xffedd5)
-	instance.Colors.OnStrengthContainer = rgba(0x7c2d12)
-	instance.Colors.Agility = rgba(0x0f766e)
-	instance.Colors.AgilityContainer = rgba(0xccfbf1)
-	instance.Colors.OnAgilityContainer = rgba(0x115e59)
-	instance.Colors.Intelligence = rgba(0x7e22ce)
-	instance.Colors.IntelligenceContainer = rgba(0xede9fe)
-	instance.Colors.OnIntelligenceContainer = rgba(0x4c1d95)
-
-	// Diffs
-	instance.Colors.DiffAdded = rgba(0x1a7f37)
-	instance.Colors.DiffAddedContainer = rgba(0xdafbe1)
-	instance.Colors.OnDiffAddedContainer = rgba(0x1a7f37)
-	instance.Colors.DiffDeleted = rgba(0xcf222e)
-	instance.Colors.DiffDeletedContainer = rgba(0xffebe9)
-	instance.Colors.OnDiffDeletedContainer = rgba(0xcf222e)
+// normalizeLegacyTheme maps historical theme identifiers onto Catppuccin.
+func normalizeLegacyTheme(value string) string {
+	switch value {
+	case "light", "macos-light", "slate-light":
+		return "latte"
+	case "dark", "macos-dark", "slate-dark":
+		return "mocha"
+	}
+	return value
 }

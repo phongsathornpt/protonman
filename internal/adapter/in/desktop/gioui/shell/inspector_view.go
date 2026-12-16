@@ -3,6 +3,8 @@
 package shell
 
 import (
+	"strings"
+
 	"gioui.org/font"
 	"gioui.org/io/semantic"
 	"gioui.org/layout"
@@ -82,10 +84,8 @@ func (s *Shell) layoutInspectorFixed(gtx layout.Context, session desktopstate.Se
 		gtx.Constraints.Max.X = gtx.Dp(layoutInspectorWidth(width, gtx.Metric.PxToDp(gtx.Constraints.Max.X)))
 	}
 	return s.inspectorComponent.Layout(gtx, inspectorcomponent.ViewInput{
-		Snapshot: inspectorcomponent.Snapshot{
-			Connected: sessionConnection(snapshot, session.AgentID) == controller.ConnectionConnected,
-		},
-		Chrome: s.inspectorChrome(),
+		Snapshot: inspectorSummarySnapshot(session, snapshot),
+		Chrome:   s.inspectorChrome(),
 		Panel: func(gtx layout.Context, tab, index int) layout.Dimensions {
 			return s.layoutInspectorPanel(gtx, session, snapshot, tab, index)
 		},
@@ -97,16 +97,41 @@ func (s *Shell) inspectorChrome() inspectorcomponent.Chrome {
 	return s.baseChrome()
 }
 
+func inspectorSummarySnapshot(session desktopstate.SessionState, snapshot controller.Snapshot) inspectorcomponent.Snapshot {
+	agentName := strings.TrimSpace(session.AgentID)
+	if agentName == "" {
+		agentName = controller.ProtonmanAgentID
+	}
+	model := strings.TrimSpace(session.Runtime.Model)
+	if model == "" && snapshot.AgentDefaultModels != nil {
+		model = strings.TrimSpace(snapshot.AgentDefaultModels[session.AgentID])
+	}
+	completed := 0
+	for _, item := range session.Context.Todo.Items {
+		switch strings.ToLower(strings.TrimSpace(item.Status)) {
+		case "completed", "complete", "done":
+			completed++
+		}
+	}
+	return inspectorcomponent.Snapshot{
+		Connected:      sessionConnection(snapshot, session.AgentID) == controller.ConnectionConnected,
+		AgentName:      agentName,
+		Goal:           session.Context.Goal,
+		TodoCompleted:  completed,
+		TodoTotal:      len(session.Context.Todo.Items),
+		Model:          model,
+		Reasoning:      session.Runtime.Reasoning,
+		PermissionMode: session.Runtime.PermissionMode,
+	}
+}
+
 func (s *Shell) layoutInspectorPanel(gtx layout.Context, session desktopstate.SessionState, snapshot controller.Snapshot, tab, index int) layout.Dimensions {
 	switch tab {
 	case 0:
-		if index == 0 {
-			return s.layoutGoalPanel(gtx, session)
-		}
 		if index == 1 {
 			return s.layoutTodoPanel(gtx, session)
 		}
-		return s.layoutRuntimePanel(gtx, session, snapshot)
+		return s.layoutGoalPanel(gtx, session)
 	case 1:
 		return s.layoutMemoryPanel(gtx, session)
 	case 2:

@@ -48,7 +48,7 @@ func TestComponentCachesSidebarRowsAndRebuildsOnStatusChange(t *testing.T) {
 	}
 }
 
-func TestDisplayRowsScopesToProjectAndSearchesAllProjects(t *testing.T) {
+func TestDisplayRowsBuildsMultiProjectTreeAndFlattensSearch(t *testing.T) {
 	component := New()
 	rows := []Row{
 		{Kind: SessionRow, ProjectID: "p1", ProjectName: "Alpha", SessionID: "s1", Title: "Fix authentication bug", Status: "Idle"},
@@ -56,17 +56,30 @@ func TestDisplayRowsScopesToProjectAndSearchesAllProjects(t *testing.T) {
 		{Kind: SessionRow, ProjectID: "p2", ProjectName: "Beta", SessionID: "s3", Title: "Migration rollback plan", Status: "Idle"},
 	}
 
-	scoped := component.DisplayRows(rows, "", "all", "p1", 1)
-	if len(scoped) != 2 || scoped[0].SessionID != "s1" || scoped[1].SessionID != "s2" {
-		t.Fatalf("project-scoped rows = %#v, want p1 sessions only", scoped)
+	tree := component.DisplayRows(rows, "", "all", "p1", 1)
+	if len(tree) != 4 || tree[0].Kind != ProjectHeaderRow || tree[0].ProjectID != "p1" || tree[0].SessionCount != 2 {
+		t.Fatalf("project tree = %#v, want active p1 header + 2 sessions + collapsed p2 header", tree)
 	}
-	if cached := component.DisplayRows(rows, "", "all", "p1", 1); &scoped[0] != &cached[0] {
+	if tree[1].SessionID != "s1" || tree[2].SessionID != "s2" || tree[3].ProjectID != "p2" || tree[3].Kind != ProjectHeaderRow || tree[3].SessionCount != 1 {
+		t.Fatalf("tree order = %#v", tree)
+	}
+	component.ToggleProject("p2")
+	expanded := component.DisplayRows(rows, "", "all", "p1", 1)
+	if len(expanded) != 5 || expanded[4].SessionID != "s3" {
+		t.Fatalf("expanded tree = %#v, want p2 session visible", expanded)
+	}
+	if cached := component.DisplayRows(rows, "", "all", "p1", 1); &expanded[0] != &cached[0] {
 		t.Fatal("unchanged presentation did not reuse display rows")
 	}
 
 	matched := component.DisplayRows(rows, "migration", "all", "p1", 1)
 	if len(matched) != 2 || matched[0].SessionID != "s2" || matched[1].SessionID != "s3" {
-		t.Fatalf("search rows = %#v, want matches across all projects", matched)
+		t.Fatalf("search rows = %#v, want flat matches across all projects", matched)
+	}
+	for _, row := range matched {
+		if row.Kind != SessionRow || !row.ShowProject {
+			t.Fatalf("flat search row = %#v, want session row with project tag", row)
+		}
 	}
 }
 
@@ -79,25 +92,28 @@ func TestDisplayRowsFiltersAndPinnedDeduplication(t *testing.T) {
 	}
 
 	all := component.DisplayRows(rows, "", "all", "p1", 4)
-	if len(all) != 4 || all[0].Kind != PinnedHeaderRow || all[0].SessionCount != 1 || all[1].SessionID != "pinned-idle" {
-		t.Fatalf("all rows = %#v, want Pinned header + pinned row once", all)
+	if len(all) != 5 || all[0].Kind != PinnedHeaderRow || all[0].SessionCount != 1 || all[1].SessionID != "pinned-idle" {
+		t.Fatalf("all rows = %#v, want Pinned header + pinned row once + project tree", all)
 	}
-	for _, row := range all[2:] {
+	if all[2].Kind != ProjectHeaderRow || all[2].SessionCount != 3 {
+		t.Fatalf("project header = %#v, want count of all project sessions", all[2])
+	}
+	for _, row := range all[3:] {
 		if row.SessionID == "pinned-idle" {
-			t.Fatalf("pinned session duplicated in main list: %#v", all)
+			t.Fatalf("pinned session duplicated in project tree: %#v", all)
 		}
 	}
 
 	component.SetPinnedCollapsed(true)
 	collapsed := component.DisplayRows(rows, "", "all", "p1", 4)
-	if len(collapsed) != 3 || collapsed[0].Kind != PinnedHeaderRow {
-		t.Fatalf("collapsed rows = %#v, want header + non-pinned sessions", collapsed)
+	if len(collapsed) != 4 || collapsed[0].Kind != PinnedHeaderRow {
+		t.Fatalf("collapsed rows = %#v, want pinned header + project tree", collapsed)
 	}
 	component.SetPinnedCollapsed(false)
 
 	running := component.DisplayRows(rows, "", "running", "p1", 4)
 	if len(running) != 1 || running[0].SessionID != "running" {
-		t.Fatalf("running filter rows = %#v, want only running session", running)
+		t.Fatalf("running filter rows = %#v, want flat running result only", running)
 	}
 	pinned := component.DisplayRows(rows, "", "pinned", "p1", 4)
 	if len(pinned) != 1 || pinned[0].SessionID != "pinned-idle" {
@@ -410,5 +426,36 @@ func TestActiveProjectIDResolvesFallbacks(t *testing.T) {
 	state.ActiveProjectID = "p2"
 	if got := activeProjectID(state); got != "p2" {
 		t.Fatalf("activeProjectID explicit = %q, want p2", got)
+	}
+}
+
+func TestProjectExpansionRemembersOverridesAndAutoExpandsActive(t *testing.T) {
+	component := New()
+	rows := []Row{
+		{Kind: SessionRow, ProjectID: "p1", ProjectName: "Alpha", SessionID: "s1", Title: "One"},
+		{Kind: SessionRow, ProjectID: "p2", ProjectName: "Beta", SessionID: "s2", Title: "Two"},
+	}
+	first := component.DisplayRows(rows, "", "all", "p1", 1)
+	if len(first) != 3 || first[0].ProjectID != "p1" || first[1].SessionID != "s1" || first[2].ProjectID != "p2" {
+		t.Fatalf("tree = %#v, want p1 expanded and p2 collapsed", first)
+	}
+	component.ToggleProject("p2")
+	expanded := component.DisplayRows(rows, "", "all", "p1", 1)
+	if len(expanded) != 4 || expanded[3].SessionID != "s2" {
+		t.Fatalf("expanded tree = %#v, want p2 visible after toggle", expanded)
+	}
+	component.ToggleProject("p1")
+	collapsed := component.DisplayRows(rows, "", "all", "p1", 1)
+	if len(collapsed) != 3 || collapsed[0].ProjectID != "p1" || collapsed[1].ProjectID != "p2" || collapsed[2].SessionID != "s2" {
+		t.Fatalf("collapsed tree = %#v, want p1 collapsed and p2 still expanded", collapsed)
+	}
+	// Switching the active project to a collapsed project auto-expands it.
+	active := component.DisplayRows(rows, "", "all", "p1", 1)
+	if len(active) != 3 {
+		t.Fatalf("active tree = %#v", active)
+	}
+	component.ToggleProject("p1")
+	if !component.ProjectExpanded("p1") {
+		t.Fatal("p1 should expand after active-project change clears its collapsed override")
 	}
 }

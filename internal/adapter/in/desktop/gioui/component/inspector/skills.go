@@ -8,9 +8,9 @@ import (
 
 	"gioui.org/font"
 	"gioui.org/layout"
-	"gioui.org/unit"
 	"gioui.org/widget"
 	"gioui.org/widget/material"
+	"github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/component/uikit"
 )
 
 type Skill struct {
@@ -60,13 +60,13 @@ func (c *Component) LayoutSkills(gtx layout.Context, input SkillsInput) layout.D
 	header := layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return chrome.Label(gtx, "Agent Skills", unit.Sp(16), font.SemiBold, chrome.Colors.OnSurface, 2)
+				return chrome.Label(gtx, "Agent Skills", uikit.TextTitleMedium, font.SemiBold, chrome.Colors.OnSurface, 2)
 			}),
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return layout.Spacer{}.Layout(gtx) }),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return chrome.RoundedSurface(gtx, unit.Dp(4), chrome.Colors.SurfaceContainerLow, func(gtx layout.Context) layout.Dimensions {
+				return chrome.RoundedSurface(gtx, uikit.ShapeSmall, chrome.Colors.SurfaceContainerLow, func(gtx layout.Context) layout.Dimensions {
 					return chrome.Inset(gtx, layout.Inset{Top: 2, Bottom: 2, Left: 8, Right: 8}, func(gtx layout.Context) layout.Dimensions {
-						return chrome.Label(gtx, activeLabel, unit.Sp(11), font.Normal, chrome.Colors.OnSurfaceVariant, 1)
+						return chrome.Label(gtx, activeLabel, uikit.TextLabelSmall, font.Normal, chrome.Colors.OnSurfaceVariant, 1)
 					})
 				})
 			}),
@@ -75,12 +75,12 @@ func (c *Component) LayoutSkills(gtx layout.Context, input SkillsInput) layout.D
 	searchBox := layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 		return chrome.Inset(gtx, layout.Inset{Top: 8, Bottom: 6}, func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints.Min.Y = gtx.Dp(28)
-			return chrome.BorderSurface(gtx, unit.Dp(4), chrome.Colors.SurfaceContainerHighest, chrome.Colors.OutlineVariant, 1, func(gtx layout.Context) layout.Dimensions {
+			return chrome.BorderSurface(gtx, uikit.ShapeSmall, chrome.Colors.SurfaceContainerHighest, chrome.Colors.OutlineVariant, 1, func(gtx layout.Context) layout.Dimensions {
 				return chrome.Inset(gtx, layout.Inset{Top: 4, Bottom: 4, Left: 8, Right: 8}, func(gtx layout.Context) layout.Dimensions {
 					c.skillSearch.SingleLine = true
 					c.skillSearch.MaxLen = 128
 					ed := material.Editor(chrome.Material, &c.skillSearch, "Filter skills…")
-					ed.TextSize, ed.Color, ed.HintColor = unit.Sp(12), chrome.Colors.OnSurface, chrome.Colors.OnSurfaceVariant
+					ed.TextSize, ed.Color, ed.HintColor = uikit.TextLabelSmall, chrome.Colors.OnSurface, chrome.Colors.OnSurfaceVariant
 					return ed.Layout(gtx)
 				})
 			})
@@ -200,9 +200,9 @@ func (c *Component) cachedSkillsView(input SkillsInput) (int, string, []cachedSk
 
 func (c *Component) skillEmpty(gtx layout.Context, text string, chrome Chrome, lines int) layout.Dimensions {
 	return chrome.Inset(gtx, layout.Inset{Top: 8}, func(gtx layout.Context) layout.Dimensions {
-		return chrome.BorderSurface(gtx, unit.Dp(8), chrome.Colors.SurfaceContainerLowest, chrome.Colors.OutlineVariant, 1, func(gtx layout.Context) layout.Dimensions {
+		return chrome.BorderSurface(gtx, uikit.ShapeMedium, chrome.Colors.SurfaceContainerLowest, chrome.Colors.OutlineVariant, 1, func(gtx layout.Context) layout.Dimensions {
 			return chrome.Inset(gtx, layout.Inset{Top: 10, Bottom: 10, Left: 12, Right: 12}, func(gtx layout.Context) layout.Dimensions {
-				return chrome.Label(gtx, text, unit.Sp(14), font.Normal, chrome.Colors.OnSurfaceVariant, lines)
+				return chrome.Label(gtx, text, uikit.TextTitleSmall, font.Normal, chrome.Colors.OnSurfaceVariant, lines)
 			})
 		})
 	})
@@ -218,19 +218,19 @@ func (c *Component) layoutSkillCard(gtx layout.Context, input SkillsInput, card 
 	}
 	chrome := input.Chrome
 	return chrome.Inset(gtx, layout.Inset{Top: 3, Bottom: 3}, func(gtx layout.Context) layout.Dimensions {
-		return chrome.BorderSurface(gtx, unit.Dp(4), chrome.Colors.SurfaceContainerLowest, chrome.Colors.OutlineVariant, 1, func(gtx layout.Context) layout.Dimensions {
+		return chrome.BorderSurface(gtx, uikit.ShapeSmall, chrome.Colors.SurfaceContainerLowest, chrome.Colors.OutlineVariant, 1, func(gtx layout.Context) layout.Dimensions {
 			return chrome.Inset(gtx, layout.Inset{Top: 8, Bottom: 8, Left: 10, Right: 10}, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return chrome.Label(gtx, card.name, unit.Sp(14), font.SemiBold, chrome.Colors.OnSurface, 1)
+								return chrome.Label(gtx, card.name, uikit.TextTitleSmall, font.SemiBold, chrome.Colors.OnSurface, 1)
 							}),
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 								return chrome.Inset(gtx, layout.Inset{Left: 6}, func(gtx layout.Context) layout.Dimensions {
-									return chrome.RoundedSurface(gtx, unit.Dp(4), chrome.Colors.SurfaceContainerLow, func(gtx layout.Context) layout.Dimensions {
+									return chrome.RoundedSurface(gtx, uikit.ShapeSmall, chrome.Colors.SurfaceContainerLow, func(gtx layout.Context) layout.Dimensions {
 										return chrome.Inset(gtx, layout.Inset{Top: 1, Bottom: 1, Left: 6, Right: 6}, func(gtx layout.Context) layout.Dimensions {
-											return chrome.Label(gtx, card.scopeUpper, unit.Sp(11), font.Normal, chrome.Colors.OnSurfaceVariant, 1)
+											return chrome.Label(gtx, card.scopeUpper, uikit.TextLabelSmall, font.Normal, chrome.Colors.OnSurfaceVariant, 1)
 										})
 									})
 								})
@@ -238,9 +238,9 @@ func (c *Component) layoutSkillCard(gtx layout.Context, input SkillsInput, card 
 							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return layout.Spacer{}.Layout(gtx) }),
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 								return card.button.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-									return chrome.RoundedSurface(gtx, unit.Dp(4), toggleBg, func(gtx layout.Context) layout.Dimensions {
+									return chrome.RoundedSurface(gtx, uikit.ShapeSmall, toggleBg, func(gtx layout.Context) layout.Dimensions {
 										return chrome.Inset(gtx, layout.Inset{Top: 2, Bottom: 2, Left: 8, Right: 8}, func(gtx layout.Context) layout.Dimensions {
-											return chrome.Label(gtx, toggleLabel, unit.Sp(11), font.SemiBold, toggleFg, 1)
+											return chrome.Label(gtx, toggleLabel, uikit.TextLabelSmall, font.SemiBold, toggleFg, 1)
 										})
 									})
 								})
@@ -249,7 +249,7 @@ func (c *Component) layoutSkillCard(gtx layout.Context, input SkillsInput, card 
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return chrome.Inset(gtx, layout.Inset{Top: 4}, func(gtx layout.Context) layout.Dimensions {
-							return chrome.Label(gtx, card.description, unit.Sp(12), font.Normal, chrome.Colors.OnSurfaceVariant, 3)
+							return chrome.Label(gtx, card.description, uikit.TextLabelSmall, font.Normal, chrome.Colors.OnSurfaceVariant, 3)
 						})
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -257,7 +257,7 @@ func (c *Component) layoutSkillCard(gtx layout.Context, input SkillsInput, card 
 							return layout.Dimensions{}
 						}
 						return chrome.Inset(gtx, layout.Inset{Top: 4}, func(gtx layout.Context) layout.Dimensions {
-							return chrome.Label(gtx, card.resourcesText, unit.Sp(11), font.Normal, chrome.Colors.Outline, 1)
+							return chrome.Label(gtx, card.resourcesText, uikit.TextLabelSmall, font.Normal, chrome.Colors.Outline, 1)
 						})
 					}),
 				)

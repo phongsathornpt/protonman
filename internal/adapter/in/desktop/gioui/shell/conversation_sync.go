@@ -20,17 +20,25 @@ func (s *Shell) syncConversation(state desktopstate.State) {
 	}
 	if s.activeSessionID != "" {
 		previousRef := desktopstate.SessionRef{AgentID: s.activeSessionAgentID, SessionID: s.activeSessionID}
+		previousKey := controller.SessionRefStorageKey(previousRef)
 		s.sessionScrollPositions.Put(previousRef, s.conversationUI.Timeline().Position)
 		if draft := s.conversationUI.Editor().Text(); strings.TrimSpace(draft) != "" {
-			s.rememberComposerDraft(controller.SessionRefStorageKey(previousRef), draft)
+			s.rememberComposerDraft(previousKey, draft)
 		} else {
-			s.forgetComposerDraft(controller.SessionRefStorageKey(previousRef))
+			s.forgetComposerDraft(previousKey)
+		}
+		if len(s.composerImages) > 0 {
+			s.rememberComposerImageDraft(previousKey, s.composerImages)
+		} else {
+			s.forgetComposerImageDraft(previousKey, false)
 		}
 	}
 	s.activeSessionID = state.ActiveSessionID
 	s.activeSessionAgentID = state.ActiveAgentID
 	activeRef := desktopstate.SessionRef{AgentID: state.ActiveAgentID, SessionID: state.ActiveSessionID}
-	s.setComposerText(s.takeComposerDraft(controller.SessionRefStorageKey(activeRef)))
+	activeKey := controller.SessionRefStorageKey(activeRef)
+	s.setComposerText(s.takeComposerDraft(activeKey))
+	s.composerImages = s.takeComposerImageDraft(activeKey)
 	s.closePopovers()
 	s.tailFollowBeforeOverlay = false
 	if position, ok := s.sessionScrollPositions.Get(activeRef); ok {
@@ -51,6 +59,8 @@ func (s *Shell) syncConversation(state desktopstate.State) {
 	clear(s.conversationThinkingExpanded)
 	clear(s.conversationThinkingButtons)
 	s.conversationThinkingCache.Reset()
+	clear(s.activityExpanded)
+	clear(s.activityButtons)
 	s.toolDiffCache.Reset()
 	clear(s.permissionButtons)
 	clear(s.toolExpanded)

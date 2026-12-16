@@ -21,7 +21,7 @@ func (s *Shell) openProviderForm(id, name, endpoint, protocol, defaultModel stri
 	s.settingsComponent.OpenProviderForm(id, name, endpoint, protocol, defaultModel)
 }
 
-func (s *Shell) layoutProvidersPanel(gtx layout.Context, snapshot controller.Snapshot) layout.Dimensions {
+func (s *Shell) layoutProvidersPanel(gtx layout.Context, snapshot controller.Snapshot, compact bool) layout.Dimensions {
 	providers := snapshot.Providers
 	if len(providers) == 0 {
 		providers = defaultPresetCatalog
@@ -33,10 +33,11 @@ func (s *Shell) layoutProvidersPanel(gtx layout.Context, snapshot controller.Sna
 			BaseURL: provider.BaseURL, RequiresKey: provider.RequiresKey,
 			HasKey: provider.HasKey, IsActive: provider.IsActive,
 			IsFree: provider.IsFree, DefaultModel: provider.DefaultModel,
+			IsConfigured: provider.IsConfigured,
 		})
 	}
 	return s.settingsComponent.LayoutProviders(gtx, settingscomponent.ProvidersInput{
-		Providers: items, Updating: snapshot.ProviderUpdating, SaveError: snapshot.ProviderError, Chrome: s.settingsChrome(),
+		Providers: items, Compact: compact, Updating: snapshot.ProviderUpdating, SaveError: snapshot.ProviderError, Chrome: s.settingsChrome(),
 		OnAdd: func() { s.openProviderForm("", "", "https://api.example.com/v1", "openai", "") },
 		OnSelect: func(item settingscomponent.ProviderItem) {
 			s.openProviderForm(item.ID, item.Name, item.BaseURL, item.Protocol, item.DefaultModel)
@@ -53,6 +54,7 @@ func (s *Shell) layoutProviderForm(gtx layout.Context, snapshot controller.Snaps
 		ProviderModels:        snapshot.ProviderModels,
 		ProviderModelsLoading: snapshot.ProviderModelsLoading,
 		Updating:              !enabled,
+		SaveError:             snapshot.ProviderError,
 		Chrome:                s.settingsChrome(),
 		OnSave: func(params settingscomponent.ProviderSaveParams, cb func(error)) {
 			if s.bind.SaveProvider != nil {
