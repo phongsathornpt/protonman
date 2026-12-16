@@ -109,13 +109,13 @@ func (m *bubbleModel) handlePaneKey(message tea.KeyPressMsg) (bool, tea.Cmd) {
 		return false, nil
 	}
 	if isolated, ok := top.(isolatedPaneKeyHandler); ok {
-		result := isolated.HandlePaneKey(newPaneRenderContext(m), message)
+		result := isolated.HandlePaneKey(m.paneRenderContextForHandler(top), message)
 		command := result.cmd
 		if result.action.kind != paneActionNone {
 			command = tea.Batch(command, m.applyPaneAction(result.action))
 		}
 		if result.handled {
-			m.requestRelayout()
+			m.requestPaneRefresh()
 		}
 		return result.handled, command
 	}
@@ -182,7 +182,8 @@ func (m *bubbleModel) handlePromptKey(message tea.KeyPressMsg) tea.Cmd {
 		updated, command := prompt.Update(message)
 		*prompt = updated
 		m.syncSlashView()
-		m.requestRelayout()
+		m.refreshComposerFrame()
+		m.requestPaneRefresh()
 		return command
 	case composerKeyActionSubmit:
 		return m.withSpinner(m.submit())
@@ -220,7 +221,8 @@ func (m *bubbleModel) handlePromptKey(message tea.KeyPressMsg) tea.Cmd {
 	updated, command := prompt.Update(message)
 	*prompt = updated
 	m.syncSlashView()
-	m.requestRelayout()
+	m.refreshComposerFrame()
+	m.requestPaneRefresh()
 	return command
 }
 

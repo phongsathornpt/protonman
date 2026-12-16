@@ -64,6 +64,7 @@ func (ui *BubbleTeaUI) Run(ctx context.Context) error {
 		if ui.agents.Available() {
 			bModel.agentEvents, cancelAgentEvents = ui.agents.Subscribe(32)
 			bModel.agentSnapshot = ui.agents.List()
+			bModel.agentSnapshotGen++
 		}
 		bModel.todoStore = ui.todoStore
 		bModel.todoHandlerFactory = ui.todoHandlerFactory

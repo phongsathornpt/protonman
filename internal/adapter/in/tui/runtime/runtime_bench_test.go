@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	tuistyle "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/style"
+	adapteroutmodel "github.com/phongsathornpt/protonman/internal/adapter/out/model"
 	"github.com/phongsathornpt/protonman/internal/core/tool"
 	applicationturn "github.com/phongsathornpt/protonman/internal/engine/turn"
 )
@@ -291,6 +293,133 @@ func BenchmarkFinalizeRetryingTools100Cells(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
 		state.FinalizeRetryingTools()
+	}
+}
+
+func BenchmarkHistoryStateAppendRenderIncremental(b *testing.B) {
+	state := NewHistoryState(50000)
+	for i := 0; i < 200; i++ {
+		state.Append(&AssistantCell{Text: fmt.Sprintf("committed answer %d with **markdown** and `code`", i)})
+	}
+	_ = state.RenderContentLines()
+	b.ResetTimer()
+	b.ReportAllocs()
+	for i := 0; b.Loop(); i++ {
+		state.Append(&AssistantCell{Text: fmt.Sprintf("next answer %d with **markdown**", i)})
+		_ = state.RenderContentLines()
+	}
+}
+
+func BenchmarkHistoryStateAppendAtCap(b *testing.B) {
+	state := NewHistoryState(1000)
+	for i := 0; i < 900; i++ {
+		state.Append(&AssistantCell{Text: fmt.Sprintf("answer %d with **markdown** and `code`", i)})
+	}
+	_ = state.RenderContent()
+	b.ResetTimer()
+	b.ReportAllocs()
+	for i := 0; b.Loop(); i++ {
+		state.Append(&AssistantCell{Text: fmt.Sprintf("answer overflow %d", i)})
+	}
+}
+
+func BenchmarkReasoningStreamingTail(b *testing.B) {
+	chunk := "a reasoning line with several words to wrap\n"
+	b.ReportAllocs()
+	for b.Loop() {
+		state := NewHistoryState(50000)
+		state.SetWidth(100)
+		for j := 0; j < 250; j++ {
+			reasoning := state.ActiveReasoning()
+			if reasoning == nil {
+				reasoning = state.StartReasoning("*", tuistyle.IconSet{})
+			}
+			reasoning.AppendContent(chunk)
+			state.TouchActive()
+			_, _ = state.RenderTailContent(24)
+		}
+	}
+}
+
+func benchModelSetupModels(count int) []adapteroutmodel.RemoteModel {
+	models := make([]adapteroutmodel.RemoteModel, count)
+	for i := range models {
+		models[i] = adapteroutmodel.RemoteModel{
+			ID:            fmt.Sprintf("vendor-model-%03d-free", i),
+			Name:          fmt.Sprintf("Vendor Model %03d", i),
+			Provider:      "vendor",
+			Features:      []string{"tools", "vision"},
+			ContextWindow: 200000,
+		}
+	}
+	return models
+}
+
+func benchModelSetupView(b *testing.B) (*bubbleModel, *modelSetupPaneView) {
+	b.Helper()
+	m := newBubbleModel(context.Background(), nil, nil, nil, nil, newPermissionBridge(), "/tmp/proton")
+	m.resize(100, 30)
+	m.activeProvider = "protonman"
+	m.activeModel = "vendor-model-000-free"
+	m.modelCatalogs.Set("protonman", benchModelSetupModels(129))
+	view := newModelSetupPaneView(m)
+	m.panes.bottom.push(view)
+	return m, view
+}
+
+func BenchmarkModelSetupBuild129Items(b *testing.B) {
+	m, _ := benchModelSetupView(b)
+	providerName := m.activeProvider
+	models := m.modelCatalogs.Models(providerName)
+	b.ResetTimer()
+	b.ReportAllocs()
+	for b.Loop() {
+		_ = buildModelListItems(models, providerName, m.activeProvider, m.activeModel)
+	}
+}
+
+func BenchmarkModelSetupFilterValue129Items(b *testing.B) {
+	_, view := benchModelSetupView(b)
+	items := view.picker.Items()
+	b.ResetTimer()
+	b.ReportAllocs()
+	for b.Loop() {
+		for _, item := range items {
+			_ = item.FilterValue()
+		}
+	}
+}
+
+func BenchmarkPaneRenderModelSetup129(b *testing.B) {
+	m, view := benchModelSetupView(b)
+	b.ResetTimer()
+	b.ReportAllocs()
+	for b.Loop() {
+		_ = view.Render(m.paneRenderContextForRender(view))
+	}
+}
+
+func BenchmarkPaneKeyModelSetupOpen129(b *testing.B) {
+	m, view := benchModelSetupView(b)
+	msg := tea.KeyPressMsg{Code: tea.KeyDown}
+	b.ResetTimer()
+	b.ReportAllocs()
+	for b.Loop() {
+		_ = view.HandlePaneKey(m.paneRenderContextForHandler(view), msg)
+	}
+}
+
+func BenchmarkPaneRenderContextWithPanes(b *testing.B) {
+	m := newBubbleModel(context.Background(), nil, nil, nil, nil, newPermissionBridge(), "/tmp/proton")
+	m.resize(100, 30)
+	m.panes.bottom.push(&skillsPaneView{})
+	m.panes.bottom.push(&todoPaneView{})
+	tmp := &agentsPaneView{}
+	m.panes.bottom.push(tmp)
+	b.ResetTimer()
+	b.ReportAllocs()
+	for b.Loop() {
+		_ = newPaneRenderContext(m)
 	}
 }
 

@@ -26,7 +26,13 @@ func EffortLabel(effort domain.ReasoningEffort) string {
 }
 
 func Summary(providerName string, md model.RemoteModel, includeDefault bool) string {
-	profile := model.ResolveModelProfile(providerName, md.ID, &md)
+	return SummaryForProfile(model.ResolveModelProfile(providerName, md.ID, &md), includeDefault)
+}
+
+// SummaryForProfile formats reasoning metadata from an already-resolved
+// profile so callers that also need other profile-derived text do not
+// resolve the same model twice.
+func SummaryForProfile(profile modelprofile.Resolved, includeDefault bool) string {
 	supported, known := profile.Reasoning.Support.Bool()
 	if !known || !supported {
 		return ""

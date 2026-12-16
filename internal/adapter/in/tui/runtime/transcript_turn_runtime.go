@@ -99,9 +99,13 @@ func (m *bubbleModel) appendReasoningDelta(text string) {
 	if reasoning == nil {
 		reasoning = history.StartReasoning(m.spinnerIndicator(), m.icons)
 	}
-	reasoning.Content += text
-	history.InvalidateCache()
-	m.requestRelayout()
+	reasoning.AppendContent(text)
+	// Reasoning deltas mutate only the active cell: touching its revision
+	// is enough. Invalidating the committed cache (or requesting a full
+	// relayout) per token forced a scrollback rebuild and frame rebuild
+	// for every reasoning chunk; the spinner tick refreshes status and
+	// the streaming throttle governs viewport refreshes.
+	history.TouchActive()
 }
 
 func (m *bubbleModel) finalizeActiveReasoning() {

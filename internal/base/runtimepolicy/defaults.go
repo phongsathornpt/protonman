@@ -20,6 +20,9 @@ const (
 	TurnToolResultBytesPerTurn            = 12 * 1024 * 1024
 	ConversationMaxMessages               = 256
 	ConversationMaxBytes                  = 16 * 1024 * 1024
+	TUITranscriptMaxLines                 = 1000
+	TUIStreamRefreshInterval              = 20 * time.Millisecond
+	TUIMaxTurnDeltaBatch                  = 128
 	ConversationRecentMessages            = 64
 	ConversationHistoricalToolBytes       = 64 * 1024
 	TurnTimeout                           = time.Duration(0)

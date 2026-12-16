@@ -77,7 +77,6 @@ func newModelSetupPaneViewForProvider(m *bubbleModel, targetProvider string) *mo
 		modelsList, hasFreshCatalog = m.modelCatalogs.FreshModels(providerName, time.Now(), m.runtimeConfig.ModelCatalogTTL)
 		if cfg, ok := m.providers[modelcatalog.NormalizeProviderKey(providerName)]; ok {
 			unconfigured = false
-			modelsList = modelcatalog.VisibleForAccess(providerName, cfg.BaseURL, cfg.APIKey, modelsList)
 			if len(modelsList) == 0 && !model.ProviderHasUsableAuth(providerName, cfg.BaseURL, cfg.APIKey) {
 				missingAuth = true
 			}
@@ -115,15 +114,41 @@ type modelListItem struct {
 	model        model.RemoteModel
 	providerName string
 	current      bool
+	presentation modelsetup.Presentation
+}
+
+func newModelListItem(md model.RemoteModel, providerName, activeProvider, activeModel string) modelListItem {
+	current := strings.EqualFold(providerName, activeProvider) && strings.EqualFold(md.ID, activeModel)
+	return modelListItem{
+		model:        md,
+		providerName: providerName,
+		current:      current,
+		presentation: modelsetup.Present(providerName, activeProvider, activeModel, md),
+	}
 }
 
 func (i modelListItem) projection() modelsetup.Projection {
 	return modelsetup.Projection{Model: i.model, ProviderName: i.providerName, Current: i.current}
 }
 
-func (i modelListItem) FilterValue() string { return modelsetup.FilterValue(i.projection()) }
-func (i modelListItem) Title() string       { return modelsetup.Title(i.projection()) }
-func (i modelListItem) Metadata() []string  { return modelsetup.Metadata(i.projection()) }
+func (i modelListItem) FilterValue() string {
+	if i.presentation.FilterValue != "" {
+		return i.presentation.FilterValue
+	}
+	return modelsetup.FilterValue(i.projection())
+}
+func (i modelListItem) Title() string {
+	if i.presentation.Title != "" {
+		return i.presentation.Title
+	}
+	return modelsetup.Title(i.projection())
+}
+func (i modelListItem) Metadata() []string {
+	if i.presentation.Title != "" {
+		return i.presentation.Metadata
+	}
+	return modelsetup.Metadata(i.projection())
+}
 
 type modelSetupDelegate struct{}
 
@@ -156,7 +181,12 @@ func (modelSetupDelegate) Render(w io.Writer, m list.Model, index int, item list
 	_, _ = fmt.Fprint(w, prefix+style.Render(label))
 }
 
-func (i modelListItem) Description() string { return modelsetup.Description(i.projection()) }
+func (i modelListItem) Description() string {
+	if i.presentation.Title != "" {
+		return i.presentation.Description
+	}
+	return modelsetup.Description(i.projection())
+}
 
 func (v *modelSetupPaneView) initPicker() {
 	if v == nil || v.pickerReady {
@@ -214,11 +244,7 @@ func (v *modelSetupPaneView) setModels(models []model.RemoteModel, activeProvide
 	v.initPicker()
 	v.allModels = append([]model.RemoteModel(nil), models...)
 	providerName := v.activeProviderName()
-	projection := modelsetup.Project(v.allModels, providerName, activeProvider, activeModel)
-	items := make([]list.Item, 0, len(projection))
-	for _, item := range projection {
-		items = append(items, modelListItem{model: item.Model, providerName: item.ProviderName, current: item.Current})
-	}
+	items := buildModelListItems(v.allModels, providerName, activeProvider, activeModel)
 	filterValue := v.picker.FilterValue()
 	filtering := v.picker.SettingFilter()
 	_ = v.picker.SetItems(items)
@@ -238,6 +264,14 @@ func (v *modelSetupPaneView) setModels(models []model.RemoteModel, activeProvide
 	}
 }
 
+func buildModelListItems(models []model.RemoteModel, providerName, activeProvider, activeModel string) []list.Item {
+	items := make([]list.Item, 0, len(models))
+	for _, md := range models {
+		items = append(items, newModelListItem(md, providerName, activeProvider, activeModel))
+	}
+	return items
+}
+
 func (v *modelSetupPaneView) resetSelection(activeModel string) {
 	if v == nil {
 		return
@@ -249,11 +283,7 @@ func (v *modelSetupPaneView) resetSelection(activeModel string) {
 		}
 		v.initPicker()
 		providerName := v.activeProviderName()
-		projection := modelsetup.Project(source, providerName, providerName, activeModel)
-		items := make([]list.Item, 0, len(projection))
-		for _, item := range projection {
-			items = append(items, modelListItem{model: item.Model, providerName: item.ProviderName, current: item.Current})
-		}
+		items := buildModelListItems(source, providerName, providerName, activeModel)
 		_ = v.picker.SetItems(items)
 	}
 	v.picker.GoToStart()
@@ -302,13 +332,16 @@ func (v *modelSetupPaneView) syncReasoningForSelection(desired domain.ReasoningE
 	if v == nil {
 		return
 	}
-	md, ok := v.selectedRemoteModel()
+	item, ok := v.picker.SelectedItem().(modelListItem)
 	if !ok {
 		v.reasoningChoices = []domain.ReasoningEffort{domain.ReasoningDefault}
 		v.reasoningIndex = 0
 		return
 	}
-	choices := modelsetup.ReasoningChoices(v.activeProviderName(), md)
+	choices := item.presentation.ReasoningChoices
+	if len(choices) == 0 {
+		choices = modelsetup.ReasoningChoices(v.activeProviderName(), item.model)
+	}
 	if len(choices) == 0 {
 		choices = []domain.ReasoningEffort{domain.ReasoningDefault}
 	}
@@ -730,9 +763,6 @@ func (v *modelSetupPaneView) loadProvider(m *bubbleModel, force bool) tea.Cmd {
 	cfg, configured := m.providers[modelcatalog.NormalizeProviderKey(providerName)]
 	if !force {
 		if models, ok := m.modelCatalogs.FreshModels(providerName, time.Now(), m.runtimeConfig.ModelCatalogTTL); ok {
-			if configured {
-				models = modelcatalog.VisibleForAccess(providerName, cfg.BaseURL, cfg.APIKey, models)
-			}
 			v.setModels(models, m.activeProvider, m.activeModel)
 			v.syncReasoningForSelection(v.reasoningPreference)
 			return nil

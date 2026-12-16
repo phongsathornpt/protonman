@@ -60,10 +60,12 @@ func (s *HistoryState) SetHighlightedCell(target CollapsibleCell) {
 	}
 	if s.active != nil {
 		setHighlight(s.active)
+		s.TouchActive()
 	}
-	s.cacheValid = false
-	s.cachedRenderText = ""
-	s.renderTextValid = false
+	// Highlighting can change wrapped line counts at narrow widths; the
+	// next build refills counts from the dirty prefix onward.
+	s.invalidateCounts()
+	s.markCacheDirtyFrom(0)
 }
 
 // ActiveReasoning returns the currently active ReasoningCell, if any.
@@ -95,6 +97,6 @@ func (s *HistoryState) StartReasoning(spinner string, icons tuistyle.IconSet) *R
 	}
 	s.active = cell
 	s.touchActive()
-	s.InvalidateCache()
+	s.activeCountValid = false
 	return cell
 }

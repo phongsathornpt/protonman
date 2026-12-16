@@ -258,7 +258,7 @@ func (p *bottomPane) renderTop(m *bubbleModel) string {
 		return ""
 	}
 	if top := p.top(); top != nil {
-		return top.Render(newPaneRenderContext(m))
+		return top.Render(m.paneRenderContextForRender(top))
 	}
 	return ""
 }

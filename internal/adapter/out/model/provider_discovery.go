@@ -69,10 +69,6 @@ func FetchProviderModelsForProtocol(ctx context.Context, protocol ProviderProtoc
 		}
 	}
 
-	if protocol == ProviderProtocolOpenAI && IsOpenCodeInferenceEndpoint(baseURL) {
-		return OpenCodeInferenceFreeModels(), nil
-	}
-
 	client := &http.Client{Timeout: runtimepolicy.ModelDiscoveryTimeout}
 	for _, option := range options {
 		if option != nil {
@@ -80,17 +76,31 @@ func FetchProviderModelsForProtocol(ctx context.Context, protocol ProviderProtoc
 		}
 	}
 
+	// The keyless OpenCode Inference endpoint now exposes a full model
+	// catalog. Use it as-is when reachable, but keep the documented free-model
+	// seed as an offline/endpoint-mismatch fallback rather than failing the
+	// picker.
+	if protocol == ProviderProtocolOpenAI && IsOpenCodeInferenceEndpoint(baseURL) {
+		entries, err := fetchCatalogFromURL(ctx, client, baseURL+"/models", apiKey)
+		if err == nil {
+			if models := modelsFromEntries(entries); len(models) > 0 {
+				return models, nil
+			}
+		}
+		return OpenCodeInferenceFreeModels(), nil
+	}
+
 	if protocol == ProviderProtocolOpenAI && (IsOpenCodeZenEndpoint(baseURL) || IsOpenCodeGoEndpoint(baseURL)) {
 		if strings.TrimSpace(apiKey) == "" {
 			return nil, fmt.Errorf("%w: OpenCode Zen/Go requires an API key", ErrUnauthorized)
 		}
-		models, err := fetchModelsFromURL(ctx, client, baseURL+"/models", apiKey)
+		entries, err := fetchCatalogFromURL(ctx, client, baseURL+"/models", apiKey)
 		if err != nil {
 			return nil, err
 		}
-		models = filterOpenCodeCatalog(models)
+		models := modelsFromEntries(entries)
 		if len(models) == 0 {
-			return nil, errors.New("no supported models returned by OpenCode catalog")
+			return nil, errors.New("no models returned by OpenCode catalog")
 		}
 		return models, nil
 	}
@@ -125,6 +135,14 @@ func FetchProviderModelsForProtocol(ctx context.Context, protocol ProviderProtoc
 }
 
 func fetchModelsFromURL(ctx context.Context, client *http.Client, urlStr string, apiKey string) ([]RemoteModel, error) {
+	entries, err := fetchCatalogFromURL(ctx, client, urlStr, apiKey)
+	if err != nil {
+		return nil, err
+	}
+	return modelsFromEntries(entries), nil
+}
+
+func fetchCatalogFromURL(ctx context.Context, client *http.Client, urlStr string, apiKey string) ([]catalogEntry, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, urlStr, nil)
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
@@ -152,7 +170,7 @@ func fetchModelsFromURL(ctx context.Context, client *http.Client, urlStr string,
 		return nil, fmt.Errorf("endpoint returned status %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
 	}
 
-	return decodeCompatibleModels(body)
+	return decodeCatalogEntries(body)
 }
 
 func fetchAnthropicModels(ctx context.Context, client *http.Client, baseURL string, apiKey string) ([]RemoteModel, error) {

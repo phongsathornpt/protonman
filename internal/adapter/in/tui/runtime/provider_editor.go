@@ -64,7 +64,6 @@ type providerPaneView struct {
 	models         []model.RemoteModel
 	modelPicker    list.Model
 	modelPickerSet bool
-	filterFreeOnly bool
 	errorMessage   string
 	fieldErrors    [providerFieldCount]string
 	fetchRequestID asyncOperationID
@@ -96,7 +95,6 @@ func newProviderPaneViewWithConfig(cfg config.ProviderConfig) *providerPaneView 
 	if pv.presetID == "" && model.ProviderHasUsableAuth(cfg.Name, cfg.BaseURL, cfg.APIKey) && strings.TrimSpace(cfg.APIKey) == "" {
 		pv.requiresAPIKey = false
 	}
-	pv.filterFreeOnly = pv.isOpenCode() && strings.TrimSpace(cfg.APIKey) == ""
 	return pv
 }
 
@@ -126,7 +124,7 @@ func newProviderPaneViewWithPreset(preset string) *providerPaneView {
 		state: providerStateInput, focusIndex: int(draft.FocusField), presetID: draft.PresetID,
 		providerType: draft.ProviderType, requiresAPIKey: draft.RequiresAPIKey,
 		nameInput: nameIn, endpointInput: endpointIn, apiKeyInput: keyIn,
-		filterFreeOnly: draft.FilterFreeOnly, activateOnSave: true,
+		activateOnSave: true,
 	}
 	pv.syncInputFocus()
 	pv.resize(defaultBubbleWidth, defaultBubbleHeight)
@@ -158,7 +156,6 @@ func (v *providerPaneView) applyPreset(preset string) {
 		v.presetID = p.ID
 		v.requiresAPIKey = p.RequiresKey
 		v.providerType = string(p.Protocol)
-		v.filterFreeOnly = (p.ID == model.DefaultOpenCodeName)
 		v.clearValidation()
 		v.focusIndex = int(providerFieldAPIKey)
 		v.syncInputFocus()
@@ -200,21 +197,15 @@ func (v *providerPaneView) hasNameConflict(ctx paneRenderContext) bool {
 }
 
 func (v *providerPaneView) setFetchedModels(models []model.RemoteModel) {
-	v.models, _ = providerdomain.SortFetchedModels(models, v.isOpenCode())
-	v.filterFreeOnly = v.isOpenCode() && strings.TrimSpace(v.apiKeyInput.Value()) == ""
+	v.models = append([]model.RemoteModel(nil), models...)
 	v.modelPickerSet = false
 	v.ensureModelPicker()
 }
 
-func (v *providerPaneView) currentModels() []model.RemoteModel {
-	return providerdomain.CurrentModels(v.models, v.filterFreeOnly)
-}
-
 var providerEditorKeys = struct {
-	ToggleFree, NextField, PreviousField key.Binding
-	Protonman, OpenCode, OpenCodeGo      key.Binding
+	NextField, PreviousField        key.Binding
+	Protonman, OpenCode, OpenCodeGo key.Binding
 }{
-	ToggleFree:    key.NewBinding(key.WithKeys("f")),
 	NextField:     key.NewBinding(key.WithKeys("tab", "down")),
 	PreviousField: key.NewBinding(key.WithKeys("up")),
 	Protonman:     key.NewBinding(key.WithKeys("alt+1", "alt+p")),
@@ -287,17 +278,10 @@ func (v *providerPaneView) handleModelSelectKey(ctx paneRenderContext, message t
 		v.focusIndex = int(providerFieldAPIKey)
 		v.syncInputFocus()
 		return paneKeyResult{handled: true}
-	case key.Matches(message, providerEditorKeys.ToggleFree):
-		if v.isOpenCode() && strings.TrimSpace(v.apiKeyInput.Value()) != "" {
-			v.filterFreeOnly = !v.filterFreeOnly
-			v.modelPickerSet = false
-			v.ensureModelPicker()
-		}
-		return paneKeyResult{handled: true}
 	case message.Text >= "1" && message.Text <= "9":
 		pageOffset := v.modelPicker.Paginator.Page * v.modelPicker.Paginator.PerPage
 		idx := pageOffset + int(message.Text[0]-'1')
-		if idx >= 0 && idx < len(v.currentModels()) {
+		if idx >= 0 && idx < len(v.models) {
 			v.modelPicker.Select(idx)
 		}
 		return paneKeyResult{handled: true}
@@ -580,7 +564,7 @@ func providerEditorListItems(v *providerPaneView) []list.Item {
 	if v == nil {
 		return nil
 	}
-	models := v.currentModels()
+	models := v.models
 	items := make([]list.Item, 0, len(models))
 	providerName := strings.TrimSpace(v.nameInput.Value())
 	for _, md := range models {
@@ -603,7 +587,7 @@ func providerEditorListItems(v *providerPaneView) []list.Item {
 		if len(resolved.Features) > 0 {
 			parts = append(parts, strings.Join(resolved.Features, ", "))
 		}
-		if reasoning := reasoningpolicy.Summary(providerName, md, false); reasoning != "" {
+		if reasoning := reasoningpolicy.SummaryForProfile(resolved.Profile, false); reasoning != "" {
 			parts = append(parts, reasoning)
 		}
 		items = append(items, providerEditorModelItem{model: md, title: title, description: strings.Join(parts, " · ")})
@@ -660,9 +644,6 @@ func (v *providerPaneView) Render(ctx paneRenderContext) string {
 			}
 		}
 		title := "Select Model"
-		if v.filterFreeOnly {
-			title += " · Free"
-		}
 		return renderProviderModal(ctx, accentAssistant, paneSection(title, listRows, help, status, providerModalContentWidth(ctx)+4))
 	}
 	rows, tone := providerpane.ProviderEditorRows(providerEditorSnapshot(ctx, v))
