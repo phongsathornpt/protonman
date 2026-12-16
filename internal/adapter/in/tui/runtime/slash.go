@@ -79,7 +79,10 @@ func (*slashPaneView) ID() string                             { return slashView
 func (*slashPaneView) PresentationMode() panePresentationMode { return paneBelowComposer }
 
 func (v *slashPaneView) sync(ctx paneRenderContext) {
-	matches := ctx.slashMatches
+	v.syncMatches(ctx, ctx.slashMatches)
+}
+
+func (v *slashPaneView) syncMatches(ctx paneRenderContext, matches []slashCommand) {
 	v.matches = append(v.matches[:0], matches...)
 	items := make([]list.Item, 0, len(matches))
 	for _, command := range matches {
@@ -303,7 +306,7 @@ func (m *bubbleModel) syncSlashView() {
 		view = &slashPaneView{}
 		m.panes.bottom.push(view)
 	}
-	view.sync(newPaneRenderContext(m))
+	view.syncMatches(m.basePaneRenderContext(), matches)
 }
 
 func (m *bubbleModel) slashOpen() bool {
@@ -313,7 +316,7 @@ func (m *bubbleModel) slashOpen() bool {
 func (m *bubbleModel) clampSlashIndex() {
 	m.syncSlashView()
 	if view := m.slashState(); view != nil {
-		view.sync(newPaneRenderContext(m))
+		view.syncMatches(m.basePaneRenderContext(), m.slashMatches())
 	}
 }
 
@@ -384,12 +387,39 @@ const maxMentionRows = 6
 const mentionViewID = "mention"
 
 type mentionListItem struct {
-	item mentionview.Item
+	item        mentionview.Item
+	filterValue string
+	title       string
+	description string
 }
 
-func (i mentionListItem) FilterValue() string { return i.item.FilterValue() }
-func (i mentionListItem) Title() string       { return i.item.Title() }
-func (i mentionListItem) Description() string { return i.item.DisplayDescription() }
+func newMentionListItem(item mentionview.Item) mentionListItem {
+	return mentionListItem{
+		item:        item,
+		filterValue: item.FilterValue(),
+		title:       item.Title(),
+		description: item.DisplayDescription(),
+	}
+}
+
+func (i mentionListItem) FilterValue() string {
+	if i.filterValue != "" {
+		return i.filterValue
+	}
+	return i.item.FilterValue()
+}
+func (i mentionListItem) Title() string {
+	if i.title != "" {
+		return i.title
+	}
+	return i.item.Title()
+}
+func (i mentionListItem) Description() string {
+	if i.description != "" {
+		return i.description
+	}
+	return i.item.DisplayDescription()
+}
 
 type mentionItemDelegate struct{}
 
@@ -433,11 +463,14 @@ func (*mentionPaneView) ID() string                             { return mention
 func (*mentionPaneView) PresentationMode() panePresentationMode { return paneBelowComposer }
 
 func (v *mentionPaneView) sync(ctx paneRenderContext) {
-	matches := ctx.mentionMatches
+	v.syncMatches(ctx, ctx.mentionMatches)
+}
+
+func (v *mentionPaneView) syncMatches(ctx paneRenderContext, matches []mentionview.Item) {
 	v.matches = append(v.matches[:0], matches...)
 	items := make([]list.Item, 0, len(matches))
 	for _, match := range matches {
-		items = append(items, mentionListItem{item: match})
+		items = append(items, newMentionListItem(match))
 	}
 	if !v.ready {
 		v.picker = paneutil.NewMinimalList(items, mentionItemDelegate{}, mentionPickerWidth(ctx.width), maxMentionRows)
@@ -745,6 +778,12 @@ func (m *bubbleModel) parseMentionContext() (mentionview.Context, bool) {
 	if m.slashOpen() {
 		return mentionview.Context{}, false
 	}
+	// Fast path: a mention requires an '@' somewhere in the draft. Checking
+	// the raw value skips the rune conversion and cursor-offset work that
+	// textBeforeCursor performs on every ordinary keystroke.
+	if !strings.ContainsRune(m.panes.bottom.prompt().Value(), '@') {
+		return mentionview.Context{}, false
+	}
 	text := m.textBeforeCursor()
 	return mentionview.ParseContext(text)
 }
@@ -796,7 +835,7 @@ func (m *bubbleModel) syncMentionView() {
 		view = &mentionPaneView{}
 		m.panes.bottom.push(view)
 	}
-	view.sync(newPaneRenderContext(m))
+	view.syncMatches(m.basePaneRenderContext(), matches)
 }
 
 func (m *bubbleModel) mentionOpen() bool {
@@ -806,7 +845,7 @@ func (m *bubbleModel) mentionOpen() bool {
 func (m *bubbleModel) clampMentionIndex() {
 	m.syncMentionView()
 	if view := m.mentionState(); view != nil {
-		view.sync(newPaneRenderContext(m))
+		view.syncMatches(m.basePaneRenderContext(), m.mentionMatches())
 	}
 }
 

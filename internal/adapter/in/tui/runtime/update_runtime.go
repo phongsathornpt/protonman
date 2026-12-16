@@ -121,13 +121,13 @@ func (m *bubbleModel) updateTerminalEvent(msg tea.Msg) (tea.Cmd, bool) {
 		}
 		if top := m.panes.bottom.top(); top != nil {
 			if handler, ok := top.(isolatedPanePasteHandler); ok {
-				result := handler.HandlePanePaste(newPaneRenderContext(m), message)
+				result := handler.HandlePanePaste(m.paneRenderContextForHandler(top), message)
 				command := result.cmd
 				if result.action.kind != paneActionNone {
 					command = tea.Batch(command, m.applyPaneAction(result.action))
 				}
 				if result.handled {
-					m.requestRelayout()
+					m.requestPaneRefresh()
 				}
 				return command, true
 			}
@@ -149,7 +149,8 @@ func (m *bubbleModel) updateTerminalEvent(msg tea.Msg) (tea.Cmd, bool) {
 		updated, command := prompt.Update(tea.PasteMsg{Content: cleaned})
 		*prompt = updated
 		m.syncSlashView()
-		m.requestRelayout()
+		m.refreshComposerFrame()
+		m.requestPaneRefresh()
 		return command, true
 	case tea.KeyPressMsg:
 		m.debugKeyPress(message)
@@ -190,8 +191,8 @@ func (m *bubbleModel) updateMouseEvent(message tea.MouseMsg) tea.Cmd {
 				keyCode = tea.KeyDown
 			}
 			if keyCode != 0 {
-				result := view.HandlePaneKey(newPaneRenderContext(m), tea.KeyPressMsg{Code: keyCode})
-				m.requestRelayout()
+				result := view.HandlePaneKey(m.paneRenderContextForHandler(top), tea.KeyPressMsg{Code: keyCode})
+				m.requestPaneRefresh()
 				return result.cmd
 			}
 		}
@@ -277,7 +278,7 @@ func (m *bubbleModel) updateAnimationEvent(msg tea.Msg) (tea.Cmd, bool) {
 		}
 		if top := m.panes.bottom.top(); top != nil {
 			if handler, ok := top.(isolatedPaneMsgHandler); ok {
-				result := handler.HandlePaneMsg(newPaneRenderContext(m), message)
+				result := handler.HandlePaneMsg(m.paneRenderContextForHandler(top), message)
 				if result.handled {
 					m.refreshFrameLayout()
 					return result.cmd, true
@@ -303,13 +304,13 @@ func (m *bubbleModel) updatePaneEvent(msg tea.Msg) (tea.Cmd, bool) {
 	}
 	if top := m.panes.bottom.top(); top != nil {
 		if handler, ok := top.(isolatedPaneMsgHandler); ok {
-			result := handler.HandlePaneMsg(newPaneRenderContext(m), msg)
+			result := handler.HandlePaneMsg(m.paneRenderContextForHandler(top), msg)
 			if result.handled {
 				command := result.cmd
 				if result.action.kind != paneActionNone {
 					command = tea.Batch(command, m.applyPaneAction(result.action))
 				}
-				m.requestRelayout()
+				m.requestPaneRefresh()
 				return command, true
 			}
 		}

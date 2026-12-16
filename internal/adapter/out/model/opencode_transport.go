@@ -1,13 +1,6 @@
 package model
 
-import (
-	"context"
-	"fmt"
-	"strings"
-
-	"github.com/phongsathornpt/protonman/pkg/proton-sdk/domain"
-	"github.com/phongsathornpt/protonman/pkg/proton-sdk/port"
-)
+import "strings"
 
 // openCodeTransport describes the wire endpoint selected by a direct OpenCode
 // Zen model. The SDK remains provider-neutral; this routing policy belongs in
@@ -18,7 +11,6 @@ const (
 	openCodeTransportChat openCodeTransport = iota
 	openCodeTransportResponses
 	openCodeTransportMessages
-	openCodeTransportUnsupported
 )
 
 func resolveOpenCodeTransport(providerName, baseURL, modelID string) openCodeTransport {
@@ -28,9 +20,15 @@ func resolveOpenCodeTransport(providerName, baseURL, modelID string) openCodeTra
 
 	id := modelIDLeafForTransport(modelID)
 	switch {
-	case hasTransportPrefix(id, "gpt-", "grok-", "muse-spark"):
+	case hasTransportPrefix(id, "gpt-", "grok-", "muse-", "subq-"):
 		return openCodeTransportResponses
-	case hasTransportPrefix(id, "claude-", "qwen"):
+	case hasTransportPrefix(id, "claude-"):
+		return openCodeTransportMessages
+	// Qwen models mostly use the Messages API, but a few newer entries are
+	// chat-completions only; resolve those before the general qwen prefix.
+	case hasTransportPrefix(id, "qwen3.8-max", "qwen3.8-omni"):
+		return openCodeTransportChat
+	case hasTransportPrefix(id, "qwen"):
 		return openCodeTransportMessages
 	case hasTransportPrefix(
 		id,
@@ -43,10 +41,19 @@ func resolveOpenCodeTransport(providerName, baseURL, modelID string) openCodeTra
 		"mimo-",
 		"ling-",
 		"nemotron-",
+		"mistral-",
+		"iceman-",
+		"amazon-",
+		"hy4-",
+		"flint-",
 	):
 		return openCodeTransportChat
 	default:
-		return openCodeTransportUnsupported
+		// OpenCode's gateway translates every text model through the
+		// OpenAI-compatible chat route as well, so unknown families (for
+		// example Gemini on Zen/Go) use chat completions instead of being
+		// rejected.
+		return openCodeTransportChat
 	}
 }
 
@@ -90,41 +97,3 @@ func hasTransportPrefix(modelID string, prefixes ...string) bool {
 	}
 	return false
 }
-
-func filterOpenCodeCatalog(models []RemoteModel) []RemoteModel {
-	visible := make([]RemoteModel, 0, len(models))
-	for _, candidate := range models {
-		if resolveOpenCodeTransport(DefaultOpenCodeName, OpenCodeZenEndpoint, candidate.ID) == openCodeTransportUnsupported {
-			continue
-		}
-		visible = append(visible, candidate)
-	}
-	return visible
-}
-
-// unsupportedOpenCodeModel preserves a useful construction-time error for a
-// stale saved selection instead of allowing a wrong endpoint to return an
-// opaque 404 on the first turn.
-type unsupportedOpenCodeModel struct {
-	provider string
-	modelID  string
-	endpoint string
-}
-
-func (m *unsupportedOpenCodeModel) Provider() string {
-	return m.provider
-}
-
-func (m *unsupportedOpenCodeModel) ModelID() string {
-	return m.modelID
-}
-
-func (m *unsupportedOpenCodeModel) Capabilities() domain.ModelCapabilities {
-	return domain.ModelCapabilities{Streaming: true}
-}
-
-func (m *unsupportedOpenCodeModel) Stream(context.Context, domain.Request) (port.Stream, error) {
-	return nil, fmt.Errorf("unsupported OpenCode model transport for %q at %s", m.modelID, m.endpoint)
-}
-
-var _ port.LanguageModel = (*unsupportedOpenCodeModel)(nil)

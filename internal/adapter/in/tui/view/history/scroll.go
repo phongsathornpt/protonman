@@ -44,7 +44,9 @@ func (s *HistoryState) CaptureScrollAnchor(renderedLine int) ScrollAnchor {
 
 // ScrollAnchors returns a line-for-line logical map for RenderContent.
 // The committed prefix is cached with rendered content, avoiding a second full
-// render solely to reconstruct scroll metadata.
+// render solely to reconstruct scroll metadata. The returned slice is an
+// owned snapshot: the internal cache backing may be extended in place by
+// incremental rebuilds.
 func (s *HistoryState) ScrollAnchors() []ScrollAnchor {
 	if s == nil {
 		return nil

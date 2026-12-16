@@ -17,6 +17,7 @@ import (
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/state/runtimeui"
 	"github.com/phongsathornpt/protonman/internal/adapter/out/model"
 	"github.com/phongsathornpt/protonman/internal/app"
+	"github.com/phongsathornpt/protonman/internal/base/runtimepolicy"
 	"github.com/phongsathornpt/protonman/internal/feature/agent"
 	"github.com/phongsathornpt/protonman/internal/feature/imageprep"
 )
@@ -267,9 +268,26 @@ func (m *bubbleModel) cancelActiveTurn() int {
 	return stopping
 }
 
+// streamOnlyBatch reports whether every event in the batch is incremental
+// text/reasoning output — the only kinds whose viewport refresh may be
+// coalesced. Tool, retry, memory, and terminal events always flush.
+func streamOnlyBatch(batch []app.Event) bool {
+	for _, event := range batch {
+		if event.Kind != app.EventTextDelta && event.Kind != app.EventReasoningDelta {
+			return false
+		}
+	}
+	return len(batch) > 0
+}
+
 func (m *bubbleModel) updateTurnDelta(message turnmsg.Delta) tea.Cmd {
 	batch := []app.Event{message.Event}
 	for {
+		if len(batch) >= runtimepolicy.TUIMaxTurnDeltaBatch {
+			// Bound the drain so a fast producer cannot starve input;
+			// remaining events stay queued for the next Wait cycle.
+			break
+		}
 		select {
 		case next, ok := <-m.turnEvents:
 			if !ok {
@@ -301,8 +319,27 @@ func (m *bubbleModel) updateTurnDelta(message turnmsg.Delta) tea.Cmd {
 		break
 	}
 	m.applyTurnEvents(batch)
-	m.refreshViewport()
+	if m.streamRefreshDue(batch) {
+		m.refreshViewport()
+	}
 	return m.withSpinner(turnmsg.Wait(m.turnEvents))
+}
+
+// streamRefreshDue coalesces consecutive streaming batches to at most one
+// viewport refresh per TUIStreamRefreshInterval. Events are always applied
+// to history immediately; only the (relatively expensive) viewport rebuild
+// is deferred. Non-streaming batches and terminal transitions flush now.
+func (m *bubbleModel) streamRefreshDue(batch []app.Event) bool {
+	if !m.busy || !streamOnlyBatch(batch) {
+		m.turnModelState.lastStreamRefresh = time.Now()
+		return true
+	}
+	now := time.Now()
+	if now.Sub(m.turnModelState.lastStreamRefresh) < runtimepolicy.TUIStreamRefreshInterval {
+		return false
+	}
+	m.turnModelState.lastStreamRefresh = now
+	return true
 }
 
 func (m *bubbleModel) updateTurnEventsClosed(_ turnmsg.EventsClosed) tea.Cmd {
@@ -349,6 +386,7 @@ func (m *bubbleModel) updateTurnDone(message turnmsg.Done) tea.Cmd {
 }
 
 func (s *turnModelState) beginTurn(owner string, started time.Time) {
+	s.lastStreamRefresh = time.Time{}
 	s.turnProgress = turnProgress{}
 	s.activeTurnOwner = owner
 	s.busy = true

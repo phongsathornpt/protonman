@@ -144,6 +144,25 @@ func (m *bubbleModel) idleContextFooter() string {
 	reasoning := reasoningpolicy.EffortLabel(m.reasoningEffort)
 	submitHint := m.keys.Submit.Help().Key + " send"
 	newlineHint := m.keys.Newline.Help().Key + " new line"
+	footerKey := idleFooterCacheKey{
+		width:      width,
+		permission: permission,
+		reasoning:  reasoning,
+		model:      m.activeModel,
+		showHeader: m.layoutProfile().ShowHeader,
+		submitKey:  submitHint,
+		newlineKey: newlineHint,
+	}
+	if m.idleFooterValid && m.idleFooterKey == footerKey {
+		return m.idleFooterVal
+	}
+	var footerResult string
+	defer func() {
+		// Cache whichever string the paths below produced via footerResult.
+		m.idleFooterKey = footerKey
+		m.idleFooterVal = footerResult
+		m.idleFooterValid = true
+	}()
 	rightCandidates := []string{permission}
 	if reasoning != "" && reasoning != permission {
 		rightCandidates = append([]string{reasoning + " · " + permission}, rightCandidates...)
@@ -178,13 +197,16 @@ func (m *bubbleModel) idleContextFooter() string {
 				continue
 			}
 			if left == "" {
-				return inset + mutedStyle.Render(right)
+				footerResult = inset + mutedStyle.Render(right)
+				return footerResult
 			}
 			spaces := strings.Repeat(" ", max(1, width-ansi.StringWidth(left)-ansi.StringWidth(right)))
-			return inset + renderIdleFooter(left, spaces, right, submitHint, newlineHint)
+			footerResult = inset + renderIdleFooter(left, spaces, right, submitHint, newlineHint)
+			return footerResult
 		}
 	}
-	return inset + mutedStyle.Render(truncateWithEllipsis(permission, width))
+	footerResult = inset + mutedStyle.Render(truncateWithEllipsis(permission, width))
+	return footerResult
 }
 
 func renderIdleFooter(left, spaces, right, submitHint, newlineHint string) string {
@@ -257,12 +279,16 @@ func (m *bubbleModel) resize(width int, height int) {
 }
 
 type layoutState struct {
-	width      int
-	height     int
-	frame      frameLayout
-	geometry   panecommon.FrameGeometry
-	generation uint64
-	dirty      bool
+	width        int
+	height       int
+	frame        frameLayout
+	geometry     panecommon.FrameGeometry
+	generation   uint64
+	dirty        bool
+	topDirty     bool
+	dividerWidth int
+	dividerText  string
+	dividerValid bool
 }
 
 type frameLayout struct {
@@ -289,7 +315,7 @@ func (m *bubbleModel) buildFrameLayout() frameLayout {
 	profile := m.layoutProfile()
 	if profile.ShowHeader {
 		if header := m.sessionHeaderView(); header != "" {
-			frame.header = header + "\n" + chromeDivider(m.layout.width)
+			frame.header = header + "\n" + m.divider()
 		}
 	}
 	frame.status = m.statusView()
@@ -297,7 +323,7 @@ func (m *bubbleModel) buildFrameLayout() frameLayout {
 	frame.footer = m.footerView()
 	if m.panes.bottom.composerVisible() {
 		if profile.Mode == panecommon.LayoutTiny || m.layout.width < 24 {
-			frame.divider = chromeDivider(m.layout.width)
+			frame.divider = m.divider()
 			frame.composer = m.promptView()
 		} else {
 			topAbove := false
@@ -305,7 +331,7 @@ func (m *bubbleModel) buildFrameLayout() frameLayout {
 				topAbove = true
 			}
 			if frame.top != "" && topAbove {
-				frame.divider = chromeDivider(m.layout.width)
+				frame.divider = m.divider()
 			}
 			frame.composer = m.promptView()
 		}
@@ -327,6 +353,18 @@ func chromeDivider(width int) string {
 	return mutedStyle.Render(strings.Repeat("─", max(1, width)))
 }
 
+// divider returns the memoized chrome divider for the current layout width.
+func (m *bubbleModel) divider() string {
+	if m.layout.dividerValid && m.layout.dividerWidth == m.layout.width {
+		return m.layout.dividerText
+	}
+	text := chromeDivider(m.layout.width)
+	m.layout.dividerWidth = m.layout.width
+	m.layout.dividerText = text
+	m.layout.dividerValid = true
+	return text
+}
+
 type viewportScrollSnapshot struct {
 	follow      bool
 	yOffset     int
@@ -338,11 +376,28 @@ func (m *bubbleModel) requestRelayout() {
 	m.layout.dirty = true
 }
 
+// requestPaneRefresh marks only the top pane slot dirty. Content-only pane
+// updates (filtering, selection) refresh the top pane and escalate to a full
+// relayout only when the rendered height changes.
+func (m *bubbleModel) requestPaneRefresh() {
+	m.layout.topDirty = true
+}
+
 func (m *bubbleModel) reconcileLayout() {
-	if m == nil || !m.layout.dirty {
+	if m == nil {
 		return
 	}
+	if !m.layout.dirty {
+		if !m.layout.topDirty {
+			return
+		}
+		m.reconcileTopPane()
+		if !m.layout.dirty {
+			return
+		}
+	}
 	m.layout.dirty = false
+	m.layout.topDirty = false
 	m.preparePaneViews()
 	frame, reusable := m.updateComposerHeightLimit()
 	if !reusable {
@@ -350,6 +405,37 @@ func (m *bubbleModel) reconcileLayout() {
 	}
 	scroll := m.captureViewportScroll()
 	m.applyFrameLayout(scroll, frame)
+}
+
+func (m *bubbleModel) reconcileTopPane() {
+	m.layout.topDirty = false
+	if m == nil || m.panes.bottom == nil {
+		return
+	}
+	top := m.panes.bottom.top()
+	newTop := ""
+	if top != nil {
+		newTop = top.Render(m.paneRenderContextForRender(top))
+	}
+	oldHeight := 0
+	if m.layout.frame.top != "" {
+		oldHeight = lipgloss.Height(m.layout.frame.top)
+	}
+	newHeight := 0
+	if newTop != "" {
+		newHeight = lipgloss.Height(newTop)
+	}
+	if oldHeight != newHeight {
+		m.requestRelayout()
+		return
+	}
+	if m.layout.frame.top == newTop {
+		return
+	}
+	m.layout.generation++
+	m.layout.frame.generation = m.layout.generation
+	m.layout.frame.top = newTop
+	m.invalidateLiveView()
 }
 
 // updateComposerHeightLimit derives the composer's row cap from the space left

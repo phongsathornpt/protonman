@@ -16,19 +16,14 @@ func testOpenCodeCatalog() []model.RemoteModel {
 	}
 }
 
-func TestModelSetupOpenCodeWithoutKeyShowsFreeOnly(t *testing.T) {
+func TestModelSetupOpenCodeWithoutKeyShowsAllLiveModels(t *testing.T) {
 	m := newTestBubbleModel(t, permission.ModeAsk, emptyTodoItems())
 	m.providers = map[string]config.ProviderConfig{"opencode": {Name: "opencode", BaseURL: model.DefaultOpenCodeEndpoint}}
 	m.activeProvider = "opencode"
 	m.modelCatalogs.Set("opencode", testOpenCodeCatalog())
 	view := newModelSetupPaneView(m)
-	if got := len(view.allModels); got != 2 {
-		t.Fatalf("visible OpenCode models = %d, want 2 free models", got)
-	}
-	for _, md := range view.allModels {
-		if !model.IsFreeModel(md.ID) {
-			t.Fatalf("paid model %q visible without OpenCode key", md.ID)
-		}
+	if got := len(view.allModels); got != len(testOpenCodeCatalog()) {
+		t.Fatalf("visible OpenCode models = %d, want all %d", got, len(testOpenCodeCatalog()))
 	}
 }
 
@@ -45,15 +40,17 @@ func TestModelSetupOpenCodeWithKeyShowsAll(t *testing.T) {
 	}
 }
 
-func TestProviderEditorOpenCodeWithKeyShowsAll(t *testing.T) {
+func TestProviderEditorOpenCodeShowsAllFetchedModels(t *testing.T) {
 	view := newProviderPaneViewWithConfig(config.ProviderConfig{
 		Name: "opencode", BaseURL: model.DefaultOpenCodeEndpoint, APIKey: "oc-key",
 	})
 	view.setFetchedModels(testOpenCodeCatalog())
-	if view.filterFreeOnly {
-		t.Fatal("OpenCode key should disable forced free-only filtering")
-	}
-	if got := len(view.currentModels()); got != len(testOpenCodeCatalog()) {
+	if got := len(view.models); got != len(testOpenCodeCatalog()) {
 		t.Fatalf("provider editor models = %d, want all %d", got, len(testOpenCodeCatalog()))
+	}
+	noKey := newProviderPaneViewWithPreset("opencode")
+	noKey.setFetchedModels(testOpenCodeCatalog())
+	if got := len(noKey.models); got != len(testOpenCodeCatalog()) {
+		t.Fatalf("keyless provider editor models = %d, want all %d", got, len(testOpenCodeCatalog()))
 	}
 }

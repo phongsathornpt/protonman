@@ -68,21 +68,56 @@ func (m *bubbleModel) renderComposerCard() string {
 	bashMode := m.panes.bottom.bashMode()
 
 	borderStyle := tuistyle.ComposerBorderNormal
+	borderID := 0
 	switch {
 	case m.permissionView() != nil:
 		borderStyle = tuistyle.ComposerBorderWarning
+		borderID = 1
 	case m.service != nil && m.service.Mode() == permission.ModeDeny:
 		borderStyle = tuistyle.ComposerBorderError
+		borderID = 2
 	case bashMode:
 		borderStyle = tuistyle.ComposerBorderBash
+		borderID = 3
 	case m.planMode:
 		borderStyle = tuistyle.ComposerBorderPlan
+		borderID = 4
 	case focused:
 		borderStyle = tuistyle.ComposerBorderFocused
+		borderID = 5
 	}
 
-	topBorder := m.buildComposerTopRail(totalWidth, borderStyle, icons)
-	bottomBorder := m.buildComposerBottomRail(totalWidth, borderStyle, icons)
+	railKey := composerRailCacheKey{
+		width:      totalWidth,
+		borderID:   borderID,
+		bashMode:   bashMode,
+		planMode:   m.planMode,
+		showHeader: m.layoutProfile().ShowHeader,
+		profile:    m.agentProfile,
+		model:      m.activeModel,
+		reasoning:  string(m.reasoningEffort),
+		permission: m.permissionModeLabel(),
+		submitKey:  m.keys.Submit.Help().Key,
+		newlineKey: m.keys.Newline.Help().Key,
+		icons:      icons,
+	}
+	var topBorder, bottomBorder string
+	if m.composerTopValid && m.composerTopKey == railKey {
+		topBorder = m.composerTopVal
+	} else {
+		topBorder = m.buildComposerTopRail(totalWidth, borderStyle, icons)
+		m.composerTopKey = railKey
+		m.composerTopVal = topBorder
+		m.composerTopValid = true
+	}
+	if m.composerBottomValid && m.composerBottomKey == railKey {
+		bottomBorder = m.composerBottomVal
+	} else {
+		bottomBorder = m.buildComposerBottomRail(totalWidth, borderStyle, icons)
+		m.composerBottomKey = railKey
+		m.composerBottomVal = bottomBorder
+		m.composerBottomValid = true
+	}
 
 	rows := make([]string, 0, 8)
 	rows = append(rows, topBorder)
@@ -445,6 +480,21 @@ type sessionHeaderCache struct {
 	visionProv  string
 	vision      bool
 	visionValid bool
+
+	// Rendered header memo: keyed by every input renderSessionHeader reads,
+	// so steady-state frames skip the lipgloss layout work.
+	rendered      string
+	renderedValid bool
+	rWidth        int
+	rModel        string
+	rBranch       string
+	rWorkspace    string
+	rVision       bool
+	rLow          bool
+	rGoal         bool
+	rCompact      bool
+	rMinimal      bool
+	rIcons        tuistyle.IconSet
 }
 
 func (m *bubbleModel) sessionHeaderView() string {
@@ -455,7 +505,7 @@ func (m *bubbleModel) sessionHeaderView() string {
 	if !profile.ShowHeader {
 		return ""
 	}
-	return renderSessionHeader(sessionHeaderModel{
+	hdr := sessionHeaderModel{
 		Width:          profile.ContentWidth(m.layout.width),
 		Model:          m.activeModel,
 		Vision:         m.activeModelSupportsVision(),
@@ -466,7 +516,29 @@ func (m *bubbleModel) sessionHeaderView() string {
 		Compact:        profile.CompactHeader(),
 		Minimal:        profile.MinimalHeader(),
 		Icons:          m.icons,
-	})
+	}
+	cache := &m.sessionHeaderCache
+	if cache.renderedValid && cache.rWidth == hdr.Width && cache.rModel == hdr.Model &&
+		cache.rBranch == hdr.Branch && cache.rWorkspace == hdr.Workspace &&
+		cache.rVision == hdr.Vision && cache.rLow == hdr.LowConcurrency &&
+		cache.rGoal == hdr.GoalActive && cache.rCompact == hdr.Compact &&
+		cache.rMinimal == hdr.Minimal && cache.rIcons == hdr.Icons {
+		return cache.rendered
+	}
+	rendered := renderSessionHeader(hdr)
+	cache.rendered = rendered
+	cache.renderedValid = true
+	cache.rWidth = hdr.Width
+	cache.rModel = hdr.Model
+	cache.rBranch = hdr.Branch
+	cache.rWorkspace = hdr.Workspace
+	cache.rVision = hdr.Vision
+	cache.rLow = hdr.LowConcurrency
+	cache.rGoal = hdr.GoalActive
+	cache.rCompact = hdr.Compact
+	cache.rMinimal = hdr.Minimal
+	cache.rIcons = hdr.Icons
+	return rendered
 }
 
 // activeModelSupportsVision reads primed vision capability state; profile
@@ -603,12 +675,20 @@ func (m *bubbleModel) turnAgentSnapshot() []agent.AgentStatus {
 	if m.activeTurnOwner == "" {
 		return m.agentSnapshot
 	}
+	// The filtered slice only changes when the underlying snapshot does;
+	// memoize it instead of allocating a copy on every status render.
+	if m.filteredSnapshotGen == m.agentSnapshotGen && m.filteredSnapshotOwner == m.activeTurnOwner {
+		return m.filteredSnapshot
+	}
 	out := make([]agent.AgentStatus, 0, len(m.agentSnapshot))
 	for _, st := range m.agentSnapshot {
 		if st.ParentID == m.activeTurnOwner {
 			out = append(out, st)
 		}
 	}
+	m.filteredSnapshot = out
+	m.filteredSnapshotOwner = m.activeTurnOwner
+	m.filteredSnapshotGen = m.agentSnapshotGen
 	return out
 }
 
