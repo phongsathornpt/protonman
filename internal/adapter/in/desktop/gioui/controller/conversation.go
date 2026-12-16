@@ -1112,10 +1112,6 @@ func (c *controller) resumeKnownSessions(client *acpclient.Client) {
 	}
 }
 
-func (c *controller) sendPrompt(text string) {
-	c.SendExpandedPrompt(ExpandedPrompt{DisplayText: text, TurnPrompt: text})
-}
-
 // expandedPromptBlocked reports why a prompt cannot be sent right now. An empty
 // reason means the prompt is sendable.
 func expandedPromptBlocked(ok bool, connected bool, busy bool, historyLoading bool, workspace string) string {

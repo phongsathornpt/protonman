@@ -242,9 +242,8 @@ func parseCommand(line string) slashview.ParsedCommand {
 type slashContext = slashview.Context
 
 const (
-	slashKindCommand = slashview.ContextCommand
-	slashKindSkill   = slashview.ContextSkill
-	slashKindLow     = slashview.ContextLowConcurrency
+	slashKindSkill = slashview.ContextSkill
+	slashKindLow   = slashview.ContextLowConcurrency
 )
 
 func (m *bubbleModel) parseSlashContext() (slashContext, bool) {
