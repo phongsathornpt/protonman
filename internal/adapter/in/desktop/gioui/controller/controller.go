@@ -81,7 +81,13 @@ type Snapshot struct {
 type SnapshotCache struct {
 	valid    bool
 	revision uint64
-	value    Snapshot
+	// timelineRevision is the controller's timeline-only revision counter at
+	// cache time. The cache may be path-copied forward iff every revision
+	// bump since then was timeline-only (delta equality), which is what lets
+	// tool/subagent bursts between stream flushes reuse the cache instead of
+	// forcing a full ClonePresentationState.
+	timelineRevision uint64
+	value            Snapshot
 }
 
 type controller struct {
@@ -136,7 +142,15 @@ type controller struct {
 
 	creatingSession bool
 	revision        uint64
-	snapshotCache   SnapshotCache
+	// timelineRevision counts only revision bumps whose mutations are confined
+	// to a single session's Timeline/Subagents/HistoryTruncated (stream
+	// flushes and session-update timeline events). See SnapshotCache.
+	timelineRevision uint64
+	// timelineRevCounter mints unique TimelineItem Rev values (see
+	// TimelineItem.Rev). Unique-per-mutation counters (not per-item +1) keep
+	// history reloads collision-free against render caches.
+	timelineRevCounter uint64
+	snapshotCache      SnapshotCache
 
 	// lifecycleMu guards admission of background work. It is deliberately
 	// separate from mu so spawning never contends with (or re-enters) the state
@@ -333,6 +347,10 @@ func (c *controller) Snapshot() Snapshot {
 	if c.snapshotCache.valid && c.snapshotCache.revision == c.revision {
 		return c.snapshotCache.value
 	}
+	if c.snapshotCache.valid && c.advanceSnapshotCacheForTimelineLocked(c.state.ActiveSessionID, c.state.ActiveAgentID) {
+		return c.snapshotCache.value
+	}
+	c.snapshotCache = SnapshotCache{}
 	snapshot := Snapshot{
 		State:                 desktopstate.ClonePresentationState(c.state),
 		Connection:            c.connection,
@@ -370,6 +388,7 @@ func (c *controller) Snapshot() Snapshot {
 	}
 	c.snapshotCache.valid = true
 	c.snapshotCache.revision = c.revision
+	c.snapshotCache.timelineRevision = c.timelineRevision
 	c.snapshotCache.value = snapshot
 	return snapshot
 }
@@ -395,16 +414,20 @@ func (c *controller) setAgentAvailableModelsLocked(agentID string, models []stri
 }
 
 // advanceSnapshotCacheForTimelineLocked reuses the cached presentation snapshot
-// when a stream flush changed only one session's timeline. It path-copies the
-// sessions slice and the active timeline, keeping snapshots already returned to
-// the UI immutable while avoiding clones of unrelated state.
+// when every revision bump since it was built was timeline-only for the given
+// session (delta equality between revision and timelineRevision). It
+// path-copies the sessions slice and that session's timeline/subagents from
+// live state, keeping snapshots already returned to the UI immutable while
+// avoiding clones of unrelated state.
 func (c *controller) advanceSnapshotCacheForTimelineLocked(sessionID string, agentIDs ...string) bool {
 	cache := &c.snapshotCache
 	agentID := ProtonmanAgentID
 	if len(agentIDs) > 0 && agentIDs[0] != "" {
 		agentID = agentIDs[0]
 	}
-	if !cache.valid || cache.revision+1 != c.revision || cache.value.State.ActiveSessionID != sessionID || cache.value.State.ActiveAgentID != agentID {
+	if !cache.valid || cache.revision > c.revision ||
+		c.revision-cache.revision != c.timelineRevision-cache.timelineRevision ||
+		cache.value.State.ActiveSessionID != sessionID || cache.value.State.ActiveAgentID != agentID {
 		return false
 	}
 	index, ok := sessionIndex(cache.value.State.Sessions, sessionID, agentID)
@@ -418,13 +441,19 @@ func (c *controller) advanceSnapshotCacheForTimelineLocked(sessionID string, age
 
 	next := cache.value
 	next.State.Sessions = slices.Clone(cache.value.State.Sessions)
+	// Delta equality guarantees the only live mutations since the cache build
+	// are this session's Timeline/Subagents/HistoryTruncated (the classified
+	// timeline-only bump sites mutate nothing else), so overlay just those
+	// onto the cached session, which was deep-cloned at build time.
 	nextSession := next.State.Sessions[index]
 	nextSession.Timeline = slices.Clone(live.Timeline)
+	nextSession.Subagents = slices.Clone(live.Subagents)
 	nextSession.HistoryTruncated = live.HistoryTruncated
 	next.State.Sessions[index] = nextSession
 	next.Revision = c.revision
 	cache.value = next
 	cache.revision = c.revision
+	cache.timelineRevision = c.timelineRevision
 	return true
 }
 

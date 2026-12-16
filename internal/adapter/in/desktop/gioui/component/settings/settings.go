@@ -54,20 +54,21 @@ type ViewInput struct {
 }
 
 type Component struct {
-	open         bool
-	activeTab    int
-	scrim        widget.Clickable
-	card         widget.Clickable
-	close        widget.Clickable
-	tabButtons   [len(tabLabels)]widget.Clickable
-	list         layout.List
-	providerList layout.List
-	providerForm layout.List
-	mcpList      layout.List
-	mcpForm      layout.List
-	themeButtons map[string]*widget.Clickable
-	mcp          MCPWidgets
-	provider     ProviderWidgets
+	open               bool
+	activeTab          int
+	scrim              widget.Clickable
+	card               widget.Clickable
+	close              widget.Clickable
+	tabButtons         [len(tabLabels)]widget.Clickable
+	list               layout.List
+	providerList       layout.List
+	providerModelsList layout.List
+	providerForm       layout.List
+	mcpList            layout.List
+	mcpForm            layout.List
+	themeButtons       map[string]*widget.Clickable
+	mcp                MCPWidgets
+	provider           ProviderWidgets
 
 	aboutCopyButton widget.Clickable
 	aboutRepoButton widget.Clickable
@@ -129,11 +130,12 @@ type MCPWidgets struct {
 
 func New() *Component {
 	return &Component{
-		list:         layout.List{Axis: layout.Vertical},
-		providerList: layout.List{Axis: layout.Vertical},
-		providerForm: layout.List{Axis: layout.Vertical},
-		mcpList:      layout.List{Axis: layout.Vertical},
-		mcpForm:      layout.List{Axis: layout.Vertical},
+		list:               layout.List{Axis: layout.Vertical},
+		providerList:       layout.List{Axis: layout.Vertical},
+		providerModelsList: layout.List{Axis: layout.Vertical},
+		providerForm:       layout.List{Axis: layout.Vertical},
+		mcpList:            layout.List{Axis: layout.Vertical},
+		mcpForm:            layout.List{Axis: layout.Vertical},
 		provider: ProviderWidgets{
 			NameEditor:     widget.Editor{SingleLine: true, MaxLen: 256},
 			EndpointEditor: widget.Editor{SingleLine: true, MaxLen: 2048},
@@ -255,6 +257,7 @@ func (c *Component) setActiveTabClean(tab int) {
 	}
 	c.activeTab = tab
 	c.providerList.Position = layout.Position{}
+	c.providerModelsList.Position = layout.Position{}
 	c.providerForm.Position = layout.Position{}
 	c.mcpList.Position = layout.Position{}
 	c.mcpForm.Position = layout.Position{}
@@ -640,14 +643,15 @@ func (c *Component) layoutThemeTile(gtx layout.Context, in themeChoiceInput) lay
 			return uikit.Inset{Top: 8, Bottom: 10, Left: 8, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						palette := uikit.ColorsForMode(choice.mode)
-						if choice.mode == "system" {
+						mode := choice.mode
+						if mode == "system" {
 							if in.SystemDark {
-								palette = uikit.ColorsForMode("mocha")
+								mode = "mocha"
 							} else {
-								palette = uikit.ColorsForMode("latte")
+								mode = "latte"
 							}
 						}
+						palette := uikit.ColorsForMode(mode)
 						return layoutThemeSwatch(gtx, chrome, palette)
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {

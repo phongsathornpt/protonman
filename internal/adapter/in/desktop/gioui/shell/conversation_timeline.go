@@ -36,17 +36,38 @@ const (
 	transcriptRowStatus
 )
 
-type indexedTimelineItem struct {
-	index int
-	item  desktopstate.TimelineItem
+// transcriptRow is a structural index into the session timeline, never a copy
+// of timeline items: rows are cached across frames (see Shell.transcriptRows)
+// while item text/status mutate in place during streaming. Layout reads the
+// live item through SessionState.Timeline[index]. Activity rows cover the
+// consecutive tool run [index, toolsEnd); hasSubagents/agentCount describe the
+// session's subagent slice, which layout also reads live.
+type transcriptRow struct {
+	kind         transcriptRowKind
+	index        int
+	toolsEnd     int
+	summary      string
+	agentCount   int
+	hasSubagents bool
 }
 
-type transcriptRow struct {
-	kind      transcriptRowKind
-	index     int
-	item      desktopstate.TimelineItem
-	tools     []indexedTimelineItem
-	subagents []desktopstate.SubagentState
+func (r transcriptRow) toolCount() int {
+	if r.toolsEnd > r.index {
+		return r.toolsEnd - r.index
+	}
+	return 0
+}
+
+func activitySummary(tools, agents int) string {
+	steps := tools + agents
+	summary := fmt.Sprintf("%d step%s", steps, pluralSuffix(steps))
+	if tools > 0 {
+		summary += fmt.Sprintf(" · %d tool%s", tools, pluralSuffix(tools))
+	}
+	if agents > 0 {
+		summary += fmt.Sprintf(" · %d agent%s", agents, pluralSuffix(agents))
+	}
+	return summary
 }
 
 func buildTranscriptRows(session desktopstate.SessionState) []transcriptRow {
@@ -59,36 +80,93 @@ func buildTranscriptRows(session desktopstate.SessionState) []transcriptRow {
 		switch item.Kind {
 		case desktopstate.TimelineUser:
 			flushActivity()
-			rows = append(rows, transcriptRow{kind: transcriptRowUser, index: index, item: item})
+			rows = append(rows, transcriptRow{kind: transcriptRowUser, index: index})
 		case desktopstate.TimelineAssistant:
 			flushActivity()
-			rows = append(rows, transcriptRow{kind: transcriptRowAssistant, index: index, item: item})
+			rows = append(rows, transcriptRow{kind: transcriptRowAssistant, index: index})
 		case desktopstate.TimelineTool:
 			if activeActivity == nil {
 				rows = append(rows, transcriptRow{kind: transcriptRowActivity, index: index})
 				activeActivity = &rows[len(rows)-1]
 			}
-			activeActivity.tools = append(activeActivity.tools, indexedTimelineItem{index: index, item: item})
+			activeActivity.toolsEnd = index + 1
 		case desktopstate.TimelinePermission:
 			flushActivity()
-			rows = append(rows, transcriptRow{kind: transcriptRowPermission, index: index, item: item})
+			rows = append(rows, transcriptRow{kind: transcriptRowPermission, index: index})
 		case desktopstate.TimelineStatus:
 			flushActivity()
-			rows = append(rows, transcriptRow{kind: transcriptRowStatus, index: index, item: item})
+			rows = append(rows, transcriptRow{kind: transcriptRowStatus, index: index})
 		default:
 			flushActivity()
-			rows = append(rows, transcriptRow{kind: transcriptRowAssistant, index: index, item: item})
+			rows = append(rows, transcriptRow{kind: transcriptRowAssistant, index: index})
 		}
 	}
 	if len(session.Subagents) > 0 {
 		flushActivity()
-		if len(rows) > 0 && rows[len(rows)-1].kind == transcriptRowActivity && len(rows[len(rows)-1].subagents) == 0 {
-			rows[len(rows)-1].subagents = session.Subagents
+		if n := len(rows); n > 0 && rows[n-1].kind == transcriptRowActivity && !rows[n-1].hasSubagents {
+			rows[n-1].hasSubagents = true
+			rows[n-1].agentCount = len(session.Subagents)
 		} else {
 			rows = append(rows, transcriptRow{
-				kind: transcriptRowActivity, index: len(session.Timeline), subagents: session.Subagents,
+				kind: transcriptRowActivity, index: len(session.Timeline),
+				hasSubagents: true, agentCount: len(session.Subagents),
 			})
 		}
+	}
+	for i := range rows {
+		if rows[i].kind == transcriptRowActivity {
+			rows[i].summary = activitySummary(rows[i].toolCount(), rows[i].agentCount)
+		}
+	}
+	return rows
+}
+
+// transcriptRowsCache memoizes buildTranscriptRows. Structure is validated by
+// session identity, timeline length, boundary/midpoint item identity+kind,
+// and subagent presence: appends, front-pruning (retention), and history
+// replacement all break at least one check, while in-place text/status
+// streaming mutations (which layout reads live) correctly keep hitting.
+type transcriptRowsCache struct {
+	valid        bool
+	sessionID    string
+	agentID      string
+	timelineLen  int
+	firstID      string
+	firstKind    desktopstate.TimelineKind
+	midID        string
+	midKind      desktopstate.TimelineKind
+	lastID       string
+	lastKind     desktopstate.TimelineKind
+	hasSubagents bool
+	rows         []transcriptRow
+}
+
+func transcriptProbe(timeline []desktopstate.TimelineItem, index int) (string, desktopstate.TimelineKind) {
+	if index < 0 || index >= len(timeline) {
+		return "", ""
+	}
+	return timeline[index].ID, timeline[index].Kind
+}
+
+func (s *Shell) transcriptRows(session desktopstate.SessionState) []transcriptRow {
+	timeline := session.Timeline
+	firstID, firstKind := transcriptProbe(timeline, 0)
+	midID, midKind := transcriptProbe(timeline, len(timeline)/2)
+	lastID, lastKind := transcriptProbe(timeline, len(timeline)-1)
+	hasSubagents := len(session.Subagents) > 0
+	cache := &s.transcriptCache
+	if cache.valid && cache.sessionID == session.ID && cache.agentID == session.AgentID &&
+		cache.timelineLen == len(timeline) && cache.firstID == firstID && cache.firstKind == firstKind &&
+		cache.midID == midID && cache.midKind == midKind && cache.lastID == lastID && cache.lastKind == lastKind &&
+		cache.hasSubagents == hasSubagents {
+		return cache.rows
+	}
+	rows := buildTranscriptRows(session)
+	*cache = transcriptRowsCache{
+		valid: true, sessionID: session.ID, agentID: session.AgentID,
+		timelineLen: len(timeline), firstID: firstID, firstKind: firstKind,
+		midID: midID, midKind: midKind, lastID: lastID, lastKind: lastKind,
+		hasSubagents: hasSubagents, rows: rows,
 	}
 	return rows
 }
@@ -99,7 +177,7 @@ func (s *Shell) layoutConversation(gtx layout.Context, session desktopstate.Sess
 
 func (s *Shell) layoutConversationWithSnapshot(gtx layout.Context, session desktopstate.SessionState, snapshot controller.Snapshot) layout.Dimensions {
 	history := snapshot.HistoryState
-	rows := buildTranscriptRows(session)
+	rows := s.transcriptRows(session)
 	return s.conversationUI.LayoutTranscript(gtx, conversationcomponent.TranscriptInput{
 		Session: session, HistoryLoading: history == controller.HistoryStateLoading,
 		OverlayOpen: func() bool {
@@ -121,9 +199,9 @@ func (s *Shell) layoutConversationWithSnapshot(gtx layout.Context, session deskt
 			row := rows[index]
 			switch row.kind {
 			case transcriptRowActivity:
-				return s.layoutActivityGroup(gtx, session.ID, row)
+				return s.layoutActivityGroup(gtx, session, row)
 			default:
-				return s.layoutTimelineItem(gtx, session.ID, row.index, row.item)
+				return s.layoutTimelineItem(gtx, session.ID, row.index, session.Timeline[row.index])
 			}
 		},
 		ActiveThinking: s.layoutActiveThinkingIndicator,
@@ -131,18 +209,35 @@ func (s *Shell) layoutConversationWithSnapshot(gtx layout.Context, session deskt
 	})
 }
 
-func activityGroupKey(sessionID string, row transcriptRow) string {
-	if len(row.tools) > 0 {
-		first := row.tools[0]
-		if first.item.ID != "" {
-			return sessionID + ":activity:" + first.item.ID
+func activityGroupKey(session desktopstate.SessionState, row transcriptRow) string {
+	if row.toolCount() > 0 {
+		first := session.Timeline[row.index]
+		if first.ID != "" {
+			return session.ID + ":activity:" + first.ID
 		}
-		return sessionID + ":activity:#" + strconv.Itoa(first.index)
+		return session.ID + ":activity:#" + strconv.Itoa(row.index)
 	}
-	if len(row.subagents) > 0 {
-		return sessionID + ":activity:agents:" + row.subagents[0].ID
+	if row.hasSubagents && len(session.Subagents) > 0 {
+		return session.ID + ":activity:agents:" + session.Subagents[0].ID
 	}
-	return sessionID + ":activity:#" + strconv.Itoa(row.index)
+	return session.ID + ":activity:#" + strconv.Itoa(row.index)
+}
+
+// activityGroupPageSize bounds how many steps an expanded activity group
+// shapes per frame. A group is a single transcript List row, so without this
+// cap one long tool run defeats row virtualization entirely.
+const activityGroupPageSize = 16
+
+// maxShellButtonEntries bounds the lazily-created per-item button maps.
+// Entries otherwise accumulate for every item ever laid out in a session;
+// past the cap the map is cleared wholesale (buttons recreate lazily, at
+// most losing one in-flight press). The cap mirrors timeline retention size.
+const maxShellButtonEntries = 8192
+
+func pruneButtonMap[K comparable, V any](m map[K]V) {
+	if len(m) > maxShellButtonEntries {
+		clear(m)
+	}
 }
 
 func (s *Shell) activityButton(key string) *widget.Clickable {
@@ -151,14 +246,15 @@ func (s *Shell) activityButton(key string) *widget.Clickable {
 	}
 	btn := s.activityButtons[key]
 	if btn == nil {
+		pruneButtonMap(s.activityButtons)
 		btn = new(widget.Clickable)
 		s.activityButtons[key] = btn
 	}
 	return btn
 }
 
-func (s *Shell) layoutActivityGroup(gtx layout.Context, sessionID string, row transcriptRow) layout.Dimensions {
-	key := activityGroupKey(sessionID, row)
+func (s *Shell) layoutActivityGroup(gtx layout.Context, session desktopstate.SessionState, row transcriptRow) layout.Dimensions {
+	key := activityGroupKey(session, row)
 	btn := s.activityButton(key)
 	expanded := true
 	if value, ok := s.activityExpanded[key]; ok {
@@ -172,32 +268,38 @@ func (s *Shell) layoutActivityGroup(gtx layout.Context, sessionID string, row tr
 		s.activityExpanded[key] = expanded
 	}
 
-	steps := len(row.tools) + len(row.subagents)
-	summary := fmt.Sprintf("%d step%s", steps, pluralSuffix(steps))
-	if len(row.tools) > 0 {
-		summary += fmt.Sprintf(" · %d tool%s", len(row.tools), pluralSuffix(len(row.tools)))
+	var tools []desktopstate.TimelineItem
+	if row.toolsEnd > row.index {
+		tools = session.Timeline[row.index:row.toolsEnd]
 	}
-	if len(row.subagents) > 0 {
-		summary += fmt.Sprintf(" · %d agent%s", len(row.subagents), pluralSuffix(len(row.subagents)))
+	var agents []desktopstate.SubagentState
+	if row.hasSubagents {
+		agents = session.Subagents
+	}
+	summary := row.summary
+	if summary == "" {
+		summary = activitySummary(len(tools), len(agents))
 	}
 	statusLabel := ""
 	statusBg := s.theme.Colors.PrimaryContainer
 	statusFg := s.theme.Colors.OnPrimaryContainer
 	failed := false
 	running := false
-	for _, tool := range row.tools {
-		switch strings.ToLower(strings.TrimSpace(tool.item.Status)) {
-		case "failed", "error":
+	for _, tool := range tools {
+		status := strings.TrimSpace(tool.Status)
+		switch {
+		case strings.EqualFold(status, "failed"), strings.EqualFold(status, "error"):
 			failed = true
-		case "running", "in_progress", "queued":
+		case strings.EqualFold(status, "running"), strings.EqualFold(status, "in_progress"), strings.EqualFold(status, "queued"):
 			running = true
 		}
 	}
-	for _, agent := range row.subagents {
-		switch strings.ToLower(strings.TrimSpace(agent.Status)) {
-		case "failed", "error", "b":
+	for _, agent := range agents {
+		status := strings.TrimSpace(agent.Status)
+		switch {
+		case strings.EqualFold(status, "failed"), strings.EqualFold(status, "error"), strings.EqualFold(status, "b"):
 			failed = true
-		case "running", "farming", "roaming", "sticking", "queued":
+		case strings.EqualFold(status, "running"), strings.EqualFold(status, "farming"), strings.EqualFold(status, "roaming"), strings.EqualFold(status, "sticking"), strings.EqualFold(status, "queued"):
 			running = true
 		}
 	}
@@ -262,17 +364,51 @@ func (s *Shell) layoutActivityGroup(gtx layout.Context, sessionID string, row tr
 					if !expanded {
 						return layout.Dimensions{}
 					}
-					body := make([]layout.FlexChild, 0, len(row.tools)+len(row.subagents))
-					for _, tool := range row.tools {
-						tool := tool
+					steps := len(tools) + len(agents)
+					showAll := s.activityPageAll[key]
+					limit := steps
+					if !showAll && steps > activityGroupPageSize {
+						limit = activityGroupPageSize
+					}
+					body := make([]layout.FlexChild, 0, min(steps, limit)+1)
+					rendered := 0
+					for i, tool := range tools {
+						if rendered >= limit {
+							break
+						}
+						rendered++
+						index := row.index + i
 						body = append(body, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return s.layoutToolItem(gtx, sessionID, tool.index, tool.item, s.theme.Colors.OnSurface)
+							return s.layoutToolItem(gtx, session.ID, index, tool, s.theme.Colors.OnSurface)
 						}))
 					}
-					for _, agent := range row.subagents {
-						agent := agent
+					for _, agent := range agents {
+						if rendered >= limit {
+							break
+						}
+						rendered++
 						body = append(body, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							return s.layoutSubagentItem(gtx, agent)
+						}))
+					}
+					if steps > activityGroupPageSize {
+						pageBtn := s.activityButton(key + ":page")
+						label := fmt.Sprintf("Show %d more steps", steps-limit)
+						if showAll {
+							label = "Show less"
+						}
+						if pageBtn.Clicked(gtx) {
+							if s.activityPageAll == nil {
+								s.activityPageAll = make(map[string]bool)
+							}
+							s.activityPageAll[key] = !showAll
+						}
+						body = append(body, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return pageBtn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return uikit.Inset{Top: 4, Bottom: 4, Left: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+									return s.layoutLabel(gtx, label, textLabelSmall, font.Medium, s.theme.Colors.Primary, 1)
+								})
+							})
 						}))
 					}
 					return layout.Flex{Axis: layout.Vertical}.Layout(gtx, body...)
@@ -339,6 +475,9 @@ func (s *Shell) layoutTimelineItem(gtx layout.Context, sessionID string, index i
 								}),
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 									return uikit.Inset{Top: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+										if len(item.Text) > maxMarkdownRenderBytes {
+											return s.layoutLargeMessage(gtx, itemKey, item.Text, s.theme.Colors.OnSurface)
+										}
 										return s.layoutLabel(gtx, item.Text, textBodyMedium, font.Normal, s.theme.Colors.OnSurface, 0)
 									})
 								}),
@@ -380,7 +519,7 @@ func (s *Shell) layoutTimelineItem(gtx layout.Context, sessionID string, index i
 
 	// Assistant message
 	key := makeConversationCacheKey(sessionID, index, item)
-	parsed := s.parsedThinking(key, item.Text)
+	parsed := s.parsedThinkingRev(key, item.Text, item.Rev)
 	foreground := s.theme.Colors.OnSurface
 
 	return uikit.Inset{Top: 8, Bottom: 12, Left: 16, Right: 16}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -579,6 +718,7 @@ func (s *Shell) layoutMessageCopyButton(gtx layout.Context, keyStr, text string)
 	}
 	btn, ok := s.messageCopyButtons[keyStr]
 	if !ok {
+		pruneButtonMap(s.messageCopyButtons)
 		btn = new(widget.Clickable)
 		s.messageCopyButtons[keyStr] = btn
 	}
@@ -596,8 +736,12 @@ func (s *Shell) layoutMessageCopyButton(gtx layout.Context, keyStr, text string)
 
 	copied := false
 	if s.messageCopiedAt != nil {
-		if t, ok := s.messageCopiedAt[keyStr]; ok && time.Since(t) < 2*time.Second {
-			copied = true
+		if t, ok := s.messageCopiedAt[keyStr]; ok {
+			if time.Since(t) < 2*time.Second {
+				copied = true
+			} else {
+				delete(s.messageCopiedAt, keyStr)
+			}
 		}
 	}
 
@@ -635,6 +779,7 @@ func (s *Shell) layoutUserRetryButton(gtx layout.Context, keyStr, text string) l
 	}
 	btn, ok := s.userRetryButtons[keyStr]
 	if !ok {
+		pruneButtonMap(s.userRetryButtons)
 		btn = new(widget.Clickable)
 		s.userRetryButtons[keyStr] = btn
 	}

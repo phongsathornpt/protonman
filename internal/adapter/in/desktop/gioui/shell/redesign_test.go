@@ -37,10 +37,10 @@ func TestBuildTranscriptRowsGroupsConsecutiveTools(t *testing.T) {
 	if len(rows) != 5 {
 		t.Fatalf("rows = %d, want user + assistant + activity(2 tools) + assistant + activity(1 tool + 1 agent)", len(rows))
 	}
-	if rows[2].kind != transcriptRowActivity || len(rows[2].tools) != 2 {
+	if rows[2].kind != transcriptRowActivity || rows[2].toolCount() != 2 {
 		t.Fatalf("first activity row = %#v, want 2 grouped tools", rows[2])
 	}
-	if rows[4].kind != transcriptRowActivity || len(rows[4].tools) != 1 || len(rows[4].subagents) != 1 {
+	if rows[4].kind != transcriptRowActivity || rows[4].toolCount() != 1 || !rows[4].hasSubagents || rows[4].agentCount != 1 {
 		t.Fatalf("second activity row = %#v, want 1 tool and 1 subagent", rows[4])
 	}
 }
@@ -48,9 +48,14 @@ func TestBuildTranscriptRowsGroupsConsecutiveTools(t *testing.T) {
 func TestActivityGroupCollapsesWhenHeaderClicked(t *testing.T) {
 	view := New(NewTheme("mocha"), Bindings{})
 	row := transcriptRow{
-		kind: transcriptRowActivity,
-		tools: []indexedTimelineItem{
-			{index: 0, item: desktopstate.TimelineItem{ID: "t1", Kind: desktopstate.TimelineTool, Title: "read", Text: "output", Status: "completed"}},
+		kind:     transcriptRowActivity,
+		index:    0,
+		toolsEnd: 1,
+	}
+	session := desktopstate.SessionState{
+		ID: "s1",
+		Timeline: []desktopstate.TimelineItem{
+			{ID: "t1", Kind: desktopstate.TimelineTool, Title: "read", Text: "output", Status: "completed"},
 		},
 	}
 	ctx := func() layout.Context {
@@ -58,10 +63,10 @@ func TestActivityGroupCollapsesWhenHeaderClicked(t *testing.T) {
 		gtx.Constraints = layout.Constraints{Max: image.Pt(700, 500)}
 		return gtx
 	}
-	expanded := view.layoutActivityGroup(ctx(), "s1", row)
-	key := activityGroupKey("s1", row)
+	expanded := view.layoutActivityGroup(ctx(), session, row)
+	key := activityGroupKey(session, row)
 	view.activityButton(key).Click()
-	collapsed := view.layoutActivityGroup(ctx(), "s1", row)
+	collapsed := view.layoutActivityGroup(ctx(), session, row)
 	if collapsed.Size.Y >= expanded.Size.Y {
 		t.Fatalf("collapsed activity height = %d, expanded = %d; clicking the activity header should hide its body", collapsed.Size.Y, expanded.Size.Y)
 	}

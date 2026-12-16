@@ -30,6 +30,7 @@ func (s *Shell) skillToggleButton(name string) *widget.Clickable {
 	}
 	button := s.skillToggleButtons[name]
 	if button == nil {
+		pruneButtonMap(s.skillToggleButtons)
 		button = new(widget.Clickable)
 		s.skillToggleButtons[name] = button
 	}
@@ -61,8 +62,8 @@ func (s *Shell) toggleSkillPopover(session desktopstate.SessionState, enabled bo
 }
 
 func (s *Shell) layoutComposerAgentChipRow(gtx layout.Context, enabled bool) layout.Dimensions {
-	text := s.conversationUI.Editor().Text()
-	return s.layoutComposerAgentChipRowMentions(gtx, enabled, text, controller.ExtractAgentMentions(text))
+	text := s.composerText()
+	return s.layoutComposerAgentChipRowMentions(gtx, enabled, text, s.composerMentions())
 }
 
 func (s *Shell) layoutComposerAgentChipRowMentions(gtx layout.Context, enabled bool, text string, mentions []controller.AgentMention) layout.Dimensions {

@@ -73,7 +73,7 @@ func (c *Component) layoutSidebar(gtx layout.Context, snapshot Snapshot) layout.
 
 	projectID := activeProjectID(snapshot.State)
 	allRows := c.Rows(Model{State: snapshot.State, Pinned: snapshot.PinnedSessions, CustomTitles: snapshot.CustomTitles, Revision: snapshot.Revision})
-	rows := c.DisplayRows(allRows, c.searchEditor.Text(), snapshot.FilterMode, projectID, snapshot.Revision)
+	rows := c.DisplayRows(allRows, c.searchEditor.Text(), snapshot.FilterMode, projectID)
 	if snapshot.State.ActiveSessionID != "" && snapshot.State.ActiveSessionID != c.lastEnsuredSessionID {
 		c.lastEnsuredSessionID = snapshot.State.ActiveSessionID
 	}
@@ -869,8 +869,12 @@ func (c *Component) layoutSidebarRow(gtx layout.Context, row Row, state desktops
 		}
 	}
 
-	subtitle := SessionSubtitle(row, gtx.Now)
-	statusLabel := StatusLabel(row.Status)
+	subtitle := c.rowSubtitle(row, gtx.Now)
+	statusLabel := row.StatusText
+	if statusLabel == "" && row.Status != "" {
+		statusLabel = StatusLabel(row.Status)
+	}
+	description := c.rowDescription(row, subtitle, statusLabel)
 	isFocused := gtx.Focused(button)
 
 	return uikit.Inset{Top: 1, Bottom: 1, Left: 6, Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -878,13 +882,6 @@ func (c *Component) layoutSidebarRow(gtx layout.Context, row Row, state desktops
 			gtx.Constraints.Min.Y = gtx.Dp(sidebarSessionRowMinHeight - 2)
 			semantic.Button.Add(gtx.Ops)
 			semantic.SelectedOp(selected).Add(gtx.Ops)
-			description := row.Title
-			if subtitle != "" {
-				description += ", " + subtitle
-			}
-			if statusLabel != "" {
-				description += ", " + statusLabel
-			}
 			semantic.DescriptionOp(description).Add(gtx.Ops)
 			isActionHovered := pinBtn.Hovered() || menuBtn.Hovered()
 			targetHover := float32(0)

@@ -12,6 +12,13 @@ import (
 )
 
 func (s *Shell) syncMCPIntegrationEditors(state desktopstate.State) {
+	// Gate before converting: this runs every Layout, and the conversion
+	// allocates even when the callee would early-out on the same revision.
+	if s.mcpSyncSet && s.mcpSyncRevision == s.syncRevision {
+		return
+	}
+	s.mcpSyncRevision = s.syncRevision
+	s.mcpSyncSet = true
 	items := make([]settingscomponent.MCPIntegration, 0, len(state.Integrations))
 	for _, item := range state.Integrations {
 		items = append(items, settingscomponent.MCPIntegration{

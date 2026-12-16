@@ -1041,23 +1041,31 @@ func TestUpsertTimelineItemLockedMergeAndAppend(t *testing.T) {
 		{ID: "assistant-1", Kind: desktopstate.TimelineAssistant, Text: "hello"},
 	}}
 
-	delta := upsertTimelineItemLocked(session, desktopstate.TimelineItem{
+	c := &controller{}
+	delta := c.upsertTimelineItemLocked(session, desktopstate.TimelineItem{
 		ID: "assistant-1", Kind: desktopstate.TimelineAssistant, Text: " world",
 	})
 	if len(session.Timeline) != 1 || session.Timeline[0].Text != "hello world" {
 		t.Fatalf("merged timeline = %#v", session.Timeline)
 	}
+	if session.Timeline[0].Rev == 0 {
+		t.Fatalf("merged timeline item has no revision: %#v", session.Timeline[0])
+	}
+	mergedRev := session.Timeline[0].Rev
 	if want := len(" world"); delta != want {
 		t.Fatalf("merge delta = %d, want %d", delta, want)
 	}
 
 	appended := desktopstate.TimelineItem{ID: "tool-1", Kind: desktopstate.TimelineTool, Title: "read", Status: "completed"}
 	before := len(session.Timeline)
-	if delta := upsertTimelineItemLocked(session, appended); delta != timelineItemSize(appended) {
+	if delta := c.upsertTimelineItemLocked(session, appended); delta != timelineItemSize(appended) {
 		t.Fatalf("append delta = %d, want %d", delta, timelineItemSize(appended))
 	}
 	if len(session.Timeline) != before+1 || session.Timeline[before].ID != "tool-1" {
 		t.Fatalf("appended timeline = %#v", session.Timeline)
+	}
+	if rev := session.Timeline[before].Rev; rev == 0 || rev == mergedRev {
+		t.Fatalf("appended timeline item revision = %d, want fresh non-zero distinct from merged %d", rev, mergedRev)
 	}
 }
 
