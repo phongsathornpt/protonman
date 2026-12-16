@@ -15,8 +15,31 @@ import (
 )
 
 // iconStrokeWidthDp keeps glyph stroke weight proportional across sizes while
-// staying legible at small action sizes.
-const iconStrokeWidthDp = 1.6
+// staying legible at small action sizes. All glyphs are drawn on a 24-unit grid.
+const (
+	iconStrokeWidthDp = 1.6
+	iconGridUnits     = 24.0
+)
+
+// iconCallCache replays recorded icon ops instead of rebuilding the vector
+// path (MoveTo/LineTo/ArcTo subdivision) on every call — icons render several
+// times per visible item per frame. Keyed by every input the recorded ops
+// depend on: kind, pixel size, stroke width, and color. Confined to the Gio
+// layout goroutine like the shell's other caches; cleared wholesale if the
+// key space ever grows past the cap.
+type iconCallKey struct {
+	kind  IconKind
+	px    int
+	width float32
+	color color.NRGBA
+}
+
+type iconCall struct {
+	ops  op.Ops
+	call op.CallOp
+}
+
+var iconCallCache = make(map[iconCallKey]*iconCall)
 
 func LayoutActionIcon(gtx layout.Context, kind IconKind, size unit.Dp, color color.NRGBA) layout.Dimensions {
 	px := gtx.Dp(size)
@@ -32,189 +55,288 @@ func LayoutActionIcon(gtx layout.Context, kind IconKind, size unit.Dp, color col
 			width = 1
 		}
 	}
-	paint.FillShape(gtx.Ops, color, clip.Stroke{Path: desktopIconPath(gtx.Ops, kind, float32(px)), Width: width}.Op())
+	key := iconCallKey{kind: kind, px: px, width: width, color: color}
+	entry, ok := iconCallCache[key]
+	if !ok {
+		if len(iconCallCache) >= 1024 {
+			clear(iconCallCache)
+		}
+		entry = &iconCall{}
+		record := op.Record(&entry.ops)
+		path := desktopIconPath(&entry.ops, kind, float32(px))
+		if kind == KindKebab {
+			paint.FillShape(&entry.ops, color, clip.Outline{Path: path}.Op())
+		} else {
+			paint.FillShape(&entry.ops, color, clip.Stroke{Path: path, Width: width}.Op())
+		}
+		entry.call = record.Stop()
+		iconCallCache[key] = entry
+	}
+	entry.call.Add(gtx.Ops)
 	return layout.Dimensions{Size: image.Pt(px, px)}
+}
+
+type iconPainter struct {
+	path *clip.Path
+	unit float32
+}
+
+func (g iconPainter) pt(x, y float32) f32.Point {
+	return f32.Pt(x*g.unit, y*g.unit)
+}
+
+func (g iconPainter) move(x, y float32) {
+	g.path.MoveTo(g.pt(x, y))
+}
+
+func (g iconPainter) lineTo(x, y float32) {
+	g.path.LineTo(g.pt(x, y))
+}
+
+func (g iconPainter) line(x1, y1, x2, y2 float32) {
+	g.move(x1, y1)
+	g.lineTo(x2, y2)
+}
+
+func (g iconPainter) quadTo(cx, cy, x, y float32) {
+	g.path.QuadTo(g.pt(cx, cy), g.pt(x, y))
+}
+
+func (g iconPainter) close() {
+	g.path.Close()
+}
+
+func (g iconPainter) circle(cx, cy, radius float32) {
+	center := g.pt(cx, cy)
+	g.path.MoveTo(g.pt(cx+radius, cy))
+	g.path.ArcTo(center, center, 6.283185)
+	g.close()
+}
+
+func (g iconPainter) roundedRect(x1, y1, x2, y2, radius float32) {
+	g.move(x1+radius, y1)
+	g.lineTo(x2-radius, y1)
+	g.quadTo(x2, y1, x2, y1+radius)
+	g.lineTo(x2, y2-radius)
+	g.quadTo(x2, y2, x2-radius, y2)
+	g.lineTo(x1+radius, y2)
+	g.quadTo(x1, y2, x1, y2-radius)
+	g.lineTo(x1, y1+radius)
+	g.quadTo(x1, y1, x1+radius, y1)
+	g.close()
 }
 
 func desktopIconPath(ops *op.Ops, kind IconKind, size float32) clip.PathSpec {
 	var path clip.Path
 	path.Begin(ops)
-	p := func(x, y float32) f32.Point { return f32.Pt(x*size, y*size) }
-	line := func(x1, y1, x2, y2 float32) {
-		path.MoveTo(p(x1, y1))
-		path.LineTo(p(x2, y2))
-	}
+	g := iconPainter{path: &path, unit: size / iconGridUnits}
+
 	switch kind {
 	case KindSidebar, KindInspector:
-		path.MoveTo(p(.18, .22))
-		path.LineTo(p(.82, .22))
-		path.LineTo(p(.82, .78))
-		path.LineTo(p(.18, .78))
-		path.Close()
-		divider := float32(.40)
+		g.roundedRect(3.5, 4.5, 20.5, 19.5, 2.4)
+		divider := float32(9.5)
 		if kind == KindInspector {
-			divider = .60
+			divider = 14.5
 		}
-		line(divider, .22, divider, .78)
+		g.line(divider, 4.5, divider, 19.5)
 	case KindSearch:
-		// Stroked circle centered at (.45,.45) with radius .20, plus a handle.
-		// ArcTo foci coincide at the center for a circle; sweep 2π from the
-		// east point to close the ring.
-		path.MoveTo(p(.65, .45))
-		path.ArcTo(p(.45, .45), p(.45, .45), 6.283185)
-		path.Close()
-		line(.595, .595, .81, .81)
+		g.circle(10.5, 10.5, 6.5)
+		g.line(15.1, 15.1, 20.5, 20.5)
+	case KindFilter:
+		g.move(4, 5)
+		g.lineTo(20, 5)
+		g.lineTo(14, 12.5)
+		g.lineTo(14, 18.5)
+		g.lineTo(10, 16)
+		g.lineTo(10, 12.5)
+		g.close()
+	case KindImage:
+		g.roundedRect(3.5, 4.5, 20.5, 19.5, 2.4)
+		g.line(4.8, 16.2, 9.4, 11.4)
+		g.line(9.4, 11.4, 13, 14.8)
+		g.line(13, 14.8, 16.2, 11.6)
+		g.line(16.2, 11.6, 19.8, 15.4)
+		g.circle(8.4, 9, 1.5)
 	case KindAdd:
-		line(.5, .22, .5, .78)
-		line(.22, .5, .78, .5)
+		g.line(12, 5, 12, 19)
+		g.line(5, 12, 19, 12)
 	case KindSend:
-		path.MoveTo(p(.20, .52))
-		path.LineTo(p(.80, .20))
-		path.LineTo(p(.72, .72))
-		path.LineTo(p(.52, .60))
-		path.Close()
-		line(.52, .60, .80, .20)
+		g.move(4, 11.4)
+		g.lineTo(20, 4.2)
+		g.lineTo(17.2, 19.8)
+		g.lineTo(12.6, 14.4)
+		g.close()
+		g.line(12.6, 14.4, 20, 4.2)
 	case KindStop:
-		path.MoveTo(p(.36, .36))
-		path.LineTo(p(.64, .36))
-		path.LineTo(p(.64, .64))
-		path.LineTo(p(.36, .64))
-		path.Close()
+		g.roundedRect(6.5, 6.5, 17.5, 17.5, 2)
 	case KindClose:
-		line(.28, .28, .72, .72)
-		line(.72, .28, .28, .72)
+		g.line(6.5, 6.5, 17.5, 17.5)
+		g.line(17.5, 6.5, 6.5, 17.5)
 	case KindChevronDown:
-		line(.26, .40, .50, .62)
-		line(.50, .62, .74, .40)
+		g.move(6, 9)
+		g.lineTo(12, 15)
+		g.lineTo(18, 9)
+	case KindChevronLeft:
+		g.move(15, 6)
+		g.lineTo(9, 12)
+		g.lineTo(15, 18)
 	case KindChevronRight:
-		line(.40, .26, .62, .50)
-		line(.62, .50, .40, .74)
+		g.move(9, 6)
+		g.lineTo(15, 12)
+		g.lineTo(9, 18)
 	case KindChevronUp:
-		line(.26, .60, .50, .38)
-		line(.50, .38, .74, .60)
+		g.move(6, 15)
+		g.lineTo(12, 9)
+		g.lineTo(18, 15)
 	case KindKebab:
-		dot := func(y float32) {
-			path.MoveTo(p(.43, y-.055))
-			path.LineTo(p(.57, y-.055))
-			path.LineTo(p(.57, y+.055))
-			path.LineTo(p(.43, y+.055))
-			path.Close()
-		}
-		dot(.28)
-		dot(.50)
-		dot(.72)
+		g.circle(12, 6.5, 1.6)
+		g.circle(12, 12, 1.6)
+		g.circle(12, 17.5, 1.6)
 	case KindStar:
-		path.MoveTo(p(.50, .16))
-		path.LineTo(p(.60, .385))
-		path.LineTo(p(.84, .385))
-		path.LineTo(p(.65, .535))
-		path.LineTo(p(.72, .78))
-		path.LineTo(p(.50, .64))
-		path.LineTo(p(.28, .78))
-		path.LineTo(p(.35, .535))
-		path.LineTo(p(.16, .385))
-		path.LineTo(p(.40, .385))
-		path.Close()
+		g.move(12, 3.6)
+		g.lineTo(14.4, 9.2)
+		g.lineTo(20.1, 9.8)
+		g.lineTo(15.8, 13.8)
+		g.lineTo(17.1, 19.8)
+		g.lineTo(12, 16.7)
+		g.lineTo(6.9, 19.8)
+		g.lineTo(8.2, 13.8)
+		g.lineTo(3.9, 9.8)
+		g.lineTo(9.6, 9.2)
+		g.close()
 	case KindSettings:
-		line(.20, .36, .80, .36)
-		path.MoveTo(p(.36, .28))
-		path.LineTo(p(.46, .28))
-		path.LineTo(p(.46, .44))
-		path.LineTo(p(.36, .44))
-		path.Close()
-		line(.20, .64, .80, .64)
-		path.MoveTo(p(.54, .56))
-		path.LineTo(p(.64, .56))
-		path.LineTo(p(.64, .72))
-		path.LineTo(p(.54, .72))
-		path.Close()
+		g.line(3.5, 7.5, 6.6, 7.5)
+		g.circle(9, 7.5, 2.4)
+		g.line(11.4, 7.5, 20.5, 7.5)
+		g.line(3.5, 16.5, 12.6, 16.5)
+		g.circle(15, 16.5, 2.4)
+		g.line(17.4, 16.5, 20.5, 16.5)
 	case KindCompose:
-		path.MoveTo(p(.48, .22))
-		path.LineTo(p(.22, .22))
-		path.LineTo(p(.22, .78))
-		path.LineTo(p(.78, .78))
-		path.LineTo(p(.78, .52))
-		path.LineTo(p(.70, .54))
-		path.LineTo(p(.70, .70))
-		path.LineTo(p(.30, .70))
-		path.LineTo(p(.30, .30))
-		path.LineTo(p(.46, .30))
-		path.Close()
-		line(.42, .58, .76, .24)
-		line(.60, .24, .76, .24)
-		line(.76, .24, .76, .40)
+		g.move(12, 4.5)
+		g.lineTo(6.5, 4.5)
+		g.quadTo(4.5, 4.5, 4.5, 6.5)
+		g.lineTo(4.5, 17.5)
+		g.quadTo(4.5, 19.5, 6.5, 19.5)
+		g.lineTo(17.5, 19.5)
+		g.quadTo(19.5, 19.5, 19.5, 17.5)
+		g.lineTo(19.5, 12)
+		g.move(10.2, 16.8)
+		g.lineTo(10.8, 14.2)
+		g.lineTo(17.2, 7.8)
+		g.lineTo(19.2, 9.8)
+		g.lineTo(12.8, 16.2)
+		g.close()
+		g.line(15.8, 9.2, 17.8, 11.2)
+	case KindEdit:
+		g.move(4, 20)
+		g.lineTo(4.8, 15.6)
+		g.lineTo(15.4, 5)
+		g.lineTo(19, 8.6)
+		g.lineTo(8.4, 19.2)
+		g.close()
+		g.line(13.8, 6.6, 17.4, 10.2)
 	case KindFolder:
-		path.MoveTo(p(.20, .32))
-		path.LineTo(p(.42, .32))
-		path.LineTo(p(.48, .40))
-		path.LineTo(p(.80, .40))
-		path.LineTo(p(.80, .74))
-		path.LineTo(p(.20, .74))
-		path.Close()
+		g.move(3.5, 6)
+		g.lineTo(9.2, 6)
+		g.lineTo(11.2, 8.8)
+		g.lineTo(20.5, 8.8)
+		g.lineTo(20.5, 19.5)
+		g.lineTo(3.5, 19.5)
+		g.close()
 	case KindArchive:
-		path.MoveTo(p(.20, .28))
-		path.LineTo(p(.80, .28))
-		path.LineTo(p(.80, .42))
-		path.LineTo(p(.20, .42))
-		path.Close()
-		path.MoveTo(p(.26, .42))
-		path.LineTo(p(.26, .74))
-		path.LineTo(p(.74, .74))
-		path.LineTo(p(.74, .42))
-		path.Close()
-		line(.40, .46, .40, .50)
-		line(.60, .46, .60, .50)
-		line(.42, .60, .58, .60)
+		g.roundedRect(3.5, 4.5, 20.5, 9.5, 1.6)
+		g.move(5.5, 9.5)
+		g.lineTo(5.5, 17.5)
+		g.quadTo(5.5, 19.5, 7.5, 19.5)
+		g.lineTo(16.5, 19.5)
+		g.quadTo(18.5, 19.5, 18.5, 17.5)
+		g.lineTo(18.5, 9.5)
+		g.line(9.5, 13.8, 14.5, 13.8)
 	case KindDiscord:
-		path.MoveTo(p(.22, .32))
-		path.LineTo(p(.78, .32))
-		path.LineTo(p(.82, .66))
-		path.LineTo(p(.70, .60))
-		path.LineTo(p(.60, .68))
-		path.LineTo(p(.54, .62))
-		path.LineTo(p(.46, .62))
-		path.LineTo(p(.40, .68))
-		path.LineTo(p(.30, .60))
-		path.LineTo(p(.18, .66))
-		path.Close()
-		line(.37, .45, .37, .49)
-		line(.63, .45, .63, .49)
+		g.move(5.5, 7.5)
+		g.lineTo(18.5, 7.5)
+		g.lineTo(20, 16)
+		g.lineTo(16.8, 14.4)
+		g.lineTo(14.5, 16.5)
+		g.lineTo(12.8, 14.8)
+		g.lineTo(11.2, 14.8)
+		g.lineTo(9.5, 16.5)
+		g.lineTo(7.2, 14.4)
+		g.lineTo(4, 16)
+		g.close()
+		g.line(9, 10.6, 9, 12)
+		g.line(15, 10.6, 15, 12)
 	case KindBrandLogo:
-		path.MoveTo(p(.24, .78))
-		path.LineTo(p(.24, .22))
-		path.LineTo(p(.66, .22))
-		path.LineTo(p(.66, .50))
-		path.LineTo(p(.24, .50))
-		path.Close()
-		line(.38, .36, .52, .36)
-		line(.38, .60, .58, .60)
-		line(.38, .68, .52, .68)
+		g.move(5.5, 18.5)
+		g.lineTo(5.5, 5.5)
+		g.lineTo(15.5, 5.5)
+		g.lineTo(15.5, 12)
+		g.lineTo(5.5, 12)
+		g.close()
+		g.line(9, 8.8, 12.5, 8.8)
+		g.line(9, 14.8, 13.5, 14.8)
+		g.line(9, 16.8, 12.5, 16.8)
 	case KindTerminal:
-		line(.26, .30, .50, .50)
-		line(.50, .50, .26, .70)
-		line(.58, .70, .78, .70)
+		g.move(4.5, 6.5)
+		g.lineTo(10.5, 12)
+		g.lineTo(4.5, 17.5)
+		g.line(12.8, 17.5, 20, 17.5)
 	case KindCheck:
-		line(.24, .53, .44, .72)
-		line(.44, .72, .78, .28)
+		g.move(4.5, 12.5)
+		g.lineTo(9.5, 17.5)
+		g.lineTo(19.5, 6.5)
 	case KindCopy:
-		path.MoveTo(p(.36, .22))
-		path.LineTo(p(.78, .22))
-		path.LineTo(p(.78, .64))
-		path.LineTo(p(.36, .64))
-		path.Close()
-		line(.22, .36, .22, .78)
-		line(.22, .78, .64, .78)
+		g.roundedRect(9, 3.5, 20.5, 15, 2.3)
+		g.move(15, 20.5)
+		g.lineTo(6.5, 20.5)
+		g.quadTo(4.2, 20.5, 4.2, 18.2)
+		g.lineTo(4.2, 8.5)
 	case KindTrash:
-		line(.24, .28, .76, .28)
-		line(.41, .28, .41, .21)
-		line(.59, .28, .59, .21)
-		path.MoveTo(p(.30, .28))
-		path.LineTo(p(.70, .28))
-		path.LineTo(p(.66, .79))
-		path.LineTo(p(.34, .79))
-		path.Close()
-		line(.44, .41, .45, .69)
-		line(.56, .41, .55, .69)
+		g.line(4, 6.5, 20, 6.5)
+		g.move(9, 6.5)
+		g.lineTo(9, 4.5)
+		g.lineTo(15, 4.5)
+		g.lineTo(15, 6.5)
+		g.move(6, 6.5)
+		g.lineTo(7, 19.5)
+		g.lineTo(17, 19.5)
+		g.lineTo(18, 6.5)
+		g.line(10.2, 10.5, 10.7, 16.5)
+		g.line(13.8, 10.5, 13.3, 16.5)
+	case KindInfo:
+		g.circle(12, 12, 8.5)
+		g.circle(12, 7.5, 0.9)
+		g.line(12, 11, 12, 16.5)
+	case KindBolt:
+		g.move(13.5, 3)
+		g.lineTo(5.5, 13.5)
+		g.lineTo(11, 13.5)
+		g.lineTo(10.5, 21)
+		g.lineTo(18.5, 10.5)
+		g.lineTo(13, 10.5)
+		g.close()
+	case KindWarning:
+		g.move(12, 4.2)
+		g.lineTo(21, 19.5)
+		g.lineTo(3, 19.5)
+		g.close()
+		g.line(12, 9.5, 12, 14)
+		g.circle(12, 17, 0.9)
+	case KindEye:
+		g.move(3, 12)
+		g.quadTo(12, 2.5, 21, 12)
+		g.quadTo(12, 21.5, 3, 12)
+		g.close()
+		g.circle(12, 12, 3)
+	case KindEyeOff:
+		g.move(3, 12)
+		g.quadTo(7.2, 7.2, 12, 6.8)
+		g.quadTo(16.8, 7.2, 21, 12)
+		g.quadTo(16.8, 16.8, 12, 17.2)
+		g.quadTo(7.2, 16.8, 3, 12)
+		g.close()
+		g.circle(12, 12, 3)
+		g.line(4, 4, 20, 20)
 	}
 	return path.End()
 }

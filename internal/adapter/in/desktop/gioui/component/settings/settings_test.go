@@ -25,8 +25,8 @@ func TestTabSelectionAndModalLifecycle(t *testing.T) {
 		t.Fatalf("modal state = open:%v tab:%d, want open on MCP", component.IsOpen(), component.ActiveTab())
 	}
 	component.SetActiveTab(99)
-	if component.ActiveTab() != MCPTab {
-		t.Fatalf("out-of-range tab = %d, want clamped to %d", component.ActiveTab(), MCPTab)
+	if component.ActiveTab() != AboutTab {
+		t.Fatalf("out-of-range tab = %d, want clamped to %d", component.ActiveTab(), AboutTab)
 	}
 	component.Close()
 	if component.IsOpen() {
@@ -55,14 +55,14 @@ func TestGeneralThemeChoiceCallsShellCallback(t *testing.T) {
 	gtx := layout.Context{Ops: new(op.Ops), Constraints: layout.Exact(image.Pt(600, 700)), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Now: time.Unix(1, 0)}
 	input := GeneralInput{Theme: "dark", Chrome: chrome, OnSetTheme: func(theme string) { selected = theme }}
 	component.LayoutGeneral(gtx, input)
-	button := component.themeButtons["slate-light"]
+	button := component.themeButtons["mocha"]
 	if button == nil {
 		t.Fatal("theme choice button was not initialized")
 	}
 	button.Click()
 	gtx.Ops = new(op.Ops)
 	component.LayoutGeneral(gtx, input)
-	if selected != "slate-light" {
-		t.Fatalf("selected theme = %q, want slate-light", selected)
+	if selected != "mocha" {
+		t.Fatalf("selected theme = %q, want mocha", selected)
 	}
 }

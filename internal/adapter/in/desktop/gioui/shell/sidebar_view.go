@@ -23,9 +23,8 @@ import (
 type sidebarRow = sidebarcomponent.Row
 
 type sidebarRowsCache struct {
-	cache      sidebarcomponent.RowsCache
-	model      sidebarcomponent.Model
-	filterMode string
+	cache sidebarcomponent.RowsCache
+	model sidebarcomponent.Model
 }
 
 func (cache sidebarRowsCache) matches(state desktopstate.State) bool {
@@ -34,16 +33,15 @@ func (cache sidebarRowsCache) matches(state desktopstate.State) bool {
 	return cache.cache.Matches(model)
 }
 
-func (cache sidebarRowsCache) matchesWithOptions(state desktopstate.State, filterMode string, pinnedSessions []string, customTitles map[string]string) bool {
-	model := sidebarcomponent.Model{
-		State: state, FilterMode: filterMode,
-		Pinned: pinnedSessions, CustomTitles: customTitles,
-	}
+func (cache sidebarRowsCache) matchesWithOptions(state desktopstate.State, pinnedSessions []string, customTitles map[string]string) bool {
+	model := cache.model
+	model.State = state
+	model.Pinned = pinnedSessions
+	model.CustomTitles = customTitles
 	return cache.cache.Matches(model)
 }
 
 const (
-	sidebarProjectRow      = sidebarcomponent.ProjectRow
 	sidebarSessionRow      = sidebarcomponent.SessionRow
 	sidebarPinnedHeaderRow = sidebarcomponent.PinnedHeaderRow
 )
@@ -59,7 +57,7 @@ func (s *Shell) sidebarViewInput(snapshot controller.Snapshot) sidebarcomponent.
 			PinnedSessions: snapshot.PinnedSessions, CustomTitles: snapshot.CustomTitles,
 			FilterMode: snapshot.FilterMode, Revision: snapshot.Revision,
 			Connection: string(snapshot.Connection), Status: snapshot.Status,
-			CreatingSession: snapshot.CreatingSession, SettingsModalOpen: s.settingsComponent.IsOpen(),
+			CreatingSession: snapshot.CreatingSession,
 		},
 		Actions: sidebarcomponent.Actions{
 			SelectSession: s.bind.SelectSession,
@@ -69,25 +67,20 @@ func (s *Shell) sidebarViewInput(snapshot controller.Snapshot) sidebarcomponent.
 			RenameSession: s.bind.RenameSession,
 			TogglePin:     s.bind.TogglePinSession,
 			SetFilterMode: s.bind.SetFilterMode,
-			OpenSettings:  s.openSettingsModal,
-			OpenCommunity: func() { openBrowserURL("https://github.com/phongsathornpt/protonman") },
 		},
 		Chrome: s.sidebarChrome(),
 	}
 }
 
 func (s *Shell) sidebarChrome() sidebarcomponent.Chrome {
-	return sidebarcomponent.Chrome{
-		Chrome:     s.baseChrome(),
-		TaskStatus: s.layoutSidebarTaskStatus,
-	}
+	return s.baseChrome()
 }
 
 func (s *Shell) sidebarRows(snapshot controller.Snapshot) []sidebarRow {
 	return s.sidebarData.Rows(sidebarcomponent.Model{
 		State:  snapshot.State,
 		Pinned: snapshot.PinnedSessions, CustomTitles: snapshot.CustomTitles,
-		FilterMode: snapshot.FilterMode, Revision: snapshot.Revision,
+		Revision: snapshot.Revision,
 	})
 }
 
@@ -98,33 +91,15 @@ func buildSidebarRows(state desktopstate.State) ([]sidebarRow, sidebarRowsCache)
 func buildSidebarRowsWithOptions(state desktopstate.State, pinnedSessions []string, customTitles map[string]string) ([]sidebarRow, sidebarRowsCache) {
 	model := sidebarcomponent.Model{State: state, Pinned: pinnedSessions, CustomTitles: customTitles}
 	cache := sidebarcomponent.BuildRows(model)
-	return cache.Rows(), sidebarRowsCache{cache: cache, model: model, filterMode: model.FilterMode}
+	return cache.Rows(), sidebarRowsCache{cache: cache, model: model}
 }
 
-func (s *Shell) syncSessionButtons(state desktopstate.State, revision uint64) {
-	s.sidebarData.SyncSessionButtons(state, revision)
-}
-
-func (s *Shell) layoutSidebarTaskStatus(gtx layout.Context, label string, status desktopstate.TaskStatus) layout.Dimensions {
-	background, foreground := s.taskStatusColors(status)
-	return s.roundedSurface(gtx, shapeSmall, background, func(gtx layout.Context) layout.Dimensions {
-		return uikit.Inset{Top: 1, Bottom: 1, Left: 5, Right: 5}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return s.roundedSurface(gtx, shapeFull, foreground, func(gtx layout.Context) layout.Dimensions {
-						gtx.Constraints.Min = image.Pt(gtx.Dp(4), gtx.Dp(4))
-						gtx.Constraints.Max = image.Pt(gtx.Dp(4), gtx.Dp(4))
-						return layout.Dimensions{Size: gtx.Constraints.Min}
-					})
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return uikit.Inset{Left: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return s.layoutLabel(gtx, label, textLabelSmall, font.SemiBold, foreground, 1)
-					})
-				}),
-			)
-		})
-	})
+func (s *Shell) syncSessionButtons(snapshot controller.Snapshot) {
+	// Rows first so the generation reflects this snapshot: it advances only
+	// on an actual rebuild (matches() hits keep it stable), which is what
+	// makes the button sync below skippable on streaming-flush frames.
+	_ = s.sidebarRows(snapshot)
+	s.sidebarData.SyncSessionButtons(snapshot.State, s.sidebarData.RowsGeneration())
 }
 
 // layoutMiniIconButton remains a shell primitive used by non-sidebar views.

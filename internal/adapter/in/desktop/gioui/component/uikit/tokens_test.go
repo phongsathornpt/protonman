@@ -56,6 +56,23 @@ func TestWithAlpha(t *testing.T) {
 	}
 }
 
+func TestDarken(t *testing.T) {
+	base := color.NRGBA{R: 100, G: 150, B: 200, A: 255}
+	darkened := Darken(base, 0.12)
+	if darkened.A != base.A {
+		t.Fatalf("Darken alpha = %d, want %d", darkened.A, base.A)
+	}
+	if darkened.R >= base.R || darkened.G >= base.G || darkened.B >= base.B {
+		t.Fatalf("Darken(%+v, 0.12) = %+v, want every channel darker", base, darkened)
+	}
+	if got := Darken(base, 0); got != base {
+		t.Fatalf("Darken(base, 0) = %+v, want %+v", got, base)
+	}
+	if got := Darken(base, 1); got.R != 0 || got.G != 0 || got.B != 0 || got.A != base.A {
+		t.Fatalf("Darken(base, 1) = %+v, want black with preserved alpha", got)
+	}
+}
+
 func TestEaseOutCubic(t *testing.T) {
 	if EaseOutCubic(0.0) != 0.0 {
 		t.Fatalf("EaseOutCubic(0) = %f, want 0", EaseOutCubic(0.0))

@@ -15,8 +15,16 @@ import (
 // baseChrome publishes the theme palette and the shell's rendering primitives
 // exactly once. Every component package embeds this same surface, so a new
 // primitive or token lands here instead of being re-wired per package.
+//
+// The Chrome value is cached per theme instance: callers invoke baseChrome
+// several times per frame while settings is open, and rebuilding it allocates
+// fresh closures each time. SetTheme swaps the theme pointer, which is the
+// cache key; method-value closures that read s.theme at call time stay correct.
 func (s *Shell) baseChrome() uikit.Chrome {
-	return uikit.Chrome{
+	if s.chromeCacheTheme == s.theme {
+		return s.chromeCache
+	}
+	chrome := uikit.Chrome{
 		Colors:   s.theme.Colors,
 		Material: s.theme.Material,
 
@@ -43,6 +51,9 @@ func (s *Shell) baseChrome() uikit.Chrome {
 		},
 		MonoFont: s.theme.TextFont,
 	}
+	s.chromeCache = chrome
+	s.chromeCacheTheme = s.theme
+	return chrome
 }
 
 // layoutIcon resolves a component-requested icon through the shell's icon

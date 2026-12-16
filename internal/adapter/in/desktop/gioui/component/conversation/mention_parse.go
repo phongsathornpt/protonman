@@ -73,7 +73,6 @@ func DefaultMentionAgents() []MentionItem {
 		{"strength", "substantial implementation, fixes, and refactors"},
 		{"agility", "fast read-only exploration and tracing"},
 		{"intelligence", "deep reasoning, architecture, high-risk engineering"},
-		{"universal", "adaptive primary software engineering orchestrator"},
 	}
 
 	items := make([]MentionItem, 0, len(specs))

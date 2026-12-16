@@ -23,7 +23,6 @@ func renderSessionHeader(model sessionHeaderModel) string {
 const (
 	glyphPrompt      = tuistyle.GlyphPrompt
 	glyphMark        = tuistyle.GlyphMark
-	glyphTool        = tuistyle.GlyphTool
 	glyphSep         = tuistyle.GlyphSep
 	glyphToolSuccess = tuistyle.GlyphToolSuccess
 	glyphToolError   = tuistyle.GlyphToolError
@@ -163,8 +162,6 @@ func spliceVisual(dst, src string, left, width int) string {
 	return padVisual(prefix+src+suffix, width)
 }
 
-type OpenCodeErrorKind = diagnostic.Kind
-
 type ClassifiedError = diagnostic.Error
 
 const (
@@ -177,16 +174,11 @@ const (
 	ErrorKindServerOverloaded = diagnostic.Kind("server_overloaded")
 	ErrorKindStreamTimeout    = diagnostic.Kind("stream_timeout")
 	ErrorKindStreamIncomplete = diagnostic.Kind("stream_incomplete")
-	ErrorKindEmptyResponse    = diagnostic.Kind("empty_response")
-	ErrorKindInvalidPrompt    = diagnostic.Kind("invalid_prompt")
 	ErrorKindMCPFailed        = diagnostic.Kind("mcp_failed")
-	ErrorKindConfigInvalid    = diagnostic.Kind("config_invalid")
 	ErrorKindConfigTypo       = diagnostic.Kind("config_typo")
 	ErrorKindToolFailed       = diagnostic.Kind("tool_failed")
 	ErrorKindToolDispatch     = diagnostic.Kind("tool_dispatch")
-	ErrorKindPermissionDenied = diagnostic.Kind("permission_denied")
 	ErrorKindCancelled        = diagnostic.Kind("cancelled")
-	ErrorKindGeneric          = diagnostic.Kind("generic")
 )
 
 func ClassifyOpenCodeError(err error, activeProvider, activeModel string) ClassifiedError {

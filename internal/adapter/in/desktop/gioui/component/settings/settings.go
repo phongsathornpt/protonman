@@ -1,18 +1,23 @@
 //go:build desktop || desktop_gio
 
 // Package settings owns the desktop settings surface: modal interaction state,
-// tab selection, scrolling, and the shared tab/container layout. The shell
-// provides each tab's feature content and application callbacks.
+// page navigation, dirty-edit guarding, scrolling, and shared settings layout.
+// The shell provides each page's feature content and application callbacks.
 package settings
 
 import (
+	"image"
 	"image/color"
+	"io"
 	"strings"
+	"time"
 
 	"gioui.org/font"
+	"gioui.org/io/clipboard"
 	"gioui.org/io/key"
 	"gioui.org/io/semantic"
 	"gioui.org/layout"
+	"gioui.org/op"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 	"gioui.org/unit"
@@ -26,30 +31,53 @@ const (
 	GeneralTab = iota
 	ProvidersTab
 	MCPTab
+	AboutTab
 )
 
-var tabLabels = [...]string{"General", "Model Providers", "MCP Integrations"}
+const (
+	modalMaxWidthDp       = 920
+	modalMaxHeightDp      = 660
+	modalViewportMarginDp = 24
+	navWidthDp            = 188
+	modalCompactWidthDp   = 820
+)
+
+var tabLabels = [...]string{"General", "Model Providers", "MCP Integrations", "About"}
 
 // Chrome is the shared uikit surface; settings needs no extra primitives.
 type Chrome = uikit.Chrome
 
 type ViewInput struct {
 	Chrome  Chrome
-	Content func(layout.Context, int) layout.Dimensions
+	Content func(layout.Context, int, bool) layout.Dimensions
 	OnClose func()
 }
 
 type Component struct {
-	open         bool
-	activeTab    int
-	scrim        widget.Clickable
-	card         widget.Clickable
-	close        widget.Clickable
-	tabButtons   [len(tabLabels)]widget.Clickable
-	list         layout.List
-	themeButtons map[string]*widget.Clickable
-	mcp          MCPWidgets
-	provider     ProviderWidgets
+	open               bool
+	activeTab          int
+	scrim              widget.Clickable
+	card               widget.Clickable
+	close              widget.Clickable
+	tabButtons         [len(tabLabels)]widget.Clickable
+	list               layout.List
+	providerList       layout.List
+	providerModelsList layout.List
+	providerForm       layout.List
+	mcpList            layout.List
+	mcpForm            layout.List
+	themeButtons       map[string]*widget.Clickable
+	mcp                MCPWidgets
+	provider           ProviderWidgets
+
+	aboutCopyButton widget.Clickable
+	aboutRepoButton widget.Clickable
+	aboutCopiedAt   time.Time
+
+	guardActive        bool
+	pendingGuard       func()
+	guardStayButton    widget.Clickable
+	guardDiscardButton widget.Clickable
 }
 
 // ProviderWidgets keeps editor and interaction state for Model Providers in
@@ -63,12 +91,18 @@ type ProviderWidgets struct {
 	SaveButton, SaveActivateButton           widget.Clickable
 	DeleteButton, CancelButton               widget.Clickable
 	AddCustomButton                          widget.Clickable
+	BackButton                               widget.Clickable
+	ConfirmDeleteButton, CancelDeleteButton  widget.Clickable
 	CardButtons                              map[string]*widget.Clickable
 	TestStatus, TestError                    string
 	DiscoveredModels                         []string
 	SelectedModel                            string
 	ModelSelectButtons                       map[string]*widget.Clickable
 	ModelsDropdownButton                     widget.Clickable
+	ConfirmDelete, ShowValidation            bool
+
+	initialName, initialEndpoint, initialAPIKey string
+	initialType, initialModel                   string
 }
 
 // MCPWidgets stores the editor and interaction state for the MCP integration
@@ -82,18 +116,26 @@ type MCPWidgets struct {
 	SyncRevision                                     uint64
 	SyncRevisionSet                                  bool
 	FormToggleButton, SaveButton, RemoveButton       widget.Clickable
-	CloseButton, CancelButton                        widget.Clickable
+	CloseButton, CancelButton, BackButton            widget.Clickable
 	PresetGitHubButton, PresetMemoryButton           widget.Clickable
 	PresetFilesystemButton, PresetFetchButton        widget.Clickable
 	PresetCustomButton                               widget.Clickable
 	ConfirmDelete                                    bool
 	ConfirmDeleteButton, CancelDeleteButton          widget.Clickable
 	ReconnectButton                                  widget.Clickable
+	ShowValidation                                   bool
+
+	initialName, initialCommand, initialArgs, initialEnv string
 }
 
 func New() *Component {
 	return &Component{
-		list: layout.List{Axis: layout.Vertical},
+		list:               layout.List{Axis: layout.Vertical},
+		providerList:       layout.List{Axis: layout.Vertical},
+		providerModelsList: layout.List{Axis: layout.Vertical},
+		providerForm:       layout.List{Axis: layout.Vertical},
+		mcpList:            layout.List{Axis: layout.Vertical},
+		mcpForm:            layout.List{Axis: layout.Vertical},
 		provider: ProviderWidgets{
 			NameEditor:     widget.Editor{SingleLine: true, MaxLen: 256},
 			EndpointEditor: widget.Editor{SingleLine: true, MaxLen: 2048},
@@ -102,7 +144,7 @@ func New() *Component {
 		},
 		mcp: MCPWidgets{
 			NameEditor: widget.Editor{SingleLine: true, MaxLen: 256}, CommandEditor: widget.Editor{SingleLine: true, MaxLen: 1024},
-			ArgsEditor: widget.Editor{SingleLine: true, MaxLen: 4096}, EnvEditor: widget.Editor{SingleLine: true, MaxLen: 4096},
+			ArgsEditor: widget.Editor{MaxLen: 4096}, EnvEditor: widget.Editor{MaxLen: 4096},
 			IntegrationButtons: make(map[string]*widget.Clickable),
 		},
 	}
@@ -111,180 +153,12 @@ func New() *Component {
 func (c *Component) MCPWidgets() *MCPWidgets           { return &c.mcp }
 func (c *Component) ProviderWidgets() *ProviderWidgets { return &c.provider }
 
-type ProviderItem struct {
-	ID, Name, Protocol, BaseURL, DefaultModel string
-	RequiresKey, HasKey, IsActive, IsFree     bool
-}
-
-type ProviderCardInput struct {
-	Provider ProviderItem
-	Selected bool
-	Enabled  bool
-	Chrome   Chrome
-	OnSelect func(ProviderItem)
-}
-
-type ProvidersInput struct {
-	Providers []ProviderItem
-	Updating  bool
-	SaveError string
-	Chrome    Chrome
-	OnAdd     func()
-	OnSelect  func(ProviderItem)
-	Form      func(layout.Context) layout.Dimensions
-}
-
-// LayoutProviders owns the provider tab's summary, provider list, and form
-// placement. The shell supplies a form callback while that workflow is moved.
-func (c *Component) LayoutProviders(gtx layout.Context, input ProvidersInput) layout.Dimensions {
-	children := []layout.FlexChild{
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return input.Chrome.PanelTitle(gtx, "Model Providers") }),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			if strings.TrimSpace(input.SaveError) == "" {
-				return layout.Dimensions{}
-			}
-			return input.Chrome.Inset(gtx, layout.Inset{Bottom: 8}, func(gtx layout.Context) layout.Dimensions {
-				return input.Chrome.Label(gtx, "\u2717 "+strings.TrimSpace(input.SaveError), unit.Sp(12), font.Normal, input.Chrome.Colors.OnErrorContainer, 2)
-			})
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return input.Chrome.Inset(gtx, layout.Inset{Top: 2, Bottom: 10}, func(gtx layout.Context) layout.Dimensions {
-				return input.Chrome.Label(gtx, "Configure API keys, endpoints, and default models for LLM providers.", unit.Sp(12), font.Normal, input.Chrome.Colors.OnSurfaceVariant, 2)
-			})
-		}),
-	}
-	for _, provider := range input.Providers {
-		provider := provider
-		selected := c.provider.FormVisible && c.provider.FormSelectedID == provider.ID
-		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return c.LayoutProviderCard(gtx, ProviderCardInput{Provider: provider, Selected: selected, Enabled: !input.Updating, Chrome: input.Chrome, OnSelect: input.OnSelect})
-		}))
-	}
-	if !c.provider.FormVisible {
-		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return input.Chrome.Inset(gtx, layout.Inset{Top: 8, Bottom: 8}, func(gtx layout.Context) layout.Dimensions {
-				return input.Chrome.Button(gtx, &c.provider.AddCustomButton, "+ Add Custom Provider / Proxy", !input.Updating, input.OnAdd)
-			})
-		}))
-	} else if input.Form != nil {
-		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return input.Chrome.Inset(gtx, layout.Inset{Top: 12, Bottom: 12}, input.Form)
-		}))
-	}
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
-}
-
-// LayoutProviderCard renders one provider summary card and owns its click state.
-func (c *Component) LayoutProviderCard(gtx layout.Context, input ProviderCardInput) layout.Dimensions {
-	p, chrome := input.Provider, input.Chrome
-	button := c.provider.CardButtons[p.ID]
-	if button == nil {
-		button = new(widget.Clickable)
-		c.provider.CardButtons[p.ID] = button
-	}
-	if input.Enabled && button.Clicked(gtx) {
-		if input.Selected {
-			c.provider.FormVisible, c.provider.FormSelectedID = false, ""
-		} else if input.OnSelect != nil {
-			input.OnSelect(p)
-		}
-	}
-	semantic.Button.Add(gtx.Ops)
-	semantic.EnabledOp(input.Enabled).Add(gtx.Ops)
-	semantic.DescriptionOp("Configure provider " + p.Name).Add(gtx.Ops)
-	bg, border := chrome.Colors.SurfaceContainerLow, chrome.Colors.OutlineVariant
-	if input.Selected {
-		bg, border = chrome.Colors.SurfaceContainerHigh, chrome.Colors.Primary
-	} else if input.Enabled && button.Hovered() {
-		bg = chrome.Colors.SurfaceContainerHighest
-	}
-	return chrome.Inset(gtx, layout.Inset{Bottom: 6}, func(gtx layout.Context) layout.Dimensions {
-		return button.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return chrome.BorderSurface(gtx, unit.Dp(4), bg, border, 1, func(gtx layout.Context) layout.Dimensions {
-				return chrome.Inset(gtx, layout.Inset{Top: 8, Bottom: 8, Left: 12, Right: 12}, func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-							return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-										layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-											return chrome.Label(gtx, p.Name, unit.Sp(14), font.SemiBold, chrome.Colors.OnSurface, 1)
-										}),
-										layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-											if !p.IsActive {
-												return layout.Dimensions{}
-											}
-											return chrome.Inset(gtx, layout.Inset{Left: 8}, func(gtx layout.Context) layout.Dimensions {
-												return chrome.RoundedSurface(gtx, unit.Dp(4), chrome.Colors.Primary, func(gtx layout.Context) layout.Dimensions {
-													return chrome.Inset(gtx, layout.Inset{Top: 1, Bottom: 1, Left: 6, Right: 6}, func(gtx layout.Context) layout.Dimensions {
-														return chrome.Label(gtx, "Active Default", unit.Sp(10), font.SemiBold, color.NRGBA{R: 255, G: 255, B: 255, A: 255}, 1)
-													})
-												})
-											})
-										}),
-										layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-											if !p.IsFree {
-												return layout.Dimensions{}
-											}
-											return chrome.Inset(gtx, layout.Inset{Left: 6}, func(gtx layout.Context) layout.Dimensions {
-												return chrome.RoundedSurface(gtx, unit.Dp(4), chrome.Colors.SuccessContainer, func(gtx layout.Context) layout.Dimensions {
-													return chrome.Inset(gtx, layout.Inset{Top: 1, Bottom: 1, Left: 6, Right: 6}, func(gtx layout.Context) layout.Dimensions {
-														return chrome.Label(gtx, "Free", unit.Sp(10), font.SemiBold, chrome.Colors.OnSuccessContainer, 1)
-													})
-												})
-											})
-										}),
-										layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-											if !p.RequiresKey {
-												return layout.Dimensions{}
-											}
-											label, fill, fg := "API Key Required", chrome.Colors.SurfaceContainerHighest, chrome.Colors.OnSurfaceVariant
-											if p.HasKey {
-												label, fill, fg = "Configured", chrome.Colors.SecondaryContainer, chrome.Colors.OnSecondaryContainer
-											}
-											return chrome.Inset(gtx, layout.Inset{Left: 6}, func(gtx layout.Context) layout.Dimensions {
-												return chrome.RoundedSurface(gtx, unit.Dp(4), fill, func(gtx layout.Context) layout.Dimensions {
-													return chrome.Inset(gtx, layout.Inset{Top: 1, Bottom: 1, Left: 6, Right: 6}, func(gtx layout.Context) layout.Dimensions {
-														return chrome.Label(gtx, label, unit.Sp(10), font.Normal, fg, 1)
-													})
-												})
-											})
-										}),
-									)
-								}),
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									sub := p.BaseURL
-									if p.DefaultModel != "" {
-										sub += " · Default: " + p.DefaultModel
-									}
-									return chrome.Inset(gtx, layout.Inset{Top: 2}, func(gtx layout.Context) layout.Dimensions {
-										return chrome.Label(gtx, sub, unit.Sp(11), font.Normal, chrome.Colors.OnSurfaceVariant, 1)
-									})
-								}),
-							)
-						}),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							if chrome.ActionIcon != nil {
-								icon := uikit.IconChevronRight
-								if input.Selected {
-									icon = uikit.IconChevronDown
-								}
-								return chrome.Inset(gtx, layout.Inset{Left: 8}, func(gtx layout.Context) layout.Dimensions {
-									return chrome.ActionIcon(gtx, icon, unit.Dp(14), chrome.Colors.OnSurfaceVariant)
-								})
-							}
-							return layout.Dimensions{}
-						}),
-					)
-				})
-			})
-		})
-	})
-}
-
 func (c *Component) Show() { c.open = true }
 
-func (c *Component) Close() { c.open = false }
+func (c *Component) Close() {
+	c.open = false
+	c.DismissGuard()
+}
 
 func (c *Component) IsOpen() bool { return c.open }
 
@@ -292,16 +166,119 @@ func (c *Component) ActiveTab() int { return c.activeTab }
 
 func (c *Component) SetActiveTab(tab int) { c.activeTab = max(0, min(tab, len(tabLabels)-1)) }
 
+// GuardActive reports whether the unsaved-changes bar is waiting for a
+// Stay/Discard decision.
+func (c *Component) GuardActive() bool { return c.guardActive }
+
+// HandleEscape applies Escape semantics: dismiss an active guard (Stay), or
+// request closing the modal (which arms the guard when edits are dirty).
+func (c *Component) HandleEscape(onClose func()) {
+	if !c.open {
+		return
+	}
+	if c.guardActive {
+		c.DismissGuard()
+		return
+	}
+	c.RequestClose(onClose)
+}
+
+// RequestClose closes the modal immediately when clean; otherwise it arms the
+// inline unsaved-changes guard so the caller can resolve Stay/Discard.
+func (c *Component) RequestClose(onClose func()) {
+	if !c.open || c.guardActive {
+		return
+	}
+	closeAction := func() {
+		c.Close()
+		if onClose != nil {
+			onClose()
+		}
+	}
+	if c.isDirty() {
+		c.armGuard(closeAction)
+		return
+	}
+	closeAction()
+}
+
+func (c *Component) DismissGuard() {
+	c.guardActive = false
+	c.pendingGuard = nil
+}
+
+func (c *Component) ConfirmDiscard() {
+	if !c.guardActive {
+		return
+	}
+	pending := c.pendingGuard
+	c.DismissGuard()
+	c.discardDirty()
+	if pending != nil {
+		pending()
+	}
+}
+
+func (c *Component) isDirty() bool {
+	if c.provider.FormVisible && c.provider.dirty() {
+		return true
+	}
+	if c.mcp.FormVisible && c.mcp.dirty() {
+		return true
+	}
+	return false
+}
+
+func (c *Component) armGuard(pending func()) {
+	c.guardActive = true
+	c.pendingGuard = pending
+}
+
+func (c *Component) navigate(action func()) {
+	if c.isDirty() {
+		c.armGuard(action)
+		return
+	}
+	action()
+}
+
+func (c *Component) discardDirty() {
+	if c.provider.FormVisible && c.provider.dirty() {
+		c.CloseProviderForm()
+	}
+	if c.mcp.FormVisible && c.mcp.dirty() {
+		c.closeMCPForm()
+	}
+}
+
+func (c *Component) setActiveTabClean(tab int) {
+	if tab == c.activeTab {
+		return
+	}
+	c.activeTab = tab
+	c.providerList.Position = layout.Position{}
+	c.providerModelsList.Position = layout.Position{}
+	c.providerForm.Position = layout.Position{}
+	c.mcpList.Position = layout.Position{}
+	c.mcpForm.Position = layout.Position{}
+	c.list.Position = layout.Position{}
+}
+
 func (c *Component) Layout(gtx layout.Context, input ViewInput) layout.Dimensions {
 	if !c.open {
 		return layout.Dimensions{}
 	}
-	if c.close.Clicked(gtx) || c.scrim.Clicked(gtx) || c.escapePressed(gtx) {
-		c.Close()
-		if input.OnClose != nil {
-			input.OnClose()
+	if c.escapePressed(gtx) {
+		c.HandleEscape(input.OnClose)
+		if !c.open {
+			return layout.Dimensions{}
 		}
-		return layout.Dimensions{}
+	}
+	if c.close.Clicked(gtx) || c.scrim.Clicked(gtx) {
+		c.RequestClose(input.OnClose)
+		if !c.open {
+			return layout.Dimensions{}
+		}
 	}
 
 	return layout.Stack{Alignment: layout.Center}.Layout(gtx,
@@ -312,31 +289,221 @@ func (c *Component) Layout(gtx layout.Context, input ViewInput) layout.Dimension
 			})
 		}),
 		layout.Stacked(func(gtx layout.Context) layout.Dimensions {
-			width := min(gtx.Dp(580), gtx.Constraints.Max.X-gtx.Dp(32))
-			gtx.Constraints.Min.X, gtx.Constraints.Max.X = width, width
-			gtx.Constraints.Max.Y -= gtx.Dp(60)
+			width := min(gtx.Dp(modalMaxWidthDp), max(0, gtx.Constraints.Max.X-gtx.Dp(2*modalViewportMarginDp)))
+			height := min(gtx.Dp(modalMaxHeightDp), max(0, gtx.Constraints.Max.Y-gtx.Dp(2*modalViewportMarginDp)))
+			gtx.Constraints.Min = image.Pt(width, height)
+			gtx.Constraints.Max = image.Pt(width, height)
+			compactDetail := gtx.Metric.PxToDp(width) < modalCompactWidthDp
 			return c.card.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return input.Chrome.BorderSurface(gtx, unit.Dp(18), input.Chrome.Colors.SurfaceContainerHigh, input.Chrome.Colors.OutlineVariant, 1, func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{Top: 16, Bottom: 16, Left: 20, Right: 20}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return input.Chrome.BorderSurface(gtx, uikit.ShapeExtraLarge, input.Chrome.Colors.SurfaceContainerHigh, input.Chrome.Colors.OutlineVariant, 1, func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							navWidth := gtx.Dp(navWidthDp)
+							gtx.Constraints.Min.X = navWidth
+							gtx.Constraints.Max.X = navWidth
+							return c.layoutNav(gtx, input.Chrome)
+						}),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							width := gtx.Dp(1)
+							gtx.Constraints.Min.X = width
+							gtx.Constraints.Max.X = width
+							gtx.Constraints.Min.Y = gtx.Constraints.Max.Y
+							paint.FillShape(gtx.Ops, input.Chrome.Colors.OutlineVariant, clip.Rect{Max: image.Pt(width, gtx.Constraints.Max.Y)}.Op())
+							return layout.Dimensions{Size: image.Pt(width, gtx.Constraints.Max.Y)}
+						}),
+						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+							return c.layoutContentPane(gtx, input, compactDetail)
+						}),
+					)
+				})
+			})
+		}),
+	)
+}
+
+func (c *Component) layoutNav(gtx layout.Context, chrome Chrome) layout.Dimensions {
+	gtx = fillSettingsConstraints(gtx)
+	return chrome.RoundedSurface(gtx, uikit.ShapeNone, chrome.Colors.SurfaceContainerLow, func(gtx layout.Context) layout.Dimensions {
+		gtx = fillSettingsConstraints(gtx)
+		children := []layout.FlexChild{
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return uikit.Inset{Top: 16, Bottom: 12, Left: 14, Right: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							if chrome.ActionIcon == nil {
+								return layout.Dimensions{}
+							}
+							return chrome.ActionIcon(gtx, uikit.IconSettings, 16, chrome.Colors.Primary)
+						}),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return uikit.Inset{Left: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return chrome.Label(gtx, "Settings", uikit.TextTitleMedium, font.SemiBold, chrome.Colors.OnSurface, 1)
+							})
+						}),
+					)
+				})
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return uikit.Inset{Left: 10, Right: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					items := make([]layout.FlexChild, 0, 3)
+					for i := 0; i < AboutTab; i++ {
+						index := i
+						items = append(items, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return uikit.Inset{Bottom: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return c.layoutNavItem(gtx, index, chrome)
+							})
+						}))
+					}
+					return layout.Flex{Axis: layout.Vertical}.Layout(gtx, items...)
+				})
+			}),
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return layout.Spacer{}.Layout(gtx) }),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return uikit.Inset{Left: 12, Right: 12, Top: 8, Bottom: 8}.Layout(gtx, chrome.Divider)
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return uikit.Inset{Left: 10, Right: 10, Bottom: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return c.layoutNavItem(gtx, AboutTab, chrome)
+				})
+			}),
+		}
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+	})
+}
+
+func (c *Component) layoutNavItem(gtx layout.Context, index int, chrome Chrome) layout.Dimensions {
+	button := &c.tabButtons[index]
+	if button.Clicked(gtx) && index != c.activeTab {
+		target := index
+		c.navigate(func() { c.setActiveTabClean(target) })
+	}
+	active := c.activeTab == index
+	background := color.NRGBA{}
+	foreground := chrome.Colors.OnSurfaceVariant
+	weight := font.Medium
+	if active {
+		background = chrome.Colors.PrimaryContainer
+		foreground = chrome.Colors.OnPrimaryContainer
+		weight = font.SemiBold
+	} else if button.Hovered() {
+		background = chrome.Colors.SurfaceContainerHigh
+		foreground = chrome.Colors.OnSurface
+	}
+	gtx.Constraints.Min.Y = gtx.Dp(36)
+	semantic.Button.Add(gtx.Ops)
+	semantic.SelectedOp(active).Add(gtx.Ops)
+	semantic.DescriptionOp(tabLabels[index]).Add(gtx.Ops)
+	return button.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		gtx.Constraints.Min.Y = gtx.Dp(36)
+		return chrome.RoundedSurface(gtx, uikit.ShapeMedium, background, func(gtx layout.Context) layout.Dimensions {
+			return uikit.Inset{Top: 8, Bottom: 8, Left: 10, Right: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return chrome.Label(gtx, tabLabels[index], uikit.TextLabelMedium, weight, foreground, 1)
+			})
+		})
+	})
+}
+
+func (c *Component) layoutContentPane(gtx layout.Context, input ViewInput, compactDetail bool) layout.Dimensions {
+	gtx = fillSettingsConstraints(gtx)
+	chrome := input.Chrome
+	title, subtitle := pageHeader(c.activeTab)
+	children := []layout.FlexChild{
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return uikit.Inset{Top: 16, Bottom: 12, Left: 20, Right: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 						return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions { return c.layoutHeader(gtx, input.Chrome) }),
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return layout.Inset{Top: 14, Bottom: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return c.layoutTabs(gtx, input.Chrome) })
+								return chrome.Label(gtx, title, uikit.TextHeadlineSmall, font.SemiBold, chrome.Colors.OnSurface, 1)
 							}),
-							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-								c.list.Axis = layout.Vertical
-								return c.list.Layout(gtx, 1, func(gtx layout.Context, _ int) layout.Dimensions {
-									if input.Content == nil {
-										return layout.Dimensions{}
-									}
-									if gtx.Constraints.Max.X > 0 {
-										gtx.Constraints.Min.X = gtx.Constraints.Max.X
-									}
-									return input.Content(gtx, c.activeTab)
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return uikit.Inset{Top: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+									return chrome.Label(gtx, subtitle, uikit.TextLabelSmall, font.Normal, chrome.Colors.OnSurfaceVariant, 2)
 								})
 							}),
 						)
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return uikit.Inset{Left: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return chrome.CloseButton(gtx, &c.close, func() { c.RequestClose(input.OnClose) })
+						})
+					}),
+				)
+			})
+		}),
+		layout.Rigid(chrome.Divider),
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			if input.Content == nil {
+				return layout.Dimensions{}
+			}
+			if c.activeTab == GeneralTab || c.activeTab == AboutTab {
+				scrollGtx := fillSettingsConstraints(gtx)
+				c.list.Axis = layout.Vertical
+				return c.list.Layout(scrollGtx, 1, func(gtx layout.Context, _ int) layout.Dimensions {
+					if gtx.Constraints.Max.X > 0 {
+						gtx.Constraints.Min.X = gtx.Constraints.Max.X
+					}
+					return uikit.Inset{Top: 16, Bottom: 18, Left: 20, Right: 20}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return input.Content(gtx, c.activeTab, compactDetail)
 					})
+				})
+			}
+			return input.Content(gtx, c.activeTab, compactDetail)
+		}),
+	}
+	if c.guardActive {
+		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return c.layoutGuardBar(gtx, chrome)
+		}))
+	}
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+}
+
+func pageHeader(tab int) (string, string) {
+	switch tab {
+	case ProvidersTab:
+		return "Model Providers", "Configure API keys, endpoints, and default models for LLM providers."
+	case MCPTab:
+		return "MCP Integrations", "Connect external stdio tools to your sessions."
+	case AboutTab:
+		return "About", "Version and runtime information."
+	default:
+		return "General", "Appearance and application preferences."
+	}
+}
+
+func (c *Component) layoutGuardBar(gtx layout.Context, chrome Chrome) layout.Dimensions {
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		layout.Rigid(chrome.Divider),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return chrome.RoundedSurface(gtx, uikit.ShapeNone, chrome.Colors.WarningContainer, func(gtx layout.Context) layout.Dimensions {
+				return uikit.Inset{Top: 8, Bottom: 8, Left: 16, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							if chrome.ActionIcon == nil {
+								return layout.Dimensions{}
+							}
+							return chrome.ActionIcon(gtx, uikit.IconWarning, 14, chrome.Colors.OnWarningContainer)
+						}),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return uikit.Inset{Left: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return chrome.Label(gtx, "Unsaved changes", uikit.TextLabelSmall, font.SemiBold, chrome.Colors.OnWarningContainer, 1)
+							})
+						}),
+						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return layout.Spacer{}.Layout(gtx) }),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return chrome.Button(gtx, &c.guardStayButton, "Stay", true, func() {
+								c.DismissGuard()
+							})
+						}),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return uikit.Inset{Left: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return chrome.DangerButton(gtx, &c.guardDiscardButton, "Discard", true, func() {
+									c.ConfirmDiscard()
+								})
+							})
+						}),
+					)
 				})
 			})
 		}),
@@ -350,136 +517,85 @@ type GeneralInput struct {
 	OnSetTheme func(string)
 }
 
-// LayoutGeneral owns the appearance and product-information settings view.
+// LayoutGeneral owns the appearance settings view with preview swatches.
 func (c *Component) LayoutGeneral(gtx layout.Context, input GeneralInput) layout.Dimensions {
 	chrome := input.Chrome
-	currentTheme := input.Theme
+	currentTheme := uikit.NormalizeThemeMode(input.Theme)
 	if currentTheme == "" {
 		currentTheme = "system"
 	}
-	systemDesc := "Automatically match your OS appearance (currently Light)"
+	systemFlavor := "Latte"
 	if input.SystemDark {
-		systemDesc = "Automatically match your OS appearance (currently Dark)"
+		systemFlavor = "Mocha"
 	}
 	themes := [...]themeChoice{
-		{"system", "System Default", systemDesc},
-		{"dark", "macOS Dark", "Deep near-black dark theme"},
-		{"light", "macOS Light", "Clean high-contrast light theme"},
-		{"slate-dark", "Slate Dark", "GitHub-style slate dark palette"},
-		{"slate-light", "Slate Light", "Soft slate light palette"},
+		{"system", "System Default", "Automatically match the OS appearance (currently " + systemFlavor + ")"},
+		{"latte", "Latte", "Catppuccin Latte · light palette"},
+		{"frappe", "Frappe", "Catppuccin Frappe · warm dark palette"},
+		{"macchiato", "Macchiato", "Catppuccin Macchiato · mid dark palette"},
+		{"mocha", "Mocha", "Catppuccin Mocha · deep dark palette"},
 	}
-	children := []layout.FlexChild{
+	columns := 3
+	if gtx.Constraints.Max.X < gtx.Dp(560) {
+		columns = 2
+	}
+	if gtx.Constraints.Max.X < gtx.Dp(320) {
+		columns = 1
+	}
+	rows := make([]layout.FlexChild, 0, (len(themes)+columns-1)/columns+3)
+	rows = append(rows,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return chrome.Label(gtx, "APPEARANCE", unit.Sp(11), font.Bold, chrome.Colors.OnSurfaceVariant, 1)
+			return layoutSettingsSectionLabel(gtx, chrome, "APPEARANCE")
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return chrome.Inset(gtx, layout.Inset{Top: 4, Bottom: 10}, func(gtx layout.Context) layout.Dimensions {
-				return chrome.Label(gtx, "Select the visual color scheme for the application chrome and components.", unit.Sp(12), font.Normal, chrome.Colors.OnSurfaceVariant, 2)
+			return uikit.Inset{Top: 4, Bottom: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return chrome.Label(gtx, "Select the visual color scheme for the application chrome and components.", uikit.TextLabelSmall, font.Normal, chrome.Colors.OnSurfaceVariant, 2)
 			})
 		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return chrome.Inset(gtx, layout.Inset{Bottom: 8}, func(gtx layout.Context) layout.Dimensions {
-				return c.layoutThemeChoice(gtx, themeChoiceInput{
-					Choice: themes[0], SelectedTheme: currentTheme, Chrome: chrome, OnSelect: input.OnSetTheme,
-				})
-			})
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
-						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-							return chrome.Inset(gtx, layout.Inset{Right: 4, Bottom: 6}, func(gtx layout.Context) layout.Dimensions {
-								return c.layoutThemeChoice(gtx, themeChoiceInput{
-									Choice: themes[1], SelectedTheme: currentTheme, Chrome: chrome, OnSelect: input.OnSetTheme,
-								})
-							})
-						}),
-						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-							return chrome.Inset(gtx, layout.Inset{Left: 4, Bottom: 6}, func(gtx layout.Context) layout.Dimensions {
-								return c.layoutThemeChoice(gtx, themeChoiceInput{
-									Choice: themes[2], SelectedTheme: currentTheme, Chrome: chrome, OnSelect: input.OnSetTheme,
-								})
-							})
-						}),
-					)
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
-						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-							return chrome.Inset(gtx, layout.Inset{Right: 4, Top: 2}, func(gtx layout.Context) layout.Dimensions {
-								return c.layoutThemeChoice(gtx, themeChoiceInput{
-									Choice: themes[3], SelectedTheme: currentTheme, Chrome: chrome, OnSelect: input.OnSetTheme,
-								})
-							})
-						}),
-						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-							return chrome.Inset(gtx, layout.Inset{Left: 4, Top: 2}, func(gtx layout.Context) layout.Dimensions {
-								return c.layoutThemeChoice(gtx, themeChoiceInput{
-									Choice: themes[4], SelectedTheme: currentTheme, Chrome: chrome, OnSelect: input.OnSetTheme,
-								})
-							})
-						}),
-					)
-				}),
-			)
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return chrome.Inset(gtx, layout.Inset{Top: 16, Bottom: 16}, chrome.Divider)
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return chrome.Label(gtx, "ABOUT PROTONMAN DESKTOP", unit.Sp(11), font.Bold, chrome.Colors.OnSurfaceVariant, 1)
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return chrome.Inset(gtx, layout.Inset{Top: 8}, func(gtx layout.Context) layout.Dimensions {
-				return chrome.BorderSurface(gtx, unit.Dp(8), chrome.Colors.Surface, chrome.Colors.OutlineVariant, 1, func(gtx layout.Context) layout.Dimensions {
-					return chrome.Inset(gtx, layout.Inset{Top: 14, Bottom: 14, Left: 16, Right: 16}, func(gtx layout.Context) layout.Dimensions {
-						return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle, Spacing: layout.SpaceBetween}.Layout(gtx,
-									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-										return chrome.Label(gtx, "Protonman Autonomous Coding Agent", unit.Sp(14), font.SemiBold, chrome.Colors.OnSurface, 1)
-									}),
-									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-										return chrome.RoundedSurface(gtx, unit.Dp(4), chrome.Colors.SurfaceContainerHigh, func(gtx layout.Context) layout.Dimensions {
-											return chrome.Inset(gtx, layout.Inset{Top: 2, Bottom: 2, Left: 8, Right: 8}, func(gtx layout.Context) layout.Dimensions {
-												return chrome.Label(gtx, buildinfo.Version(), unit.Sp(11), font.SemiBold, chrome.Colors.Primary, 1)
-											})
-										})
-									}),
-								)
-							}),
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return chrome.Inset(gtx, layout.Inset{Top: 6, Bottom: 10}, func(gtx layout.Context) layout.Dimensions {
-									return chrome.Label(gtx, "Native Gio frontend driving the Protonman runtime over Agent Client Protocol (ACP) JSON-RPC stdio. Preserves clean architecture boundaries, fail-closed permission enforcement, and workspace confinement.", unit.Sp(12), font.Normal, chrome.Colors.OnSurfaceVariant, 4)
-								})
-							}),
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								tags := []string{"ACP stdio", "Clean Architecture", "Gio Native GUI", "Fail-Closed Security"}
-								children := make([]layout.FlexChild, 0, len(tags))
-								for i, tag := range tags {
-									i, tag := i, tag
-									children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-										return chrome.Inset(gtx, layout.Inset{Left: unit.Dp(i * 6)}, func(gtx layout.Context) layout.Dimensions { return c.layoutFeatureTag(gtx, tag, chrome) })
-									}))
-								}
-								return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
-							}),
-						)
+	)
+	for start := 0; start < len(themes); start += columns {
+		rowStart := start
+		rowEnd := min(start+columns, len(themes))
+		rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			children := make([]layout.FlexChild, 0, columns*2)
+			for index := rowStart; index < rowEnd; index++ {
+				index := index
+				children = append(children, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					return c.layoutThemeTile(gtx, themeChoiceInput{
+						Choice: themes[index], SelectedTheme: currentTheme, Chrome: chrome, OnSelect: input.OnSetTheme,
+						SystemDark: input.SystemDark,
 					})
-				})
+				}))
+				if index+1 < rowEnd {
+					children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return layout.Spacer{Width: unit.Dp(10)}.Layout(gtx)
+					}))
+				}
+			}
+			for index := rowEnd; index < rowStart+columns; index++ {
+				children = append(children,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions { return layout.Spacer{Width: unit.Dp(10)}.Layout(gtx) }),
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return layout.Dimensions{} }),
+				)
+			}
+			return uikit.Inset{Bottom: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx, children...)
 			})
-		}),
+		}))
 	}
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
-}
-
-func (c *Component) layoutFeatureTag(gtx layout.Context, label string, chrome Chrome) layout.Dimensions {
-	return chrome.RoundedSurface(gtx, unit.Dp(4), chrome.Colors.SurfaceContainerLow, func(gtx layout.Context) layout.Dimensions {
-		return chrome.Inset(gtx, layout.Inset{Top: 3, Bottom: 3, Left: 8, Right: 8}, func(gtx layout.Context) layout.Dimensions {
-			return chrome.Label(gtx, label, unit.Sp(11), font.Medium, chrome.Colors.OnSurfaceVariant, 1)
+	selected := themes[0]
+	for _, choice := range themes {
+		if choice.mode == currentTheme {
+			selected = choice
+			break
+		}
+	}
+	rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+		return uikit.Inset{Top: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return chrome.Label(gtx, selected.label+": "+selected.desc, uikit.TextLabelSmall, font.Normal, chrome.Colors.OnSurfaceVariant, 2)
 		})
-	})
+	}))
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
 }
 
 // themeChoice describes one selectable appearance option.
@@ -495,9 +611,10 @@ type themeChoiceInput struct {
 	SelectedTheme string
 	Chrome        Chrome
 	OnSelect      func(string)
+	SystemDark    bool
 }
 
-func (c *Component) layoutThemeChoice(gtx layout.Context, in themeChoiceInput) layout.Dimensions {
+func (c *Component) layoutThemeTile(gtx layout.Context, in themeChoiceInput) layout.Dimensions {
 	choice := in.Choice
 	if c.themeButtons == nil {
 		c.themeButtons = make(map[string]*widget.Clickable)
@@ -512,34 +629,214 @@ func (c *Component) layoutThemeChoice(gtx layout.Context, in themeChoiceInput) l
 	if button.Clicked(gtx) && in.OnSelect != nil {
 		in.OnSelect(choice.mode)
 	}
-	background, border, width := chrome.Colors.Surface, chrome.Colors.OutlineVariant, 1
+	background, border, borderWidth := chrome.Colors.SurfaceContainerLow, chrome.Colors.OutlineVariant, 1
 	if selected {
-		background, border, width = chrome.Colors.PrimaryContainer, chrome.Colors.Primary, 2
+		background, border, borderWidth = chrome.Colors.SurfaceContainerHigh, chrome.Colors.Primary, 2
 	} else if button.Hovered() {
-		background = chrome.Colors.SurfaceContainerHigh
+		background = chrome.Colors.SurfaceContainerHighest
 	}
+	semantic.Button.Add(gtx.Ops)
+	semantic.SelectedOp(selected).Add(gtx.Ops)
+	semantic.DescriptionOp(choice.label + ". " + choice.desc).Add(gtx.Ops)
 	return button.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return chrome.BorderSurface(gtx, unit.Dp(8), background, border, width, func(gtx layout.Context) layout.Dimensions {
-			return chrome.Inset(gtx, layout.Inset{Top: 10, Bottom: 10, Left: 12, Right: 12}, func(gtx layout.Context) layout.Dimensions {
+		return chrome.BorderSurface(gtx, uikit.ShapeLarge, background, border, borderWidth, func(gtx layout.Context) layout.Dimensions {
+			return uikit.Inset{Top: 8, Bottom: 10, Left: 8, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						color := chrome.Colors.OnSurface
-						if selected {
-							color = chrome.Colors.OnPrimaryContainer
+						mode := choice.mode
+						if mode == "system" {
+							if in.SystemDark {
+								mode = "mocha"
+							} else {
+								mode = "latte"
+							}
 						}
-						return chrome.Label(gtx, choice.label, unit.Sp(14), font.SemiBold, color, 1)
+						palette := uikit.ColorsForMode(mode)
+						return layoutThemeSwatch(gtx, chrome, palette)
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						color := chrome.Colors.OnSurfaceVariant
-						if selected {
-							color = chrome.Colors.OnPrimaryContainer
-						}
-						return chrome.Inset(gtx, layout.Inset{Top: 2}, func(gtx layout.Context) layout.Dimensions {
-							return chrome.Label(gtx, choice.desc, unit.Sp(11), font.Normal, color, 2)
+						return uikit.Inset{Top: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+								layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+									fg := chrome.Colors.OnSurface
+									if selected {
+										fg = chrome.Colors.OnPrimaryContainer
+									}
+									return chrome.Label(gtx, choice.label, uikit.TextLabelMedium, font.SemiBold, fg, 1)
+								}),
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									if !selected || chrome.ActionIcon == nil {
+										return layout.Dimensions{}
+									}
+									return uikit.Inset{Left: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+										return chrome.ActionIcon(gtx, uikit.IconCheck, 12, chrome.Colors.Primary)
+									})
+								}),
+							)
 						})
 					}),
 				)
 			})
+		})
+	})
+}
+
+func layoutThemeSwatch(gtx layout.Context, chrome Chrome, palette uikit.Colors) layout.Dimensions {
+	height := gtx.Dp(54)
+	gtx.Constraints.Min.Y = height
+	gtx.Constraints.Max.Y = height
+	return chrome.BorderSurface(gtx, uikit.ShapeSmall, palette.Surface, palette.OutlineVariant, 1, func(gtx layout.Context) layout.Dimensions {
+		width := gtx.Constraints.Max.X
+		gtx.Constraints.Min.Y = height
+		gtx.Constraints.Max.Y = height
+		if width <= 0 {
+			return layout.Dimensions{Size: image.Pt(width, height)}
+		}
+		topBar := gtx.Dp(12)
+		sideWidth := min(gtx.Dp(18), width/4)
+		paint.FillShape(gtx.Ops, palette.SurfaceContainerHigh, clip.Rect{Max: image.Pt(width, topBar)}.Op())
+		paint.FillShape(gtx.Ops, palette.SurfaceContainerLow, clip.Rect{Min: image.Pt(0, topBar), Max: image.Pt(sideWidth, height)}.Op())
+		x := sideWidth + gtx.Dp(8)
+		y := topBar + gtx.Dp(8)
+		lineWidth := max(gtx.Dp(16), (width-x-gtx.Dp(8))/2)
+		paint.FillShape(gtx.Ops, palette.OnSurfaceVariant, clip.RRect{Rect: image.Rect(x, y, min(width-gtx.Dp(8), x+lineWidth), y+gtx.Dp(4)), NE: gtx.Dp(2), NW: gtx.Dp(2), SE: gtx.Dp(2), SW: gtx.Dp(2)}.Op(gtx.Ops))
+		y2 := y + gtx.Dp(8)
+		paint.FillShape(gtx.Ops, palette.Outline, clip.RRect{Rect: image.Rect(x, y2, min(width-gtx.Dp(8), x+lineWidth*2/3), y2+gtx.Dp(4)), NE: gtx.Dp(2), NW: gtx.Dp(2), SE: gtx.Dp(2), SW: gtx.Dp(2)}.Op(gtx.Ops))
+		pillY := height - gtx.Dp(14)
+		pillW := min(gtx.Dp(24), max(gtx.Dp(10), width-x-gtx.Dp(8)))
+		paint.FillShape(gtx.Ops, palette.Primary, clip.RRect{Rect: image.Rect(x, pillY, x+pillW, pillY+gtx.Dp(8)), NE: gtx.Dp(4), NW: gtx.Dp(4), SE: gtx.Dp(4), SW: gtx.Dp(4)}.Op(gtx.Ops))
+		dotSize := gtx.Dp(6)
+		dotX, dotY := sideWidth+gtx.Dp(4), topBar+gtx.Dp(4)
+		paint.FillShape(gtx.Ops, palette.Primary, clip.RRect{Rect: image.Rect(dotX, dotY, dotX+dotSize, dotY+dotSize), NE: dotSize / 2, NW: dotSize / 2, SE: dotSize / 2, SW: dotSize / 2}.Op(gtx.Ops))
+		return layout.Dimensions{Size: image.Pt(width, height)}
+	})
+}
+
+type AboutInput struct {
+	Version    string
+	Chrome     Chrome
+	OnOpenRepo func()
+}
+
+// LayoutAbout renders the compact product summary and repository actions.
+func (c *Component) LayoutAbout(gtx layout.Context, input AboutInput) layout.Dimensions {
+	chrome := input.Chrome
+	version := strings.TrimSpace(input.Version)
+	if version == "" {
+		version = buildinfo.Version()
+	}
+	now := gtx.Now
+	copied := !c.aboutCopiedAt.IsZero() && now.Sub(c.aboutCopiedAt) < 2*time.Second
+	if copied {
+		gtx.Execute(op.InvalidateCmd{At: c.aboutCopiedAt.Add(2 * time.Second)})
+	}
+	copyLabel := "Copy version"
+	if copied {
+		copyLabel = "Copied"
+	}
+	copyAction := func() {
+		c.aboutCopiedAt = now
+		gtx.Execute(clipboard.WriteCmd{Type: "application/text", Data: io.NopCloser(strings.NewReader(version))})
+		gtx.Execute(op.InvalidateCmd{})
+	}
+	repoAction := func() {
+		if input.OnOpenRepo != nil {
+			input.OnOpenRepo()
+		}
+	}
+	return chrome.BorderSurface(gtx, uikit.ShapeLarge, chrome.Colors.SurfaceContainerLow, chrome.Colors.OutlineVariant, 1, func(gtx layout.Context) layout.Dimensions {
+		return uikit.Inset{Top: 18, Bottom: 18, Left: 18, Right: 18}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							size := gtx.Dp(42)
+							gtx.Constraints.Min = image.Pt(size, size)
+							gtx.Constraints.Max = image.Pt(size, size)
+							return chrome.RoundedSurface(gtx, uikit.ShapeMedium, chrome.Colors.PrimaryContainer, func(gtx layout.Context) layout.Dimensions {
+								gtx.Constraints.Min = image.Pt(size, size)
+								gtx.Constraints.Max = image.Pt(size, size)
+								return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+									if chrome.ActionIcon == nil {
+										return layout.Dimensions{}
+									}
+									return chrome.ActionIcon(gtx, uikit.IconBrandLogo, 22, chrome.Colors.OnPrimaryContainer)
+								})
+							})
+						}),
+						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+							return uikit.Inset{Left: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+										return chrome.Label(gtx, "Protonman Desktop", uikit.TextTitleLarge, font.SemiBold, chrome.Colors.OnSurface, 1)
+									}),
+									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+										return uikit.Inset{Top: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+											return chrome.Label(gtx, "Autonomous coding agent · Native Gio frontend", uikit.TextLabelSmall, font.Normal, chrome.Colors.OnSurfaceVariant, 2)
+										})
+									}),
+								)
+							})
+						}),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return uikit.Inset{Left: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return layoutSettingsBadge(gtx, chrome, version, chrome.Colors.SurfaceContainerHigh, chrome.Colors.Primary)
+							})
+						}),
+					)
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return uikit.Inset{Top: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return chrome.Label(gtx, "Drives the Protonman CLI runtime over Agent Client Protocol (ACP) stdio with fail-closed permissions and workspace confinement.", uikit.TextLabelSmall, font.Normal, chrome.Colors.OnSurfaceVariant, 3)
+					})
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return uikit.Inset{Top: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						tags := [][]string{{"ACP stdio", "Clean Architecture"}, {"Gio Native GUI", "Fail-Closed Security"}}
+						rows := make([]layout.FlexChild, 0, len(tags))
+						for _, row := range tags {
+							row := row
+							rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return uikit.Inset{Bottom: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+									chips := make([]layout.FlexChild, 0, len(row)*2)
+									for i, tag := range row {
+										tag := tag
+										if i > 0 {
+											chips = append(chips, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+												return layout.Spacer{Width: unit.Dp(6)}.Layout(gtx)
+											}))
+										}
+										chips = append(chips, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+											return chrome.BorderSurface(gtx, uikit.ShapeFull, chrome.Colors.SurfaceContainerLow, chrome.Colors.OutlineVariant, 1, func(gtx layout.Context) layout.Dimensions {
+												return uikit.Inset{Top: 3, Bottom: 3, Left: 9, Right: 9}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+													return chrome.Label(gtx, tag, uikit.TextLabelSmall, font.Medium, chrome.Colors.OnSurfaceVariant, 1)
+												})
+											})
+										}))
+									}
+									return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, chips...)
+								})
+							}))
+						}
+						return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
+					})
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return uikit.Inset{Top: 8, Bottom: 14}.Layout(gtx, chrome.Divider)
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return layoutSettingsOutlineButton(gtx, chrome, &c.aboutCopyButton, copyLabel, true, copyAction)
+						}),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return uikit.Inset{Left: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return chrome.PrimaryButton(gtx, &c.aboutRepoButton, "Open GitHub", true, repoAction)
+							})
+						}),
+					)
+				}),
+			)
 		})
 	})
 }
@@ -554,57 +851,4 @@ func (c *Component) escapePressed(gtx layout.Context) bool {
 			return true
 		}
 	}
-}
-
-func (c *Component) layoutHeader(gtx layout.Context, chrome Chrome) layout.Dimensions {
-	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle, Spacing: layout.SpaceBetween}.Layout(gtx,
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return chrome.SettingsIcon(gtx, chrome.Colors.Primary) })
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return chrome.Label(gtx, "Settings", unit.Sp(22), font.Bold, chrome.Colors.OnSurface, 1)
-				}),
-			)
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return chrome.CloseButton(gtx, &c.close, func() { c.Close() })
-		}),
-	)
-}
-
-func (c *Component) layoutTabs(gtx layout.Context, chrome Chrome) layout.Dimensions {
-	return chrome.RoundedSurface(gtx, unit.Dp(12), chrome.Colors.SurfaceContainerLow, func(gtx layout.Context) layout.Dimensions {
-		return layout.Inset{Top: 3, Bottom: 3, Left: 3, Right: 3}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			children := make([]layout.FlexChild, 0, len(tabLabels))
-			for i, label := range tabLabels {
-				i, label := i, label
-				children = append(children, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					button := &c.tabButtons[i]
-					if button.Clicked(gtx) {
-						c.activeTab = i
-					}
-					active := c.activeTab == i
-					background, foreground, weight := color.NRGBA{}, chrome.Colors.OnSurfaceVariant, font.Medium
-					if active {
-						background, foreground, weight = chrome.Colors.Surface, chrome.Colors.OnSurface, font.SemiBold
-					} else if button.Hovered() {
-						background, foreground = chrome.Colors.SurfaceContainerHigh, chrome.Colors.OnSurface
-					}
-					gtx.Constraints.Min.Y = gtx.Dp(30)
-					return button.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return chrome.RoundedSurface(gtx, unit.Dp(6), background, func(gtx layout.Context) layout.Dimensions {
-							return layout.Inset{Top: 5, Bottom: 5, Left: 8, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-									return chrome.Label(gtx, label, unit.Sp(14), weight, foreground, 1)
-								})
-							})
-						})
-					})
-				}))
-			}
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
-		})
-	})
 }

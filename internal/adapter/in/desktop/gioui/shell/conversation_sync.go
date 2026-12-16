@@ -7,6 +7,7 @@ import (
 
 	"gioui.org/layout"
 
+	"github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/component/uikit"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/controller"
 	desktopstate "github.com/phongsathornpt/protonman/internal/feature/desktop"
 )
@@ -20,17 +21,25 @@ func (s *Shell) syncConversation(state desktopstate.State) {
 	}
 	if s.activeSessionID != "" {
 		previousRef := desktopstate.SessionRef{AgentID: s.activeSessionAgentID, SessionID: s.activeSessionID}
+		previousKey := controller.SessionRefStorageKey(previousRef)
 		s.sessionScrollPositions.Put(previousRef, s.conversationUI.Timeline().Position)
 		if draft := s.conversationUI.Editor().Text(); strings.TrimSpace(draft) != "" {
-			s.rememberComposerDraft(controller.SessionRefStorageKey(previousRef), draft)
+			s.rememberComposerDraft(previousKey, draft)
 		} else {
-			s.forgetComposerDraft(controller.SessionRefStorageKey(previousRef))
+			s.forgetComposerDraft(previousKey)
+		}
+		if len(s.composerImages) > 0 {
+			s.rememberComposerImageDraft(previousKey, s.composerImages)
+		} else {
+			s.forgetComposerImageDraft(previousKey, false)
 		}
 	}
 	s.activeSessionID = state.ActiveSessionID
 	s.activeSessionAgentID = state.ActiveAgentID
 	activeRef := desktopstate.SessionRef{AgentID: state.ActiveAgentID, SessionID: state.ActiveSessionID}
-	s.setComposerText(s.takeComposerDraft(controller.SessionRefStorageKey(activeRef)))
+	activeKey := controller.SessionRefStorageKey(activeRef)
+	s.setComposerText(s.takeComposerDraft(activeKey))
+	s.composerImages = s.takeComposerImageDraft(activeKey)
 	s.closePopovers()
 	s.tailFollowBeforeOverlay = false
 	if position, ok := s.sessionScrollPositions.Get(activeRef); ok {
@@ -39,6 +48,9 @@ func (s *Shell) syncConversation(state desktopstate.State) {
 		s.conversationUI.Timeline().Position = layout.Position{}
 	}
 	s.inspectorComponent.ResetVisibility()
+	// Fresh shaper per session: drops the previous session's shaping/glyph
+	// caches instead of accumulating them across long multi-session use.
+	s.theme.Material.Shaper = uikit.NewShaper()
 	s.runtimeComponent.Widgets().RuntimeEditorKey = ""
 	clear(s.conversationResponseCache)
 	s.conversationResponseBytes = 0
@@ -51,6 +63,8 @@ func (s *Shell) syncConversation(state desktopstate.State) {
 	clear(s.conversationThinkingExpanded)
 	clear(s.conversationThinkingButtons)
 	s.conversationThinkingCache.Reset()
+	clear(s.activityExpanded)
+	clear(s.activityButtons)
 	s.toolDiffCache.Reset()
 	clear(s.permissionButtons)
 	clear(s.toolExpanded)
@@ -97,11 +111,33 @@ func (s *Shell) syncPermissionButtons(state desktopstate.State) {
 	}
 }
 
+// timelineItemRevMatches compares by revision when both items are versioned
+// (the common case: controller-minted Revs), falling back to full equality
+// for unversioned items. Revision equality plus ID equality implies content
+// equality because every content mutation mints a fresh Rev.
+func timelineItemRevMatches(a, b desktopstate.TimelineItem) bool {
+	if a.Rev != 0 && b.Rev != 0 {
+		return a.Rev == b.Rev && a.ID == b.ID
+	}
+	return a == b
+}
+
 func (s *Shell) conversationDescription(key conversationCacheKey, item desktopstate.TimelineItem) string {
-	if cached, ok := s.conversationDescriptions.Get(key); ok && cached.source == item {
+	if cached, ok := s.conversationDescriptions.Get(key); ok && timelineItemRevMatches(cached.source, item) {
 		return cached.description
 	}
 	description := conversationItemDescription(item)
-	s.conversationDescriptions.Put(key, descriptionCacheEntry{source: item, description: description})
+	s.conversationDescriptions.Put(key, descriptionCacheEntry{source: retainedDescriptionSource(item), description: description})
 	return description
+}
+
+// retainedDescriptionSource strips the payload text when the item is
+// revision-versioned: cache hits compare by Rev+ID (see
+// timelineItemRevMatches), so retaining the full text per entry only pins
+// memory (512 entries × potentially megabyte-sized texts).
+func retainedDescriptionSource(item desktopstate.TimelineItem) desktopstate.TimelineItem {
+	if item.Rev == 0 {
+		return item
+	}
+	return desktopstate.TimelineItem{Kind: item.Kind, ID: item.ID, Rev: item.Rev}
 }

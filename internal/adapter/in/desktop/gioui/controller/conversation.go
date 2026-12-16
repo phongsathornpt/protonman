@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"time"
@@ -72,6 +73,10 @@ type messageStreamKey struct {
 	agentID   string
 	sessionID string
 	kind      string
+	// messageID separates back-to-back messages of the same kind (history
+	// replay sends whole messages; without it they merge into one item).
+	// Empty for live streams, which have no per-message ID from the sender.
+	messageID string
 }
 
 const (
@@ -86,6 +91,7 @@ type sessionUpdatePayload struct {
 	SessionID string `json:"sessionId"`
 	Update    struct {
 		Kind          string            `json:"sessionUpdate"`
+		MessageID     string            `json:"messageId"`
 		ToolCallID    string            `json:"toolCallId"`
 		Title         string            `json:"title"`
 		Status        string            `json:"status"`
@@ -116,6 +122,7 @@ func (c *controller) handleACPEventFrom(source *acpclient.Client, event acpclien
 		AgentID:    agentID,
 		SessionID:  payload.SessionID,
 		Kind:       payload.Update.Kind,
+		MessageID:  payload.Update.MessageID,
 		ToolCallID: payload.Update.ToolCallID,
 		Title:      payload.Update.Title,
 		Status:     payload.Update.Status,
@@ -197,6 +204,7 @@ func (c *controller) handleACPEventFrom(source *acpclient.Client, event acpclien
 	}
 	c.applyTimelineEventLocked(timelineEvent)
 	c.revision++
+	c.timelineRevision++
 	c.mu.Unlock()
 	c.notify()
 	if update.Kind == "tool_call_update" && terminalToolStatus(update.Status) {
@@ -305,9 +313,7 @@ func (c *controller) appendMessageChunkLocked(sessionID, kind string, event desk
 		c.messageStreamBuffers = make(map[messageStreamKey]*messageStreamBuffer)
 	}
 	buffer := c.messageStreamBuffers[streamKey]
-	if buffer == nil {
-		buffer = &messageStreamBuffer{agentID: event.AgentID, sessionID: sessionID, itemID: event.Item.ID, kind: event.Item.Kind, index: -1}
-		c.messageStreamBuffers[streamKey] = buffer
+	ensureItem := func() {
 		found := false
 		if session := desktopstateSessionPointer(&c.state, sessionID, event.AgentID); session != nil {
 			for _, item := range session.Timeline {
@@ -321,6 +327,22 @@ func (c *controller) appendMessageChunkLocked(sessionID, kind string, event desk
 			event.Item.Text = ""
 			c.applyTimelineEventLocked(event)
 		}
+	}
+	if buffer == nil {
+		buffer = &messageStreamBuffer{agentID: event.AgentID, sessionID: sessionID, itemID: event.Item.ID, kind: event.Item.Kind, index: -1}
+		c.messageStreamBuffers[streamKey] = buffer
+		ensureItem()
+	} else if buffer.itemID != event.Item.ID {
+		// A new message on the same kind stream: finalize the previous
+		// item's buffered text before buffering this message's chunks, so
+		// back-to-back messages never merge into one item.
+		c.flushMessageStreamLocked(buffer)
+		buffer.itemID = event.Item.ID
+		buffer.kind = event.Item.Kind
+		buffer.index = -1
+		buffer.text.Reset()
+		buffer.truncated = false
+		ensureItem()
 	}
 	buffer.append(chunkText)
 	if buffer.timer == nil {
@@ -362,9 +384,12 @@ func (c *controller) flushMessageStream(streamKey messageStreamKey, expected *me
 	expected.timer = nil
 	if c.flushMessageStreamLocked(expected) {
 		c.revision++
-		if !c.advanceSnapshotCacheForTimelineLocked(expected.sessionID, expected.agentID) {
-			c.snapshotCache = SnapshotCache{}
-		}
+		c.timelineRevision++
+		// Best-effort eager advance; Snapshot re-validates via delta equality
+		// and falls back to a full build when other state moved. A failed
+		// advance here must not clear the cache: a timeline-only burst in
+		// another session still leaves it advanceable for the active one.
+		c.advanceSnapshotCacheForTimelineLocked(expected.sessionID, expected.agentID)
 		c.mu.Unlock()
 		c.notify()
 		return
@@ -403,6 +428,7 @@ func (c *controller) flushMessageStreamLocked(buffer *messageStreamBuffer) bool 
 	}
 	item.Streaming = true
 	if changed {
+		item.Rev = c.nextItemRev()
 		if grown > 4096 || c.timelineBytes[sessionKey] > maxSessionTimelineBytes || len(session.Timeline) > maxSessionTimelineItems {
 			c.pruneSessionTimelineTrustedLocked(session)
 		}
@@ -509,10 +535,11 @@ func (c *controller) applyTimelineEventLocked(event desktopstate.Event) {
 	var delta int
 	switch event.Kind {
 	case desktopstate.EventTimelineAppended:
+		event.Item.Rev = c.nextItemRev()
 		session.Timeline = append(session.Timeline, event.Item)
 		delta = timelineItemSize(event.Item)
 	case desktopstate.EventTimelineUpserted:
-		delta = upsertTimelineItemLocked(session, event.Item)
+		delta = c.upsertTimelineItemLocked(session, event.Item)
 	default:
 		return
 	}
@@ -525,7 +552,7 @@ func (c *controller) applyTimelineEventLocked(event desktopstate.Event) {
 // it locates, merges, and measures the item in a single pass, and it searches
 // the retained tail where streamed and tool items live so a tool-call update is
 // usually O(1) instead of rescanning the whole timeline twice.
-func upsertTimelineItemLocked(session *desktopstate.SessionState, item desktopstate.TimelineItem) int {
+func (c *controller) upsertTimelineItemLocked(session *desktopstate.SessionState, item desktopstate.TimelineItem) int {
 	if item.ID != "" {
 		for index := len(session.Timeline) - 1; index >= 0; index-- {
 			previous := session.Timeline[index]
@@ -533,12 +560,20 @@ func upsertTimelineItemLocked(session *desktopstate.SessionState, item desktopst
 				continue
 			}
 			merged := desktopstate.MergeTimelineItem(previous, item)
+			merged.Rev = c.nextItemRev()
 			session.Timeline[index] = merged
 			return timelineItemSize(merged) - timelineItemSize(previous)
 		}
 	}
+	item.Rev = c.nextItemRev()
 	session.Timeline = append(session.Timeline, item)
 	return timelineItemSize(item)
+}
+
+// nextItemRev mints a fresh TimelineItem revision. Caller must hold c.mu.
+func (c *controller) nextItemRev() uint64 {
+	c.timelineRevCounter++
+	return c.timelineRevCounter
 }
 
 func (c *controller) applyStagedHistoryEventsLocked(sessionID string, events []desktopstate.Event, agentIDs ...string) {
@@ -584,6 +619,7 @@ func (c *controller) applyStagedHistoryEventsLocked(sessionID string, events []d
 		if !keep {
 			continue
 		}
+		bounded.Item.Rev = c.nextItemRev()
 		session.Timeline = append(session.Timeline, bounded.Item)
 		c.timelineBytes[sessionKey] += timelineItemSize(bounded.Item)
 	}
@@ -720,17 +756,35 @@ func (c *controller) eventsForSessionUpdateLocked(payload sessionUpdatePayload, 
 		if update.Text == "" {
 			return desktopstate.Event{}, false
 		}
-		streamKey := messageStreamKey{agentID: update.AgentID, sessionID: update.SessionID, kind: update.Kind}
+		itemKind := desktopstate.TimelineUser
+		if update.Kind == "agent_message_chunk" {
+			itemKind = desktopstate.TimelineAssistant
+		}
+		// History replay sends one whole stored message per notification.
+		// Each must become its own timeline item: sharing the live stream
+		// item would concatenate consecutive messages (e.g. Historical
+		// tool notices) into a single item with no separator.
+		if sess, ok := SessionByID(c.state, update.SessionID, update.AgentID); ok &&
+			c.histories[desktopSessionStorageKey(c.state, sess.Ref())] == HistoryStateLoading {
+			return desktopstate.Event{
+				Kind:      desktopstate.EventTimelineAppended,
+				AgentID:   update.AgentID,
+				SessionID: update.SessionID,
+				Item: desktopstate.TimelineItem{
+					Kind:      itemKind,
+					ID:        c.nextTimelineIDLocked(update.SessionID, update.Kind),
+					Text:      update.Text,
+					Streaming: true,
+				},
+			}, true
+		}
+		streamKey := messageStreamKey{agentID: update.AgentID, sessionID: update.SessionID, kind: update.Kind, messageID: update.MessageID}
 		itemID := c.messageStreams[streamKey]
 		eventKind := desktopstate.EventTimelineUpserted
 		if itemID == "" {
 			eventKind = desktopstate.EventTimelineAppended
 			itemID = c.nextTimelineIDLocked(update.SessionID, update.Kind)
 			c.messageStreams[streamKey] = itemID
-		}
-		itemKind := desktopstate.TimelineUser
-		if update.Kind == "agent_message_chunk" {
-			itemKind = desktopstate.TimelineAssistant
 		}
 		return desktopstate.Event{
 			Kind:      eventKind,
@@ -1043,6 +1097,14 @@ func (c *controller) resumeKnownSessions(client *acpclient.Client) {
 		if c.ctx.Err() != nil {
 			return
 		}
+		// Only the active session needs its runtime restored up front:
+		// resume makes the session resident (full history in server memory)
+		// and every other session's runtime is re-read on selection via
+		// session/load. Resuming all sessions at startup made the server
+		// retain every session in the workspace indefinitely.
+		if session.ID != activeSessionID {
+			continue
+		}
 		workspace := strings.TrimSpace(session.Workspace)
 		if workspace == "" && defaultWorkspace != "" {
 			wsKey := sessionWorkspaceKey(defaultWorkspace)
@@ -1110,10 +1172,6 @@ func (c *controller) resumeKnownSessions(client *acpclient.Client) {
 			}
 		}
 	}
-}
-
-func (c *controller) sendPrompt(text string) {
-	c.SendExpandedPrompt(ExpandedPrompt{DisplayText: text, TurnPrompt: text})
 }
 
 // expandedPromptBlocked reports why a prompt cannot be sent right now. An empty
@@ -1436,6 +1494,14 @@ func (c *controller) pruneSessionRuntimeLocked() {
 // loaded idle transcripts resident. Inactive running sessions must reload because
 // their updates are not applied while another session is selected.
 func (c *controller) pruneInactiveSessionHistoryLocked(activeSessionID, previousSessionID string, refs ...desktopstate.SessionRef) {
+	evictedTimeline := false
+	defer func() {
+		if evictedTimeline && c.claimFreeOSMemory() {
+			// Async: this runs under c.mu during session switches; forcing
+			// GC synchronously would stall the switch on the layout path.
+			go debug.FreeOSMemory()
+		}
+	}()
 	activeAgentID, previousAgentID := "", ""
 	if len(refs) > 0 {
 		activeAgentID = refs[0].AgentID
@@ -1459,15 +1525,20 @@ func (c *controller) pruneInactiveSessionHistoryLocked(activeSessionID, previous
 		delete(c.historyStagingTruncated, sessionKey)
 		for streamKey := range c.messageStreams {
 			if streamKey.sessionID == session.ID && (streamKey.agentID == "" || streamKey.agentID == session.AgentID) {
-				if buffer := c.messageStreamBuffers[streamKey]; buffer != nil && buffer.timer != nil {
-					buffer.timer.Stop()
+				if buffer, bufferKey := c.streamBufferForItemLocked(c.messageStreams[streamKey]); buffer != nil {
+					if buffer.timer != nil {
+						buffer.timer.Stop()
+					}
+					delete(c.messageStreamBuffers, bufferKey)
 				}
-				delete(c.messageStreamBuffers, streamKey)
 				delete(c.messageStreams, streamKey)
 			}
 		}
 		if session.ID == previousSessionID && (previousAgentID == "" || session.AgentID == previousAgentID) && c.histories[sessionKey] == HistoryStateLoaded && !SessionBusy(session.Status) {
 			continue
+		}
+		if session.Timeline != nil {
+			evictedTimeline = true
 		}
 		session.Timeline = nil
 		session.HistoryTruncated = false
@@ -1514,6 +1585,19 @@ func (c *controller) nextTimelineIDLocked(sessionID, prefix string) string {
 	return fmt.Sprintf("%s-%d", prefix, c.messageSequence[sessionID])
 }
 
+// streamBufferForItemLocked finds the live buffer for a timeline item.
+// Buffers are keyed by (agent, session, kind) while messageStreams may carry
+// a per-message ID, so key equality is not guaranteed — match on the item the
+// buffer is accumulating. Caller must hold c.mu.
+func (c *controller) streamBufferForItemLocked(itemID string) (*messageStreamBuffer, messageStreamKey) {
+	for key, buffer := range c.messageStreamBuffers {
+		if buffer.itemID == itemID {
+			return buffer, key
+		}
+	}
+	return nil, messageStreamKey{}
+}
+
 func (c *controller) clearMessageStreamsLocked(sessionID string, agentIDs ...string) {
 	agentID := ""
 	if len(agentIDs) > 0 {
@@ -1525,14 +1609,14 @@ func (c *controller) clearMessageStreamsLocked(sessionID string, agentIDs ...str
 			continue
 		}
 		itemID := c.messageStreams[streamKey]
-		buffer := c.messageStreamBuffers[streamKey]
+		buffer, bufferKey := c.streamBufferForItemLocked(itemID)
 		if buffer != nil {
 			if buffer.timer != nil {
 				buffer.timer.Stop()
 				buffer.timer = nil
 			}
 			c.flushMessageStreamLocked(buffer)
-			delete(c.messageStreamBuffers, streamKey)
+			delete(c.messageStreamBuffers, bufferKey)
 		}
 		if session != nil {
 			index := -1

@@ -9,8 +9,3 @@ type Capabilities struct {
 	UserNamespaces bool
 	Bubblewrap     bool
 }
-
-// SupportsLandlock reports whether the kernel exposes the Landlock ABI.
-func (c Capabilities) SupportsLandlock() bool {
-	return c.LandlockABI > 0
-}

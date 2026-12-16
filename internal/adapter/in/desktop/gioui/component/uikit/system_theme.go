@@ -91,45 +91,33 @@ func queryOSDarkMode() bool {
 	}
 }
 
-// ResolveThemeMode maps a configured theme identifier (e.g. "system", "dark", "light", "slate-dark", "slate-light")
-// to a concrete theme palette ("dark", "light", "slate-dark", "slate-light") supported by newTheme.
+// ResolveThemeMode maps a configured theme identifier to a concrete Catppuccin
+// flavor. System follows the OS appearance (Latte light / Mocha dark).
 func ResolveThemeMode(configured string, isDark bool) string {
-	configured = strings.ToLower(strings.TrimSpace(configured))
-	switch configured {
-	case "system", "auto", "device", "":
+	normalized := NormalizeThemeMode(configured)
+	if normalized == "system" {
 		if isDark {
-			return "dark"
+			return "mocha"
 		}
-		return "light"
-	case "dark", "light", "slate-dark", "slate-light":
-		return configured
-	default:
-		if strings.Contains(configured, "dark") {
-			return "dark"
-		}
-		if strings.Contains(configured, "light") {
-			return "light"
-		}
-		if isDark {
-			return "dark"
-		}
-		return "light"
+		return "latte"
 	}
+	return normalized
 }
 
 func NormalizeThemeMode(value string) string {
 	value = strings.ToLower(strings.TrimSpace(value))
+	value = normalizeLegacyTheme(value)
 	switch value {
 	case "system", "auto", "device", "":
 		return "system"
-	case "dark", "light", "slate-dark", "slate-light":
+	case "latte", "frappe", "macchiato", "mocha":
 		return value
 	}
 	if strings.Contains(value, "dark") {
-		return "dark"
+		return "mocha"
 	}
 	if strings.Contains(value, "light") {
-		return "light"
+		return "latte"
 	}
 	return "system"
 }

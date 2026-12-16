@@ -81,7 +81,13 @@ type Snapshot struct {
 type SnapshotCache struct {
 	valid    bool
 	revision uint64
-	value    Snapshot
+	// timelineRevision is the controller's timeline-only revision counter at
+	// cache time. The cache may be path-copied forward iff every revision
+	// bump since then was timeline-only (delta equality), which is what lets
+	// tool/subagent bursts between stream flushes reuse the cache instead of
+	// forcing a full ClonePresentationState.
+	timelineRevision uint64
+	value            Snapshot
 }
 
 type controller struct {
@@ -136,7 +142,19 @@ type controller struct {
 
 	creatingSession bool
 	revision        uint64
-	snapshotCache   SnapshotCache
+	// timelineRevision counts only revision bumps whose mutations are confined
+	// to a single session's Timeline/Subagents/HistoryTruncated (stream
+	// flushes and session-update timeline events). See SnapshotCache.
+	timelineRevision uint64
+	// timelineRevCounter mints unique TimelineItem Rev values (see
+	// TimelineItem.Rev). Unique-per-mutation counters (not per-item +1) keep
+	// history reloads collision-free against render caches.
+	timelineRevCounter uint64
+	snapshotCache      SnapshotCache
+	// lastFreeOSMemoryNano debounces forced heap returns (startup settle and
+	// session-switch evictions): live heap is small (~53MB) but arena pages
+	// touched by startup transients otherwise stay resident for minutes.
+	lastFreeOSMemoryNano atomic.Int64
 
 	// lifecycleMu guards admission of background work. It is deliberately
 	// separate from mu so spawning never contends with (or re-enters) the state
@@ -188,7 +206,40 @@ func New(parent context.Context, onChange func(), integrations app.MCPIntegratio
 		instance.loadPreferences()
 	}
 	instance.spawn(func() { instance.run() })
+	// Return startup-transient heap pages (session list parse, first
+	// snapshot clones) once the initial load settles instead of letting the
+	// scavenger dribble them back over minutes.
+	instance.spawn(func() {
+		timer := time.NewTimer(10 * time.Second)
+		defer timer.Stop()
+		select {
+		case <-instance.ctx.Done():
+		case <-timer.C:
+			instance.freeOSMemory()
+		}
+	})
 	return instance
+}
+
+// claimFreeOSMemory reports whether the caller won the debounce slot for a
+// forced heap return (at most one per 5s).
+func (c *controller) claimFreeOSMemory() bool {
+	now := time.Now().UnixNano()
+	for {
+		last := c.lastFreeOSMemoryNano.Load()
+		if last != 0 && now-last < int64(5*time.Second) {
+			return false
+		}
+		if c.lastFreeOSMemoryNano.CompareAndSwap(last, now) {
+			return true
+		}
+	}
+}
+
+func (c *controller) freeOSMemory() {
+	if c.claimFreeOSMemory() {
+		debug.FreeOSMemory()
+	}
 }
 
 func (c *controller) context() context.Context {
@@ -333,6 +384,10 @@ func (c *controller) Snapshot() Snapshot {
 	if c.snapshotCache.valid && c.snapshotCache.revision == c.revision {
 		return c.snapshotCache.value
 	}
+	if c.snapshotCache.valid && c.advanceSnapshotCacheForTimelineLocked(c.state.ActiveSessionID, c.state.ActiveAgentID) {
+		return c.snapshotCache.value
+	}
+	c.snapshotCache = SnapshotCache{}
 	snapshot := Snapshot{
 		State:                 desktopstate.ClonePresentationState(c.state),
 		Connection:            c.connection,
@@ -370,6 +425,7 @@ func (c *controller) Snapshot() Snapshot {
 	}
 	c.snapshotCache.valid = true
 	c.snapshotCache.revision = c.revision
+	c.snapshotCache.timelineRevision = c.timelineRevision
 	c.snapshotCache.value = snapshot
 	return snapshot
 }
@@ -395,16 +451,20 @@ func (c *controller) setAgentAvailableModelsLocked(agentID string, models []stri
 }
 
 // advanceSnapshotCacheForTimelineLocked reuses the cached presentation snapshot
-// when a stream flush changed only one session's timeline. It path-copies the
-// sessions slice and the active timeline, keeping snapshots already returned to
-// the UI immutable while avoiding clones of unrelated state.
+// when every revision bump since it was built was timeline-only for the given
+// session (delta equality between revision and timelineRevision). It
+// path-copies the sessions slice and that session's timeline/subagents from
+// live state, keeping snapshots already returned to the UI immutable while
+// avoiding clones of unrelated state.
 func (c *controller) advanceSnapshotCacheForTimelineLocked(sessionID string, agentIDs ...string) bool {
 	cache := &c.snapshotCache
 	agentID := ProtonmanAgentID
 	if len(agentIDs) > 0 && agentIDs[0] != "" {
 		agentID = agentIDs[0]
 	}
-	if !cache.valid || cache.revision+1 != c.revision || cache.value.State.ActiveSessionID != sessionID || cache.value.State.ActiveAgentID != agentID {
+	if !cache.valid || cache.revision > c.revision ||
+		c.revision-cache.revision != c.timelineRevision-cache.timelineRevision ||
+		cache.value.State.ActiveSessionID != sessionID || cache.value.State.ActiveAgentID != agentID {
 		return false
 	}
 	index, ok := sessionIndex(cache.value.State.Sessions, sessionID, agentID)
@@ -418,13 +478,19 @@ func (c *controller) advanceSnapshotCacheForTimelineLocked(sessionID string, age
 
 	next := cache.value
 	next.State.Sessions = slices.Clone(cache.value.State.Sessions)
+	// Delta equality guarantees the only live mutations since the cache build
+	// are this session's Timeline/Subagents/HistoryTruncated (the classified
+	// timeline-only bump sites mutate nothing else), so overlay just those
+	// onto the cached session, which was deep-cloned at build time.
 	nextSession := next.State.Sessions[index]
 	nextSession.Timeline = slices.Clone(live.Timeline)
+	nextSession.Subagents = slices.Clone(live.Subagents)
 	nextSession.HistoryTruncated = live.HistoryTruncated
 	next.State.Sessions[index] = nextSession
 	next.Revision = c.revision
 	cache.value = next
 	cache.revision = c.revision
+	cache.timelineRevision = c.timelineRevision
 	return true
 }
 
@@ -465,14 +531,62 @@ func (c *controller) SelectSessionForAgent(agentID, sessionID string) {
 	c.RefreshActiveSession(true)
 }
 
-// SelectProject selects the project that owns Protonman sessions in the sidebar.
+// SelectProject selects the project that owns Protonman sessions in the sidebar,
+// scopes the list to it, and auto-selects that project's most recently active
+// session. A project with no sessions clears the active selection.
 func (c *controller) SelectProject(projectID string) {
+	projectID = strings.TrimSpace(projectID)
+	if projectID == "" {
+		return
+	}
 	c.mu.Lock()
+	previousSessionID := c.state.ActiveSessionID
+	previousAgentID := c.state.ActiveAgentID
 	c.state.ActiveProjectID = projectID
+	latest, ok := latestSessionForProject(c.state.Sessions, projectID)
+	if ok {
+		desktopstate.Apply(&c.state, desktopstate.Event{
+			Kind:      desktopstate.EventSessionSelected,
+			AgentID:   latest.AgentID,
+			SessionID: latest.ID,
+		})
+	} else {
+		c.state.ActiveSessionID = ""
+		c.state.ActiveAgentID = ""
+	}
+	activeSessionID := c.state.ActiveSessionID
+	activeAgentID := c.state.ActiveAgentID
+	c.pruneInactiveSessionHistoryLocked(activeSessionID, previousSessionID,
+		desktopstate.SessionRef{AgentID: activeAgentID, SessionID: activeSessionID},
+		desktopstate.SessionRef{AgentID: previousAgentID, SessionID: previousSessionID},
+	)
 	c.revision++
 	c.snapshotCache = SnapshotCache{}
 	c.mu.Unlock()
 	c.notify()
+	c.loadSessionHistory(activeSessionID)
+	c.RefreshActiveSession(true)
+}
+
+func latestSessionForProject(sessions []desktopstate.SessionState, projectID string) (desktopstate.SessionState, bool) {
+	var latest desktopstate.SessionState
+	found := false
+	for _, session := range sessions {
+		if session.ProjectID != projectID {
+			continue
+		}
+		if !found {
+			latest, found = session, true
+			continue
+		}
+		switch {
+		case session.LastActivityAt.After(latest.LastActivityAt):
+			latest = session
+		case session.LastActivityAt.Equal(latest.LastActivityAt) && (session.ID < latest.ID || (session.ID == latest.ID && session.AgentID < latest.AgentID)):
+			latest = session
+		}
+	}
+	return latest, found
 }
 
 // DeleteSessionAsync removes a session without blocking the UI goroutine.

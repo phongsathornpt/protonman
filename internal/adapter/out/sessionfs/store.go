@@ -71,6 +71,100 @@ func (s *FileStore) Load(ctx context.Context, sessionID string) (State, bool, er
 	return state, true, nil
 }
 
+// LoadSummary reads only the fields ListSummaries needs, streaming the
+// messages array element by element instead of materializing every message:
+// it captures the preview from the first user message and counts the rest.
+// Startup listing hundreds of sessions previously parsed every full state
+// (all messages) per session and inflated peak heap with transient clones.
+func (s *FileStore) LoadSummary(ctx context.Context, sessionID string) (Summary, bool, error) {
+	if err := session.ValidateID(sessionID); err != nil {
+		return Summary{}, false, err
+	}
+	if err := ctx.Err(); err != nil {
+		return Summary{}, false, fmt.Errorf("before loading session summary: %w", err)
+	}
+	file, err := os.Open(s.path(sessionID))
+	if errors.Is(err, os.ErrNotExist) {
+		return Summary{}, false, nil
+	}
+	if err != nil {
+		return Summary{}, false, fmt.Errorf("open session state: %w", err)
+	}
+	defer file.Close()
+
+	summary := Summary{ID: sessionID}
+	dec := json.NewDecoder(file)
+	if err := decodeSummaryObject(dec, &summary); err != nil {
+		return Summary{}, false, fmt.Errorf("decode session state: %w", err)
+	}
+	return summary, true, nil
+}
+
+func decodeSummaryObject(dec *json.Decoder, summary *Summary) error {
+	token, err := dec.Token()
+	if err != nil {
+		return err
+	}
+	if delim, ok := token.(json.Delim); !ok || delim != '{' {
+		return fmt.Errorf("expected state object")
+	}
+	for dec.More() {
+		keyToken, err := dec.Token()
+		if err != nil {
+			return err
+		}
+		key, _ := keyToken.(string)
+		switch key {
+		case "workspace_key":
+			err = dec.Decode(&summary.WorkspaceKey)
+		case "workspace_name":
+			err = dec.Decode(&summary.WorkspaceName)
+		case "created_at":
+			err = dec.Decode(&summary.CreatedAt)
+		case "updated_at":
+			err = dec.Decode(&summary.UpdatedAt)
+		case "agent_profile":
+			err = dec.Decode(&summary.AgentProfile)
+		case "reasoning_effort":
+			err = dec.Decode(&summary.ReasoningEffort)
+		case "low_concurrency_mode":
+			err = dec.Decode(&summary.LowConcurrencyMode)
+		case "messages":
+			err = decodeSummaryMessages(dec, summary)
+		default:
+			var skip json.RawMessage
+			err = dec.Decode(&skip)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	_, err = dec.Token()
+	return err
+}
+
+func decodeSummaryMessages(dec *json.Decoder, summary *Summary) error {
+	token, err := dec.Token()
+	if err != nil {
+		return err
+	}
+	if delim, ok := token.(json.Delim); !ok || delim != '[' {
+		return fmt.Errorf("expected messages array")
+	}
+	for dec.More() {
+		var message session.Message
+		if err := dec.Decode(&message); err != nil {
+			return err
+		}
+		summary.MessageCount++
+		if summary.Preview == "" {
+			summary.Preview = session.Preview([]session.Message{message})
+		}
+	}
+	_, err = dec.Token()
+	return err
+}
+
 func (s *FileStore) LatestSession(ctx context.Context, prefix string) (string, State, bool, error) {
 	ids, err := s.List(ctx, prefix)
 	if err != nil {
@@ -284,19 +378,14 @@ func (s *FileStore) ListSummaries(ctx context.Context, options ListOptions) ([]S
 	}
 	summaries := make([]Summary, 0, len(ids))
 	for _, id := range ids {
-		state, found, loadErr := s.Load(ctx, id)
+		summary, found, loadErr := s.LoadSummary(ctx, id)
 		if loadErr != nil || !found {
 			continue
 		}
-		if options.WorkspaceKey != "" && state.WorkspaceKey != options.WorkspaceKey {
+		if options.WorkspaceKey != "" && summary.WorkspaceKey != options.WorkspaceKey {
 			continue
 		}
-		summaries = append(summaries, Summary{
-			ID: id, WorkspaceKey: state.WorkspaceKey, WorkspaceName: state.WorkspaceName,
-			CreatedAt: state.CreatedAt, UpdatedAt: state.UpdatedAt, AgentProfile: state.AgentProfile,
-			ReasoningEffort: state.ReasoningEffort, LowConcurrencyMode: state.LowConcurrencyMode,
-			MessageCount: len(state.Messages), Preview: session.Preview(state.Messages),
-		})
+		summaries = append(summaries, summary)
 	}
 	sort.Slice(summaries, func(i, j int) bool {
 		if summaries[i].UpdatedAt.Equal(summaries[j].UpdatedAt) {
