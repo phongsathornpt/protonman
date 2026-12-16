@@ -19,8 +19,8 @@ import (
 // still corresponds to a visible timeline item.
 const (
 	maxComposerDrafts                    = 32
-	maxConversationCacheEntries          = 512
-	maxConversationCacheBytes            = 4 << 20
+	maxConversationCacheEntries          = 128
+	maxConversationCacheBytes            = 512 << 10
 	maxConversationTextWidth     unit.Dp = uikit.TimelineTextMaxWidth
 	maxConversationExpansionKeys         = 256
 	// maxMarkdownRenderBytes bounds what gets shaped through the markdown
@@ -29,17 +29,17 @@ const (
 	// the paged plain-text path instead; profiling showed a 100 KiB message
 	// shaping every frame dominated mixed-prose frame time.
 	maxMarkdownRenderBytes        = 16 << 10
-	maxResponseSplitCacheEntries  = 128
-	maxResponseSplitCacheBytes    = 2 << 20
+	maxResponseSplitCacheEntries  = 48
+	maxResponseSplitCacheBytes    = 512 << 10
 	maxResponseSplitSourceBytes   = 256 << 10
 	responseSplitRetainedEstimate = 96
 	markdownSpanRetainedEstimate  = 192
-	maxToolDiffCacheEntries       = 512
-	maxThinkingParseCacheEntries  = 512
+	maxToolDiffCacheEntries       = 128
+	maxThinkingParseCacheEntries  = 128
 	// Caps the per-item accessibility description memo; conversation frames
 	// rebuild visible descriptions every redraw, which dominated frame
 	// allocations in tool-heavy sessions.
-	maxConversationDescriptionCacheEntries = 512
+	maxConversationDescriptionCacheEntries = 128
 	// Paged large-message geometry. Previews and pages stay small so a fully
 	// expanded message shapes at most one bounded page per frame.
 	maxMessagePreviewBytes   = 8 << 10

@@ -47,7 +47,12 @@ func (s *Shell) parsedThinkingRev(key conversationCacheKey, text string, rev uin
 		return cached.parsed
 	}
 	parsed := parseAssistantThinking(text)
-	s.conversationThinkingCache.Put(key, thinkingParseCacheEntry{source: text, rev: rev, parsed: parsed})
+	retained := text
+	if rev != 0 {
+		// Rev-keyed hits never read source; don't pin the full text.
+		retained = ""
+	}
+	s.conversationThinkingCache.Put(key, thinkingParseCacheEntry{source: retained, rev: rev, parsed: parsed})
 	return parsed
 }
 

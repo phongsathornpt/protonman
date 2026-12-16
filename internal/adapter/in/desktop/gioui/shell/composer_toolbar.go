@@ -213,7 +213,7 @@ func (s *Shell) layoutComposerContextChips(gtx layout.Context, session desktopst
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return s.layoutComposerOptionChip(gtx, composerOptionChip{
 				button: &widgets.ModelChipButton, label: modelLabel, tooltip: "Change model (Alt+M)",
-				background: s.theme.Colors.SecondaryContainer, foreground: s.theme.Colors.OnSecondaryContainer,
+				background: s.theme.Colors.SurfaceContainerHigh, foreground: s.theme.Colors.OnSurfaceVariant,
 				active: widgets.ModelPopoverVisible, enabled: enabled, style: style,
 				onClick: func(ctx layout.Context) {
 					if widgets.ModelPopoverVisible {
@@ -229,7 +229,7 @@ func (s *Shell) layoutComposerContextChips(gtx layout.Context, session desktopst
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return s.layoutComposerOptionChip(gtx, composerOptionChip{
 				button: &widgets.ReasoningChipButton, label: style.reasoningLabel + reasoning, tooltip: "Change reasoning effort (Alt+R)",
-				background: s.theme.Colors.TertiaryContainer, foreground: s.theme.Colors.OnTertiaryContainer,
+				background: s.theme.Colors.SurfaceContainerHigh, foreground: s.theme.Colors.OnSurfaceVariant,
 				active: widgets.ReasoningPopoverVisible, enabled: enabled, style: style,
 				onClick: func(ctx layout.Context) {
 					if widgets.ReasoningPopoverVisible {

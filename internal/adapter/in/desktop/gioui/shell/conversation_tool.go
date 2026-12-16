@@ -54,8 +54,13 @@ func (s *Shell) toolDiffInfoRev(toolKey, text string, rev uint64) toolDiffCacheE
 		return cached
 	}
 	res := conversationcomponent.ToolDiffInfo(nil, toolKey, text)
+	retained := res.Source
+	if rev != 0 {
+		// Rev-keyed hits never read source; don't pin the full tool output.
+		retained = ""
+	}
 	entry := toolDiffCacheEntry{
-		source:    res.Source,
+		source:    retained,
 		rev:       rev,
 		isDiff:    res.IsDiff,
 		filename:  res.Filename,
@@ -224,7 +229,7 @@ func (s *Shell) layoutToolOutputBody(gtx layout.Context, key conversationCacheKe
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return uikit.Inset{Top: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return s.layoutLabel(gtx, text, textBodySmall, font.Normal, s.theme.Colors.OnSurfaceVariant, 0)
+					return s.layoutMonoLabel(gtx, text, textBodySmall, font.Normal, s.theme.Colors.OnSurfaceVariant, 0)
 				})
 			}),
 		)
@@ -235,7 +240,7 @@ func (s *Shell) layoutToolOutputBody(gtx layout.Context, key conversationCacheKe
 	if !expanded {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return s.layoutLabel(gtx, largeMessagePreview(text), textBodySmall, font.Normal, s.theme.Colors.OnSurfaceVariant, largeMessagePreviewLines)
+				return s.layoutMonoLabel(gtx, largeMessagePreview(text), textBodySmall, font.Normal, s.theme.Colors.OnSurfaceVariant, largeMessagePreviewLines)
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return s.layoutButton(gtx, &pages.collapse, "Show full output", true, func() {
@@ -264,7 +269,7 @@ func (s *Shell) layoutToolOutputBody(gtx layout.Context, key conversationCacheKe
 			)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return s.layoutLabel(gtx, pageText, textBodySmall, font.Normal, s.theme.Colors.OnSurfaceVariant, 0)
+			return s.layoutMonoLabel(gtx, pageText, textBodySmall, font.Normal, s.theme.Colors.OnSurfaceVariant, 0)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			label := "Part " + strconv.Itoa(current+1) + " of " + strconv.Itoa(pageCount)
@@ -453,7 +458,7 @@ func (s *Shell) layoutDiffLine(gtx layout.Context, line string) layout.Dimension
 
 	content := func(gtx layout.Context) layout.Dimensions {
 		return uikit.Inset{Top: 1, Bottom: 1, Left: 4, Right: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return s.layoutLabel(gtx, line, textBodySmall, font.Normal, lineColor, 1)
+			return s.layoutMonoLabel(gtx, line, textBodySmall, font.Normal, lineColor, 1)
 		})
 	}
 

@@ -151,6 +151,10 @@ type controller struct {
 	// history reloads collision-free against render caches.
 	timelineRevCounter uint64
 	snapshotCache      SnapshotCache
+	// lastFreeOSMemoryNano debounces forced heap returns (startup settle and
+	// session-switch evictions): live heap is small (~53MB) but arena pages
+	// touched by startup transients otherwise stay resident for minutes.
+	lastFreeOSMemoryNano atomic.Int64
 
 	// lifecycleMu guards admission of background work. It is deliberately
 	// separate from mu so spawning never contends with (or re-enters) the state
@@ -202,7 +206,40 @@ func New(parent context.Context, onChange func(), integrations app.MCPIntegratio
 		instance.loadPreferences()
 	}
 	instance.spawn(func() { instance.run() })
+	// Return startup-transient heap pages (session list parse, first
+	// snapshot clones) once the initial load settles instead of letting the
+	// scavenger dribble them back over minutes.
+	instance.spawn(func() {
+		timer := time.NewTimer(10 * time.Second)
+		defer timer.Stop()
+		select {
+		case <-instance.ctx.Done():
+		case <-timer.C:
+			instance.freeOSMemory()
+		}
+	})
 	return instance
+}
+
+// claimFreeOSMemory reports whether the caller won the debounce slot for a
+// forced heap return (at most one per 5s).
+func (c *controller) claimFreeOSMemory() bool {
+	now := time.Now().UnixNano()
+	for {
+		last := c.lastFreeOSMemoryNano.Load()
+		if last != 0 && now-last < int64(5*time.Second) {
+			return false
+		}
+		if c.lastFreeOSMemoryNano.CompareAndSwap(last, now) {
+			return true
+		}
+	}
+}
+
+func (c *controller) freeOSMemory() {
+	if c.claimFreeOSMemory() {
+		debug.FreeOSMemory()
+	}
 }
 
 func (c *controller) context() context.Context {

@@ -59,7 +59,11 @@ type Server struct {
 	writeMu                sync.Mutex
 	sessions               map[string]*Session
 	sessionDirectories     map[string][]string
-	permissionSeq          uint64
+	// sessionOrder tracks resident sessions LRU→MRU for bounded residency:
+	// each resident session holds its full message history in memory, and
+	// clients may touch hundreds of sessions.
+	sessionOrder  []string
+	permissionSeq uint64
 	// output is the transport used for server-initiated requests such as
 	// session/request_permission. It is set for the duration of Serve.
 	output io.Writer
