@@ -35,10 +35,12 @@ type providerDeletedMsg struct {
 
 type providerItemKind int
 
+// providerItemKind mirrors provider.SelectionKind values via cast below;
+// blanks preserve iota positions for the kinds not used in this pane.
 const (
-	providerItemConfigured providerItemKind = iota
+	_ providerItemKind = iota
 	providerItemPreset
-	providerItemCustom
+	_
 )
 
 type providerSelectItem struct {

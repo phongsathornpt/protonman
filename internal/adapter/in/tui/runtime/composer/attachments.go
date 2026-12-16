@@ -34,11 +34,6 @@ type State struct {
 	images []image
 }
 
-// NewState returns an empty attachment state.
-func NewState() State {
-	return State{}
-}
-
 // Len reports how many attachments are staged.
 func (s *State) Len() int {
 	if s == nil {

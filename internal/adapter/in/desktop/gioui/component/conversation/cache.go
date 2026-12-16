@@ -6,48 +6,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"gioui.org/widget"
-	"gioui.org/x/richtext"
-
 	desktopstate "github.com/phongsathornpt/protonman/internal/feature/desktop"
 )
-
-type CacheKey struct {
-	SessionID string
-	ItemID    string
-	Kind      desktopstate.TimelineKind
-}
-
-type DisclosureButtons struct {
-	Show     widget.Clickable
-	Previous widget.Clickable
-	Next     widget.Clickable
-	Collapse widget.Clickable
-}
-
-type DescriptionCacheEntry struct {
-	Source      desktopstate.TimelineItem
-	Description string
-}
-
-type MarkdownCacheEntry struct {
-	Source string
-	Spans  []richtext.SpanStyle
-	Bytes  int
-	Plain  bool
-}
-
-type CodeCacheEntry struct {
-	Source string
-	Lang   string
-	Spans  []richtext.SpanStyle
-	Bytes  int
-}
-
-type ResponseCacheEntry struct {
-	Source string
-	Blocks []MarkdownBlock
-}
 
 func ItemDescription(item desktopstate.TimelineItem) string {
 	var parts [4]string

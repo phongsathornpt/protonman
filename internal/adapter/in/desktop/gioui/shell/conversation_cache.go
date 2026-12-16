@@ -19,7 +19,6 @@ import (
 // still corresponds to a visible timeline item.
 const (
 	maxComposerDrafts                    = 32
-	maxStreamingTextBytes                = 1 << 10
 	maxConversationCacheEntries          = 512
 	maxConversationCacheBytes            = 4 << 20
 	maxConversationTextWidth     unit.Dp = uikit.TimelineTextMaxWidth
