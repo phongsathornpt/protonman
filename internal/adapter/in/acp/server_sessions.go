@@ -17,11 +17,93 @@ import (
 	"github.com/phongsathornpt/protonman/pkg/proton-sdk/domain"
 )
 
+// maxResidentSessions bounds how many sessions the server keeps in memory.
+// Evicted sessions persist state and reload transparently on next use via
+// loadSession, so clients cannot observe the eviction except as latency.
+const maxResidentSessions = 16
+
 func (s *Server) lookupSession(sessionID string) (*Session, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	sess, ok := s.sessions[sessionID]
+	if ok {
+		s.touchSessionLocked(sessionID)
+	}
 	return sess, ok
+}
+
+// touchSessionLocked marks a resident session most-recently-used.
+// Caller must hold s.mu.
+func (s *Server) touchSessionLocked(sessionID string) {
+	for index, id := range s.sessionOrder {
+		if id == sessionID {
+			s.sessionOrder = append(s.sessionOrder[:index], s.sessionOrder[index+1:]...)
+			break
+		}
+	}
+	s.sessionOrder = append(s.sessionOrder, sessionID)
+}
+
+// removeSessionOrderLocked drops a session from the residency order.
+// Caller must hold s.mu.
+func (s *Server) removeSessionOrderLocked(sessionID string) {
+	for index, id := range s.sessionOrder {
+		if id == sessionID {
+			s.sessionOrder = append(s.sessionOrder[:index], s.sessionOrder[index+1:]...)
+			return
+		}
+	}
+}
+
+// evictIdleSessions unloads least-recently-used idle sessions beyond the
+// residency cap, keeping keepID (the just-loaded session) resident. Victims
+// are selected under lock but saved/closed after unlocking: saveState takes
+// the session lock and performs I/O, and sessionIsActive would invert the
+// s.mu → sess.mu ordering used elsewhere.
+func (s *Server) evictIdleSessions(ctx context.Context, keepID string) {
+	for {
+		s.mu.Lock()
+		if len(s.sessions) <= maxResidentSessions {
+			s.mu.Unlock()
+			return
+		}
+		candidates := append([]string(nil), s.sessionOrder...)
+		s.mu.Unlock()
+
+		var victimID string
+		var victim *Session
+		for _, id := range candidates {
+			if id == keepID {
+				continue
+			}
+			s.mu.Lock()
+			sess := s.sessions[id]
+			s.mu.Unlock()
+			if sess == nil || sessionIsActive(sess) {
+				continue
+			}
+			s.mu.Lock()
+			if current := s.sessions[id]; current != sess {
+				s.mu.Unlock()
+				continue
+			}
+			delete(s.sessions, id)
+			delete(s.sessionDirectories, id)
+			s.removeSessionOrderLocked(id)
+			s.mu.Unlock()
+			victimID, victim = id, sess
+			break
+		}
+		if victim == nil {
+			return
+		}
+		_ = victim.saveStateDetached(ctx)
+		victim.Cancel()
+		teardownCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		_, _ = s.agents.ForSession(victimID).CancelSessionAndWait(teardownCtx)
+		cancel()
+		_ = victim.Close()
+	}
 }
 
 func (s *Server) loadOrCreateSession(ctx context.Context, sessionID string, cwd string, additionalDirectories []string, mcpSets ...[]MCPServerConfig) (*Session, error) {
@@ -50,6 +132,9 @@ func (s *Server) loadSession(ctx context.Context, sessionID string, cwd string, 
 			return nil, timings, err
 		}
 		if sameDirectories(currentDirectories, additionalDirectories) {
+			s.mu.Lock()
+			s.touchSessionLocked(sessionID)
+			s.mu.Unlock()
 			return existing, timings, nil
 		}
 		if sessionIsActive(existing) {
@@ -64,6 +149,7 @@ func (s *Server) loadSession(ctx context.Context, sessionID string, cwd string, 
 		s.mu.Lock()
 		delete(s.sessions, sessionID)
 		delete(s.sessionDirectories, sessionID)
+		s.removeSessionOrderLocked(sessionID)
 		s.mu.Unlock()
 	}
 
@@ -123,7 +209,9 @@ func (s *Server) loadSession(ctx context.Context, sessionID string, cwd string, 
 	s.mu.Lock()
 	s.sessions[sessionID] = sess
 	s.sessionDirectories[sessionID] = cloneDirectories(additionalDirectories)
+	s.touchSessionLocked(sessionID)
 	s.mu.Unlock()
+	s.evictIdleSessions(ctx, sessionID)
 	return sess, timings, nil
 }
 
@@ -261,6 +349,7 @@ func (s *Server) closeSession(ctx context.Context, sessionID string) error {
 	if ok {
 		delete(s.sessions, sessionID)
 		delete(s.sessionDirectories, sessionID)
+		s.removeSessionOrderLocked(sessionID)
 	}
 	s.mu.Unlock()
 	if !ok || sess == nil {

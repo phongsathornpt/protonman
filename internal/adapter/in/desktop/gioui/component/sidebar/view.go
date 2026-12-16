@@ -94,12 +94,6 @@ func (c *Component) layoutSidebar(gtx layout.Context, snapshot Snapshot) layout.
 					return c.layoutSidebarRow(gtx, rows[index], snapshot.State, rowNavContext{rows: rows, index: index})
 				})
 			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return c.view.Chrome.Divider(gtx)
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return c.layoutSidebarFooter(gtx, snapshot)
-			}),
 		)
 	}
 
@@ -172,44 +166,6 @@ func (c *Component) layoutEmptyState(gtx layout.Context, snapshot Snapshot, proj
 			}))
 		}
 		return layout.Flex{Axis: layout.Vertical, Alignment: layout.Start}.Layout(gtx, children...)
-	})
-}
-
-func (c *Component) layoutSidebarFooter(gtx layout.Context, snapshot Snapshot) layout.Dimensions {
-	statusColor := c.view.Chrome.Colors.OnSuccessContainer
-	statusLabel := "Connected"
-	switch snapshot.Connection {
-	case "connected":
-		statusColor = c.view.Chrome.Colors.OnSuccessContainer
-		statusLabel = "Connected"
-	case "connecting", "reconnecting":
-		statusColor = c.view.Chrome.Colors.OnWarningContainer
-		statusLabel = "Connecting"
-	default:
-		statusColor = c.view.Chrome.Colors.OnErrorContainer
-		statusLabel = "Offline"
-	}
-	status := strings.ToLower(snapshot.Status)
-	if strings.Contains(status, "failed") || (strings.Contains(status, "unavailable") && !strings.Contains(status, "session list unavailable")) || strings.Contains(status, "disconnected") {
-		statusColor = c.view.Chrome.Colors.OnErrorContainer
-		statusLabel = "Offline"
-	}
-
-	return uikit.Inset{Top: 8, Bottom: 8, Left: 12, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return c.view.Chrome.RoundedSurface(gtx, uikit.ShapeFull, statusColor, func(gtx layout.Context) layout.Dimensions {
-					gtx.Constraints.Min = image.Pt(gtx.Dp(6), gtx.Dp(6))
-					gtx.Constraints.Max = image.Pt(gtx.Dp(6), gtx.Dp(6))
-					return layout.Dimensions{Size: gtx.Constraints.Min}
-				})
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return uikit.Inset{Left: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return c.view.Chrome.Label(gtx, statusLabel, uikit.TextLabelSmall, font.Normal, c.view.Chrome.Colors.OnSurfaceVariant, 1)
-				})
-			}),
-		)
 	})
 }
 

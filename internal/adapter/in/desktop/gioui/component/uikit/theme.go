@@ -7,7 +7,6 @@ import (
 	"math"
 
 	"gioui.org/font"
-	"gioui.org/text"
 	"gioui.org/widget/material"
 )
 
@@ -72,13 +71,20 @@ func NewTheme(mode string) *Theme {
 	}
 
 	baseline := material.NewTheme()
-	baseline.Shaper = text.NewShaper()
+	baseline.Shaper = NewShaper()
 	// Gio normalizes family names (lowercase, spaces stripped) before matching
 	// loaded system faces, so "SF Pro" never resolves: macOS registers the SF
 	// UI family as "System Font" (normalized "systemfont"). Keep the stack to
 	// names fontconfig/fontscan actually expose, with "sans-serif" as the
 	// cross-platform generic fallback.
-	baseline.Face = font.Typeface("System Font, Helvetica Neue, sans-serif")
+	//
+	// Embedded static faces (IBM Plex Sans, see fonts.go) lead deliberately:
+	// macOS's "System Font" is a variable font, and go-text eagerly parses
+	// its glyph-variation deltas (gvar) at first shape — ~35MB of live heap
+	// plus a startup allocation peak that inflated the reserved arena
+	// high-water mark. System fonts stay enabled in the shaper purely as
+	// fallback for glyphs the embedded faces lack (CJK, emoji).
+	baseline.Face = font.Typeface("IBM Plex Sans, Helvetica Neue, sans-serif")
 	baseline.TextSize = 16
 	baseline.FingerSize = 44
 
@@ -256,9 +262,11 @@ func (t *Theme) TextFont(weight font.Weight) font.Font {
 	return font.Font{Typeface: t.Material.Face, Weight: weight}
 }
 
-// MonoFont returns the monospace face at the requested weight.
+// MonoFont returns the monospace face at the requested weight. Embedded
+// JetBrains Mono leads for the same reason IBM Plex Sans does above: static
+// faces avoid the variable-font (gvar) parse cost of system mono fonts.
 func (t *Theme) MonoFont(weight font.Weight) font.Font {
-	return font.Font{Typeface: font.Typeface("monospace"), Weight: weight}
+	return font.Font{Typeface: font.Typeface("JetBrains Mono, Menlo, monospace"), Weight: weight}
 }
 
 func rgba(value uint32) color.NRGBA {
