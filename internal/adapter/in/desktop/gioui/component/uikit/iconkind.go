@@ -11,6 +11,7 @@ const (
 	KindSidebar IconKind = iota
 	KindInspector
 	KindSearch
+	KindFilter
 	KindAdd
 	KindSend
 	KindStop
@@ -49,6 +50,7 @@ var iconKindByName = map[Icon]IconKind{
 	IconStop:         KindStop,
 	IconBrandLogo:    KindBrandLogo,
 	IconSearch:       KindSearch,
+	IconFilter:       KindFilter,
 	IconClose:        KindClose,
 	IconChevronDown:  KindChevronDown,
 	IconChevronRight: KindChevronRight,

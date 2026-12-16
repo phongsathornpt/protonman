@@ -169,7 +169,7 @@ func BenchmarkSidebarRowsSnapshotRevisionHit(b *testing.B) {
 			b.ReportAllocs()
 			b.ResetTimer()
 			for range b.N {
-				if len(view.sidebarRows(snapshot)) != count*2 {
+				if len(view.sidebarRows(snapshot)) != count {
 					b.Fatal("cached sidebar row count changed")
 				}
 			}

@@ -222,6 +222,8 @@ func (s *Shell) layoutComposerActionButton(gtx layout.Context, button *widget.Cl
 	if !gtx.Enabled() {
 		bg = s.theme.Colors.SurfaceContainerHigh
 		fg = s.theme.Colors.OnSurfaceVariant
+	} else if button.Pressed() {
+		bg = uikit.Darken(bg, 0.12)
 	} else if button.Hovered() && !danger {
 		bg = s.theme.Colors.PrimaryContainer
 		fg = s.theme.Colors.OnPrimaryContainer
@@ -357,7 +359,7 @@ func (s *Shell) layoutComposerContextChips(gtx layout.Context, session desktopst
 	if goal := strings.TrimSpace(session.Context.Goal); goal != "" {
 		chips = append(chips, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return uikit.Inset{Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return s.roundedSurface(gtx, shapeMedium, s.theme.Colors.PrimaryContainer, func(gtx layout.Context) layout.Dimensions {
+				return s.roundedSurface(gtx, shapeFull, s.theme.Colors.PrimaryContainer, func(gtx layout.Context) layout.Dimensions {
 					return uikit.Inset{Top: 2, Bottom: 2, Left: 8, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						return s.layoutLabel(gtx, "Goal: "+compactInspectorText(goal, goalLimit), textLabelSmall, font.Medium, s.theme.Colors.OnPrimaryContainer, 1)
 					})
@@ -397,7 +399,7 @@ func (s *Shell) layoutComposerContextChips(gtx layout.Context, session desktopst
 		}
 		return uikit.Inset{Right: 6}.Layout(chipGtx, func(gtx layout.Context) layout.Dimensions {
 			return s.runtimeComponent.Widgets().ModelChipButton.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				dims := s.roundedSurface(gtx, shapeMedium, bg, func(gtx layout.Context) layout.Dimensions {
+				dims := s.roundedSurface(gtx, shapeFull, bg, func(gtx layout.Context) layout.Dimensions {
 					return uikit.Inset{Top: 2, Bottom: 2, Left: 8, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -412,7 +414,7 @@ func (s *Shell) layoutComposerContextChips(gtx layout.Context, session desktopst
 					})
 				})
 				if s.runtimeComponent.Widgets().ModelPopoverVisible {
-					widget.Border{Color: s.theme.Colors.Primary, CornerRadius: shapeMedium, Width: 1}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					widget.Border{Color: s.theme.Colors.Primary, CornerRadius: shapeFull, Width: 1}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						return layout.Dimensions{Size: dims.Size}
 					})
 				}
@@ -453,7 +455,7 @@ func (s *Shell) layoutComposerContextChips(gtx layout.Context, session desktopst
 		}
 		return uikit.Inset{Right: 6}.Layout(chipGtx, func(gtx layout.Context) layout.Dimensions {
 			return s.runtimeComponent.Widgets().ReasoningChipButton.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				dims := s.roundedSurface(gtx, shapeMedium, bg, func(gtx layout.Context) layout.Dimensions {
+				dims := s.roundedSurface(gtx, shapeFull, bg, func(gtx layout.Context) layout.Dimensions {
 					return uikit.Inset{Top: 2, Bottom: 2, Left: 8, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -468,7 +470,7 @@ func (s *Shell) layoutComposerContextChips(gtx layout.Context, session desktopst
 					})
 				})
 				if s.runtimeComponent.Widgets().ReasoningPopoverVisible {
-					widget.Border{Color: s.theme.Colors.Primary, CornerRadius: shapeMedium, Width: 1}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					widget.Border{Color: s.theme.Colors.Primary, CornerRadius: shapeFull, Width: 1}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						return layout.Dimensions{Size: dims.Size}
 					})
 				}
@@ -517,7 +519,7 @@ func (s *Shell) layoutComposerContextChips(gtx layout.Context, session desktopst
 		}
 		return uikit.Inset{Right: 6}.Layout(chipGtx, func(gtx layout.Context) layout.Dimensions {
 			return s.runtimeComponent.Widgets().PermissionModeChipButton.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				dims := s.roundedSurface(gtx, shapeMedium, bg, func(gtx layout.Context) layout.Dimensions {
+				dims := s.roundedSurface(gtx, shapeFull, bg, func(gtx layout.Context) layout.Dimensions {
 					return uikit.Inset{Top: 2, Bottom: 2, Left: 8, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -532,7 +534,7 @@ func (s *Shell) layoutComposerContextChips(gtx layout.Context, session desktopst
 					})
 				})
 				if s.runtimeComponent.Widgets().PermissionModePopoverVisible {
-					widget.Border{Color: s.theme.Colors.Primary, CornerRadius: shapeMedium, Width: 1}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					widget.Border{Color: s.theme.Colors.Primary, CornerRadius: shapeFull, Width: 1}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						return layout.Dimensions{Size: dims.Size}
 					})
 				}

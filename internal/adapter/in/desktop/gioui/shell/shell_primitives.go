@@ -82,6 +82,8 @@ func (s *Shell) layoutButtonStyle(gtx layout.Context, button *widget.Clickable, 
 		if !gtx.Enabled() {
 			background = s.theme.Colors.SurfaceContainerHigh
 			foreground = s.theme.Colors.OnSurfaceVariant
+		} else if button.Pressed() {
+			background = uikit.Darken(background, 0.12)
 		} else if button.Hovered() && !primary && !danger {
 			background = s.theme.Colors.PrimaryContainer
 			foreground = s.theme.Colors.OnPrimaryContainer

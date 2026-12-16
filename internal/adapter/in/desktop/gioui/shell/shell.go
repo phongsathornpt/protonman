@@ -5,7 +5,6 @@ package shell
 import (
 	"fmt"
 	"image"
-	"image/color"
 	"time"
 
 	"gioui.org/font"
@@ -70,6 +69,8 @@ type Shell struct {
 	toolDiffCache                uikit.BoundedCache[string, toolDiffCacheEntry]
 	inspectorComponent           *inspectorcomponent.Component
 	inspectorToggle              widget.Clickable
+	settingsActionButton         widget.Clickable
+	communityActionButton        widget.Clickable
 	composerError                string
 	activeWorkspace              string
 	mentionActive                bool
@@ -519,21 +520,6 @@ func (s *Shell) layoutBackgroundAttentionBanner(gtx layout.Context, target backg
 			})
 		})
 	}))
-}
-
-func (s *Shell) taskStatusColors(status desktopstate.TaskStatus) (color.NRGBA, color.NRGBA) {
-	switch status {
-	case desktopstate.TaskRunning:
-		return s.theme.Colors.PrimaryContainer, s.theme.Colors.OnPrimaryContainer
-	case desktopstate.TaskWaitingPermission, desktopstate.TaskWaitingUser:
-		return s.theme.Colors.WarningContainer, s.theme.Colors.OnWarningContainer
-	case desktopstate.TaskCompleted:
-		return s.theme.Colors.SuccessContainer, s.theme.Colors.OnSuccessContainer
-	case desktopstate.TaskFailed:
-		return s.theme.Colors.ErrorContainer, s.theme.Colors.OnErrorContainer
-	default:
-		return s.theme.Colors.SecondaryContainer, s.theme.Colors.OnSecondaryContainer
-	}
 }
 
 func (s *Shell) layoutMainEmptyState(gtx layout.Context, snapshot controller.Snapshot) layout.Dimensions {
