@@ -236,3 +236,44 @@ func TestComposerEditorAutoExpandsWithLines(t *testing.T) {
 		t.Fatalf("multi-line composer height = %d, want > empty height %d", multiLineDims.Size.Y, emptyDims.Size.Y)
 	}
 }
+
+func TestComposerToolbarFitsAvailableBudget(t *testing.T) {
+	cases := []struct {
+		width   int
+		compact bool
+	}{
+		{294, true},
+		{356, true},
+		{420, false},
+		{495, false},
+		{731, false},
+	}
+	for _, tc := range cases {
+		view := New(NewTheme("light"), Bindings{})
+		gtx := composerFeatureContext(tc.width, 80)
+		gtx.Constraints.Min = image.Point{}
+		snapshot := desktopCaptureSnapshot()
+		session := snapshot.State.Sessions[0]
+		session.Skills = []desktopstate.SkillState{{Name: "a", Active: true}, {Name: "b"}}
+		dims := view.layoutComposerContextChips(gtx, session, snapshot, true, tc.compact)
+		reserve := 118
+		if tc.compact {
+			reserve = 72
+		}
+		budget := tc.width - reserve
+		if dims.Size.X > budget {
+			t.Fatalf("toolbar width at %dpx = %d, exceeds budget %d", tc.width, dims.Size.X, budget)
+		}
+	}
+}
+
+func TestComposerToolbarLabelsAdaptToWidth(t *testing.T) {
+	wide := selectComposerToolbarStyle(600)
+	if wide.modelPrefix != true || wide.reasoningLabel != "Reasoning: " || wide.modeLabel != "Mode: " || wide.skillsMinimal {
+		t.Fatalf("wide toolbar style = %+v, want full labels", wide)
+	}
+	narrow := selectComposerToolbarStyle(200)
+	if narrow.modelPrefix || narrow.modelLimit != 6 || narrow.reasoningLabel != "" || narrow.modeLabel != "" || !narrow.skillsMinimal {
+		t.Fatalf("narrow toolbar style = %+v, want minimal responsive labels", narrow)
+	}
+}

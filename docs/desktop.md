@@ -36,9 +36,13 @@ If the ACP subprocess exits, Desktop reconnects with bounded retry behavior and 
 ## Projects and folders
 
 Desktop navigation is project-first. A project is a Desktop-owned collection of
-folders; conversations remain owned by the Protonman ACP process
-and are shown as recent conversations inside the selected
-project. Existing sessions are migrated into a project derived from their
+folders; conversations remain owned by the Protonman ACP process and are shown
+inside a multi-project sidebar tree. Each project expands and collapses
+independently; the active project is auto-expanded and explicit per-project
+expansion choices are remembered. A global Pinned section at the top collects
+pinned conversations across projects. Search and status filters switch the
+sidebar to a flat cross-project result list, with project context shown on each
+session row. Existing sessions are migrated into a project derived from their
 workspace path.
 
 A project can contain multiple folders. The primary folder is sent as ACP
@@ -57,15 +61,67 @@ Project identity is separate from Protonman's workspace key. Workspace-keyed
 runtime state such as memories and checkpoints remains unchanged by the
 project navigation layer.
 
+## Appearance
+
+The desktop theme system uses Catppuccin palettes: System (follows OS
+appearance, Latte in light mode and Mocha in dark mode), Latte, Frappe,
+Macchiato, and Mocha. The accent color is Catppuccin Mauve (`#8839ef` in Latte,
+`#cba6f7` in Mocha). Legacy persisted values migrate on read: `macos-light` and
+`slate-light` resolve to Latte; `macos-dark` and `slate-dark` resolve to Mocha.
+Theme choices are applied immediately from settings and saved to preferences.
+
+## Workspace shell
+
+The main pane uses a compact unified workspace header spanning the conversation
+and docked inspector. The sidebar owns the Protonman brand, project identity,
+and conversation tree; the header owns the active conversation title/workspace,
+agent and connection state, settings, and the inspector toggle.
+
+When the active session has a Goal, a slim goal strip appears below the
+workspace header with the goal text and TODO completion progress. The Goal is
+no longer repeated inside the composer.
+
+## Composer context
+
+The desktop composer uses a compact options toolbar along the bottom of the
+composer for model, reasoning effort, permission mode, and skills, with the
+editor above it. The desktop composer supports file and directory `@` mentions
+plus delegated-agent mentions for `strength`, `agility`, and `intelligence`
+(universal is never offered as a child agent). Agent mentions appear as
+removable chips above the editor while the prompt keeps the existing
+requested-subagent directive.
+
+The `Skills` control opens a picker backed by the existing
+`protonman/session/skills/toggle` control, showing active state and descriptions
+for discovered skills.
+
+Images can be attached with the toolbar picker or by pasting a clipboard image (macOS and Linux). Attachments render as removable thumbnail chips, are validated against Protonman's image size and dimension limits, allow up to four images per prompt, and persist with each session draft. Image-only prompts are supported.
+
+## Settings
+
+Settings opens as a centered modal with sidebar navigation for General, Model Providers, MCP Integrations, and About. The modal is fluid up to 920x660 and collapses its master-detail editors into list-to-editor drill-in navigation below 820dp.
+
+General exposes the Catppuccin theme swatches. Provider and MCP editors keep explicit Save/Cancel actions. Leaving a dirty editor, switching tabs, closing the modal, or pressing Escape surfaces an inline Stay/Discard unsaved-changes bar first. MCP arguments and environment variable names are edited as readable line-based text and converted back to the stored string lists; environment values are still read from the Protonman process environment and never persisted. Reconnect ACP remains in a sticky footer on the MCP page.
+
 ## Permissions
 
 ACP reverse requests are rendered inline and added to a cross-session permission inbox. Permission decisions are returned using the original JSON-RPC request ID and ACP permission option ID.
 
-Permission modes are Ask (default), Plan (read-only), and Always Approve.
+Permission and question requests share unified structured request cards: a header
+with icon, title, and risk badge; a monospace command block with copy; full-width
+option rows with keyboard hints; and primary/secondary actions. Question cards
+use real radio/checkbox indicators, a Recommended badge, custom answer input,
+and Decline/Submit actions. Permission modes are Ask (default), Plan
+(read-only), and Always Approve.
 
 ## Tool and subagent activity
 
-Tool calls are normalized into reducer-owned timeline items keyed by `toolCallId` rather than appended as raw log text. Delegated agents are rendered as STRENGTH, AGILITY, and INTELLIGENCE participants from structured Protonman ACP updates.
+Tool calls are normalized into reducer-owned timeline items keyed by `toolCallId`
+rather than appended as raw log text. Consecutive tool calls and delegated-agent
+updates are grouped into collapsible Activity cards in the transcript, with a
+step/tool summary and running/failed status. Delegated agents are rendered as
+STRENGTH, AGILITY, and INTELLIGENCE participants from structured Protonman ACP
+updates.
 
 ## Goal, TODO, and memory
 
@@ -75,7 +131,12 @@ Desktop reads durable session context through typed Protonman ACP extensions:
 - `protonman/session/memory` for workspace memory and global preferences
 - `protonman/session/memory/forget` to permanently remove wrong or harmful memory
 
-Memory inspection is read-only. Opening the inspector does not record memory usage or trigger extraction.
+The inspector shows a persistent session summary header with goal/TODO progress,
+active model/reasoning, permission mode, and agent/connection status above its
+Plan, Memory, and Skills tabs. The Plan tab shows the Goal and Task Plan only;
+model/reasoning/mode controls live in the composer, so the inspector does not
+duplicate a runtime editor. Memory inspection is read-only. Opening the
+inspector does not record memory usage or trigger extraction.
 
 Forgetting is a separate capability because it changes future model behavior. The
 workspace key is resolved server-side from the session, so a client can only
@@ -113,7 +174,10 @@ inbox; notification parity is tracked separately.
 
 ## UI glyphs
 
-Desktop uses portable Unicode and Gio theme rendering for presentation-only glyphs in the native chrome. No external font asset is downloaded or bundled.
+Desktop chrome icons are Gio vector paths rendered from the shared `uikit` icon
+set, including request-card status indicators, todo state, and option
+selection controls. Portable Unicode is limited to punctuation and text hints;
+no external font asset is downloaded or bundled.
 
 ## Build
 

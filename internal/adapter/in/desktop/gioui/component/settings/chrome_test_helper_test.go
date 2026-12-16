@@ -58,5 +58,11 @@ func agentsTestChrome() Chrome {
 		Button:        button,
 		PrimaryButton: button,
 		DangerButton:  button,
+		CloseButton: func(gtx layout.Context, target *widget.Clickable, close func()) layout.Dimensions {
+			if target.Clicked(gtx) && close != nil {
+				close()
+			}
+			return target.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return layout.Dimensions{} })
+		},
 	}
 }

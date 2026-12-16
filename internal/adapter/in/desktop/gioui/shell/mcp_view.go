@@ -21,7 +21,7 @@ func (s *Shell) syncMCPIntegrationEditors(state desktopstate.State) {
 	s.settingsComponent.SyncMCPIntegrationEditors(s.syncRevision, items)
 }
 
-func (s *Shell) layoutMCPIntegrationsPanel(gtx layout.Context, snapshot controller.Snapshot) layout.Dimensions {
+func (s *Shell) layoutMCPIntegrationsPanel(gtx layout.Context, snapshot controller.Snapshot, compact bool) layout.Dimensions {
 	items := make([]settingscomponent.MCPIntegration, 0, len(snapshot.State.Integrations))
 	for _, item := range snapshot.State.Integrations {
 		items = append(items, settingscomponent.MCPIntegration{
@@ -36,7 +36,7 @@ func (s *Shell) layoutMCPIntegrationsPanel(gtx layout.Context, snapshot controll
 		}
 	}
 	return s.settingsComponent.LayoutMCP(gtx, settingscomponent.MCPInput{
-		Integrations: items, Updating: snapshot.MCPUpdating, Reconnecting: snapshot.MCPReconnecting,
+		Integrations: items, Compact: compact, Updating: snapshot.MCPUpdating, Reconnecting: snapshot.MCPReconnecting,
 		Connected: anyAgentConnected(snapshot), SessionBusy: busy, Error: snapshot.MCPError,
 		Chrome: s.settingsChrome(), OnSave: s.bind.SaveMCPIntegration,
 		OnRemove: s.bind.RemoveMCPIntegration, OnReconnect: s.bind.ReconnectMCP,

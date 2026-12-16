@@ -72,7 +72,6 @@ func (s *Shell) refreshMentionState(workDir string) {
 		return
 	}
 	text := s.conversationUI.Editor().Text()
-	s.composerHasContent = strings.TrimSpace(text) != ""
 	s.updateMentionStateForText(workDir, text)
 	s.mentionStateDirty = false
 	s.mentionWorkspace = workDir
@@ -81,7 +80,6 @@ func (s *Shell) refreshMentionState(workDir string) {
 func (s *Shell) setComposerText(text string) {
 	s.conversationUI.Editor().SetText(text)
 	s.mentionStateDirty = true
-	s.composerHasContent = strings.TrimSpace(text) != ""
 }
 
 func (s *Shell) applySelectedMention() {
