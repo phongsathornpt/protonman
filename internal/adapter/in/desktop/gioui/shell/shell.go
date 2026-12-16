@@ -67,6 +67,8 @@ type Shell struct {
 	conversationThinkingButtons  map[conversationCacheKey]*widget.Clickable
 	activityExpanded             map[string]bool
 	activityButtons              map[string]*widget.Clickable
+	activityPageAll              map[string]bool
+	transcriptCache              transcriptRowsCache
 	conversationThinkingCache    uikit.BoundedCache[conversationCacheKey, thinkingParseCacheEntry]
 	toolDiffCache                uikit.BoundedCache[string, toolDiffCacheEntry]
 	inspectorComponent           *inspectorcomponent.Component
@@ -74,6 +76,10 @@ type Shell struct {
 	settingsActionButton         widget.Clickable
 	communityActionButton        widget.Clickable
 	composerError                string
+	composerTextCached           string
+	composerTextValid            bool
+	composerMentionsCached       []controller.AgentMention
+	composerMentionsValid        bool
 	activeWorkspace              string
 	mentionActive                bool
 	mentionDismissed             bool
@@ -118,6 +124,16 @@ type Shell struct {
 	activeSessionID              string
 	activeSessionAgentID         string
 	syncRevision                 uint64
+	// Revision-keyed caches for snapshot conversions that Layout would
+	// otherwise rebuild (and allocate) on every frame before the callee's
+	// own revision gate can early-out.
+	mcpSyncRevision       uint64
+	mcpSyncSet            bool
+	providerItemsRevision uint64
+	providerItemsSet      bool
+	cachedProviderItems   []settingscomponent.ProviderItem
+	chromeCache           uikit.Chrome
+	chromeCacheTheme      *Theme
 
 	settingsComponent *settingscomponent.Component
 	runtimeComponent  *runtimecomponent.Component
@@ -298,7 +314,7 @@ func (s *Shell) SetTheme(theme *Theme) {
 // Layout renders one frame from the controller snapshot.
 func (s *Shell) Layout(gtx layout.Context, snapshot controller.Snapshot) layout.Dimensions {
 	s.syncRevision = snapshot.Revision
-	s.syncSessionButtons(snapshot.State, snapshot.Revision)
+	s.syncSessionButtons(snapshot)
 	s.syncConversation(snapshot.State)
 	s.syncRuntimeEditors(snapshot.State)
 	s.syncMCPIntegrationEditors(snapshot.State)

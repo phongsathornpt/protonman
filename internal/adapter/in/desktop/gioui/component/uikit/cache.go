@@ -21,7 +21,7 @@ type BoundedCache[K comparable, V any] struct {
 
 func NewBoundedCache[K comparable, V any](limit int) BoundedCache[K, V] {
 	return BoundedCache[K, V]{
-		items: make(map[K]V, min(limit, 64)),
+		items: make(map[K]V, min(max(limit, 0), 64)),
 		limit: limit,
 	}
 }
@@ -63,7 +63,8 @@ func (c *BoundedCache[K, V]) Len() int {
 	return len(c.items)
 }
 
-// Reset drops all entries and reclaims order-slice capacity.
+// Reset drops all entries. The order backing array and map buckets are
+// retained for reuse, bounded by the cache limit.
 func (c *BoundedCache[K, V]) Reset() {
 	clear(c.items)
 	c.order = c.order[:0]

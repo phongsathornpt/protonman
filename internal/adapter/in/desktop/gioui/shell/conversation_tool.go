@@ -43,12 +43,20 @@ func toolCategoryIcon(title string) uikit.IconKind {
 }
 
 func (s *Shell) toolDiffInfo(toolKey, text string) toolDiffCacheEntry {
-	if cached, ok := s.toolDiffCache.Get(toolKey); ok && cached.source == text {
+	return s.toolDiffInfoRev(toolKey, text, 0)
+}
+
+// toolDiffInfoRev is toolDiffInfo with a TimelineItem revision: a matching
+// non-zero revision proves the text unchanged without a full comparison.
+func (s *Shell) toolDiffInfoRev(toolKey, text string, rev uint64) toolDiffCacheEntry {
+	if cached, ok := s.toolDiffCache.Get(toolKey); ok &&
+		((rev != 0 && cached.rev == rev) || (rev == 0 && cached.source == text)) {
 		return cached
 	}
 	res := conversationcomponent.ToolDiffInfo(nil, toolKey, text)
 	entry := toolDiffCacheEntry{
 		source:    res.Source,
+		rev:       rev,
 		isDiff:    res.IsDiff,
 		filename:  res.Filename,
 		additions: res.Additions,
@@ -106,8 +114,13 @@ func (s *Shell) layoutToolItem(gtx layout.Context, sessionID string, index int, 
 		}
 	}
 
-	if diff := s.toolDiffInfo(toolKey, item.Text); diff.isDiff {
-		return s.layoutDiffToolItem(gtx, cacheKey, toolKey, item, diff, statusLabel, statusBg, statusFg)
+	// Diff classification is skipped while output streams: the text changes
+	// every flush, so the cache would miss and re-analyze anyway, and the
+	// plain running layout is correct until the tool completes.
+	if !item.Streaming {
+		if diff := s.toolDiffInfoRev(toolKey, item.Text, item.Rev); diff.isDiff {
+			return s.layoutDiffToolItem(gtx, cacheKey, toolKey, item, diff, statusLabel, statusBg, statusFg)
+		}
 	}
 
 	expanded, hasExplicit := s.toolExpanded[toolKey]

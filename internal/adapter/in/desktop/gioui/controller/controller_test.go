@@ -319,7 +319,12 @@ func TestSnapshotCacheAdvancesForTimelineRevisionWithoutMutatingPriorSnapshot(t 
 	controller.mu.Lock()
 	controller.state.Sessions[0].Timeline[0].Text = "after"
 	controller.state.Sessions[0].HistoryTruncated = true
-	controller.revision++
+	// Three classified timeline-only bumps: the cache must advance across the
+	// whole gap (delta equality), not just a single revision step.
+	for range 3 {
+		controller.revision++
+		controller.timelineRevision++
+	}
 	if !controller.advanceSnapshotCacheForTimelineLocked("session-1") {
 		controller.mu.Unlock()
 		t.Fatal("timeline-only revision did not advance the current snapshot cache")

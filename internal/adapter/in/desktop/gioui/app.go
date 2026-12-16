@@ -5,6 +5,7 @@ package gioui
 import (
 	"context"
 	"os"
+	"sync/atomic"
 	"time"
 
 	"gioui.org/app"
@@ -59,8 +60,13 @@ func Run(ctx context.Context, mcpIntegrations application.MCPIntegrations, prefe
 	// the shell and this function's theme bookkeeping. The poller below merely
 	// requests a frame; the actual check happens in FrameEvent.
 	var view *shell.Shell
+	// systemThemeActive mirrors configuredTheme == "system" for the poller
+	// goroutine; without it the poller would force a full frame every tick
+	// even when the theme cannot change.
+	var systemThemeActive atomic.Bool
 	applyTheme := func(newConfigured string) {
 		configuredTheme = uikit.NormalizeThemeMode(newConfigured)
+		systemThemeActive.Store(configuredTheme == "system")
 		systemDark = uikit.IsSystemDarkMode()
 		view.SetSystemDark(systemDark)
 		resolved := uikit.ResolveThemeMode(configuredTheme, systemDark)
@@ -105,6 +111,7 @@ func Run(ctx context.Context, mcpIntegrations application.MCPIntegrations, prefe
 	})
 
 	view.SetSystemDark(systemDark)
+	systemThemeActive.Store(configuredTheme == "system")
 
 	// A "system" theme follows the OS appearance. The poller only requests a
 	// repaint; FrameEvent performs the (rate-limited) OS check on the event-loop
@@ -117,7 +124,9 @@ func Run(ctx context.Context, mcpIntegrations application.MCPIntegrations, prefe
 			case <-windowContext.Done():
 				return
 			case <-ticker.C:
-				window.Invalidate()
+				if systemThemeActive.Load() {
+					window.Invalidate()
+				}
 			}
 		}
 	}()

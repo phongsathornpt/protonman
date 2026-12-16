@@ -139,6 +139,7 @@ func (s *Shell) layoutCodeCard(gtx layout.Context, key conversationCacheKey, lan
 		if s.codeCopyButtons == nil {
 			s.codeCopyButtons = make(map[string]*widget.Clickable)
 		}
+		pruneButtonMap(s.codeCopyButtons)
 		s.codeCopyButtons[keyStr] = copyBtn
 	}
 
@@ -155,8 +156,12 @@ func (s *Shell) layoutCodeCard(gtx layout.Context, key conversationCacheKey, lan
 
 	copied := false
 	if s.codeCopiedAt != nil {
-		if t, ok := s.codeCopiedAt[keyStr]; ok && time.Since(t) < 2*time.Second {
-			copied = true
+		if t, ok := s.codeCopiedAt[keyStr]; ok {
+			if time.Since(t) < 2*time.Second {
+				copied = true
+			} else {
+				delete(s.codeCopiedAt, keyStr)
+			}
 		}
 	}
 

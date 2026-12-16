@@ -94,8 +94,12 @@ func buildSidebarRowsWithOptions(state desktopstate.State, pinnedSessions []stri
 	return cache.Rows(), sidebarRowsCache{cache: cache, model: model}
 }
 
-func (s *Shell) syncSessionButtons(state desktopstate.State, revision uint64) {
-	s.sidebarData.SyncSessionButtons(state, revision)
+func (s *Shell) syncSessionButtons(snapshot controller.Snapshot) {
+	// Rows first so the generation reflects this snapshot: it advances only
+	// on an actual rebuild (matches() hits keep it stable), which is what
+	// makes the button sync below skippable on streaming-flush frames.
+	_ = s.sidebarRows(snapshot)
+	s.sidebarData.SyncSessionButtons(snapshot.State, s.sidebarData.RowsGeneration())
 }
 
 // layoutMiniIconButton remains a shell primitive used by non-sidebar views.

@@ -22,19 +22,30 @@ func (s *Shell) openProviderForm(id, name, endpoint, protocol, defaultModel stri
 }
 
 func (s *Shell) layoutProvidersPanel(gtx layout.Context, snapshot controller.Snapshot, compact bool) layout.Dimensions {
-	providers := snapshot.Providers
-	if len(providers) == 0 {
-		providers = defaultPresetCatalog
-	}
-	items := make([]settingscomponent.ProviderItem, 0, len(providers))
-	for _, provider := range providers {
-		items = append(items, settingscomponent.ProviderItem{
-			ID: provider.ID, Name: provider.Name, Protocol: provider.Protocol,
-			BaseURL: provider.BaseURL, RequiresKey: provider.RequiresKey,
-			HasKey: provider.HasKey, IsActive: provider.IsActive,
-			IsFree: provider.IsFree, DefaultModel: provider.DefaultModel,
-			IsConfigured: provider.IsConfigured,
-		})
+	// Converted items are immutable for a given snapshot revision (controller
+	// contract: mutations bump the revision), so reuse them across frames
+	// instead of allocating a fresh slice per Layout while settings is open.
+	var items []settingscomponent.ProviderItem
+	if s.providerItemsSet && s.providerItemsRevision == snapshot.Revision {
+		items = s.cachedProviderItems
+	} else {
+		providers := snapshot.Providers
+		if len(providers) == 0 {
+			providers = defaultPresetCatalog
+		}
+		items = make([]settingscomponent.ProviderItem, 0, len(providers))
+		for _, provider := range providers {
+			items = append(items, settingscomponent.ProviderItem{
+				ID: provider.ID, Name: provider.Name, Protocol: provider.Protocol,
+				BaseURL: provider.BaseURL, RequiresKey: provider.RequiresKey,
+				HasKey: provider.HasKey, IsActive: provider.IsActive,
+				IsFree: provider.IsFree, DefaultModel: provider.DefaultModel,
+				IsConfigured: provider.IsConfigured,
+			})
+		}
+		s.cachedProviderItems = items
+		s.providerItemsRevision = snapshot.Revision
+		s.providerItemsSet = true
 	}
 	return s.settingsComponent.LayoutProviders(gtx, settingscomponent.ProvidersInput{
 		Providers: items, Compact: compact, Updating: snapshot.ProviderUpdating, SaveError: snapshot.ProviderError, Chrome: s.settingsChrome(),
