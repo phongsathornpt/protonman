@@ -5,9 +5,13 @@ import "strings"
 // SessionUpdate is the presentation-neutral projection of an ACP session/update.
 // Adapters decode ACP wire payloads into this type before reducing desktop state.
 type SessionUpdate struct {
-	AgentID    string
-	SessionID  string
-	Kind       string
+	AgentID   string
+	SessionID string
+	Kind      string
+	// MessageID identifies the source message for message chunks when the
+	// sender provides one (history replay). Consecutive same-kind messages
+	// with distinct IDs must not merge into one timeline item.
+	MessageID  string
 	ToolCallID string
 	Title      string
 	Status     string

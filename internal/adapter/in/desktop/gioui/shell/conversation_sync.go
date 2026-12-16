@@ -7,6 +7,7 @@ import (
 
 	"gioui.org/layout"
 
+	"github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/component/uikit"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/controller"
 	desktopstate "github.com/phongsathornpt/protonman/internal/feature/desktop"
 )
@@ -47,6 +48,9 @@ func (s *Shell) syncConversation(state desktopstate.State) {
 		s.conversationUI.Timeline().Position = layout.Position{}
 	}
 	s.inspectorComponent.ResetVisibility()
+	// Fresh shaper per session: drops the previous session's shaping/glyph
+	// caches instead of accumulating them across long multi-session use.
+	s.theme.Material.Shaper = uikit.NewShaper()
 	s.runtimeComponent.Widgets().RuntimeEditorKey = ""
 	clear(s.conversationResponseCache)
 	s.conversationResponseBytes = 0
@@ -123,6 +127,17 @@ func (s *Shell) conversationDescription(key conversationCacheKey, item desktopst
 		return cached.description
 	}
 	description := conversationItemDescription(item)
-	s.conversationDescriptions.Put(key, descriptionCacheEntry{source: item, description: description})
+	s.conversationDescriptions.Put(key, descriptionCacheEntry{source: retainedDescriptionSource(item), description: description})
 	return description
+}
+
+// retainedDescriptionSource strips the payload text when the item is
+// revision-versioned: cache hits compare by Rev+ID (see
+// timelineItemRevMatches), so retaining the full text per entry only pins
+// memory (512 entries × potentially megabyte-sized texts).
+func retainedDescriptionSource(item desktopstate.TimelineItem) desktopstate.TimelineItem {
+	if item.Rev == 0 {
+		return item
+	}
+	return desktopstate.TimelineItem{Kind: item.Kind, ID: item.ID, Rev: item.Rev}
 }

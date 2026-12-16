@@ -464,6 +464,7 @@ func (s *Session) ReplayHistory(notifier func(RPCNotification) error) error {
 				"sessionId": s.id,
 				"update": map[string]any{
 					"sessionUpdate": updateType,
+					"messageId":     msg.ID,
 					"content": map[string]any{
 						"type": string(BlockTypeText),
 						"text": text,
