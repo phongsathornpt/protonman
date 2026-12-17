@@ -289,6 +289,24 @@ func (s *HistoryState) InvalidateCache() {
 	s.markCacheDirtyFrom(0)
 }
 
+// InvalidateTextMetrics drops cached renders that depend on terminal
+// cell-width accounting when the renderer switches width method without
+// changing the layout width (for example after DEC mode 2027 negotiation).
+func (s *HistoryState) InvalidateTextMetrics() {
+	if s == nil {
+		return
+	}
+	for _, cell := range s.committed {
+		releaseCommittedCellRenderCache(cell)
+	}
+	releaseCommittedCellRenderCache(s.active)
+	s.touchCommitted()
+	s.touchActive()
+	s.invalidateCounts()
+	s.activeCountValid = false
+	s.markCacheDirtyFrom(0)
+}
+
 // trim evicts oldest committed cells using cached per-cell counts (no
 // re-rendering). When over the cap it trims to 90% headroom so steady-state
 // appends at the cap do not force a full cache reset on every cell.

@@ -109,7 +109,7 @@ func overlayCenter(background, overlay string, width, height int) string {
 	}
 	fgWidth := 0
 	for _, line := range fgLines {
-		if w := ansi.StringWidth(line); w > fgWidth {
+		if w := textview.Width(line); w > fgWidth {
 			fgWidth = w
 		}
 	}
@@ -125,8 +125,8 @@ func overlayCenter(background, overlay string, width, height int) string {
 		left = 0
 	}
 	for i := 0; i < fgHeight; i++ {
-		fg := ansi.Truncate(fgLines[i], fgWidth, "")
-		if w := ansi.StringWidth(fg); w < fgWidth {
+		fg := textview.Truncate(fgLines[i], fgWidth)
+		if w := textview.Width(fg); w < fgWidth {
 			fg += strings.Repeat(" ", fgWidth-w)
 		}
 		lines[top+i] = spliceVisual(lines[top+i], fg, left, width)
@@ -135,29 +135,22 @@ func overlayCenter(background, overlay string, width, height int) string {
 }
 
 func padVisual(line string, width int) string {
-	visual := ansi.StringWidth(line)
-	if visual == width {
-		return line
-	}
-	if visual > width {
-		return ansi.Truncate(line, width, "")
-	}
-	return line + strings.Repeat(" ", width-visual)
+	return textview.FitLines(line, width)
 }
 
 func spliceVisual(dst, src string, left, width int) string {
 	if left < 0 {
 		left = 0
 	}
-	srcWidth := ansi.StringWidth(src)
+	srcWidth := textview.Width(src)
 	if left+srcWidth > width {
-		src = ansi.Truncate(src, max(0, width-left), "")
-		srcWidth = ansi.StringWidth(src)
+		src = textview.Truncate(src, max(0, width-left))
+		srcWidth = textview.Width(src)
 	}
-	prefix := ansi.Cut(dst, 0, left)
+	prefix := textview.Cut(dst, 0, left)
 	suffix := ""
 	if end := left + srcWidth; end < width {
-		suffix = ansi.Cut(dst, end, width)
+		suffix = textview.Cut(dst, end, width)
 	}
 	return padVisual(prefix+src+suffix, width)
 }
@@ -216,7 +209,7 @@ func paneKeyboardHelp(width int, bindings ...string) string {
 	var line string
 	for _, sep := range []string{"   ", "  ", " "} {
 		line = strings.Join(parts, mutedStyle.Render(sep))
-		if ansi.StringWidth(line) <= width {
+		if textview.Width(line) <= width {
 			return line
 		}
 	}
@@ -225,7 +218,7 @@ func paneKeyboardHelp(width int, bindings ...string) string {
 		compact = append(compact, systemStyle.Render(bindings[i]))
 	}
 	line = strings.Join(compact, mutedStyle.Render(" · "))
-	if ansi.StringWidth(line) <= width {
+	if textview.Width(line) <= width {
 		return line
 	}
 	return mutedStyle.Render(truncateWithEllipsis(ansi.Strip(line), max(1, width)))
@@ -243,13 +236,13 @@ func paneHelpStatusLine(width int, help string, status string) string {
 	if help == "" {
 		return paneRightStatus(width, status)
 	}
-	statusWidth := ansi.StringWidth(status)
+	statusWidth := textview.Width(status)
 	helpWidth := width - statusWidth - 1
 	if helpWidth < 4 {
 		return paneRightStatus(width, status)
 	}
 	help = truncateWithEllipsis(help, helpWidth)
-	gap := max(1, width-ansi.StringWidth(help)-statusWidth)
+	gap := max(1, width-textview.Width(help)-statusWidth)
 	return help + strings.Repeat(" ", gap) + mutedStyle.Render(status)
 }
 
@@ -260,7 +253,7 @@ func paneRightStatus(width int, text string) string {
 	}
 	available := panecommon.PaneHelpWidth(width)
 	text = truncateWithEllipsis(text, available)
-	padding := max(0, available-ansi.StringWidth(text))
+	padding := max(0, available-textview.Width(text))
 	return strings.Repeat(" ", padding) + mutedStyle.Render(text)
 }
 
@@ -296,17 +289,17 @@ func settingsActionFooter(width int, hint string, actions ...settingsActionItem)
 		if text == "" || width <= 0 {
 			return ""
 		}
-		if ansi.StringWidth(text) > width {
-			return ansi.Truncate(text, width, "")
+		if textview.Width(text) > width {
+			return textview.Truncate(text, width)
 		}
-		return strings.Repeat(" ", max(0, width-ansi.StringWidth(text))) + text
+		return strings.Repeat(" ", max(0, width-textview.Width(text))) + text
 	}
 	all := renderActions(actions)
 	hint = strings.TrimSpace(hint)
-	if hint != "" && all != "" && ansi.StringWidth(hint)+1+ansi.StringWidth(all) <= width {
+	if hint != "" && all != "" && textview.Width(hint)+1+textview.Width(all) <= width {
 		return alignSettingsLine(mutedStyle.Render(hint), all, width)
 	}
-	if all != "" && ansi.StringWidth(all) <= width {
+	if all != "" && textview.Width(all) <= width {
 		return rightAlign(all)
 	}
 	primary := make([]settingsActionItem, 0, 1)

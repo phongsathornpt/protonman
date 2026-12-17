@@ -159,7 +159,7 @@ func RenderMarkdownLine(raw string, width int, state *MarkdownState) []string {
 		return out
 	}
 	if marker, item, ok := markdownListItem(trimmed); ok {
-		itemWidth := max(1, proseWidth(width)-lipgloss.Width(marker)-2)
+		itemWidth := max(1, proseWidth(width)-Width(marker)-2)
 		wrapped := WrapLines(item, itemWidth)
 		out := make([]string, 0, len(wrapped))
 		for index, part := range wrapped {

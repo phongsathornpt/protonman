@@ -6,7 +6,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/charmbracelet/x/ansi"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/execview"
 	tuistyle "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/style"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/textview"
@@ -163,7 +162,7 @@ func (c ExecCell) RenderWidth(width int) []string {
 			}
 			clean := line
 			isFoldIndicator := strings.HasPrefix(clean, "… (")
-			if !isFoldIndicator && ansi.StringWidth(clean) > contentWidth {
+			if !isFoldIndicator && textview.Width(clean) > contentWidth {
 				clean = textview.TruncateEllipsis(clean, contentWidth)
 			}
 			if isDiff {
@@ -256,12 +255,12 @@ func renderExecMetaLine(summary string, duration time.Duration, width int) strin
 	if durationText == "" {
 		return tuistyle.ToolSummaryStyle.Render("  " + text)
 	}
-	maxSummaryWidth := max(1, width-2-ansi.StringWidth(durationText)-2)
-	if ansi.StringWidth(text) > maxSummaryWidth {
+	maxSummaryWidth := max(1, width-2-textview.Width(durationText)-2)
+	if textview.Width(text) > maxSummaryWidth {
 		text = textview.TruncateEllipsis(text, maxSummaryWidth)
 	}
 	left := "  " + text
-	gap := width - ansi.StringWidth(left) - ansi.StringWidth(durationText)
+	gap := width - textview.Width(left) - textview.Width(durationText)
 	if gap < 2 {
 		gap = 2
 	}

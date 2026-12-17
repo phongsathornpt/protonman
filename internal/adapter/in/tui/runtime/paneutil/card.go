@@ -4,7 +4,6 @@ import (
 	"image/color"
 	"strings"
 
-	"github.com/charmbracelet/x/ansi"
 	panecommon "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/pane/common"
 	tuistyle "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/style"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/textview"
@@ -41,23 +40,23 @@ func AlignSettingsLine(left, right string, width int) string {
 		return ""
 	}
 	if right == "" {
-		if ansi.StringWidth(left) > width {
-			return ansi.Truncate(left, width, "")
+		if textview.Width(left) > width {
+			return textview.Truncate(left, width)
 		}
 		return left
 	}
-	rw := ansi.StringWidth(right)
+	rw := textview.Width(right)
 	if rw >= width {
-		return ansi.Truncate(right, width, "")
+		return textview.Truncate(right, width)
 	}
-	lw := ansi.StringWidth(left)
+	lw := textview.Width(left)
 	if lw+rw+1 > width {
 		limit := max(0, width-rw-1)
 		if limit == 0 {
 			return strings.Repeat(" ", max(0, width-rw)) + right
 		}
-		left = ansi.Truncate(left, limit, "")
-		lw = ansi.StringWidth(left)
+		left = textview.Truncate(left, limit)
+		lw = textview.Width(left)
 	}
 	gap := max(1, width-lw-rw)
 	return left + strings.Repeat(" ", gap) + right
@@ -79,10 +78,10 @@ func RenderSettingsCard(width, height int, border color.Color, rows []string) st
 	card := make([]string, 0, len(wrapped)+2)
 	card = append(card, borderStyle.Render("╭"+strings.Repeat("─", max(0, cardWidth-2))+"╮"))
 	for _, row := range wrapped {
-		if ansi.StringWidth(row) > innerWidth {
-			row = ansi.Truncate(row, innerWidth, "")
+		if textview.Width(row) > innerWidth {
+			row = textview.Truncate(row, innerWidth)
 		}
-		if pad := innerWidth - ansi.StringWidth(row); pad > 0 {
+		if pad := innerWidth - textview.Width(row); pad > 0 {
 			row += strings.Repeat(" ", pad)
 		}
 		card = append(card, borderStyle.Render("│")+" "+row+" "+borderStyle.Render("│"))
@@ -117,10 +116,10 @@ func RenderWideSettingsCard(width, height int, border color.Color, rows []string
 	}
 	paintLine(borderStyle.Render("╭" + strings.Repeat("─", max(0, cardWidth-2)) + "╮"))
 	for _, row := range wrapped {
-		if ansi.StringWidth(row) > innerWidth {
-			row = ansi.Truncate(row, innerWidth, "")
+		if textview.Width(row) > innerWidth {
+			row = textview.Truncate(row, innerWidth)
 		}
-		if pad := innerWidth - ansi.StringWidth(row); pad > 0 {
+		if pad := innerWidth - textview.Width(row); pad > 0 {
 			row += strings.Repeat(" ", pad)
 		}
 		paintLine(borderStyle.Render("│") + " " + row + " " + borderStyle.Render("│"))

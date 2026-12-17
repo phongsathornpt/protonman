@@ -3,7 +3,6 @@ package toolview
 import (
 	"strings"
 
-	"github.com/charmbracelet/x/ansi"
 	tuistyle "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/style"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/textview"
 )
@@ -34,9 +33,9 @@ func FormatGrepView(lines []string, target string, width int) []string {
 			lineNum := parts[1]
 			content := parts[2]
 
-			avail := contentWidth - ansi.StringWidth(file) - len(lineNum) - 4
+			avail := contentWidth - textview.Width(file) - len(lineNum) - 4
 			cleanContent := strings.TrimSpace(content)
-			if avail > 0 && ansi.StringWidth(cleanContent) > avail {
+			if avail > 0 && textview.Width(cleanContent) > avail {
 				cleanContent = textview.TruncateEllipsis(cleanContent, avail)
 			}
 
@@ -44,7 +43,7 @@ func FormatGrepView(lines []string, target string, width int) []string {
 			lineStr := tuistyle.ToolTargetStyle.Render(file) + tuistyle.MutedStyle.Render(":"+lineNum+": ") + highlightedContent
 			formatted = append(formatted, lineStr)
 		} else {
-			if ansi.StringWidth(trimmed) > contentWidth {
+			if textview.Width(trimmed) > contentWidth {
 				trimmed = textview.TruncateEllipsis(trimmed, contentWidth)
 			}
 			formatted = append(formatted, tuistyle.BodyStyle.Render(trimmed))

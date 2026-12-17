@@ -5,6 +5,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"encoding/base64"
 	"fmt"
+	"image/color"
 	"os"
 	"os/exec"
 	"runtime"
@@ -126,10 +127,13 @@ func (m *CrashModel) View() tea.View {
 	var parts []string
 	headline := tuistyle.ErrorStyle.Bold(true).Render("Protonman crashed")
 	subtext := tuistyle.MutedStyle.Render("An unexpected error stopped the session.")
-	parts = append(parts, lipgloss.JoinVertical(lipgloss.Center, headline, subtext))
-	errBoxStyle := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(tuistyle.AccentError).Padding(0, 1).Width(contentWidth)
-	errText := textview.SafeWrappedLines(m.errMessage, innerWidth)
-	parts = append(parts, errBoxStyle.Render(lipgloss.NewStyle().Foreground(tuistyle.AccentError).Bold(true).Render(strings.Join(errText, "\n"))))
+	parts = append(parts, centerJoinLines(headline, subtext))
+	errLines := textview.SafeWrappedLines(m.errMessage, innerWidth)
+	errStyle := lipgloss.NewStyle().Foreground(tuistyle.AccentError).Bold(true)
+	for i := range errLines {
+		errLines[i] = errStyle.Render(errLines[i])
+	}
+	parts = append(parts, renderRoundedBox(errLines, contentWidth, tuistyle.AccentError))
 	copyLabel := "[c] Copy report"
 	copyStyle := lipgloss.NewStyle().Foreground(tuistyle.AccentUser)
 	switch m.copyState {
@@ -142,38 +146,116 @@ func (m *CrashModel) View() tea.View {
 		copyLabel = "[!] Copy failed — select the report text manually"
 		copyStyle = tuistyle.ErrorStyle
 	}
-	actions := lipgloss.JoinHorizontal(lipgloss.Center, copyStyle.Render(copyLabel), "   ", tuistyle.CommandStyle.Render("[r] Restart"), "   ", tuistyle.MutedStyle.Render("[q] Quit"))
+	actions := copyStyle.Render(copyLabel) + "   " + tuistyle.CommandStyle.Render("[r] Restart") + "   " + tuistyle.MutedStyle.Render("[q] Quit")
 	actions = strings.Join(textview.SafeWrappedLines(actions, max(1, m.width-2)), "\n")
 	parts = append(parts, actions)
 	stackLines := strings.Split(m.stackTrace, "\n")
-	availableHeight := max(1, m.height-len(strings.Split(lipgloss.JoinVertical(lipgloss.Left, parts...), "\n"))-4)
+	chromeHeight := 0
+	for _, part := range parts {
+		chromeHeight += strings.Count(part, "\n") + 1
+	}
+	availableHeight := max(1, m.height-chromeHeight-4)
 	visibleLines := make([]string, 0, availableHeight)
 	start := min(len(stackLines), m.scrollOffset)
 	end := min(len(stackLines), start+availableHeight)
 	for i := start; i < end; i++ {
 		visibleLines = append(visibleLines, stackLines[i])
 	}
-	stackBoxStyle := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(tuistyle.ColorBorderSubtle).Padding(0, 1).Width(contentWidth)
-	stackHeader := tuistyle.MutedStyle.Render(fmt.Sprintf("Stack trace (lines %d-%d of %d, ↑/↓ scroll):", start+1, end, len(stackLines)))
-	stackHeader = strings.Join(textview.SafeWrappedLines(stackHeader, innerWidth), "\n")
-	stackBody := strings.Join(visibleLines, "\n")
-	stackBody = strings.Join(textview.SafeWrappedLines(stackBody, innerWidth), "\n")
-	parts = append(parts, stackBoxStyle.Render(lipgloss.JoinVertical(lipgloss.Left, stackHeader, tuistyle.MutedStyle.Render(stackBody))))
+	stackHeader := fmt.Sprintf("Stack trace (lines %d-%d of %d, ↑/↓ scroll):", start+1, end, len(stackLines))
+	headerLines := textview.SafeWrappedLines(stackHeader, innerWidth)
+	bodyLines := textview.SafeWrappedLines(strings.Join(visibleLines, "\n"), innerWidth)
+	stackContent := make([]string, 0, len(headerLines)+len(bodyLines))
+	stackContent = append(stackContent, headerLines...)
+	for _, line := range bodyLines {
+		stackContent = append(stackContent, tuistyle.MutedStyle.Render(line))
+	}
+	parts = append(parts, renderRoundedBox(stackContent, contentWidth, tuistyle.ColorBorderSubtle))
 	footer := tuistyle.MutedStyle.Render(fmt.Sprintf("Protonman %s · %s/%s", buildinfo.Version(), runtime.GOOS, runtime.GOARCH))
 	parts = append(parts, footer)
-	mainContent := lipgloss.JoinVertical(lipgloss.Center, parts...)
-	contentLines := strings.Split(mainContent, "\n")
-	clippedLines := make([]string, 0, min(len(contentLines), max(1, m.height)))
-	for _, line := range contentLines {
-		if len(clippedLines) == max(1, m.height) {
-			break
-		}
-		clippedLines = append(clippedLines, textview.TruncateEllipsis(line, max(1, m.width)))
-	}
-	mainContent = strings.Join(clippedLines, "\n")
-	view := tea.NewView(lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, mainContent))
+	mainContent := strings.Join(parts, "\n")
+	mainContent = centerJoinLines(strings.Split(mainContent, "\n")...)
+	view := tea.NewView(placeCentered(mainContent, m.width, m.height))
 	view.AltScreen = true
 	return view
+}
+
+// centerJoinLines centers each line within the widest line using the active
+// renderer width method, matching lipgloss.JoinVertical(center, ...) without
+// its grapheme-only cell accounting.
+func centerJoinLines(lines ...string) string {
+	expanded := make([]string, 0, len(lines))
+	maxWidth := 0
+	for _, block := range lines {
+		for _, line := range strings.Split(block, "\n") {
+			expanded = append(expanded, line)
+			if w := textview.Width(line); w > maxWidth {
+				maxWidth = w
+			}
+		}
+	}
+	for i, line := range expanded {
+		w := textview.Width(line)
+		if w >= maxWidth {
+			continue
+		}
+		diff := maxWidth - w
+		left := (diff + 1) / 2
+		right := diff - left
+		expanded[i] = strings.Repeat(" ", left) + line + strings.Repeat(" ", right)
+	}
+	return strings.Join(expanded, "\n")
+}
+
+func renderRoundedBox(lines []string, totalWidth int, borderColor color.Color) string {
+	totalWidth = max(1, totalWidth)
+	if len(lines) == 0 {
+		lines = []string{""}
+	}
+	if totalWidth < 4 {
+		return textview.TruncateLines(strings.Join(lines, "\n"), totalWidth)
+	}
+	innerWidth := totalWidth - 4
+	borderStyle := lipgloss.NewStyle().Foreground(borderColor)
+	border := borderStyle.Render("│")
+	out := make([]string, 0, len(lines)+2)
+	out = append(out, borderStyle.Render("╭"+strings.Repeat("─", max(0, totalWidth-2))+"╮"))
+	for _, line := range lines {
+		line = textview.PadRight(textview.Truncate(line, innerWidth), innerWidth)
+		out = append(out, border+" "+line+" "+border)
+	}
+	out = append(out, borderStyle.Render("╰"+strings.Repeat("─", max(0, totalWidth-2))+"╯"))
+	return strings.Join(out, "\n")
+}
+
+func placeCentered(content string, width, height int) string {
+	width = max(1, width)
+	height = max(1, height)
+	lines := strings.Split(content, "\n")
+	if len(lines) > height {
+		lines = lines[:height]
+	}
+	for i, line := range lines {
+		if textview.Width(line) > width {
+			lines[i] = textview.TruncateEllipsis(line, width)
+		}
+	}
+	top := max(0, (height-len(lines))/2)
+	out := make([]string, 0, height)
+	blank := strings.Repeat(" ", width)
+	for i := 0; i < top; i++ {
+		out = append(out, blank)
+	}
+	for _, line := range lines {
+		w := textview.Width(line)
+		diff := max(0, width-w)
+		left := diff / 2
+		right := diff - left
+		out = append(out, strings.Repeat(" ", left)+line+strings.Repeat(" ", right))
+	}
+	for len(out) < height {
+		out = append(out, blank)
+	}
+	return strings.Join(out, "\n")
 }
 
 // copyToClipboard attempts report delivery and reports how trustworthy the

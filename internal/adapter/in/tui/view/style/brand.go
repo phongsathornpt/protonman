@@ -30,9 +30,9 @@ func CompactBrandWithIcons(width int, icons IconSet) string {
 		return ""
 	}
 	icons = OrUnicodeIcons(icons)
-	minGlyphWidth := ansi.StringWidth(icons.Brand + " " + ProductName)
+	minGlyphWidth := ansi.StringWidthWc(icons.Brand + " " + ProductName)
 	if width >= minGlyphWidth {
 		return BrandMarkStyle.Render(icons.Brand) + " " + BrandStyle.Render(ProductName)
 	}
-	return BrandStyle.Render(ansi.Truncate(ProductName, width, ""))
+	return BrandStyle.Render(ansi.TruncateWc(ProductName, width, ""))
 }
