@@ -48,6 +48,7 @@ func (s *Shell) syncConversation(state desktopstate.State) {
 		s.conversationUI.Timeline().Position = layout.Position{}
 	}
 	s.inspectorComponent.ResetVisibility()
+	s.focusComposerPending = true
 	// Fresh shaper per session: drops the previous session's shaping/glyph
 	// caches instead of accumulating them across long multi-session use.
 	s.theme.Material.Shaper = uikit.NewShaper()
@@ -82,6 +83,13 @@ func (s *Shell) syncConversation(state desktopstate.State) {
 	s.permissionButtonRevision = 0
 	s.permissionButtonRevisionSet = false
 	s.mentionStateDirty = true
+	// Session-scoped composer state must not leak into the next session:
+	// errors and mention popups from the previous session would otherwise
+	// render (and insert) here.
+	s.composerError = ""
+	s.mentionActive = false
+	s.mentionDismissed = false
+	s.mentionDismissedQuery = ""
 }
 
 func (s *Shell) syncPermissionButtons(state desktopstate.State) {

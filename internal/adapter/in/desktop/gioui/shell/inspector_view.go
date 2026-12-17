@@ -60,7 +60,11 @@ func (s *Shell) syncRuntimeEditors(state desktopstate.State) {
 }
 
 func (s *Shell) layoutInspector(gtx layout.Context, session desktopstate.SessionState, snapshot controller.Snapshot, compact bool) layout.Dimensions {
-	return s.layoutInspectorFixed(gtx, session, snapshot, inspectorcomponent.PanelWidth, compact)
+	width := inspectorcomponent.PanelWidth
+	if s.inspectorWidth > 0 {
+		width = clampPaneWidth(s.inspectorWidth, uikit.InspectorMinWidth, uikit.InspectorMaxWidth)
+	}
+	return s.layoutInspectorFixed(gtx, session, snapshot, width, compact)
 }
 
 // layoutInspectorWidth clamps a resolved docked inspector width to the shared
@@ -69,8 +73,8 @@ func layoutInspectorWidth(width unit.Dp, maxWidth unit.Dp) unit.Dp {
 	if width < uikit.InspectorMinWidth {
 		width = uikit.InspectorMinWidth
 	}
-	if width > inspectorcomponent.PanelWidth {
-		width = inspectorcomponent.PanelWidth
+	if width > uikit.InspectorMaxWidth {
+		width = uikit.InspectorMaxWidth
 	}
 	if maxWidth > 0 && width > maxWidth {
 		width = max(maxWidth, uikit.InspectorMinWidth)

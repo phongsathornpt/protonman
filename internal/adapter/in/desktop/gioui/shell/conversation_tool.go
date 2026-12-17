@@ -12,8 +12,8 @@ import (
 	"gioui.org/font"
 	"gioui.org/io/semantic"
 	"gioui.org/layout"
-	"gioui.org/op/clip"
-	"gioui.org/op/paint"
+	"gioui.org/op"
+	"gioui.org/unit"
 	"gioui.org/widget"
 
 	conversationcomponent "github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/component/conversation"
@@ -73,7 +73,12 @@ func (s *Shell) toolDiffInfoRev(toolKey, text string, rev uint64) toolDiffCacheE
 	return entry
 }
 
-func (s *Shell) layoutToolItem(gtx layout.Context, sessionID string, index int, item desktopstate.TimelineItem, foreground color.NRGBA) layout.Dimensions {
+func (s *Shell) layoutToolItem(gtx layout.Context, sessionID string, index int, item desktopstate.TimelineItem, foreground color.NRGBA, embedded ...bool) layout.Dimensions {
+	nested := len(embedded) > 0 && embedded[0]
+	itemInset := uikit.Inset{Top: 4, Bottom: 4, Left: 16, Right: 16}
+	if nested {
+		itemInset = uikit.Inset{Top: 2, Bottom: 2, Left: 6, Right: 6}
+	}
 	toolKey := item.ID
 	if toolKey == "" {
 		toolKey = fmt.Sprintf("%s:tool:%d", sessionID, index)
@@ -97,25 +102,23 @@ func (s *Shell) layoutToolItem(gtx layout.Context, sessionID string, index int, 
 	}
 
 	status := strings.TrimSpace(item.Status)
-	statusBg := s.theme.Colors.SecondaryContainer
-	statusFg := s.theme.Colors.OnSecondaryContainer
-	statusLabel := "TOOL"
+	statusColor := s.theme.Colors.OnSurfaceVariant
+	statusLabel := "Unknown"
 	isFailed := false
 	isRunning := false
 	if status != "" {
-		statusLabel = strings.ToUpper(status)
+		statusLabel = humanToolStatus(status)
 		switch strings.ToLower(status) {
 		case "completed", "success", "ok":
-			statusBg = s.theme.Colors.SuccessContainer
-			statusFg = s.theme.Colors.OnSuccessContainer
+			statusColor = s.theme.Colors.OnSuccessContainer
 		case "running", "in_progress":
-			statusBg = s.theme.Colors.PrimaryContainer
-			statusFg = s.theme.Colors.OnPrimaryContainer
+			statusColor = s.theme.Colors.Primary
 			isRunning = true
 		case "failed", "error":
-			statusBg = s.theme.Colors.ErrorContainer
-			statusFg = s.theme.Colors.OnErrorContainer
+			statusColor = s.theme.Colors.OnErrorContainer
 			isFailed = true
+		case "canceled", "cancelled":
+			statusColor = s.theme.Colors.OnSurfaceVariant
 		}
 	}
 
@@ -124,8 +127,13 @@ func (s *Shell) layoutToolItem(gtx layout.Context, sessionID string, index int, 
 	// plain running layout is correct until the tool completes.
 	if !item.Streaming {
 		if diff := s.toolDiffInfoRev(toolKey, item.Text, item.Rev); diff.isDiff {
-			return s.layoutDiffToolItem(gtx, cacheKey, toolKey, item, diff, statusLabel, statusBg, statusFg)
+			return s.layoutDiffToolItem(gtx, cacheKey, toolKey, item, diff, statusLabel, statusColor, isFailed, nested)
 		}
+	}
+
+	displayTitle := item.Title
+	if displayTitle == "" {
+		displayTitle = "Tool call"
 	}
 
 	expanded, hasExplicit := s.toolExpanded[toolKey]
@@ -142,34 +150,70 @@ func (s *Shell) layoutToolItem(gtx layout.Context, sessionID string, index int, 
 
 	headerBg := s.theme.Colors.SurfaceContainerHigh
 	headerBorder := s.theme.Colors.OutlineVariant
+	borderWidth := 1
+	radius := shapeMedium
+	if nested {
+		headerBg = color.NRGBA{}
+		headerBorder = color.NRGBA{}
+		borderWidth = 0
+		radius = shapeSmall
+	}
 	if btn.Hovered() {
-		headerBg = s.theme.Colors.SurfaceContainerHighest
-		headerBorder = s.theme.Colors.Primary
+		headerBg = s.theme.Colors.SurfaceContainerHigh
+		if nested {
+			headerBorder = color.NRGBA{}
+		} else {
+			headerBg = s.theme.Colors.SurfaceContainerHighest
+			headerBorder = s.theme.Colors.Primary
+		}
 	}
 
-	return uikit.Inset{Top: 4, Bottom: 4, Left: 16, Right: 16}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	return itemInset.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return btn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					gtx.Constraints.Min.Y = gtx.Dp(36)
-					return s.roundedBorderSurface(gtx, shapeMedium, headerBg, headerBorder, 1, func(gtx layout.Context) layout.Dimensions {
+				dims := btn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					gtx.Constraints.Min.Y = gtx.Dp(30)
+					if !nested {
+						gtx.Constraints.Min.Y = gtx.Dp(36)
+					}
+					semantic.Button.Add(gtx.Ops)
+					return s.roundedBorderSurface(gtx, radius, headerBg, headerBorder, borderWidth, func(gtx layout.Context) layout.Dimensions {
 						semantic.DescriptionOp(s.conversationDescription(cacheKey, item)).Add(gtx.Ops)
-						return uikit.Inset{Top: 6, Bottom: 6, Left: 10, Right: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return uikit.Inset{Top: 5, Bottom: 5, Left: 10, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							titleSize := textBodyMedium
+							titleWeight := font.Medium
+							titleColor := s.theme.Colors.OnSurface
+							if nested {
+								titleSize = textBodySmall
+								titleWeight = font.Normal
+								titleColor = s.theme.Colors.OnSurfaceVariant
+							}
 							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return uikit.LayoutActionIcon(gtx, icon, 16, s.theme.Colors.Primary)
+									iconColor := s.theme.Colors.Primary
+									iconSize := unit.Dp(15)
+									if nested {
+										iconColor = s.theme.Colors.OnSurfaceVariant
+										iconSize = 13
+									}
+									return uikit.LayoutActionIcon(gtx, icon, iconSize, iconColor)
 								}),
 								layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 									return uikit.Inset{Left: 8, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-										return s.layoutLabel(gtx, item.Title, textBodyMedium, font.SemiBold, s.theme.Colors.OnSurface, 1)
+										return s.layoutLabel(gtx, displayTitle, titleSize, titleWeight, titleColor, 1)
 									})
 								}),
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return s.roundedSurface(gtx, shapeSmall, statusBg, func(gtx layout.Context) layout.Dimensions {
-										return uikit.Inset{Top: 2, Bottom: 2, Left: 6, Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-											return s.layoutLabel(gtx, statusLabel, textLabelSmall, font.Bold, statusFg, 1)
-										})
-									})
+									return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+										layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+											return s.statusDot(gtx, statusColor, 6)
+										}),
+										layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+											return uikit.Inset{Left: 5}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+												return s.layoutLabel(gtx, statusLabel, textLabelSmall, font.Medium, statusColor, 1)
+											})
+										}),
+									)
 								}),
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 									return uikit.Inset{Left: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -180,12 +224,18 @@ func (s *Shell) layoutToolItem(gtx layout.Context, sessionID string, index int, 
 						})
 					})
 				})
+				if gtx.Focused(btn) {
+					widget.Border{Color: s.theme.Colors.Primary, CornerRadius: shapeMedium, Width: 1}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return dims
+					})
+				}
+				return dims
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				if !expanded || strings.TrimSpace(item.Text) == "" {
+				if !expanded {
 					return layout.Dimensions{}
 				}
-				return s.layoutToolOutputBody(gtx, cacheKey, toolKey, item.Text)
+				return s.layoutToolOutputBody(gtx, cacheKey, toolKey, item)
 			}),
 		)
 	})
@@ -214,7 +264,190 @@ func toolOutputWindow(source string, page int) (text string, pageCount, current 
 	return conversationcomponent.ToolOutputWindow(source, page)
 }
 
-func (s *Shell) layoutToolOutputBody(gtx layout.Context, key conversationCacheKey, toolKey, text string) layout.Dimensions {
+// numberedLine is one parsed line of numbered tool output (the read
+// tool's `%6d\t` line-number prefix). Number is the unpadded digits;
+// text is the content after the tab.
+type numberedLine struct {
+	number string
+	text   string
+}
+
+// parseNumberedLines splits text and reports whether it looks like
+// line-numbered output: at least three numbered lines and at least half of
+// the non-empty lines numbered (a "Historical tool … result:" header line
+// before the numbered body still qualifies). Number width is normalized by
+// left-padding to the widest number so the gutter aligns in monospace.
+func parseNumberedLines(text string) (lines []numberedLine, numbered bool) {
+	rawLines := strings.Split(strings.TrimSuffix(text, "\n"), "\n")
+	lines = make([]numberedLine, 0, len(rawLines))
+	numberedCount, nonEmpty := 0, 0
+	maxDigits := 0
+	for _, raw := range rawLines {
+		line := strings.TrimSuffix(raw, "\r")
+		if strings.TrimSpace(line) != "" {
+			nonEmpty++
+		}
+		num, rest, ok := splitNumberedLine(line)
+		if ok {
+			numberedCount++
+			if len(num) > maxDigits {
+				maxDigits = len(num)
+			}
+		}
+		lines = append(lines, numberedLine{number: num, text: restOrLine(num, rest, ok, line)})
+	}
+	if numberedCount < 3 || nonEmpty == 0 || numberedCount*2 < nonEmpty {
+		return lines, false
+	}
+	for i := range lines {
+		if lines[i].number != "" {
+			lines[i].number = strings.Repeat(" ", maxDigits-len(lines[i].number)) + lines[i].number
+		}
+	}
+	return lines, true
+}
+
+func restOrLine(num, rest string, ok bool, line string) string {
+	if ok {
+		return rest
+	}
+	return line
+}
+
+// splitNumberedLine parses a leading `%6d\t`-style prefix: optional spaces,
+// digits, then a tab. ok is false for unnumbered lines.
+func splitNumberedLine(line string) (num, rest string, ok bool) {
+	i := 0
+	for i < len(line) && line[i] == ' ' {
+		i++
+	}
+	start := i
+	for i < len(line) && line[i] >= '0' && line[i] <= '9' {
+		i++
+	}
+	if i == start || i >= len(line) || line[i] != '\t' {
+		return "", line, false
+	}
+	return line[start:i], line[i+1:], true
+}
+
+// layoutNumberedText renders line-numbered tool output with a right-aligned
+// number gutter (dimmed) and the content beside it, so wrapped continuations
+// align under the content instead of under the numbers. Unnumbered lines
+// (headers) span the content column under a spacer matching the gutter.
+func (s *Shell) layoutNumberedText(gtx layout.Context, lines []numberedLine) layout.Dimensions {
+	children := make([]layout.FlexChild, 0, len(lines))
+	// Precompute the gutter width from the first numbered line (all numbers
+	// are padded to the same rune count, and the face is monospace) so a
+	// leading unnumbered header line aligns with the content column instead
+	// of measuring width 0 before the first numbered row lays out.
+	gutterWidth := 0
+	for _, line := range lines {
+		if line.number == "" {
+			continue
+		}
+		var scratch op.Ops
+		mgtx := gtx
+		mgtx.Ops = &scratch
+		gutterWidth = s.layoutMonoLabel(mgtx, line.number, textBodySmall, font.Normal, s.theme.Colors.Outline, 1).Size.X
+		break
+	}
+	for _, line := range lines {
+		line := line
+		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if line.number == "" {
+				return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return layout.Spacer{Width: gtx.Metric.PxToDp(gutterWidth)}.Layout(gtx)
+					}),
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						return s.layoutMonoLabel(gtx, breakOpportunities(line.text), textBodySmall, font.Normal, s.theme.Colors.OnSurfaceVariant, 0)
+					}),
+				)
+			}
+			return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return s.layoutMonoLabel(gtx, line.number, textBodySmall, font.Normal, s.theme.Colors.Outline, 1)
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return uikit.Inset{Left: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return s.layoutLabel(gtx, "│", textBodySmall, font.Normal, s.theme.Colors.Outline, 1)
+					})
+				}),
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					return uikit.Inset{Left: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return s.layoutMonoLabel(gtx, breakOpportunities(line.text), textBodySmall, font.Normal, s.theme.Colors.OnSurfaceVariant, 0)
+					})
+				}),
+			)
+		}))
+	}
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+}
+
+// toolTextCacheEntry memoizes parsed numbered lines (and the
+// break-opportunity-transformed plain text) per item revision, so expanded
+// tool bodies don't re-split/rebuild their representation every frame.
+type toolTextCacheEntry struct {
+	rev      uint64
+	numbered bool
+	lines    []numberedLine
+	plain    string
+}
+
+// layoutToolText renders tool body text, using the number-gutter layout when
+// the text is line-numbered output (read results) and plain mono otherwise.
+// Parsed lines are cached by item revision when rev is non-zero.
+func (s *Shell) layoutToolText(gtx layout.Context, key conversationCacheKey, text string, rev uint64, maxLines int) layout.Dimensions {
+	if rev != 0 {
+		if cached, ok := s.numberedTextCache.Get(key); ok && cached.rev == rev {
+			return s.renderToolText(gtx, cached, maxLines)
+		}
+	}
+	lines, numbered := parseNumberedLines(text)
+	entry := toolTextCacheEntry{rev: rev, numbered: numbered, lines: lines, plain: breakOpportunities(text)}
+	if rev != 0 {
+		s.numberedTextCache.Put(key, entry)
+	}
+	return s.renderToolText(gtx, entry, maxLines)
+}
+
+func (s *Shell) renderToolText(gtx layout.Context, entry toolTextCacheEntry, maxLines int) layout.Dimensions {
+	if entry.numbered {
+		lines := entry.lines
+		if maxLines > 0 && len(lines) > maxLines {
+			lines = lines[:maxLines]
+		}
+		return s.layoutNumberedText(gtx, lines)
+	}
+	return s.layoutMonoLabel(gtx, entry.plain, textBodySmall, font.Normal, s.theme.Colors.OnSurfaceVariant, maxLines)
+}
+
+// breakOpportunities inserts zero-width spaces after slashes in long text so
+// the wrapper can break path-like tokens at separators instead of splitting
+// mid-name. Display-only; copy actions use the original text.
+func breakOpportunities(text string) string {
+	if len(text) <= 100 || !strings.Contains(text, "/") {
+		return text
+	}
+	return strings.ReplaceAll(text, "/", "/\u200b")
+}
+
+// layoutToolOutputBody wraps tool output in a subtle container so dense
+// terminal/file output reads as one scannable block distinct from prose.
+func (s *Shell) layoutToolOutputBody(gtx layout.Context, key conversationCacheKey, toolKey string, item desktopstate.TimelineItem) layout.Dimensions {
+	return s.roundedBorderSurface(gtx, shapeSmall, s.theme.Colors.SurfaceContainerLowest, s.theme.Colors.OutlineVariant, 1, func(gtx layout.Context) layout.Dimensions {
+		return uikit.Inset{Top: 8, Bottom: 8, Left: 10, Right: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return s.layoutToolOutputBodyContent(gtx, key, toolKey, item)
+		})
+	})
+}
+
+func (s *Shell) layoutToolOutputBodyContent(gtx layout.Context, key conversationCacheKey, toolKey string, item desktopstate.TimelineItem) layout.Dimensions {
+	text := item.Text
+	if strings.TrimSpace(text) == "" {
+		return s.layoutLabel(gtx, "No output yet", textBodySmall, font.Normal, s.theme.Colors.OnSurfaceVariant, 1)
+	}
 	if len(text) <= maxToolOutputUnpagedBytes {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -229,7 +462,7 @@ func (s *Shell) layoutToolOutputBody(gtx layout.Context, key conversationCacheKe
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return uikit.Inset{Top: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return s.layoutMonoLabel(gtx, text, textBodySmall, font.Normal, s.theme.Colors.OnSurfaceVariant, 0)
+					return s.layoutToolText(gtx, key, text, item.Rev, 0)
 				})
 			}),
 		)
@@ -240,7 +473,19 @@ func (s *Shell) layoutToolOutputBody(gtx layout.Context, key conversationCacheKe
 	if !expanded {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return s.layoutMonoLabel(gtx, largeMessagePreview(text), textBodySmall, font.Normal, s.theme.Colors.OnSurfaceVariant, largeMessagePreviewLines)
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						return layout.Spacer{}.Layout(gtx)
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return s.layoutMessageCopyButton(gtx, toolKey+":copy", text)
+					}),
+				)
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				previewKey := key
+				previewKey.itemID += ":preview"
+				return s.layoutToolText(gtx, previewKey, largeMessagePreview(text), item.Rev, largeMessagePreviewLines)
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return s.layoutButton(gtx, &pages.collapse, "Show full output", true, func() {
@@ -269,7 +514,9 @@ func (s *Shell) layoutToolOutputBody(gtx layout.Context, key conversationCacheKe
 			)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return s.layoutMonoLabel(gtx, pageText, textBodySmall, font.Normal, s.theme.Colors.OnSurfaceVariant, 0)
+			pageKey := key
+			pageKey.itemID += ":page" + strconv.Itoa(current)
+			return s.layoutToolText(gtx, pageKey, pageText, item.Rev, 0)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			label := "Part " + strconv.Itoa(current+1) + " of " + strconv.Itoa(pageCount)
@@ -305,11 +552,18 @@ func (s *Shell) layoutToolOutputBody(gtx layout.Context, key conversationCacheKe
 	)
 }
 
-func (s *Shell) layoutDiffToolItem(gtx layout.Context, cacheKey conversationCacheKey, toolKey string, item desktopstate.TimelineItem, diff toolDiffCacheEntry, statusLabel string, statusBg, statusFg color.NRGBA) layout.Dimensions {
+func (s *Shell) layoutDiffToolItem(gtx layout.Context, cacheKey conversationCacheKey, toolKey string, item desktopstate.TimelineItem, diff toolDiffCacheEntry, statusLabel string, statusColor color.NRGBA, isFailed bool, embedded bool) layout.Dimensions {
+	itemInset := uikit.Inset{Top: 4, Bottom: 4, Left: 16, Right: 16}
+	if embedded {
+		itemInset = uikit.Inset{Top: 2, Bottom: 2, Left: 6, Right: 6}
+	}
 	adds, dels := diff.additions, diff.deletions
 	displayTitle := item.Title
 	if diff.filename != "" {
 		displayTitle = diff.filename
+	}
+	if displayTitle == "" {
+		displayTitle = "Tool call"
 	}
 
 	btn, ok := s.toolExpandButtons[toolKey]
@@ -326,7 +580,9 @@ func (s *Shell) layoutDiffToolItem(gtx layout.Context, cacheKey conversationCach
 		// Diffs default collapsed like plain tool items: expanded previews
 		// re-render their line list on every frame while scrolling through
 		// history, which dominated frame cost in diff-heavy sessions.
-		expanded = false
+		// Failed edits default expanded (like plain tools) so the failure
+		// output is visible without hunting for the chevron.
+		expanded = isFailed
 	}
 
 	chevron := uikit.KindChevronRight
@@ -336,60 +592,83 @@ func (s *Shell) layoutDiffToolItem(gtx layout.Context, cacheKey conversationCach
 
 	headerBg := s.theme.Colors.SurfaceContainerHigh
 	headerBorder := s.theme.Colors.OutlineVariant
+	borderWidth := 1
+	radius := shapeMedium
+	if embedded {
+		headerBg = color.NRGBA{}
+		headerBorder = color.NRGBA{}
+		borderWidth = 0
+		radius = shapeSmall
+	}
 	if btn.Hovered() {
-		headerBg = s.theme.Colors.SurfaceContainerHighest
-		headerBorder = s.theme.Colors.Primary
+		headerBg = s.theme.Colors.SurfaceContainerHigh
+		if embedded {
+			headerBorder = color.NRGBA{}
+		} else {
+			headerBg = s.theme.Colors.SurfaceContainerHighest
+			headerBorder = s.theme.Colors.Primary
+		}
 	}
 
 	previewLines, omitted := diff.preview, diff.omitted
 
-	return uikit.Inset{Top: 4, Bottom: 4, Left: 16, Right: 16}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	return itemInset.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return btn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					gtx.Constraints.Min.Y = gtx.Dp(36)
-					return s.roundedBorderSurface(gtx, shapeMedium, headerBg, headerBorder, 1, func(gtx layout.Context) layout.Dimensions {
+				dims := btn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					gtx.Constraints.Min.Y = gtx.Dp(34)
+					if !embedded {
+						gtx.Constraints.Min.Y = gtx.Dp(36)
+					}
+					semantic.Button.Add(gtx.Ops)
+					return s.roundedBorderSurface(gtx, radius, headerBg, headerBorder, borderWidth, func(gtx layout.Context) layout.Dimensions {
 						semantic.DescriptionOp(s.conversationDescription(cacheKey, item)).Add(gtx.Ops)
-						return uikit.Inset{Top: 8, Bottom: 8, Left: 12, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+						return uikit.Inset{Top: 6, Bottom: 6, Left: 10, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							children := []layout.FlexChild{
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return uikit.LayoutActionIcon(gtx, uikit.KindCompose, 16, s.theme.Colors.Primary)
+									iconColor := s.theme.Colors.Primary
+									if embedded {
+										iconColor = s.theme.Colors.OnSurfaceVariant
+									}
+									return uikit.LayoutActionIcon(gtx, uikit.KindEdit, 15, iconColor)
 								}),
 								layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 									return uikit.Inset{Left: 8, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-										return s.layoutLabel(gtx, displayTitle, textBodyMedium, font.SemiBold, s.theme.Colors.OnSurface, 1)
+										return s.layoutLabel(gtx, displayTitle, textBodyMedium, font.Medium, s.theme.Colors.OnSurface, 1)
 									})
 								}),
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									if adds == 0 {
-										return layout.Dimensions{}
-									}
+							}
+							if diff.filename != "" && adds == 0 && dels == 0 {
+								children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									return uikit.Inset{Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+										return s.layoutLabel(gtx, "renamed", textLabelSmall, font.Normal, s.theme.Colors.OnSurfaceVariant, 1)
+									})
+								}))
+							}
+							if adds > 0 {
+								children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 									return uikit.Inset{Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-										return s.roundedSurface(gtx, shapeSmall, s.theme.Colors.DiffAddedContainer, func(gtx layout.Context) layout.Dimensions {
-											return uikit.Inset{Top: 2, Bottom: 2, Left: 6, Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-												return s.layoutLabel(gtx, fmt.Sprintf("+%d", adds), textLabelSmall, font.Bold, s.theme.Colors.DiffAdded, 1)
-											})
-										})
+										return s.layoutLabel(gtx, fmt.Sprintf("+%d", adds), textLabelSmall, font.Medium, s.theme.Colors.DiffAdded, 1)
 									})
-								}),
+								}))
+							}
+							if dels > 0 {
+								children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									return uikit.Inset{Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+										return s.layoutLabel(gtx, fmt.Sprintf("-%d", dels), textLabelSmall, font.Medium, s.theme.Colors.DiffDeleted, 1)
+									})
+								}))
+							}
+							children = append(children,
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									if dels == 0 {
-										return layout.Dimensions{}
-									}
-									return uikit.Inset{Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-										return s.roundedSurface(gtx, shapeSmall, s.theme.Colors.DiffDeletedContainer, func(gtx layout.Context) layout.Dimensions {
-											return uikit.Inset{Top: 2, Bottom: 2, Left: 6, Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-												return s.layoutLabel(gtx, fmt.Sprintf("-%d", dels), textLabelSmall, font.Bold, s.theme.Colors.DiffDeleted, 1)
+									return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+										layout.Rigid(func(gtx layout.Context) layout.Dimensions { return s.statusDot(gtx, statusColor, 6) }),
+										layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+											return uikit.Inset{Left: 5}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+												return s.layoutLabel(gtx, statusLabel, textLabelSmall, font.Medium, statusColor, 1)
 											})
-										})
-									})
-								}),
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return s.roundedSurface(gtx, shapeSmall, statusBg, func(gtx layout.Context) layout.Dimensions {
-										return uikit.Inset{Top: 2, Bottom: 2, Left: 8, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-											return s.layoutLabel(gtx, statusLabel, textLabelSmall, font.Bold, statusFg, 1)
-										})
-									})
+										}),
+									)
 								}),
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 									return uikit.Inset{Left: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -397,9 +676,16 @@ func (s *Shell) layoutDiffToolItem(gtx layout.Context, cacheKey conversationCach
 									})
 								}),
 							)
+							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
 						})
 					})
 				})
+				if gtx.Focused(btn) {
+					widget.Border{Color: s.theme.Colors.Primary, CornerRadius: radius, Width: 1}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return dims
+					})
+				}
+				return dims
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				if !expanded || len(previewLines) == 0 {
@@ -457,7 +743,7 @@ func (s *Shell) layoutDiffLine(gtx layout.Context, line string) layout.Dimension
 	}
 
 	content := func(gtx layout.Context) layout.Dimensions {
-		return uikit.Inset{Top: 1, Bottom: 1, Left: 4, Right: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return uikit.Inset{Top: 2, Bottom: 2, Left: 8, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return s.layoutMonoLabel(gtx, line, textBodySmall, font.Normal, lineColor, 1)
 		})
 	}
@@ -468,117 +754,148 @@ func (s *Shell) layoutDiffLine(gtx layout.Context, line string) layout.Dimension
 	return content(gtx)
 }
 
-func (s *Shell) layoutSubagentItem(gtx layout.Context, subagent desktopstate.SubagentState) layout.Dimensions {
-	profile := strings.ToLower(strings.TrimSpace(subagent.Profile))
-	badgeText := "SUBAGENT"
-	badgeBg := s.theme.Colors.SecondaryContainer
-	badgeFg := s.theme.Colors.OnSecondaryContainer
-	accentColor := s.theme.Colors.Secondary
+func (s *Shell) statusDot(gtx layout.Context, tint color.NRGBA, sizeDp int) layout.Dimensions {
+	if sizeDp <= 0 {
+		sizeDp = 6
+	}
+	size := gtx.Dp(unit.Dp(sizeDp))
+	gtx.Constraints.Min = image.Pt(size, size)
+	gtx.Constraints.Max = image.Pt(size, size)
+	return s.roundedSurface(gtx, shapeFull, tint, func(gtx layout.Context) layout.Dimensions {
+		return layout.Dimensions{Size: image.Pt(size, size)}
+	})
+}
 
+func subagentStatusPresentation(status string, theme *Theme) (label string, tint color.NRGBA) {
+	tint = theme.Colors.OnSurfaceVariant
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case "completed", "integrated":
+		label, tint = "Completed", theme.Colors.OnSuccessContainer
+	case "running", "farming", "roaming":
+		label, tint = "Running", theme.Colors.Primary
+	case "sticking":
+		label, tint = "Result ready", theme.Colors.Primary
+	case "failed", "b", "care":
+		label, tint = "Failed", theme.Colors.OnErrorContainer
+	case "canceled", "cancelled":
+		label, tint = "Canceled", theme.Colors.OnSurfaceVariant
+	case "queued":
+		label, tint = "Queued", theme.Colors.OnSurfaceVariant
+	case "", "pending":
+		label, tint = "Pending", theme.Colors.OnSurfaceVariant
+	default:
+		label = humanToolStatus(status)
+	}
+	return label, tint
+}
+
+func (s *Shell) layoutSubagentItem(gtx layout.Context, subagent desktopstate.SubagentState, embedded ...bool) layout.Dimensions {
+	nested := len(embedded) > 0 && embedded[0]
+	itemInset := uikit.Inset{Top: 5, Bottom: 5, Left: 16, Right: 16}
+	if nested {
+		itemInset = uikit.Inset{Top: 4, Bottom: 4, Left: 6, Right: 6}
+	}
+	profile := strings.ToLower(strings.TrimSpace(subagent.Profile))
+	title := "Subagent"
+	badge := "SUB"
+	containerColor, foregroundColor := s.theme.Colors.SurfaceContainerHigh, s.theme.Colors.OnSurfaceVariant
 	switch profile {
 	case "strength", "str":
-		badgeText = "STR · STRENGTH"
-		badgeBg = s.theme.Colors.StrengthContainer
-		badgeFg = s.theme.Colors.OnStrengthContainer
-		accentColor = s.theme.Colors.Strength
+		title, badge = "Strength", "STR"
+		containerColor, foregroundColor = s.theme.Colors.StrengthContainer, s.theme.Colors.OnStrengthContainer
 	case "agility", "agi":
-		badgeText = "AGI · AGILITY"
-		badgeBg = s.theme.Colors.AgilityContainer
-		badgeFg = s.theme.Colors.OnAgilityContainer
-		accentColor = s.theme.Colors.Agility
+		title, badge = "Agility", "AGI"
+		containerColor, foregroundColor = s.theme.Colors.AgilityContainer, s.theme.Colors.OnAgilityContainer
 	case "intelligence", "int":
-		badgeText = "INT · INTELLIGENCE"
-		badgeBg = s.theme.Colors.IntelligenceContainer
-		badgeFg = s.theme.Colors.OnIntelligenceContainer
-		accentColor = s.theme.Colors.Intelligence
+		title, badge = "Intelligence", "INT"
+		containerColor, foregroundColor = s.theme.Colors.IntelligenceContainer, s.theme.Colors.OnIntelligenceContainer
 	default:
 		if profile != "" {
-			badgeText = "" + strings.ToUpper(profile)
+			title = strings.ToUpper(profile[:1]) + profile[1:]
+			runes := []rune(strings.ToUpper(profile))
+			if len(runes) > 3 {
+				runes = runes[:3]
+			}
+			badge = string(runes)
 		}
 	}
+	statusLabel, statusColor := subagentStatusPresentation(subagent.Status, s.theme)
 
-	status := strings.ToUpper(strings.TrimSpace(subagent.Status))
-	if status == "" {
-		status = "PENDING"
-	}
-	statusBg := s.theme.Colors.SurfaceContainerLow
-	statusFg := s.theme.Colors.OnSurfaceVariant
-	switch strings.ToLower(status) {
-	case "completed", "integrated":
-		statusBg = s.theme.Colors.SuccessContainer
-		statusFg = s.theme.Colors.OnSuccessContainer
-	case "running", "farming", "roaming", "sticking":
-		statusBg = s.theme.Colors.PrimaryContainer
-		statusFg = s.theme.Colors.OnPrimaryContainer
-	case "failed", "b", "care":
-		statusBg = s.theme.Colors.ErrorContainer
-		statusFg = s.theme.Colors.OnErrorContainer
-	}
-
-	return uikit.Inset{Top: 6, Bottom: 6, Left: 16, Right: 16}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return s.roundedBorderSurface(gtx, shapeLarge, s.theme.Colors.SurfaceContainerHigh, s.theme.Colors.OutlineVariant, 1, func(gtx layout.Context) layout.Dimensions {
-			semantic.DescriptionOp("Delegated agent " + subagent.Profile + ", " + subagent.Status + ", " + subagent.Task).Add(gtx.Ops)
-			return layout.Stack{Alignment: layout.W}.Layout(gtx,
-				layout.Stacked(func(gtx layout.Context) layout.Dimensions {
-					return uikit.Inset{Top: 12, Bottom: 12, Left: 18, Right: 16}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+	return itemInset.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		semantic.DescriptionOp("Delegated agent " + subagent.Profile + ", " + subagent.Status + ", " + subagent.Task).Add(gtx.Ops)
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return s.roundedSurface(gtx, shapeSmall, containerColor, func(gtx layout.Context) layout.Dimensions {
+							return uikit.Inset{Top: 1, Bottom: 1, Left: 5, Right: 5}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return s.layoutLabel(gtx, badge, textLabelSmall, font.SemiBold, foregroundColor, 1)
+							})
+						})
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return uikit.Inset{Left: 7}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return s.layoutLabel(gtx, title, textLabelSmall, font.Medium, s.theme.Colors.OnSurface, 1)
+						})
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return uikit.Inset{Left: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return s.layoutLabel(gtx, "subagent", textLabelSmall, font.Normal, s.theme.Colors.OnSurfaceVariant, 1)
+						})
+					}),
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return layout.Spacer{}.Layout(gtx) }),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions { return s.statusDot(gtx, statusColor, 5) }),
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-										return s.roundedSurface(gtx, shapeSmall, badgeBg, func(gtx layout.Context) layout.Dimensions {
-											return uikit.Inset{Top: 3, Bottom: 3, Left: 8, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-												return s.layoutLabel(gtx, badgeText, textLabelMedium, font.Bold, badgeFg, 1)
-											})
-										})
-									}),
-									layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-										return layout.Spacer{}.Layout(gtx)
-									}),
-									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-										return s.roundedSurface(gtx, shapeSmall, statusBg, func(gtx layout.Context) layout.Dimensions {
-											return uikit.Inset{Top: 2, Bottom: 2, Left: 8, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-												return s.layoutLabel(gtx, status, textLabelSmall, font.SemiBold, statusFg, 1)
-											})
-										})
-									}),
-								)
-							}),
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								if strings.TrimSpace(subagent.Task) == "" {
-									return layout.Dimensions{}
-								}
-								return uikit.Inset{Top: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-									return s.layoutLabel(gtx, subagent.Task, textBodyMedium, font.Medium, s.theme.Colors.OnSurface, 3)
-								})
-							}),
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								if strings.TrimSpace(subagent.Summary) == "" {
-									return layout.Dimensions{}
-								}
-								return uikit.Inset{Top: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-									return s.roundedSurface(gtx, shapeSmall, s.theme.Colors.SurfaceContainerLowest, func(gtx layout.Context) layout.Dimensions {
-										return uikit.Inset{Top: 8, Bottom: 8, Left: 10, Right: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-											return s.layoutLabel(gtx, subagent.Summary, textBodySmall, font.Normal, s.theme.Colors.OnSurfaceVariant, 6)
-										})
-									})
+								return uikit.Inset{Left: 5}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+									return s.layoutLabel(gtx, statusLabel, textLabelSmall, font.Normal, statusColor, 1)
 								})
 							}),
 						)
-					})
-				}),
-				layout.Expanded(func(gtx layout.Context) layout.Dimensions {
-					stripeWidth := gtx.Dp(4)
-					cornerRadius := gtx.Dp(shapeLarge)
-					stack := clip.RRect{
-						Rect: image.Rectangle{Max: image.Point{X: stripeWidth, Y: gtx.Constraints.Max.Y}},
-						NW:   cornerRadius,
-						SW:   cornerRadius,
-					}.Push(gtx.Ops)
-					paint.Fill(gtx.Ops, accentColor)
-					stack.Pop()
-					return layout.Dimensions{Size: gtx.Constraints.Min}
-				}),
-			)
-		})
+					}),
+				)
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				if strings.TrimSpace(subagent.Task) == "" {
+					return layout.Dimensions{}
+				}
+				return uikit.Inset{Top: 4, Left: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return s.layoutLabel(gtx, subagent.Task, textBodySmall, font.Normal, s.theme.Colors.OnSurfaceVariant, 3)
+				})
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				if strings.TrimSpace(subagent.Summary) == "" {
+					return layout.Dimensions{}
+				}
+				return uikit.Inset{Top: 4, Left: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return s.layoutLabel(gtx, subagent.Summary, textBodySmall, font.Normal, s.theme.Colors.OnSurfaceVariant, 6)
+				})
+			}),
+		)
 	})
+}
+
+func humanToolStatus(status string) string {
+	trimmed := strings.TrimSpace(status)
+	if trimmed == "" {
+		return "Unknown"
+	}
+	switch strings.ToLower(trimmed) {
+	case "in_progress", "running":
+		return "Running"
+	case "completed", "success", "ok":
+		return "Completed"
+	case "failed", "error":
+		return "Failed"
+	case "canceled", "cancelled":
+		return "Canceled"
+	case "queued", "pending":
+		return "Queued"
+	}
+	runes := []rune(strings.ReplaceAll(strings.ReplaceAll(trimmed, "_", " "), "-", " "))
+	if len(runes) > 0 {
+		runes[0] = []rune(strings.ToUpper(string(runes[0])))[0]
+	}
+	return string(runes)
 }

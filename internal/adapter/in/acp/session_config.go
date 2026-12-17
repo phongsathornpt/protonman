@@ -19,6 +19,7 @@ const (
 	configIDReasoning      = "reasoning"
 	configIDLowConcurrency = "lowConcurrency"
 	configIDPermissionMode = "permissionMode"
+	configIDAutoApprove    = "autoApprove"
 )
 
 // SessionConfigSelectOption is one selectable value in an ACP session config option.
@@ -29,18 +30,86 @@ type SessionConfigSelectOption struct {
 	Description string `json:"description,omitempty"`
 }
 
-// SessionConfigOption is Protonman's v1 select-style ACP configuration option.
-// All currently exposed options are selects, avoiding boolean capability gating
-// while preserving the standard wire shape.
+// SessionConfigOption is an ACP session configuration option (select or
+// boolean). CurrentValue holds select values; CurrentBoolean holds boolean
+// values and custom JSON marshal/unmarshal preserves the wire union.
 type SessionConfigOption struct {
 	MetaCarrier
-	ID           string                      `json:"id"`
-	Name         string                      `json:"name"`
-	Description  string                      `json:"description,omitempty"`
-	Category     string                      `json:"category,omitempty"`
-	Type         string                      `json:"type"`
-	CurrentValue string                      `json:"currentValue"`
-	Options      []SessionConfigSelectOption `json:"options"`
+	ID             string                      `json:"-"`
+	Name           string                      `json:"-"`
+	Description    string                      `json:"-"`
+	Category       string                      `json:"-"`
+	Type           string                      `json:"-"`
+	CurrentValue   string                      `json:"-"`
+	Options        []SessionConfigSelectOption `json:"-"`
+	CurrentBoolean *bool                       `json:"-"`
+}
+
+func (o SessionConfigOption) MarshalJSON() ([]byte, error) {
+	if strings.EqualFold(strings.TrimSpace(o.Type), "boolean") {
+		value := false
+		if o.CurrentBoolean != nil {
+			value = *o.CurrentBoolean
+		}
+		return json.Marshal(struct {
+			Meta         Meta   `json:"_meta,omitempty"`
+			ID           string `json:"id"`
+			Name         string `json:"name"`
+			Description  string `json:"description,omitempty"`
+			Category     string `json:"category,omitempty"`
+			Type         string `json:"type"`
+			CurrentValue bool   `json:"currentValue"`
+		}{Meta: o.Meta, ID: o.ID, Name: o.Name, Description: o.Description, Category: o.Category, Type: "boolean", CurrentValue: value})
+	}
+	options := o.Options
+	if options == nil {
+		options = []SessionConfigSelectOption{}
+	}
+	return json.Marshal(struct {
+		Meta         Meta                        `json:"_meta,omitempty"`
+		ID           string                      `json:"id"`
+		Name         string                      `json:"name"`
+		Description  string                      `json:"description,omitempty"`
+		Category     string                      `json:"category,omitempty"`
+		Type         string                      `json:"type"`
+		CurrentValue string                      `json:"currentValue"`
+		Options      []SessionConfigSelectOption `json:"options"`
+	}{Meta: o.Meta, ID: o.ID, Name: o.Name, Description: o.Description, Category: o.Category, Type: o.Type, CurrentValue: o.CurrentValue, Options: options})
+}
+
+func (o *SessionConfigOption) UnmarshalJSON(data []byte) error {
+	var wire struct {
+		Meta         Meta                        `json:"_meta,omitempty"`
+		ID           string                      `json:"id"`
+		Name         string                      `json:"name"`
+		Description  string                      `json:"description,omitempty"`
+		Category     string                      `json:"category,omitempty"`
+		Type         string                      `json:"type"`
+		CurrentValue json.RawMessage             `json:"currentValue"`
+		Options      []SessionConfigSelectOption `json:"options,omitempty"`
+	}
+	if err := json.Unmarshal(data, &wire); err != nil {
+		return err
+	}
+	*o = SessionConfigOption{
+		MetaCarrier: MetaCarrier{Meta: wire.Meta},
+		ID:          wire.ID, Name: wire.Name, Description: wire.Description, Category: wire.Category,
+		Type: wire.Type, Options: wire.Options,
+	}
+	if strings.EqualFold(strings.TrimSpace(wire.Type), "boolean") {
+		var value bool
+		if err := json.Unmarshal(wire.CurrentValue, &value); err != nil {
+			return fmt.Errorf("boolean config option %q currentValue: %w", wire.ID, err)
+		}
+		o.CurrentBoolean = &value
+		return nil
+	}
+	var value string
+	if err := json.Unmarshal(wire.CurrentValue, &value); err != nil {
+		return fmt.Errorf("select config option %q currentValue: %w", wire.ID, err)
+	}
+	o.CurrentValue = value
+	return nil
 }
 
 // SetSessionConfigOptionParams matches ACP v1 session/set_config_option for
@@ -88,61 +157,36 @@ func (s *Server) dispatchSessionConfig(ctx context.Context, request RPCRequest) 
 	}
 	var params SetSessionConfigOptionParams
 	if err := json.Unmarshal(request.Params, &params); err != nil {
-		return nil, nil, true, fmt.Errorf("decode %s: %w", methodSessionSetConfigOption, err)
+		return nil, nil, true, invalidParams(fmt.Errorf("decode %s: %w", methodSessionSetConfigOption, err))
 	}
 	sess, err := s.runtimeSession(ctx, params.SessionID)
 	if err != nil {
 		return nil, nil, true, err
 	}
-	value, err := decodeSessionConfigStringValue(params)
-	if err != nil {
-		return nil, nil, true, err
-	}
-
-	switch strings.TrimSpace(params.ConfigID) {
-	case configIDModel:
-		options := s.sessionConfigOptions(ctx, sess)
-		modelOption, ok := findSessionConfigOption(options, configIDModel)
-		if !ok || !selectOptionContains(modelOption, value) {
-			return nil, nil, true, fmt.Errorf("model %q is not an advertised session config value", value)
+	if strings.EqualFold(strings.TrimSpace(params.Type), "boolean") {
+		if !s.supportsBooleanConfigOptions() {
+			return nil, nil, true, invalidParamsf("boolean session config options require clientCapabilities.session.configOptions.boolean")
 		}
-		if err := s.updateSessionRuntime(ctx, sess, func(next *SessionRuntimeSettings) {
-			next.Model = value
-		}); err != nil {
+		var value bool
+		if err := json.Unmarshal(params.Value, &value); err != nil {
+			return nil, nil, true, invalidParams(fmt.Errorf("session config option %q requires a boolean value: %w", params.ConfigID, err))
+		}
+		if err := s.setSessionConfigBooleanValue(ctx, sess, params.ConfigID, value); err != nil {
 			return nil, nil, true, err
 		}
-
-	case configIDReasoning:
-		effort, parseErr := domain.ParseReasoningEffort(value)
-		if parseErr != nil {
-			return nil, nil, true, parseErr
+	} else {
+		value, err := decodeSessionConfigStringValue(params)
+		if err != nil {
+			return nil, nil, true, invalidParams(err)
 		}
-		if err := s.setSessionReasoning(ctx, sess, effort); err != nil {
-			return nil, nil, true, err
+		switch strings.TrimSpace(params.ConfigID) {
+		case configIDModel, configIDReasoning, configIDLowConcurrency, configIDPermissionMode:
+			if err := s.setSessionConfigValue(ctx, sess, params.ConfigID, value); err != nil {
+				return nil, nil, true, err
+			}
+		default:
+			return nil, nil, true, invalidParamsf("unknown session config option %q", params.ConfigID)
 		}
-
-	case configIDLowConcurrency:
-		setting, parseErr := modelconfig.ParseLowConcurrencySetting(value)
-		if parseErr != nil {
-			return nil, nil, true, parseErr
-		}
-		if err := s.updateSessionRuntime(ctx, sess, func(next *SessionRuntimeSettings) {
-			next.LowConcurrency = setting.String()
-		}); err != nil {
-			return nil, nil, true, err
-		}
-
-	case configIDPermissionMode:
-		mode, parseErr := permission.ParseMode(value)
-		if parseErr != nil {
-			return nil, nil, true, parseErr
-		}
-		if err := s.setSessionPermissionMode(ctx, sess, mode); err != nil {
-			return nil, nil, true, err
-		}
-
-	default:
-		return nil, nil, true, fmt.Errorf("unknown session config option %q", params.ConfigID)
 	}
 
 	options := s.sessionConfigOptions(ctx, sess)
@@ -158,6 +202,199 @@ func (s *Server) dispatchSessionConfig(ctx context.Context, request RPCRequest) 
 		},
 	}
 	return SetSessionConfigOptionResult{ConfigOptions: options}, notify, true, nil
+}
+
+func (s *Server) sessionOptions(ctx context.Context, params SessionOptionsParams) (SessionOptionsResult, error) {
+	cwd, _, err := normalizeSessionDirectories(params.Cwd, params.AdditionalDirectories)
+	if err != nil {
+		return SessionOptionsResult{}, invalidParams(fmt.Errorf("session/options workspace roots: %w", err))
+	}
+	defaultSettings := SessionRuntimeSettings{Reasoning: reasoningSetting(domain.ReasoningDefault), LowConcurrency: "auto", PermissionMode: "ask"}
+	if control, ok := sessionRuntimeControlFor(s); ok {
+		defaultSettings = control.defaults
+	}
+	settings := defaultSettings
+	mode := "ask"
+	sessionID := strings.TrimSpace(params.SessionID)
+	if sessionID != "" {
+		if sess, ok := s.lookupSession(sessionID); ok {
+			if sess.cwd != "" && !cwdMatches(sess.cwd, cwd) {
+				return SessionOptionsResult{}, invalidParamsf("session %q belongs to cwd %q, not %q", sessionID, sess.cwd, cwd)
+			}
+			settings = sessionRuntimeFor(sess)
+			if sess.service != nil {
+				m := sess.service.Mode()
+				if m == permission.ModeDeny {
+					mode = "plan"
+				} else {
+					mode = m.String()
+				}
+			}
+		} else {
+			if s.sessionService == nil {
+				return SessionOptionsResult{}, unknownSessionError(sessionID)
+			}
+			state, found, loadErr := s.sessionService.Load(ctx, sessionID)
+			if loadErr != nil {
+				return SessionOptionsResult{}, fmt.Errorf("load session state %q: %w", sessionID, loadErr)
+			}
+			if !found {
+				return SessionOptionsResult{}, unknownSessionError(sessionID)
+			}
+			if state.WorkspaceKey != "" && !workspaceKeyMatches(cwd, state.WorkspaceKey) {
+				return SessionOptionsResult{}, invalidParamsf("session %q belongs to another workspace", sessionID)
+			}
+			if strings.TrimSpace(state.ModelProvider) != "" {
+				settings.Provider = state.ModelProvider
+			}
+			if strings.TrimSpace(state.ModelID) != "" {
+				settings.Model = state.ModelID
+			}
+			if strings.TrimSpace(state.LowConcurrencyMode) != "" {
+				low, parseErr := modelconfig.ParseLowConcurrencySetting(state.LowConcurrencyMode)
+				if parseErr != nil {
+					return SessionOptionsResult{}, invalidParams(parseErr)
+				}
+				settings.LowConcurrency = low.String()
+			}
+			if strings.TrimSpace(state.PermissionMode) != "" {
+				m, parseErr := permission.ParseMode(state.PermissionMode)
+				if parseErr != nil {
+					return SessionOptionsResult{}, invalidParams(parseErr)
+				}
+				if m == permission.ModeDeny {
+					settings.PermissionMode = "plan"
+				} else {
+					settings.PermissionMode = m.String()
+				}
+				mode = settings.PermissionMode
+			}
+			if strings.TrimSpace(state.ReasoningEffort) != "" {
+				effort, parseErr := domain.ParseReasoningEffort(state.ReasoningEffort)
+				if parseErr != nil {
+					return SessionOptionsResult{}, invalidParams(parseErr)
+				}
+				settings.Reasoning = reasoningSetting(effort)
+			}
+		}
+	}
+	settings = normalizeSessionRuntime(settings)
+	if mode == "" {
+		mode = settings.PermissionMode
+	}
+	result := SessionOptionsResult{Modes: DefaultSessionModes(mode)}
+	if _, ok := sessionRuntimeControlFor(s); ok {
+		result.ConfigOptions = s.configOptionsForSettings(ctx, settings, true)
+	}
+	return result, nil
+}
+
+func (s *Server) setSessionConfigValue(ctx context.Context, sess *Session, configID, value string) error {
+	switch strings.TrimSpace(configID) {
+	case configIDModel:
+		options := s.sessionConfigOptions(ctx, sess)
+		modelOption, ok := findSessionConfigOption(options, configIDModel)
+		if !ok || !selectOptionContains(modelOption, value) {
+			return invalidParamsf("model %q is not an advertised session config value", value)
+		}
+		return s.updateSessionRuntime(ctx, sess, func(next *SessionRuntimeSettings) {
+			next.Model = value
+		})
+	case configIDReasoning:
+		effort, err := domain.ParseReasoningEffort(value)
+		if err != nil {
+			return invalidParams(err)
+		}
+		return s.setSessionReasoning(ctx, sess, effort)
+	case configIDLowConcurrency:
+		setting, err := modelconfig.ParseLowConcurrencySetting(value)
+		if err != nil {
+			return invalidParams(err)
+		}
+		return s.updateSessionRuntime(ctx, sess, func(next *SessionRuntimeSettings) {
+			next.LowConcurrency = setting.String()
+		})
+	case configIDPermissionMode:
+		mode, err := permission.ParseMode(value)
+		if err != nil {
+			return invalidParams(err)
+		}
+		return s.setSessionPermissionMode(ctx, sess, mode)
+	default:
+		return invalidParamsf("unknown session config option %q", configID)
+	}
+}
+
+func (s *Server) setSessionConfigBooleanValue(ctx context.Context, sess *Session, configID string, value bool) error {
+	switch strings.TrimSpace(configID) {
+	case configIDAutoApprove:
+		mode := permission.ModeAsk
+		if value {
+			mode = permission.ModeAlwaysApprove
+		}
+		return s.setSessionPermissionMode(ctx, sess, mode)
+	case configIDModel, configIDReasoning, configIDLowConcurrency, configIDPermissionMode:
+		return invalidParamsf("session config option %q requires a select value", configID)
+	default:
+		return invalidParamsf("unknown session config option %q", configID)
+	}
+}
+
+func validateInitialConfigOptions(entries []InitialSessionConfigOption, allowBoolean bool) error {
+	seen := make(map[string]struct{}, len(entries))
+	for i, entry := range entries {
+		configID := strings.TrimSpace(entry.ConfigID)
+		if configID == "" {
+			return invalidParamsf("configOptions[%d]: configId is required", i)
+		}
+		if _, exists := seen[configID]; exists {
+			return invalidParamsf("configOptions[%d]: duplicate configId %q", i, configID)
+		}
+		seen[configID] = struct{}{}
+		kind := strings.TrimSpace(entry.Type)
+		value := strings.TrimSpace(string(entry.Value))
+		if value == "" {
+			return invalidParamsf("configOptions[%d]: value is required", i)
+		}
+		if strings.EqualFold(kind, "boolean") {
+			if !allowBoolean {
+				return invalidParamsf("configOptions[%d]: type boolean requires clientCapabilities.session.configOptions.boolean", i)
+			}
+			var b bool
+			if err := json.Unmarshal(entry.Value, &b); err != nil {
+				return invalidParamsf("configOptions[%d]: type boolean requires a boolean value", i)
+			}
+			continue
+		}
+		var str string
+		if err := json.Unmarshal(entry.Value, &str); err != nil {
+			return invalidParamsf("configOptions[%d]: value must be a string", i)
+		}
+	}
+	return nil
+}
+
+func (s *Server) applyInitialConfigOptions(ctx context.Context, sess *Session, entries []InitialSessionConfigOption) {
+	for _, entry := range entries {
+		if strings.EqualFold(strings.TrimSpace(entry.Type), "boolean") {
+			var value bool
+			if s.supportsBooleanConfigOptions() && json.Unmarshal(entry.Value, &value) == nil {
+				_ = s.setSessionConfigBooleanValue(ctx, sess, strings.TrimSpace(entry.ConfigID), value)
+			}
+			continue
+		}
+		var value string
+		if err := json.Unmarshal(entry.Value, &value); err != nil {
+			continue
+		}
+		value = strings.TrimSpace(value)
+		if value == "" {
+			continue
+		}
+		// Initial values follow set_config_option semantics but unsupported or
+		// unknown entries are ignored instead of failing session setup.
+		_ = s.setSessionConfigValue(ctx, sess, strings.TrimSpace(entry.ConfigID), value)
+	}
 }
 
 func decodeSessionConfigStringValue(params SetSessionConfigOptionParams) (string, error) {
@@ -187,7 +424,14 @@ func (s *Server) sessionConfigOptionsWithModelDiscovery(ctx context.Context, ses
 	if _, ok := sessionRuntimeControlFor(s); !ok {
 		return nil
 	}
-	settings := sessionRuntimeFor(sess)
+	return s.configOptionsForSettings(ctx, sessionRuntimeFor(sess), discoverModels)
+}
+
+func (s *Server) configOptionsForSettings(ctx context.Context, settings SessionRuntimeSettings, discoverModels bool) []SessionConfigOption {
+	settings = normalizeSessionRuntime(settings)
+	if _, ok := sessionRuntimeControlFor(s); !ok {
+		return nil
+	}
 	options := make([]SessionConfigOption, 0, 3)
 
 	modelValues := []SessionConfigSelectOption{{Value: settings.Model, Name: settings.Model}}
@@ -263,6 +507,17 @@ func (s *Server) sessionConfigOptionsWithModelDiscovery(ctx context.Context, ses
 		CurrentValue: settings.PermissionMode,
 		Options:      permissionValues,
 	})
+	if s.supportsBooleanConfigOptions() {
+		autoApprove := strings.EqualFold(settings.PermissionMode, "always-approve")
+		options = append(options, SessionConfigOption{
+			ID:             configIDAutoApprove,
+			Name:           "Auto approve tools",
+			Description:    "Allow mutating tools without confirmation (always-approve mode)",
+			Category:       "_protonman_permission",
+			Type:           "boolean",
+			CurrentBoolean: &autoApprove,
+		})
+	}
 	return options
 }
 

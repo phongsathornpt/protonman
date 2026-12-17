@@ -333,9 +333,9 @@ func TestDelegateTaskPrefersContextParentID(t *testing.T) {
 	}
 }
 
-func TestSubagentDefinitionDescribesEventDrivenResultDelivery(t *testing.T) {
+func TestSubagentDefinitionDescribesBackgroundResultDelivery(t *testing.T) {
 	def := NewSubagent(nil).Definition()
-	for _, want := range []string{"completed results are delivered automatically", "wait/get/list are diagnostic", "cancel/resume"} {
+	for _, want := range []string{"always run in the background", "<background-result kind=\"subagent\">", "sessionID", "Available subagents:", "- explore:", "- general:"} {
 		if !strings.Contains(def.Description, want) {
 			t.Fatalf("subagent description missing %q: %q", want, def.Description)
 		}
@@ -344,27 +344,12 @@ func TestSubagentDefinitionDescribesEventDrivenResultDelivery(t *testing.T) {
 	if !ok {
 		t.Fatal("subagent input schema properties missing")
 	}
-	action, ok := props["action"].(map[string]any)
-	if !ok {
-		t.Fatal("subagent action schema missing")
-	}
-	description, _ := action["description"].(string)
-	for _, want := range []string{"automatic result delivery", "diagnostic inspection"} {
-		if !strings.Contains(description, want) {
-			t.Fatalf("subagent action description missing %q: %q", want, description)
+	for _, key := range []string{"agent", "description", "prompt", "model", "sessionID"} {
+		if _, exists := props[key]; !exists {
+			t.Fatalf("subagent input schema missing %q", key)
 		}
 	}
-	for _, requiredCamelKey := range []string{"taskId", "dependsOn", "timeoutSeconds", "agentId"} {
-		if _, exists := props[requiredCamelKey]; !exists {
-			t.Fatalf("subagent input schema missing camelCase property %q", requiredCamelKey)
-		}
-	}
-	normalized := tool.NormalizeArguments(def, json.RawMessage(`{"action":"spawn","task":"search","taskId":"todo-1","dependsOn":["agent-1"],"timeoutSeconds":60}`))
-	var parsed map[string]any
-	if err := json.Unmarshal(normalized, &parsed); err != nil {
-		t.Fatalf("unmarshal normalized subagent args: %v", err)
-	}
-	if parsed["taskId"] != "todo-1" || parsed["timeoutSeconds"] != float64(60) {
-		t.Fatalf("unexpected normalized subagent args: %s", normalized)
+	if _, exists := props["action"]; exists {
+		t.Fatal("subagent input schema must not expose legacy action discriminator")
 	}
 }

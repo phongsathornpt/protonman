@@ -54,7 +54,7 @@ func TestACPSessionNewForwardsWorkspaceRootsToRegistryFactory(t *testing.T) {
 
 	result, _, err := server.dispatch(context.Background(), RPCRequest{
 		Method: "session/new",
-		Params: json.RawMessage(`{"cwd":"/workspace","additionalDirectories":["/shared/lib","/shared/docs"]}`),
+		Params: json.RawMessage(`{"cwd":"/workspace","additionalDirectories":["/shared/lib","/shared/docs"],"mcpServers":[]}`),
 	}, &bytes.Buffer{})
 	if err != nil {
 		t.Fatalf("session/new error = %v", err)
@@ -78,7 +78,7 @@ func TestACPSessionListReportsActiveAdditionalDirectories(t *testing.T) {
 	})(server)
 	created, _, err := server.dispatch(context.Background(), RPCRequest{
 		Method: "session/new",
-		Params: json.RawMessage(`{"cwd":"/workspace","additionalDirectories":["/shared/lib"]}`),
+		Params: json.RawMessage(`{"cwd":"/workspace","additionalDirectories":["/shared/lib"],"mcpServers":[]}`),
 	}, &bytes.Buffer{})
 	if err != nil {
 		t.Fatal(err)
@@ -109,7 +109,7 @@ func TestACPResumeCanReplaceInactiveRootSet(t *testing.T) {
 	})(server)
 	created, _, err := server.dispatch(context.Background(), RPCRequest{
 		Method: "session/new",
-		Params: json.RawMessage(`{"cwd":"/workspace","additionalDirectories":["/shared/one"]}`),
+		Params: json.RawMessage(`{"cwd":"/workspace","additionalDirectories":["/shared/one"],"mcpServers":[]}`),
 	}, &bytes.Buffer{})
 	if err != nil {
 		t.Fatal(err)

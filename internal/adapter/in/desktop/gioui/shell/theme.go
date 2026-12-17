@@ -26,12 +26,14 @@ func NewTheme(mode string) *Theme {
 // package share one vocabulary. These aliases keep the existing call sites
 // readable without re-declaring the values.
 const (
-	shapeNone       = uikit.ShapeNone
-	shapeSmall      = uikit.ShapeSmall
-	shapeMedium     = uikit.ShapeMedium
-	shapeLarge      = uikit.ShapeLarge
-	shapeExtraLarge = uikit.ShapeExtraLarge
-	shapeFull       = uikit.ShapeFull
+	shapeNone          = uikit.ShapeNone
+	shapeSmall         = uikit.ShapeSmall
+	shapeMedium        = uikit.ShapeMedium
+	shapeLarge         = uikit.ShapeLarge
+	shapeExtraLarge    = uikit.ShapeExtraLarge
+	shapeComposer      = uikit.ShapeComposer
+	shapeComposerInner = uikit.ShapeComposerInner
+	shapeFull          = uikit.ShapeFull
 
 	textDisplaySmall  = uikit.TextDisplaySmall
 	textHeadlineSmall = uikit.TextHeadlineSmall
@@ -39,6 +41,7 @@ const (
 	textTitleSmall    = uikit.TextTitleSmall
 	textBodyLarge     = uikit.TextBodyLarge
 	textBodyMedium    = uikit.TextBodyMedium
+	textChatBody      = uikit.TextChatBody
 	textBodySmall     = uikit.TextBodySmall
 	textLabelLarge    = uikit.TextLabelLarge
 	textLabelMedium   = uikit.TextLabelMedium

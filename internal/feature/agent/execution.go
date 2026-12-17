@@ -27,25 +27,35 @@ func (c *Coordinator) execute(ctx context.Context, req Request) (Result, error) 
 		permissionTimeout: c.toolPermissionTimeout, executionTimeout: c.toolExecutionTimeout, observer: c.toolObserver,
 	}
 	c.agentsMu.RUnlock()
-	return c.executeWithRuntime(ctx, req, languageModel, reasoningEffort, runtimeSpec)
+	return c.executeWithRuntime(ctx, req, languageModel, reasoningEffort, runtimeSpec, nil)
 }
 
-func (c *Coordinator) executeWithRuntime(ctx context.Context, req Request, languageModel port.LanguageModel, reasoningEffort domain.ReasoningEffort, runtimeSpec childToolRuntime) (Result, error) {
+func (c *Coordinator) executeWithRuntime(ctx context.Context, req Request, languageModel port.LanguageModel, reasoningEffort domain.ReasoningEffort, runtimeSpec childToolRuntime, inbox *messageInbox) (Result, error) {
+	if inbox != nil {
+		defer inbox.close()
+	}
 	if err := ctx.Err(); err != nil {
-		return Result{SessionID: req.SessionID, AgentID: req.ID, Profile: req.Profile}, err
+		return Result{SessionID: req.SessionID, AgentID: req.ID, Profile: req.Profile, Agent: req.Agent, Description: req.Description}, err
 	}
 
 	c.agentsMu.RLock()
 	parentRegistry := c.parentRegistry
 	skillCatalog := c.skillRegistry
+	catalog := c.catalog
+	maxDepth := c.maxDepth
 	c.agentsMu.RUnlock()
 	permMode := runtimeSpec.permissionMode
 	prompter := runtimeSpec.prompt
 	guard := runtimeSpec.guard
 
-	// 1. Build profile-scoped tools and an isolated skill activation session.
+	// 1. Build agent-scoped tools and an isolated skill activation session.
 	childSkills := selectSubagentSkills(skillCatalog, req)
-	scopedRegistry := FilterRegistryForProfile(parentRegistry, req.Profile)
+	var scopedRegistry tool.Registry
+	if def, ok := catalog.Get(req.Agent); ok {
+		scopedRegistry = FilterRegistryForDefinition(parentRegistry, def, req.Depth, maxDepth)
+	} else {
+		scopedRegistry = FilterRegistryForProfile(parentRegistry, req.Profile)
+	}
 	scopedRegistry = bindSkillRegistry(scopedRegistry, childSkills)
 
 	// 2. Build scoped tool service. Child agents inherit the parent permission
@@ -61,7 +71,7 @@ func (c *Coordinator) executeWithRuntime(ctx context.Context, req Request, langu
 	if policy == nil {
 		p, err := permission.NewPolicy(permission.Config{})
 		if err != nil {
-			return Result{SessionID: req.SessionID, AgentID: req.ID, Profile: req.Profile}, fmt.Errorf("create default policy: %w", err)
+			return Result{SessionID: req.SessionID, AgentID: req.ID, Profile: req.Profile, Agent: req.Agent, Description: req.Description}, fmt.Errorf("create default policy: %w", err)
 		}
 		policy = p
 	}
@@ -87,7 +97,7 @@ func (c *Coordinator) executeWithRuntime(ctx context.Context, req Request, langu
 		serviceOpts...,
 	)
 	if err != nil {
-		return Result{SessionID: req.SessionID, AgentID: req.ID, Profile: req.Profile}, fmt.Errorf("create scoped tool service: %w", err)
+		return Result{SessionID: req.SessionID, AgentID: req.ID, Profile: req.Profile, Agent: req.Agent, Description: req.Description}, fmt.Errorf("create scoped tool service: %w", err)
 	}
 	if guard != nil {
 		service.SetCallGuard(guard)
@@ -98,14 +108,18 @@ func (c *Coordinator) executeWithRuntime(ctx context.Context, req Request, langu
 	if c.runnerFactory != nil {
 		r, rerr := c.runnerFactory(req.Profile, service)
 		if rerr != nil {
-			return Result{SessionID: req.SessionID, AgentID: req.ID, Profile: req.Profile}, fmt.Errorf("create turn runner: %w", rerr)
+			return Result{SessionID: req.SessionID, AgentID: req.ID, Profile: req.Profile, Agent: req.Agent, Description: req.Description}, fmt.Errorf("create turn runner: %w", rerr)
 		}
 		runner = r
 	} else {
 		if languageModel == nil {
-			return Result{SessionID: req.SessionID, AgentID: req.ID, Profile: req.Profile}, errors.New("language model is required for subagent execution")
+			return Result{SessionID: req.SessionID, AgentID: req.ID, Profile: req.Profile, Agent: req.Agent, Description: req.Description}, errors.New("language model is required for subagent execution")
 		}
-		promptSpec := prompt.Spec{Profile: string(req.Profile), Role: RolePromptForProfile(req.Profile)}
+		rolePrompt := req.SystemPrompt
+		if strings.TrimSpace(rolePrompt) == "" {
+			rolePrompt = RolePromptForProfile(req.Profile)
+		}
+		promptSpec := prompt.Spec{Profile: string(req.Profile), Role: rolePrompt}
 		if c.workspace != nil {
 			promptSpec.Workspace = c.workspace.Root()
 		}
@@ -114,7 +128,14 @@ func (c *Coordinator) executeWithRuntime(ctx context.Context, req Request, langu
 			turn.WithMaxToolCalls(c.maxToolCalls),
 			turn.WithWorkspacePolicy(c.workspace),
 		}
-		if spec, ok := SpecForProfile(req.Profile); ok {
+		if def, ok := catalog.Get(req.Agent); ok {
+			if def.GroundingEvidence != "" {
+				loopOptions = append(loopOptions, turn.WithGroundingEvidence(def.GroundingEvidence))
+			}
+			if def.ReasoningEffort != "" {
+				loopOptions = append(loopOptions, turn.WithReasoningEffort(def.ReasoningEffort))
+			}
+		} else if spec, ok := SpecForProfile(req.Profile); ok {
 			loopOptions = append(loopOptions, turn.WithGroundingEvidence(spec.GroundingEvidence), turn.WithReasoningEffort(spec.Reasoning))
 		}
 		if reasoningEffort != domain.ReasoningDefault {
@@ -125,35 +146,76 @@ func (c *Coordinator) executeWithRuntime(ctx context.Context, req Request, langu
 		}
 		loop, lerr := turn.NewLoop(languageModel, service, loopOptions...)
 		if lerr != nil {
-			return Result{SessionID: req.SessionID, AgentID: req.ID, Profile: req.Profile}, fmt.Errorf("create turn loop: %w", lerr)
+			return Result{SessionID: req.SessionID, AgentID: req.ID, Profile: req.Profile, Agent: req.Agent, Description: req.Description}, fmt.Errorf("create turn loop: %w", lerr)
 		}
 		runner = loop
 	}
 
 	// 4. Build messages. The turn loop owns the managed system prompt via
 	// WithSystemPromptSpec; only user/task content enters history here.
-	messages := []model.Message{
-		{Role: model.RoleUser, Content: formatUserPrompt(req)},
+	var messages []model.Message
+	if len(req.History) > 0 {
+		messages = append(messages, model.CloneMessages(req.History)...)
+		messages = append(messages, model.Message{Role: model.RoleUser, Content: req.Task})
+	} else {
+		messages = []model.Message{
+			{Role: model.RoleUser, Content: formatUserPrompt(req)},
+		}
 	}
 
-	// 5. Run turn and retain successful execution evidence for the parent.
+	// 5. Run turn(s) and retain successful execution evidence for the parent.
+	// Messages queued while the child is active are injected as follow-up user
+	// turns until the inbox closes.
 	evidence := make([]EvidenceRef, 0)
 	changedTargets := make([]string, 0)
 	seenEvidence := make(map[string]struct{})
 	seenChanges := make(map[string]struct{})
-	turnResult, err := runner.Run(ctx, messages, func(_ context.Context, te turn.Event) error {
+	sink := func(_ context.Context, te turn.Event) error {
 		switch te.Kind {
+		case turn.EventReasoningDelta:
+			if te.Text != "" {
+				c.emit(ctx, Event{
+					Kind: EventAgentProgress, SessionID: req.SessionID, AgentID: req.ID,
+					ParentID: req.ParentID, Profile: req.Profile, ProgressKind: "thought", Text: te.Text,
+				})
+			}
+		case turn.EventTextDelta:
+			if te.Text != "" {
+				c.emit(ctx, Event{
+					Kind: EventAgentProgress, SessionID: req.SessionID, AgentID: req.ID,
+					ParentID: req.ParentID, Profile: req.Profile, ProgressKind: "text", Text: te.Text,
+				})
+			}
 		case turn.EventToolCall:
 			call := te.Call
 			c.emit(ctx, Event{
-				Kind:      EventAgentProgress,
-				SessionID: req.SessionID,
-				AgentID:   req.ID,
-				ParentID:  req.ParentID,
-				Profile:   req.Profile,
-				Call:      &call,
+				Kind:         EventAgentProgress,
+				SessionID:    req.SessionID,
+				AgentID:      req.ID,
+				ParentID:     req.ParentID,
+				Profile:      req.Profile,
+				Call:         &call,
+				ProgressKind: "tool_call",
+				ToolStatus:   "in_progress",
 			})
 		case turn.EventToolResult:
+			call := te.Call
+			status := "completed"
+			output := te.Result.Output
+			if te.Err != nil || te.Result.Denied || te.Result.Failure != nil {
+				status = "failed"
+				if output == "" && te.Result.Failure != nil {
+					output = te.Result.Failure.Message
+				}
+				if output == "" && te.Err != nil {
+					output = te.Err.Error()
+				}
+			}
+			c.emit(ctx, Event{
+				Kind: EventAgentProgress, SessionID: req.SessionID, AgentID: req.ID,
+				ParentID: req.ParentID, Profile: req.Profile, Call: &call,
+				ProgressKind: "tool_result", ToolStatus: status, ToolOutput: output,
+			})
 			if te.Err != nil || te.Result.Denied || te.Result.Failure != nil {
 				break
 			}
@@ -179,27 +241,77 @@ func (c *Coordinator) executeWithRuntime(ctx context.Context, req Request, langu
 			}
 		}
 		return nil
-	})
-	base := Result{
-		SessionID: req.SessionID, AgentID: req.ID, Profile: req.Profile,
-		Rounds: turnResult.Rounds, Verification: turnResult.Verification,
-		Evidence: evidence, ChangedTargets: changedTargets,
-	}
-	if err != nil {
-		return base, err
 	}
 
-	conclusion, findings, blockers := parseChildSemanticResult(turnResult.Message.Content, evidence)
+	conversation := messages
+	totalRounds := 0
+	lastResult := turn.Result{}
+	for {
+		turnResult, err := runner.Run(ctx, conversation, sink)
+		totalRounds += turnResult.Rounds
+		lastResult = turnResult
+		if err != nil {
+			base := Result{
+				SessionID: req.SessionID, AgentID: req.ID, Profile: req.Profile,
+				Agent: req.Agent, Description: req.Description,
+				Rounds: totalRounds, Verification: turnResult.Verification,
+				Evidence: evidence, ChangedTargets: changedTargets,
+			}
+			base.Conversation = append([]model.Message(nil), conversation...)
+			return base, err
+		}
+		if inbox == nil {
+			break
+		}
+		// Atomically close the inbox when no follow-up is queued so a later
+		// SendMessage falls through to a continuation worker instead of
+		// queueing into a finished execution.
+		pending, _ := inbox.drainOrClose()
+		if len(pending) == 0 {
+			break
+		}
+		if reply := strings.TrimSpace(turnResult.Message.Content); reply != "" {
+			c.emit(ctx, Event{
+				Kind: EventAgentProgress, SessionID: req.SessionID, AgentID: req.ID,
+				ParentID: req.ParentID, Profile: req.Profile, ProgressKind: "reply", Text: reply,
+			})
+		}
+		if turnResult.Message.Content != "" || len(turnResult.Message.ToolCalls) > 0 {
+			assistant := turnResult.Message
+			if assistant.Role == "" {
+				assistant.Role = model.RoleAssistant
+			}
+			conversation = append(conversation, assistant)
+		}
+		for _, text := range pending {
+			conversation = append(conversation, model.Message{Role: model.RoleUser, Content: text})
+		}
+	}
+	if lastResult.Message.Content != "" || len(lastResult.Message.ToolCalls) > 0 {
+		assistant := lastResult.Message
+		if assistant.Role == "" {
+			assistant.Role = model.RoleAssistant
+		}
+		conversation = append(conversation, assistant)
+	}
+	base := Result{
+		SessionID: req.SessionID, AgentID: req.ID, Profile: req.Profile,
+		Agent: req.Agent, Description: req.Description,
+		Rounds: totalRounds, Verification: lastResult.Verification,
+		Evidence: evidence, ChangedTargets: changedTargets,
+	}
+	conclusion, findings, blockers := parseChildSemanticResult(lastResult.Message.Content, evidence)
 	base.Conclusion = conclusion
 	base.Findings = findings
 	base.Blockers = blockers
 	base.Summary = conclusion
+	base.Conversation = append([]model.Message(nil), conversation...)
 
-	if req.Profile == ProfileIntelligence && turnResult.Verification.Mutated && !turnResult.Verification.Verified {
+	if req.Profile == ProfileIntelligence && lastResult.Verification.Mutated && !lastResult.Verification.Verified {
 		base.Blockers = append(base.Blockers, "changes were not verified after the final mutation")
 		return base, ErrUnverifiedChanges
 	}
-	if req.Profile == ProfileStrength && turnResult.Verification.Mutated && !turnResult.Verification.Verified {
+	if req.Profile == ProfileStrength && lastResult.Verification.Mutated && !lastResult.Verification.Verified {
 		const warning = "Warning: changes were not verified after the final mutation."
 		base.Blockers = append(base.Blockers, "changes were not verified after the final mutation")
 		base.Summary = truncateSummary(base.Conclusion+"\n\n"+warning, maxSummaryBytes)

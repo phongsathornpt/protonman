@@ -222,6 +222,48 @@ func TestSealStreamKeepsTextAndAllowsResume(t *testing.T) {
 	}
 }
 
+func TestRawTailContentDoesNotMaterializeFullCommittedRaw(t *testing.T) {
+	state := NewHistoryState(10000)
+	for i := 0; i < 50; i++ {
+		state.Append(&SystemCell{Text: fmt.Sprintf("line %d", i)})
+	}
+	tail, truncated := state.RawTailContent(4)
+	if !truncated {
+		t.Fatal("expected truncated raw tail")
+	}
+	want := "line 46\nline 47\nline 48\nline 49"
+	if tail != want {
+		t.Fatalf("raw tail = %q, want %q", tail, want)
+	}
+	if state.rawTextValid || state.cachedRawText != "" {
+		t.Fatalf("RawTailContent materialized full raw transcript: valid=%v bytes=%d", state.rawTextValid, len(state.cachedRawText))
+	}
+}
+
+func TestTrimKeepsSurvivingRenderCacheWithoutRerendering(t *testing.T) {
+	state := NewHistoryState(10)
+	cells := make([]*countingCell, 10)
+	for i := range cells {
+		cells[i] = &countingCell{text: fmt.Sprintf("cell-%d", i)}
+		state.Append(cells[i])
+	}
+	if got := state.RenderContent(); got == "" {
+		t.Fatal("expected initial render")
+	}
+	before := totalRenders(cells)
+	state.Append(&SystemCell{Text: "overflow"})
+	got := state.RenderContent()
+	if !strings.Contains(got, "cell-2") || !strings.Contains(got, "cell-9") || !strings.Contains(got, "overflow") {
+		t.Fatalf("trimmed render missing content: %q", got)
+	}
+	if delta := totalRenders(cells) - before; delta != 0 {
+		t.Fatalf("trim/rebuild re-rendered surviving committed cells %d times, want 0", delta)
+	}
+	if state.LineCount() > 10 {
+		t.Fatalf("LineCount=%d exceeds cap", state.LineCount())
+	}
+}
+
 func TestCommittedBackingStaysBoundedAfterManyTrims(t *testing.T) {
 	state := NewHistoryState(100)
 	for i := 0; i < 5000; i++ {

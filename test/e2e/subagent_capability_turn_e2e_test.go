@@ -18,7 +18,7 @@ func TestE2ESubagentCapabilityChangesPublishedToolsBetweenTurns(t *testing.T) {
 	coord := agent.NewCoordinator(nil, nil, nil, nil)
 	defer coord.Close()
 
-	base, err := builtin.NewRegistry(agenttool.NewSubagent(coord))
+	base, err := builtin.NewRegistry(agenttool.NewSubagent(coord), agenttool.NewWaitTool(coord), agenttool.NewCancelTool(coord))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,24 +66,28 @@ func TestE2ESubagentCapabilityChangesPublishedToolsBetweenTurns(t *testing.T) {
 		t.Fatalf("request count = %d, want 3: %#v", len(requests), requests)
 	}
 
-	if tools := requestToolNames(requests[0]); !containsString(tools, "subagent") {
-		t.Fatalf("enabled turn missing subagent: %#v", tools)
+	for _, name := range []string{"subagent", "wait", "cancel"} {
+		if tools := requestToolNames(requests[0]); !containsString(tools, name) {
+			t.Fatalf("enabled turn missing %s: %#v", name, tools)
+		}
 	}
 	if !requestMessagesContain(requests[0], "# Delegation Protocol") {
 		t.Fatalf("enabled turn missing delegation prompt: %#v", requests[0]["messages"])
 	}
 
-	for _, name := range []string{"subagent spawn", "subagent wait", "subagent get", "subagent list", "subagent cancel"} {
+	for _, name := range []string{"subagent", "wait", "cancel"} {
 		if tools := requestToolNames(requests[1]); containsString(tools, name) {
-			t.Fatalf("disabled turn published %s: %#v", name, tools)
+			t.Fatalf("disabled idle turn published %s: %#v", name, tools)
 		}
 	}
 	if requestMessagesContain(requests[1], "# Delegation Protocol") {
 		t.Fatalf("disabled turn retained delegation prompt: %#v", requests[1]["messages"])
 	}
 
-	if tools := requestToolNames(requests[2]); !containsString(tools, "subagent") {
-		t.Fatalf("re-enabled turn missing subagent: %#v", tools)
+	for _, name := range []string{"subagent", "wait", "cancel"} {
+		if tools := requestToolNames(requests[2]); !containsString(tools, name) {
+			t.Fatalf("re-enabled turn missing %s: %#v", name, tools)
+		}
 	}
 	if !requestMessagesContain(requests[2], "# Delegation Protocol") {
 		t.Fatalf("re-enabled turn missing delegation prompt: %#v", requests[2]["messages"])

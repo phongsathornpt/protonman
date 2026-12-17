@@ -87,6 +87,8 @@ func (l *Loop) prepareRoundRequest(
 	forceSafetyBudgetSynthesis bool,
 	softToolBudgetWarned bool,
 	resolved resolvedModelState,
+	round int,
+	sink Sink,
 ) (domain.Request, toolDispatchState, bool, error) {
 	var tools []tool.Definition
 	reqMessages := append([]model.Message(nil), history...)
@@ -253,6 +255,9 @@ func (l *Loop) prepareRoundRequest(
 			"target_tokens", compaction.TargetTokens,
 			"message_count", len(request.Messages),
 		)
+		if err := emit(ctx, sink, Event{Kind: EventCompaction, Round: round, CompactionStage: string(compaction.Stage)}); err != nil {
+			return domain.Request{}, dispatch, softToolBudgetWarned, err
+		}
 	}
 	if err := request.Validate(); err != nil {
 		return domain.Request{}, dispatch, softToolBudgetWarned, err

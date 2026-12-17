@@ -8,6 +8,7 @@ const (
 	AgentQueueTimeout                     = 2 * time.Minute
 	AgentMaxLive                          = 16
 	AgentMaxRetained                      = 64
+	AgentDepthLimit                       = 2
 	AgentRetainedResultBytes              = 128 * 1024
 	AgentActivityMessageBytes             = 4 * 1024
 	AgentActivityErrorBytes               = 1024

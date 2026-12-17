@@ -172,8 +172,11 @@ func buildRuntime(ctx context.Context, options cliOptions) (*appRuntime, error) 
 	if err != nil {
 		return nil, err
 	}
+	agentCatalog := buildAgentCatalog(loadedConfig.Agent.Definitions)
 	var coordinator *agent.Coordinator
 	coordinator = agent.NewCoordinator(nil, nil, workspaceRoot, policy,
+		agent.WithAgentCatalog(agentCatalog),
+		agent.WithSubagentDepth(loadedConfig.Agent.SubagentDepth),
 		agent.WithLifecycleEventStore(stateStore),
 		agent.WithToolRuntimePolicy(loadedConfig.Runtime.ToolPermissionTimeout, loadedConfig.Runtime.ToolExecutionTimeout, observer),
 		agent.WithEnabled(loadedConfig.Agent.SubagentsEnabled),
@@ -281,6 +284,12 @@ func buildRuntime(ctx context.Context, options cliOptions) (*appRuntime, error) 
 		return nil, fmt.Errorf("configure subagent models: %w", err)
 	}
 	coordinator.SetModelResolver(subagentModelResolver)
+	coordinator.SetAgentModelResolver(app.BuildAgentModelSelector(app.AgentModelSelectorSpec{
+		Providers:      loadedConfig.Providers,
+		SessionID:      sessionID,
+		RequestTimeout: loadedConfig.Runtime.ModelRequestTimeout,
+		ModelFactory:   baseModelFactory,
+	}))
 	subagentReasoningResolver, err := app.BuildSubagentReasoningResolver(loadedConfig.Agent.Subagents)
 	if err != nil {
 		return nil, fmt.Errorf("configure subagent reasoning: %w", err)
@@ -302,7 +311,9 @@ func buildRuntime(ctx context.Context, options cliOptions) (*appRuntime, error) 
 		webtool.NewWebFetch(sandboxProfile.Network, webtool.WithWebFetchTimeout(loadedConfig.Runtime.WebFetchTimeout)),
 		todotool.NewTodoForSession(todoStore, sessionID),
 		skilltool.NewActivateSkill(skillRegistry, workspaceRoot),
-		agenttool.NewSubagent(coordinator),
+		agenttool.NewSubagentWithCatalog(coordinator, agentCatalog),
+		agenttool.NewWaitTool(coordinator),
+		agenttool.NewCancelTool(coordinator),
 	}
 	if !options.acp && !options.headless && strings.TrimSpace(options.prompt) == "" {
 		questionBridge = questionbridge.New()

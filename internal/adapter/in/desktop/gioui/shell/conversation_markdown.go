@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"gioui.org/unit"
+
 	"gioui.org/font"
 	"gioui.org/io/clipboard"
 	"gioui.org/layout"
@@ -27,33 +29,240 @@ func (s *Shell) layoutMarkdown(gtx layout.Context, key conversationCacheKey, sou
 	}
 	if len(source) > maxMarkdownRenderBytes {
 		s.dropMarkdownCache(key)
-		return s.layoutLabel(gtx, source, textBodyMedium, font.Normal, fallback, 0)
+		return s.layoutLabel(gtx, source, textChatBody, font.Normal, fallback, 0)
 	}
 	cached, ok := s.conversationCache[key]
 	if !ok || cached.source != source {
-		spans, err := s.conversationMarkdown.Render([]byte(source))
+		spans, err := s.conversationMarkdown.Render([]byte(markdownSoftbreakSpaces(source)))
 		if err != nil {
 			s.dropMarkdownCache(key)
 			cached = conversationMarkdownCache{source: source, plain: true}
 			if !s.storeMarkdownCache(key, cached) {
-				return s.layoutLabel(gtx, source, textBodyMedium, font.Normal, fallback, 0)
+				return s.layoutLabel(gtx, source, textChatBody, font.Normal, fallback, 0)
 			}
 			cached = s.conversationCache[key]
 		} else {
+			monoFace := s.theme.MonoFont(font.Normal).Typeface
+			codeColor := uikit.InterpolateColor(s.theme.Colors.OnSurface, s.theme.Colors.Secondary, 0.55)
 			for index := range spans {
-				spans[index].Interactive = false
+				span := &spans[index]
+				span.Interactive = false
+				if span.Size > textChatBody {
+					span.Font.Weight = font.Bold
+				}
+				if span.Font.Typeface == monoFace {
+					span.Color = codeColor
+				}
 			}
+			preserveMarkdownSpanSpaces(spans)
+			spans = splitMarkdownLineBreakSpans(spans)
 			cached = conversationMarkdownCache{source: source, spans: spans}
 			if !s.storeMarkdownCache(key, cached) {
-				return s.layoutLabel(gtx, source, textBodyMedium, font.Normal, fallback, 0)
+				return s.layoutLabel(gtx, source, textChatBody, font.Normal, fallback, 0)
 			}
 			cached = s.conversationCache[key]
 		}
 	}
 	if cached.plain {
-		return s.layoutLabel(gtx, source, textBodyMedium, font.Normal, fallback, 0)
+		return s.layoutLabel(gtx, source, textChatBody, font.Normal, fallback, 0)
 	}
-	return richtext.Text(nil, s.theme.Material.Shaper, cached.spans...).Layout(gtx)
+	rich := richtext.Text(nil, s.theme.Material.Shaper, cached.spans...)
+	rich.LineHeight = unit.Sp(28)
+	rich.LineHeightScale = 1
+	return rich.Layout(gtx)
+}
+
+// splitMarkdownLineBreakSpans isolates newline runes into their own spans.
+// Gio's styledtext lays out each style span independently; a newline inside a
+// span containing fallback glyphs (arrows, em dashes, Thai) emits an extra
+// line, while a dedicated newline span advances exactly one line.
+func splitMarkdownLineBreakSpans(spans []richtext.SpanStyle) []richtext.SpanStyle {
+	out := make([]richtext.SpanStyle, 0, len(spans)+4)
+	for _, span := range spans {
+		content := span.Content
+		if !strings.ContainsRune(content, '\n') {
+			out = append(out, span)
+			continue
+		}
+		for len(content) > 0 {
+			index := strings.IndexByte(content, '\n')
+			if index < 0 {
+				span.Content = content
+				out = append(out, span)
+				break
+			}
+			if index > 0 {
+				part := span
+				part.Content = content[:index]
+				out = append(out, part)
+			}
+			lineBreak := span
+			lineBreak.Content = "\n"
+			out = append(out, lineBreak)
+			content = content[index+1:]
+		}
+	}
+	return out
+}
+
+// preserveMarkdownSpanSpaces keeps spaces that sit on style boundaries (for
+// example before and after inline code). The markdown renderer emits each
+// style as its own span, and Gio's styledtext shapes spans independently,
+// trimming trailing spaces from each span. Move trailing horizontal space to
+// the following span so the visual text keeps its original spacing.
+func preserveMarkdownSpanSpaces(spans []richtext.SpanStyle) {
+	for index := 0; index+1 < len(spans); index++ {
+		content := spans[index].Content
+		if content == "" {
+			continue
+		}
+		cut := len(content)
+		for cut > 0 && (content[cut-1] == ' ' || content[cut-1] == '\t') {
+			cut--
+		}
+		if cut == len(content) {
+			continue
+		}
+		spaces := content[cut:]
+		spans[index].Content = content[:cut]
+		spans[index+1].Content = spaces + spans[index+1].Content
+	}
+}
+
+// markdownSoftbreakSpaces joins wrapped prose lines with a space before the
+// upstream markdown renderer sees them. The gio markdown renderer emits
+// softbreak-separated lines as adjacent spans without inserting a separator,
+// which jams words together ("doc.gointernal/..."). Replacing only soft line
+// breaks preserves block constructs (headings, lists, quotes, fences, tables,
+// indented code) while keeping a single plain-text span for wrapped prose.
+func markdownSoftbreakSpaces(src string) string {
+	if !strings.Contains(src, "\n") {
+		return src
+	}
+	lines := strings.Split(src, "\n")
+	inFence := make([]bool, len(lines))
+	var fence byte
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		isFence := strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~")
+		if fence != 0 {
+			inFence[i] = true
+			if isFence && trimmed[0] == fence {
+				fence = 0
+			}
+			continue
+		}
+		if isFence {
+			inFence[i] = true
+			fence = trimmed[0]
+		}
+	}
+	var b strings.Builder
+	b.Grow(len(src) + 16)
+	for i, line := range lines {
+		if i > 0 {
+			prev := lines[i-1]
+			if joinMarkdownLines(prev, line, inFence[i-1], inFence[i]) {
+				b.WriteByte(' ')
+			} else {
+				b.WriteByte('\n')
+			}
+		}
+		b.WriteString(line)
+	}
+	return b.String()
+}
+
+func joinMarkdownLines(prev, next string, prevFence, nextFence bool) bool {
+	if prevFence || nextFence {
+		return false
+	}
+	prevTrimmed := strings.TrimSpace(prev)
+	nextTrimmed := strings.TrimSpace(next)
+	if prevTrimmed == "" || nextTrimmed == "" {
+		return false
+	}
+	if markdownLineEndsBlock(prevTrimmed) || markdownLineStartsBlock(prev, next) {
+		return false
+	}
+	return true
+}
+
+func markdownLineEndsBlock(trimmed string) bool {
+	if strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, ">") ||
+		strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") ||
+		strings.HasPrefix(trimmed, "|") || strings.HasPrefix(trimmed, "<") {
+		return true
+	}
+	return isMarkdownThematicBreak(trimmed)
+}
+
+func markdownLineStartsBlock(prev, next string) bool {
+	nextTrimmed := strings.TrimSpace(next)
+	if strings.HasPrefix(nextTrimmed, "#") || strings.HasPrefix(nextTrimmed, ">") ||
+		strings.HasPrefix(nextTrimmed, "```") || strings.HasPrefix(nextTrimmed, "~~~") ||
+		strings.HasPrefix(nextTrimmed, "|") || strings.HasPrefix(nextTrimmed, "<") {
+		return true
+	}
+	if strings.HasPrefix(next, "\t") || strings.HasPrefix(next, "    ") {
+		return true
+	}
+	if isMarkdownThematicBreak(nextTrimmed) || isSetextUnderline(nextTrimmed) {
+		return true
+	}
+	if strings.HasPrefix(nextTrimmed, "- ") || strings.HasPrefix(nextTrimmed, "* ") || strings.HasPrefix(nextTrimmed, "+ ") {
+		return true
+	}
+	return isOrderedListMarker(nextTrimmed)
+}
+
+func isMarkdownThematicBreak(trimmed string) bool {
+	if len(trimmed) < 3 {
+		return false
+	}
+	ch := trimmed[0]
+	if ch != '-' && ch != '*' && ch != '_' {
+		return false
+	}
+	for i := 0; i < len(trimmed); i++ {
+		if trimmed[i] == ' ' || trimmed[i] == '\t' {
+			continue
+		}
+		if trimmed[i] != ch {
+			return false
+		}
+	}
+	return true
+}
+
+func isSetextUnderline(trimmed string) bool {
+	if trimmed == "" {
+		return false
+	}
+	ch := trimmed[0]
+	if ch != '=' && ch != '-' {
+		return false
+	}
+	for i := 0; i < len(trimmed); i++ {
+		if trimmed[i] != ch {
+			return false
+		}
+	}
+	return true
+}
+
+func isOrderedListMarker(trimmed string) bool {
+	i := 0
+	for i < len(trimmed) && trimmed[i] >= '0' && trimmed[i] <= '9' {
+		i++
+	}
+	if i == 0 || i >= len(trimmed) {
+		return false
+	}
+	if trimmed[i] != '.' && trimmed[i] != ')' {
+		return false
+	}
+	return i+1 < len(trimmed) && (trimmed[i+1] == ' ' || trimmed[i+1] == '\t')
 }
 
 func (s *Shell) responseBlocks(key conversationCacheKey, source string) []markdownBlock {
@@ -183,28 +392,15 @@ func (s *Shell) layoutCodeCard(gtx layout.Context, key conversationCacheKey, lan
 								return layout.Spacer{}.Layout(gtx)
 							}),
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								btnText := "Copy"
-								btnColor := s.theme.Colors.OnSurfaceVariant
 								icon := uikit.KindCopy
+								btColor := s.theme.Colors.OnSurfaceVariant
+								description := "Copy code"
 								if copied {
-									btnText = "Copied"
-									btnColor = s.theme.Colors.OnSuccessContainer
 									icon = uikit.KindCheck
+									btColor = s.theme.Colors.OnSuccessContainer
+									description = "Copied"
 								}
-								return copyBtn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-									return uikit.Inset{Top: 2, Bottom: 2, Left: 6, Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-										return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-											layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-												return uikit.LayoutActionIcon(gtx, icon, 12, btnColor)
-											}),
-											layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-												return uikit.Inset{Left: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-													return s.layoutLabel(gtx, btnText, textLabelSmall, font.Medium, btnColor, 1)
-												})
-											}),
-										)
-									})
-								})
+								return s.layoutGhostIconAction(gtx, copyBtn, icon, description, btColor)
 							}),
 						)
 					})

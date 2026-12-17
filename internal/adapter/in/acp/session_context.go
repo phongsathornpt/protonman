@@ -8,7 +8,7 @@ import (
 	tododomain "github.com/phongsathornpt/protonman/internal/feature/todo"
 )
 
-const methodSessionContext = "protonman/session/context"
+const methodSessionContext = "_protonman/session/context"
 
 // ProtonmanSessionContextParams identifies the session whose durable working
 // context should be inspected by a native Protonman client.
@@ -41,7 +41,7 @@ type ProtonmanSessionContextResult struct {
 func (s *Server) sessionContext(ctx context.Context, sessionID string) (ProtonmanSessionContextResult, error) {
 	sessionID = strings.TrimSpace(sessionID)
 	if sessionID == "" {
-		return ProtonmanSessionContextResult{}, fmt.Errorf("sessionId is required")
+		return ProtonmanSessionContextResult{}, invalidParamsf("sessionId is required")
 	}
 	if s.sessionService == nil {
 		return ProtonmanSessionContextResult{}, fmt.Errorf("session persistence is unavailable")

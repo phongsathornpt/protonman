@@ -66,10 +66,6 @@ func (r *CapabilityRegistry) LookupSnapshot(name string) (tool.HandlerSnapshot, 
 	if !ok {
 		return tool.HandlerSnapshot{}, false
 	}
-	if strings.TrimSpace(name) == tool.NameSubagent && !enabled {
-		snapshot.Definition = lifecycleOnlySubagentDefinition(snapshot.Definition)
-		snapshot.InputValidator, snapshot.OutputValidator, snapshot.ValidatorsCompiled = compileSnapshotValidators(snapshot.Definition)
-	}
 	return snapshot, true
 }
 
@@ -83,9 +79,6 @@ func (r *CapabilityRegistry) Definitions() []tool.Definition {
 	for _, def := range base {
 		if !visibleSubagentTool(def.Name, enabled, hasAgents) {
 			continue
-		}
-		if strings.TrimSpace(def.Name) == tool.NameSubagent && !enabled {
-			def = lifecycleOnlySubagentDefinition(def)
 		}
 		out = append(out, def)
 	}
@@ -150,14 +143,20 @@ func (r *CapabilityRegistry) capabilityState() (enabled, hasAgents bool) {
 }
 
 func visibleSubagentTool(name string, enabled, hasAgents bool) bool {
-	if strings.TrimSpace(name) != tool.NameSubagent {
+	switch strings.TrimSpace(name) {
+	case tool.NameSubagent:
+		// New delegation admission is hidden when subagents are disabled;
+		// existing work stays controllable through the separate wait/cancel tools.
+		return enabled
+	case tool.NameWait, tool.NameCancel:
+		return enabled || hasAgents
+	default:
 		return true
 	}
-	return enabled || hasAgents
 }
 
 func lifecycleOnlySubagentDefinition(def tool.Definition) tool.Definition {
-	def.Description = "Lifecycle controls for existing subagents. Available actions in this request: wait, get, list, and cancel."
+	def.Description = "Lifecycle and messaging controls for existing subagents. Available actions in this request: wait, get, list, message, and cancel."
 	input := make(map[string]any, len(def.InputSchema))
 	for key, value := range def.InputSchema {
 		input[key] = value
@@ -165,7 +164,7 @@ func lifecycleOnlySubagentDefinition(def tool.Definition) tool.Definition {
 	properties, _ := def.InputSchema["properties"].(map[string]any)
 	nextProperties := map[string]any{
 		"action": map[string]any{
-			"type": "string", "enum": []string{tool.ActionWait, tool.ActionGet, tool.ActionList, tool.ActionCancel},
+			"type": "string", "enum": []string{tool.ActionWait, tool.ActionGet, tool.ActionList, tool.ActionMessage, tool.ActionCancel},
 			"description": "Lifecycle operation for an existing subagent.",
 		},
 	}
@@ -182,8 +181,11 @@ func lifecycleOnlySubagentDefinition(def tool.Definition) tool.Definition {
 		for key, value := range agentID {
 			nextAgentID[key] = value
 		}
-		nextAgentID["description"] = "Target existing subagent for action=get or action=cancel."
+		nextAgentID["description"] = "Target existing subagent for action=get, action=message, or action=cancel."
 		nextProperties["agentId"] = nextAgentID
+	}
+	if message, ok := properties["message"].(map[string]any); ok {
+		nextProperties["message"] = message
 	}
 	input["properties"] = nextProperties
 	input["required"] = []string{"action"}

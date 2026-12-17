@@ -133,6 +133,8 @@ const (
 	EventRetryScheduled EventKind = "retry_scheduled"
 	// EventMemoryActivity reports when durable memory is included in a model request or unavailable.
 	EventMemoryActivity EventKind = "memory_activity"
+	// EventCompaction reports that the turn loop compacted the request context.
+	EventCompaction EventKind = "compaction"
 	// EventUsage reports token usage from a completed model round.
 	EventUsage EventKind = "usage"
 	// EventCompleted marks a final model response with no further tool calls.
@@ -143,16 +145,17 @@ const (
 
 // Event is one progress or terminal notification from a model/tool turn.
 type Event struct {
-	Kind           EventKind
-	Round          int
-	Text           string
-	Call           tool.Call
-	Result         tool.Result
-	Retry          domain.RetryEvent
-	Message        model.Message
-	MemoryActivity corememory.Activity
-	Usage          domain.Usage
-	Err            error
+	Kind            EventKind
+	Round           int
+	Text            string
+	Call            tool.Call
+	Result          tool.Result
+	Retry           domain.RetryEvent
+	Message         model.Message
+	MemoryActivity  corememory.Activity
+	CompactionStage string
+	Usage           domain.Usage
+	Err             error
 }
 
 // Sink receives loop events in emission order.
@@ -370,6 +373,11 @@ func (l *Loop) Run(ctx context.Context, messages []model.Message, sink Sink) (Re
 	}
 
 	history, promptExtras, projectInstructions := l.prepareTurnInput(ctx, messages)
+	if preTurn, ok := l.runtimeContext.(PreTurnRuntimeContextProvider); ok {
+		if pending, drainErr := preTurn.DrainAtTurnStart(ctx); drainErr == nil && len(pending) > 0 {
+			history = append(history, model.EnsureMessageIDs(pending)...)
+		}
+	}
 	turnMessages := make([]model.Message, 0, 4)
 	committedRounds := 0
 	committedVerification := VerificationState{}
@@ -464,6 +472,7 @@ func (l *Loop) Run(ctx context.Context, messages []model.Message, sink Sink) (Re
 			ctx, history, definitions, promptExtras, projectInstructions,
 			reasoningResolution, grounding, caps, safetyBudget,
 			forceNoProgressSynthesis, forceSafetyBudgetSynthesis, softToolBudgetWarned, resolvedModel,
+			round, sink,
 		)
 		softToolBudgetWarned = warned
 		if err != nil {

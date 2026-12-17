@@ -81,6 +81,12 @@ When a user activates or deactivates a skill interactively (e.g. via `/skills` o
 
 Project configuration takes precedence over user configuration during layered load.
 
+## Agent definitions and nested subagent depth
+
+`agent.definitions.<id>` declares custom agents layered per ID from user and trusted-project configuration. Supported fields are `mode` (`primary`, `subagent`, or `all`), `description`, `system_prompt`, `provider`/`model`/`variant`, `reasoning_effort`, `hidden`, and `mutating`. Built-in agents are `universal` (alias `build`, primary), `general`, and `explore`; legacy profiles remain resolvable as hidden compatibility agents.
+
+`agent.subagent_depth` bounds nested subagent generations (default `2`, matching `runtimepolicy.AgentDepthLimit`). A value of 2 permits a direct child and one nested grandchild while rejecting a third generation.
+
 ## Current refactor status
 
 Implemented:

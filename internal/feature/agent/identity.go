@@ -15,6 +15,9 @@ type AgentRef struct {
 type TurnRef struct {
 	SessionID string `json:"session_id"`
 	TurnID    string `json:"turn_id"`
+	// Depth is the agent nesting depth of the current execution context
+	// (root primary turn = 0, direct child = 1, grandchild = 2).
+	Depth int `json:"depth,omitempty"`
 }
 
 func (r AgentRef) normalized() AgentRef {
@@ -37,7 +40,7 @@ func WithTurnRef(ctx context.Context, ref TurnRef) context.Context {
 		ctx = context.Background()
 	}
 	ref = ref.normalized()
-	if ref.SessionID == "" && ref.TurnID == "" {
+	if ref.SessionID == "" && ref.TurnID == "" && ref.Depth <= 0 {
 		return ctx
 	}
 	return context.WithValue(ctx, turnRefContextKey{}, ref)

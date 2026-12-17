@@ -147,44 +147,95 @@ func TestProviderFormCancelDoesNotSave(t *testing.T) {
 	}
 }
 
-// A provider save failure must stay visible in the providers panel instead of
-// silently closing the form: the form closes only when the store reports
-// success, and the panel error text comes from the controller snapshot.
-func TestProviderSaveClosesFormOnlyOnSuccess(t *testing.T) {
+// Saving keeps the provider editor open and reports the outcome inline. A
+// repeated Save works without reopening the provider or losing the selection.
+func TestProviderSaveStaysOpenAndReportsOutcome(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
 		saveErr  error
 		wantOpen bool
 	}{
-		{"success", nil, false},
+		{"success", nil, true},
 		{"failure", errTestProviderDelete, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			component := New()
-			component.OpenProviderForm("acme", "Acme", "https://acme.test", "openai", "")
+			component.OpenProviderForm("acme", "Acme", "https://acme.test", "openai", "acme-large")
+			component.provider.APIKeyEditor.SetText("sk-secret")
 			var asked ProviderSaveParams
 
-			component.LayoutProviderForm(providersTestContext(1), providersTestInput(func(p ProviderSaveParams, done func(error)) {
+			input := providersTestInput(func(p ProviderSaveParams, done func(error)) {
 				asked = p
 				done(tc.saveErr)
-			}, nil))
+			}, nil)
+			component.LayoutProviderForm(providersTestContext(1), input)
 			component.provider.SaveButton.Click()
-			component.LayoutProviderForm(providersTestContext(2), providersTestInput(func(p ProviderSaveParams, done func(error)) {
-				asked = p
-				done(tc.saveErr)
-			}, nil))
-			component.LayoutProviderForm(providersTestContext(3), providersTestInput(func(p ProviderSaveParams, done func(error)) {
-				asked = p
-				done(tc.saveErr)
-			}, nil))
+			component.LayoutProviderForm(providersTestContext(2), input)
+			component.LayoutProviderForm(providersTestContext(3), input)
 
-			if asked.ProviderName != "Acme" {
-				t.Fatalf("saved provider name = %q, want Acme", asked.ProviderName)
+			if asked.ProviderName != "Acme" || asked.Activate {
+				t.Fatalf("saved params = %+v, want plain Save for Acme", asked)
 			}
 			if got := component.provider.FormVisible; got != tc.wantOpen {
 				t.Fatalf("form visible = %v after a %s save, want %v", got, tc.name, tc.wantOpen)
 			}
+			if tc.saveErr == nil {
+				if component.provider.SaveStatus != "Saved" {
+					t.Fatalf("save status = %q, want Saved", component.provider.SaveStatus)
+				}
+				if component.provider.dirty() {
+					t.Fatal("successful save must refresh the dirty baseline")
+				}
+				if component.provider.APIKeyEditor.Text() != "" {
+					t.Fatal("successful save must clear the API key editor")
+				}
+			} else {
+				if component.provider.SaveStatus != "" {
+					t.Fatalf("failed save kept status %q", component.provider.SaveStatus)
+				}
+				if component.provider.saveError == "" {
+					t.Fatal("failed save did not retain the error for the inline banner")
+				}
+			}
 		})
+	}
+}
+
+func TestProviderSaveCanBeRepeatedAfterSuccess(t *testing.T) {
+	component := New()
+	component.OpenProviderForm("acme", "Acme", "https://acme.test", "openai", "acme-large")
+	saves := 0
+	var completions []func(error)
+	input := providersTestInput(func(_ ProviderSaveParams, done func(error)) {
+		saves++
+		completions = append(completions, done)
+	}, nil)
+	component.LayoutProviderForm(providersTestContext(1), input)
+	component.provider.SaveButton.Click()
+	component.LayoutProviderForm(providersTestContext(2), input)
+	if saves != 1 || len(completions) != 1 {
+		t.Fatalf("first save count = %d callbacks = %d, want 1 and 1", saves, len(completions))
+	}
+
+	// Simulate the controller task completing after layout has returned.
+	completions[0](nil)
+	component.LayoutProviderForm(providersTestContext(3), input)
+	if !component.provider.FormVisible || component.provider.SaveStatus != "Saved" {
+		t.Fatalf("after async save: visible=%v status=%q", component.provider.FormVisible, component.provider.SaveStatus)
+	}
+
+	// Saving the same provider again must work without closing the editor.
+	component.provider.EndpointEditor.SetText("https://acme2.test")
+	component.LayoutProviderForm(providersTestContext(4), input)
+	component.provider.SaveButton.Click()
+	component.LayoutProviderForm(providersTestContext(5), input)
+	if saves != 2 || len(completions) != 2 {
+		t.Fatalf("second save count = %d callbacks = %d, want 2 and 2", saves, len(completions))
+	}
+	completions[1](nil)
+	component.LayoutProviderForm(providersTestContext(6), input)
+	if component.provider.SaveStatus != "Saved" || component.provider.dirty() {
+		t.Fatalf("second save outcome: status=%q dirty=%v", component.provider.SaveStatus, component.provider.dirty())
 	}
 }
 
@@ -271,5 +322,58 @@ func TestProviderListGroupsAndGuardsItemSwitch(t *testing.T) {
 	component.ConfirmDiscard()
 	if selected != "opencode" {
 		t.Fatalf("Discard must complete switch, selected=%q", selected)
+	}
+}
+
+func TestProviderEndpointSummaryCompactsDisplay(t *testing.T) {
+	cases := []struct {
+		provider ProviderItem
+		want     string
+	}{
+		{ProviderItem{BaseURL: "https://api.protonman.dev/v1/"}, "api.protonman.dev/v1"},
+		{ProviderItem{BaseURL: " http://gateway.acme.test/v1 "}, "gateway.acme.test/v1"},
+		{ProviderItem{Protocol: "openai"}, "OpenAI-compatible"},
+		{ProviderItem{Protocol: "anthropic"}, "anthropic"},
+		{ProviderItem{}, ""},
+	}
+	for _, tc := range cases {
+		if got := providerEndpointSummary(tc.provider); got != tc.want {
+			t.Fatalf("providerEndpointSummary(%+v) = %q, want %q", tc.provider, got, tc.want)
+		}
+	}
+}
+
+func TestProviderShowKeyToggleStillWorksInField(t *testing.T) {
+	component := New()
+	component.OpenProviderForm("acme", "Acme", "https://acme.test", "openai", "")
+	input := providersTestInput(nil, nil)
+	component.LayoutProviderForm(providersTestContext(1), input)
+	component.provider.ShowKeyButton.Click()
+	component.LayoutProviderForm(providersTestContext(2), input)
+	component.LayoutProviderForm(providersTestContext(3), input)
+	if !component.provider.ShowKey {
+		t.Fatal("show-key action did not toggle the API key visibility")
+	}
+	if component.provider.APIKeyEditor.Mask != 0 {
+		t.Fatalf("visible API key editor mask = %q, want unmasked", component.provider.APIKeyEditor.Mask)
+	}
+}
+
+func TestProviderFormNarrowActionsRemainOperable(t *testing.T) {
+	component := New()
+	component.OpenProviderForm("acme", "Acme", "https://acme.test", "openai", "")
+	saves := 0
+	input := providersTestInput(func(ProviderSaveParams, func(error)) { saves++ }, nil)
+	narrow := func(now int64) layout.Context {
+		gtx := providersTestContext(now)
+		gtx.Constraints = layout.Exact(image.Pt(340, 600))
+		return gtx
+	}
+	component.LayoutProviderForm(narrow(1), input)
+	component.provider.SaveButton.Click()
+	component.LayoutProviderForm(narrow(2), input)
+	component.LayoutProviderForm(narrow(3), input)
+	if saves != 1 {
+		t.Fatalf("narrow provider form saved %d times, want 1", saves)
 	}
 }

@@ -4,6 +4,7 @@ package shell
 
 import (
 	"fmt"
+	"image"
 	"image/color"
 	"io"
 	"strconv"
@@ -16,6 +17,7 @@ import (
 	"gioui.org/io/semantic"
 	"gioui.org/layout"
 	"gioui.org/op"
+	"gioui.org/unit"
 	"gioui.org/widget"
 
 	conversationcomponent "github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/component/conversation"
@@ -123,7 +125,7 @@ func buildTranscriptRows(session desktopstate.SessionState) []transcriptRow {
 
 // transcriptRowsCache memoizes buildTranscriptRows. Structure is validated by
 // session identity, timeline length, boundary/midpoint item identity+kind,
-// and subagent presence: appends, front-pruning (retention), and history
+// and subagent count: appends, front-pruning (retention), and history
 // replacement all break at least one check, while in-place text/status
 // streaming mutations (which layout reads live) correctly keep hitting.
 type transcriptRowsCache struct {
@@ -137,7 +139,7 @@ type transcriptRowsCache struct {
 	midKind      desktopstate.TimelineKind
 	lastID       string
 	lastKind     desktopstate.TimelineKind
-	hasSubagents bool
+	subagentsLen int
 	rows         []transcriptRow
 }
 
@@ -153,12 +155,15 @@ func (s *Shell) transcriptRows(session desktopstate.SessionState) []transcriptRo
 	firstID, firstKind := transcriptProbe(timeline, 0)
 	midID, midKind := transcriptProbe(timeline, len(timeline)/2)
 	lastID, lastKind := transcriptProbe(timeline, len(timeline)-1)
-	hasSubagents := len(session.Subagents) > 0
+	// Subagent count (not just presence) is part of the key: replay delivers
+	// several subagent upserts with no timeline change, and the cached rows'
+	// summary/agentCount must track the live count, not the first arrival.
+	subagentsLen := len(session.Subagents)
 	cache := &s.transcriptCache
 	if cache.valid && cache.sessionID == session.ID && cache.agentID == session.AgentID &&
 		cache.timelineLen == len(timeline) && cache.firstID == firstID && cache.firstKind == firstKind &&
 		cache.midID == midID && cache.midKind == midKind && cache.lastID == lastID && cache.lastKind == lastKind &&
-		cache.hasSubagents == hasSubagents {
+		cache.subagentsLen == subagentsLen {
 		return cache.rows
 	}
 	rows := buildTranscriptRows(session)
@@ -166,7 +171,7 @@ func (s *Shell) transcriptRows(session desktopstate.SessionState) []transcriptRo
 		valid: true, sessionID: session.ID, agentID: session.AgentID,
 		timelineLen: len(timeline), firstID: firstID, firstKind: firstKind,
 		midID: midID, midKind: midKind, lastID: lastID, lastKind: lastKind,
-		hasSubagents: hasSubagents, rows: rows,
+		subagentsLen: subagentsLen, rows: rows,
 	}
 	return rows
 }
@@ -185,7 +190,7 @@ func (s *Shell) layoutConversationWithSnapshot(gtx layout.Context, session deskt
 		},
 		MaxTextWidth: maxConversationTextWidth,
 		Chrome: conversationcomponent.TranscriptChrome{
-			SecondaryContainer: s.theme.Colors.SecondaryContainer, OnSecondaryContainer: s.theme.Colors.OnSecondaryContainer,
+			SurfaceContainerLow: s.theme.Colors.SurfaceContainerLow, OnSurfaceVariant: s.theme.Colors.OnSurfaceVariant,
 			Label: s.layoutLabel, RoundedSurface: s.roundedSurface,
 		},
 		Empty: func(gtx layout.Context) layout.Dimensions {
@@ -256,7 +261,7 @@ func (s *Shell) activityButton(key string) *widget.Clickable {
 func (s *Shell) layoutActivityGroup(gtx layout.Context, session desktopstate.SessionState, row transcriptRow) layout.Dimensions {
 	key := activityGroupKey(session, row)
 	btn := s.activityButton(key)
-	expanded := true
+	expanded := false
 	if value, ok := s.activityExpanded[key]; ok {
 		expanded = value
 	}
@@ -281,34 +286,35 @@ func (s *Shell) layoutActivityGroup(gtx layout.Context, session desktopstate.Ses
 		summary = activitySummary(len(tools), len(agents))
 	}
 	statusLabel := ""
-	statusBg := s.theme.Colors.PrimaryContainer
-	statusFg := s.theme.Colors.OnPrimaryContainer
-	failed := false
-	running := false
+	failedCount := 0
+	runningCount := 0
 	for _, tool := range tools {
 		status := strings.TrimSpace(tool.Status)
 		switch {
 		case strings.EqualFold(status, "failed"), strings.EqualFold(status, "error"):
-			failed = true
+			failedCount++
 		case strings.EqualFold(status, "running"), strings.EqualFold(status, "in_progress"), strings.EqualFold(status, "queued"):
-			running = true
+			runningCount++
 		}
 	}
 	for _, agent := range agents {
 		status := strings.TrimSpace(agent.Status)
 		switch {
 		case strings.EqualFold(status, "failed"), strings.EqualFold(status, "error"), strings.EqualFold(status, "b"):
-			failed = true
+			failedCount++
 		case strings.EqualFold(status, "running"), strings.EqualFold(status, "farming"), strings.EqualFold(status, "roaming"), strings.EqualFold(status, "sticking"), strings.EqualFold(status, "queued"):
-			running = true
+			runningCount++
 		}
 	}
-	if failed {
-		statusLabel = "Failed"
-		statusBg = s.theme.Colors.ErrorContainer
-		statusFg = s.theme.Colors.OnErrorContainer
-	} else if running {
-		statusLabel = "Running"
+	statusColor := s.theme.Colors.OnSurfaceVariant
+	rowLabel := "Worked · " + summary
+	if failedCount > 0 {
+		statusLabel = fmt.Sprintf("%d failed", failedCount)
+		statusColor = s.theme.Colors.OnErrorContainer
+	} else if runningCount > 0 {
+		statusLabel = fmt.Sprintf("%d running", runningCount)
+		statusColor = s.theme.Colors.Primary
+		rowLabel = "Working · " + summary
 	}
 
 	chevron := uikit.KindChevronDown
@@ -316,105 +322,109 @@ func (s *Shell) layoutActivityGroup(gtx layout.Context, session desktopstate.Ses
 		chevron = uikit.KindChevronRight
 	}
 
-	return uikit.Inset{Top: 4, Bottom: 8, Left: 16, Right: 16}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return s.roundedBorderSurface(gtx, shapeLarge, s.theme.Colors.SurfaceContainerLow, s.theme.Colors.OutlineVariant, 1, func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return btn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						gtx.Constraints.Min.Y = gtx.Dp(36)
-						semantic.Button.Add(gtx.Ops)
-						semantic.DescriptionOp("Activity: " + summary).Add(gtx.Ops)
-						return uikit.Inset{Top: 6, Bottom: 6, Left: 12, Right: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	return uikit.Inset{Top: 2, Bottom: 2, Left: 16, Right: 16}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return btn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					gtx.Constraints.Min.Y = gtx.Dp(30)
+					semantic.Button.Add(gtx.Ops)
+					semantic.DescriptionOp("Activity: " + summary).Add(gtx.Ops)
+					hoverBg := color.NRGBA{}
+					if btn.Pressed() {
+						hoverBg = s.theme.Colors.SurfaceContainerHigh
+					} else if btn.Hovered() {
+						hoverBg = s.theme.Colors.SurfaceContainerLow
+					}
+					return s.roundedSurface(gtx, shapeSmall, hoverBg, func(gtx layout.Context) layout.Dimensions {
+						return uikit.Inset{Top: 4, Bottom: 4, Left: 8, Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return uikit.LayoutActionIcon(gtx, uikit.KindBolt, 12, s.theme.Colors.Primary)
+									return s.layoutLabel(gtx, rowLabel, textLabelSmall, font.Normal, s.theme.Colors.OnSurfaceVariant, 1)
 								}),
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return uikit.Inset{Left: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-										return s.layoutLabel(gtx, "Activity", textLabelSmall, font.SemiBold, s.theme.Colors.OnSurface, 1)
-									})
-								}),
-								layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-									return uikit.Inset{Left: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-										return s.layoutLabel(gtx, summary, textLabelSmall, font.Normal, s.theme.Colors.OnSurfaceVariant, 1)
+									return uikit.Inset{Left: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+										return uikit.LayoutActionIcon(gtx, chevron, 11, s.theme.Colors.OnSurfaceVariant)
 									})
 								}),
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 									if statusLabel == "" {
 										return layout.Dimensions{}
 									}
-									return uikit.Inset{Left: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-										return s.roundedSurface(gtx, shapeSmall, statusBg, func(gtx layout.Context) layout.Dimensions {
-											return uikit.Inset{Top: 1, Bottom: 1, Left: 6, Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-												return s.layoutLabel(gtx, statusLabel, textLabelSmall, font.SemiBold, statusFg, 1)
-											})
-										})
-									})
-								}),
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return uikit.Inset{Left: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-										return uikit.LayoutActionIcon(gtx, chevron, 12, s.theme.Colors.OnSurfaceVariant)
+									return uikit.Inset{Left: 9}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+										return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+											layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+												return s.statusDot(gtx, statusColor, 5)
+											}),
+											layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+												return uikit.Inset{Left: 5}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+													return s.layoutLabel(gtx, statusLabel, textLabelSmall, font.Normal, statusColor, 1)
+												})
+											}),
+										)
 									})
 								}),
 							)
 						})
 					})
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					if !expanded {
-						return layout.Dimensions{}
+				})
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				if !expanded {
+					return layout.Dimensions{}
+				}
+				steps := len(tools) + len(agents)
+				showAll := s.activityPageAll[key]
+				limit := steps
+				if !showAll && steps > activityGroupPageSize {
+					limit = activityGroupPageSize
+				}
+				body := make([]layout.FlexChild, 0, min(steps, limit)+1)
+				rendered := 0
+				for i, tool := range tools {
+					if rendered >= limit {
+						break
 					}
-					steps := len(tools) + len(agents)
-					showAll := s.activityPageAll[key]
-					limit := steps
-					if !showAll && steps > activityGroupPageSize {
-						limit = activityGroupPageSize
+					rendered++
+					index := row.index + i
+					body = append(body, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return s.layoutToolItem(gtx, session.ID, index, tool, s.theme.Colors.OnSurface, true)
+					}))
+				}
+				for _, agent := range agents {
+					if rendered >= limit {
+						break
 					}
-					body := make([]layout.FlexChild, 0, min(steps, limit)+1)
-					rendered := 0
-					for i, tool := range tools {
-						if rendered >= limit {
-							break
-						}
-						rendered++
-						index := row.index + i
-						body = append(body, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return s.layoutToolItem(gtx, session.ID, index, tool, s.theme.Colors.OnSurface)
-						}))
+					rendered++
+					body = append(body, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return s.layoutSubagentItem(gtx, agent, true)
+					}))
+				}
+				if steps > activityGroupPageSize {
+					pageBtn := s.activityButton(key + ":page")
+					label := fmt.Sprintf("Show %d more steps", steps-limit)
+					if showAll {
+						label = "Show less"
 					}
-					for _, agent := range agents {
-						if rendered >= limit {
-							break
+					if pageBtn.Clicked(gtx) {
+						if s.activityPageAll == nil {
+							s.activityPageAll = make(map[string]bool)
 						}
-						rendered++
-						body = append(body, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return s.layoutSubagentItem(gtx, agent)
-						}))
+						s.activityPageAll[key] = !showAll
 					}
-					if steps > activityGroupPageSize {
-						pageBtn := s.activityButton(key + ":page")
-						label := fmt.Sprintf("Show %d more steps", steps-limit)
-						if showAll {
-							label = "Show less"
-						}
-						if pageBtn.Clicked(gtx) {
-							if s.activityPageAll == nil {
-								s.activityPageAll = make(map[string]bool)
-							}
-							s.activityPageAll[key] = !showAll
-						}
-						body = append(body, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return pageBtn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								return uikit.Inset{Top: 4, Bottom: 4, Left: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-									return s.layoutLabel(gtx, label, textLabelSmall, font.Medium, s.theme.Colors.Primary, 1)
-								})
+					body = append(body, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return pageBtn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							gtx.Constraints.Min.Y = gtx.Dp(32)
+							return uikit.Inset{Top: 4, Bottom: 4, Left: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return s.layoutLabel(gtx, label, textLabelSmall, font.Medium, s.theme.Colors.Secondary, 1)
 							})
-						}))
-					}
+						})
+					}))
+				}
+				return uikit.Inset{Top: 2, Bottom: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					return layout.Flex{Axis: layout.Vertical}.Layout(gtx, body...)
-				}),
-			)
-		})
+				})
+			}),
+		)
 	})
 }
 
@@ -441,7 +451,7 @@ func (s *Shell) layoutTimelineItem(gtx layout.Context, sessionID string, index i
 
 	if item.Kind == desktopstate.TimelineUser {
 		msgKey := conversationButtonKey(sessionID, "user", index, item)
-		return uikit.Inset{Top: 8, Bottom: 8, Left: 16, Right: 16}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return uikit.Inset{Top: 12, Bottom: 4, Left: 16, Right: 16}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			semantic.DescriptionOp(s.conversationDescription(itemKey, descriptionItem)).Add(gtx.Ops)
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
@@ -453,37 +463,32 @@ func (s *Shell) layoutTimelineItem(gtx layout.Context, sessionID string, index i
 						maxUserWidth = min(gtx.Constraints.Max.X, gtx.Dp(uikit.UserBubbleMaxWidth))
 					}
 					gtx.Constraints.Max.X = maxUserWidth
-					return s.roundedBorderSurface(gtx, shapeLarge, s.theme.Colors.SurfaceContainerHigh, s.theme.Colors.OutlineVariant, 1, func(gtx layout.Context) layout.Dimensions {
-						return uikit.Inset{Top: 8, Bottom: 10, Left: 14, Right: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-										layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-											return s.layoutLabel(gtx, "You", textLabelSmall, font.SemiBold, s.theme.Colors.Primary, 1)
-										}),
-										layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-											return uikit.Inset{Left: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-												return s.layoutUserRetryButton(gtx, msgKey, item.Text)
-											})
-										}),
-										layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-											return uikit.Inset{Left: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-												return s.layoutMessageCopyButton(gtx, msgKey, item.Text)
-											})
-										}),
-									)
-								}),
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return uikit.Inset{Top: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-										if len(item.Text) > maxMarkdownRenderBytes {
-											return s.layoutLargeMessage(gtx, itemKey, item.Text, s.theme.Colors.OnSurface)
-										}
-										return s.layoutLabel(gtx, item.Text, textBodyMedium, font.Normal, s.theme.Colors.OnSurface, 0)
-									})
-								}),
-							)
-						})
-					})
+					return layout.Flex{Axis: layout.Vertical, Alignment: layout.End}.Layout(gtx,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return s.roundedBorderSurface(gtx, shapeLarge, s.theme.Colors.SurfaceContainerLow, uikit.WithAlpha(s.theme.Colors.OutlineVariant, 0.55), 1, func(gtx layout.Context) layout.Dimensions {
+								return uikit.Inset{Top: 9, Bottom: 9, Left: 14, Right: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+									if len(item.Text) > maxMarkdownRenderBytes {
+										return s.layoutLargeMessage(gtx, itemKey, item.Text, s.theme.Colors.OnSurface)
+									}
+									return s.layoutLabel(gtx, item.Text, textChatBody, font.Normal, s.theme.Colors.OnSurface, 0)
+								})
+							})
+						}),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return uikit.Inset{Top: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+										return s.layoutUserRetryButton(gtx, msgKey, item.Text)
+									}),
+									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+										return uikit.Inset{Left: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+											return s.layoutMessageCopyButton(gtx, msgKey, item.Text)
+										})
+									}),
+								)
+							})
+						}),
+					)
 				}),
 			)
 		})
@@ -498,20 +503,78 @@ func (s *Shell) layoutTimelineItem(gtx layout.Context, sessionID string, index i
 	}
 
 	if item.Kind == desktopstate.TimelineStatus {
-		return uikit.Inset{Top: 6, Bottom: 6, Left: 16, Right: 16}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return s.roundedBorderSurface(gtx, shapeMedium, s.theme.Colors.ErrorContainer, s.theme.Colors.OnErrorContainer, 1, func(gtx layout.Context) layout.Dimensions {
+		statusKey := strings.ToLower(strings.TrimSpace(item.Status))
+		bg := s.theme.Colors.SurfaceContainerLow
+		fg := s.theme.Colors.OnSurface
+		iconColor := s.theme.Colors.Primary
+		icon := uikit.KindInfo
+		bodyColor := s.theme.Colors.OnSurfaceVariant
+		lowerText := strings.ToLower(strings.TrimSpace(item.Text))
+		switch {
+		case strings.HasPrefix(lowerText, "prompt failed") || statusKey == "error" || statusKey == "failed":
+			bg = uikit.InterpolateColor(s.theme.Colors.SurfaceContainerLow, s.theme.Colors.ErrorContainer, 0.30)
+			fg = s.theme.Colors.OnSurface
+			iconColor = s.theme.Colors.OnErrorContainer
+			bodyColor = s.theme.Colors.OnSurfaceVariant
+			icon = uikit.KindWarning
+		case statusKey == "warning":
+			bg = uikit.InterpolateColor(s.theme.Colors.SurfaceContainerLow, s.theme.Colors.WarningContainer, 0.30)
+			fg = s.theme.Colors.OnSurface
+			iconColor = s.theme.Colors.OnWarningContainer
+			bodyColor = s.theme.Colors.OnSurfaceVariant
+			icon = uikit.KindWarning
+		case statusKey == "thought":
+			bg, fg, iconColor, bodyColor = s.theme.Colors.SurfaceContainerLowest, s.theme.Colors.Tertiary, s.theme.Colors.Tertiary, s.theme.Colors.OnSurfaceVariant
+			icon = uikit.KindStar
+		case statusKey == "plan" || statusKey == "removed":
+			icon = uikit.KindCompose
+		case statusKey == "completed":
+			iconColor = s.theme.Colors.OnSuccessContainer
+			icon = uikit.KindCheck
+		case statusKey == "in_progress", statusKey == "running":
+			icon = uikit.KindBolt
+		case statusKey == "cancelled", statusKey == "canceled":
+			icon = uikit.KindClose
+		}
+		return uikit.Inset{Top: 4, Bottom: 4, Left: 16, Right: 16}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return s.roundedSurface(gtx, shapeSmall, bg, func(gtx layout.Context) layout.Dimensions {
 				semantic.DescriptionOp(conversationItemDescription(descriptionItem)).Add(gtx.Ops)
-				return uikit.Inset{Top: 10, Bottom: 10, Left: 12, Right: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				return uikit.Inset{Top: 8, Bottom: 8, Left: 10, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					title := strings.TrimSpace(item.Title)
+					if title == "" && strings.TrimSpace(item.Text) != "" {
+						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return uikit.LayoutActionIcon(gtx, icon, 14, iconColor)
+							}),
+							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+								return uikit.Inset{Left: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+									return s.layoutLabel(gtx, item.Text, textBodyMedium, font.Medium, fg, 0)
+								})
+							}),
+						)
+					}
+					children := []layout.FlexChild{
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return uikit.LayoutActionIcon(gtx, uikit.KindWarning, 14, s.theme.Colors.OnErrorContainer)
+							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									return uikit.LayoutActionIcon(gtx, icon, 14, iconColor)
+								}),
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									return uikit.Inset{Left: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+										return s.layoutLabel(gtx, title, textLabelMedium, font.SemiBold, fg, 1)
+									})
+								}),
+							)
 						}),
-						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-							return uikit.Inset{Left: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								return s.layoutLabel(gtx, item.Text, textBodyMedium, font.Medium, s.theme.Colors.OnErrorContainer, 0)
+					}
+					if text := strings.TrimSpace(item.Text); text != "" && text != title {
+						children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return uikit.Inset{Top: 5}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return s.layoutLabel(gtx, text, textBodySmall, font.Normal, bodyColor, 0)
 							})
-						}),
-					)
+						}))
+					}
+					return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 				})
 			})
 		})
@@ -524,57 +587,23 @@ func (s *Shell) layoutTimelineItem(gtx layout.Context, sessionID string, index i
 
 	return uikit.Inset{Top: 8, Bottom: 12, Left: 16, Right: 16}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		semantic.DescriptionOp(s.conversationDescription(key, descriptionItem)).Add(gtx.Ops)
-		children := []layout.FlexChild{
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				msgKey := conversationButtonKey(sessionID, "asst", index, item)
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return uikit.LayoutActionIcon(gtx, uikit.KindBrandLogo, 16, s.theme.Colors.Primary)
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return uikit.Inset{Left: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return s.layoutLabel(gtx, "Protonman", textLabelLarge, font.Bold, s.theme.Colors.Primary, 1)
-						})
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return uikit.Inset{Left: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return s.roundedSurface(gtx, shapeSmall, s.theme.Colors.PrimaryContainer, func(gtx layout.Context) layout.Dimensions {
-								return uikit.Inset{Top: 2, Bottom: 2, Left: 6, Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-									return s.layoutLabel(gtx, "AI", textLabelSmall, font.SemiBold, s.theme.Colors.OnPrimaryContainer, 1)
-								})
-							})
-						})
-					}),
-					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						return layout.Spacer{}.Layout(gtx)
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						copyContent := parsed.responseText
-						if copyContent == "" {
-							copyContent = item.Text
-						}
-						if strings.TrimSpace(copyContent) == "" {
-							return layout.Dimensions{}
-						}
-						return s.layoutMessageCopyButton(gtx, msgKey, copyContent)
-					}),
-				)
-			}),
-		}
+		children := make([]layout.FlexChild, 0, 3)
 
 		if parsed.hasThinking {
 			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return uikit.Inset{Top: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return s.layoutThinkingBlock(gtx, key, parsed)
-				})
+				return s.layoutThinkingBlock(gtx, key, parsed)
 			}))
 		}
 
 		if parsed.responseText != "" {
 			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return uikit.Inset{Top: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				topInset := unit.Dp(0)
+				if parsed.hasThinking {
+					topInset = 2
+				}
+				return uikit.Inset{Top: topInset}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					if item.Streaming {
-						return s.layoutLabel(gtx, streamingText(parsed.responseText), textBodyMedium, font.Normal, foreground, 6)
+						return s.layoutLabel(gtx, streamingText(parsed.responseText), textChatBody, font.Normal, foreground, 6)
 					}
 					if len(parsed.responseText) > maxMarkdownRenderBytes {
 						return s.layoutLargeMessage(gtx, key, parsed.responseText, foreground)
@@ -584,10 +613,29 @@ func (s *Shell) layoutTimelineItem(gtx layout.Context, sessionID string, index i
 			}))
 		} else if parsed.hasThinking && !parsed.thinkingDone {
 			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return uikit.Inset{Top: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return s.layoutLabel(gtx, "Thinking and reasoning…", textLabelMedium, font.Normal, s.theme.Colors.OnSurfaceVariant, 1)
+				return uikit.Inset{Top: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return s.layoutLabel(gtx, "Thinking and reasoning…", textLabelSmall, font.Normal, s.theme.Colors.OnSurfaceVariant, 1)
 				})
 			}))
+		}
+
+		if !item.Streaming {
+			copyContent := parsed.responseText
+			if copyContent == "" {
+				copyContent = item.Text
+			}
+			if strings.TrimSpace(copyContent) != "" {
+				msgKey := conversationButtonKey(sessionID, "asst", index, item)
+				children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return uikit.Inset{Top: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return s.layoutMessageCopyButton(gtx, msgKey, copyContent)
+							}),
+						)
+					})
+				}))
+			}
 		}
 
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
@@ -696,13 +744,15 @@ func largeMessagePreview(source string) string {
 
 func (s *Shell) layoutJumpToBottomButton(gtx layout.Context) layout.Dimensions {
 	return s.conversationUI.LayoutJumpToBottom(gtx, conversationcomponent.JumpChrome{
+		SurfaceContainerHigh:    s.theme.Colors.SurfaceContainerHigh,
 		SurfaceContainerHighest: s.theme.Colors.SurfaceContainerHighest,
-		PrimaryContainer:        s.theme.Colors.PrimaryContainer, OutlineVariant: s.theme.Colors.OutlineVariant,
-		Primary: s.theme.Colors.Primary, OnPrimaryContainer: s.theme.Colors.OnPrimaryContainer,
+		OutlineVariant:          s.theme.Colors.OutlineVariant,
+		OnSurface:               s.theme.Colors.OnSurface,
+		OnSurfaceVariant:        s.theme.Colors.OnSurfaceVariant,
 		Icon: func(gtx layout.Context, tint color.NRGBA) layout.Dimensions {
-			return uikit.LayoutActionIcon(gtx, uikit.KindChevronDown, 14, tint)
+			return uikit.LayoutActionIcon(gtx, uikit.KindChevronDown, 15, tint)
 		},
-		Label: s.layoutLabel, RoundedSurface: s.roundedSurface, BorderSurface: s.roundedBorderSurface,
+		BorderSurface: s.roundedBorderSurface,
 	}, func() {
 		s.closePopovers()
 		gtx.Execute(key.FocusCmd{Tag: s.conversationUI.Editor()})
@@ -745,31 +795,44 @@ func (s *Shell) layoutMessageCopyButton(gtx layout.Context, keyStr, text string)
 		}
 	}
 
-	btnText := "Copy"
-	btnColor := s.theme.Colors.OnSurfaceVariant
+	icon := uikit.KindCopy
+	color := s.theme.Colors.OnSurfaceVariant
+	description := "Copy message"
 	if copied {
-		btnText = "Copied"
-		btnColor = s.theme.Colors.OnSuccessContainer
-	} else if btn.Hovered() {
-		btnColor = s.theme.Colors.Primary
+		icon = uikit.KindCheck
+		color = s.theme.Colors.OnSuccessContainer
+		description = "Copied"
 	}
+	return s.layoutGhostIconAction(gtx, btn, icon, description, color)
+}
 
-	return btn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return uikit.Inset{Top: 2, Bottom: 2, Left: 6, Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					if copied {
-						return uikit.LayoutActionIcon(gtx, uikit.KindCheck, 12, btnColor)
-					}
-					return uikit.LayoutActionIcon(gtx, uikit.KindCopy, 12, btnColor)
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return uikit.Inset{Left: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return s.layoutLabel(gtx, btnText, textLabelSmall, font.Medium, btnColor, 1)
-					})
-				}),
-			)
-		})
+func (s *Shell) layoutGhostIconAction(gtx layout.Context, button *widget.Clickable, icon uikit.IconKind, description string, tint color.NRGBA) layout.Dimensions {
+	size := gtx.Dp(26)
+	gtx.Constraints.Min = image.Pt(size, size)
+	gtx.Constraints.Max = image.Pt(size, size)
+	semantic.Button.Add(gtx.Ops)
+	semantic.DescriptionOp(description).Add(gtx.Ops)
+	background := color.NRGBA{}
+	foreground := tint
+	if button.Pressed() {
+		background = s.theme.Colors.SurfaceContainerHighest
+		foreground = s.theme.Colors.OnSurface
+	} else if button.Hovered() {
+		background = s.theme.Colors.SurfaceContainerHigh
+		foreground = s.theme.Colors.OnSurface
+	}
+	return button.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		gtx.Constraints.Min = image.Pt(size, size)
+		gtx.Constraints.Max = image.Pt(size, size)
+		content := func(gtx layout.Context) layout.Dimensions {
+			return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return uikit.LayoutActionIcon(gtx, icon, 14, foreground)
+			})
+		}
+		if background.A > 0 {
+			return s.roundedSurface(gtx, shapeFull, background, content)
+		}
+		return content(gtx)
 	})
 }
 
@@ -791,23 +854,5 @@ func (s *Shell) layoutUserRetryButton(gtx layout.Context, keyStr, text string) l
 		gtx.Execute(key.FocusCmd{Tag: s.conversationUI.Editor()})
 	}
 
-	btnColor := s.theme.Colors.OnSurfaceVariant
-	if btn.Hovered() {
-		btnColor = s.theme.Colors.Primary
-	}
-
-	return btn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return uikit.Inset{Top: 2, Bottom: 2, Left: 6, Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return uikit.LayoutActionIcon(gtx, uikit.KindCompose, 12, btnColor)
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return uikit.Inset{Left: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return s.layoutLabel(gtx, "Retry", textLabelSmall, font.Medium, btnColor, 1)
-					})
-				}),
-			)
-		})
-	})
+	return s.layoutGhostIconAction(gtx, btn, uikit.KindCompose, "Retry prompt", s.theme.Colors.OnSurfaceVariant)
 }

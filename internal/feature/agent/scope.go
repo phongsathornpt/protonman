@@ -81,7 +81,7 @@ func (c *Coordinator) hasLiveForTurn(ref TurnRef, blockingOnly bool) bool {
 		if blockingOnly && entry.status.Optional {
 			continue
 		}
-		if !entry.status.State.Terminal() {
+		if !entry.status.State.Terminal() || entry.completionPending.Load() {
 			return true
 		}
 	}

@@ -4,6 +4,7 @@ package settings
 
 import (
 	"fmt"
+	"image"
 	"image/color"
 	"slices"
 	"strings"
@@ -25,6 +26,11 @@ type ProviderSaveParams struct {
 	APIKey       string
 	DefaultModel string
 	Activate     bool
+}
+
+type providerSaveResult struct {
+	seq uint64
+	err error
 }
 
 type ProviderFormInput struct {
@@ -65,6 +71,11 @@ type ProvidersInput struct {
 }
 
 func (c *Component) OpenProviderForm(id, name, endpoint, protocol, defaultModel string) {
+	c.provider.saveSeq++
+	c.provider.savePending = false
+	c.provider.saveResult = nil
+	c.provider.SaveStatus = ""
+	c.provider.saveError = ""
 	c.provider.FormVisible = true
 	c.provider.FormSelectedID = id
 	c.provider.NameEditor.SetText(name)
@@ -91,6 +102,11 @@ func (c *Component) OpenProviderForm(id, name, endpoint, protocol, defaultModel 
 }
 
 func (c *Component) CloseProviderForm() {
+	c.provider.saveSeq++
+	c.provider.savePending = false
+	c.provider.saveResult = nil
+	c.provider.SaveStatus = ""
+	c.provider.saveError = ""
 	c.provider.FormVisible = false
 	c.provider.FormSelectedID = ""
 	c.provider.ConfirmDelete = false
@@ -213,7 +229,7 @@ func (c *Component) layoutProviderListPane(gtx layout.Context, input ProvidersIn
 						return layoutSettingsSectionLabel(gtx, chrome, "PROVIDERS")
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return layoutSettingsOutlineButton(gtx, chrome, &c.provider.AddCustomButton, "+ Add", enabled, func() {
+						return layoutSettingsActionButton(gtx, chrome, &c.provider.AddCustomButton, "+ Add", enabled, 28, settingsActionGhostAccent, func() {
 							c.navigate(func() {
 								if input.OnAdd != nil {
 									input.OnAdd()
@@ -277,16 +293,16 @@ func (c *Component) layoutProviderEditorPane(gtx layout.Context, input Providers
 	children := make([]layout.FlexChild, 0, 2)
 	if compact {
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return uikit.Inset{Top: 6, Bottom: 2, Left: 10, Right: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return uikit.Inset{Top: 4, Bottom: 0, Left: 8, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layoutSettingsBackRow(gtx, input.Chrome, &c.provider.BackButton, "Model Providers", func() {
 					c.navigate(func() { c.CloseProviderForm() })
 				})
 			})
 		}))
 	}
-	topInset := unit.Dp(14)
+	topInset := unit.Dp(12)
 	if compact {
-		topInset = 4
+		topInset = 2
 	}
 	if input.Form != nil {
 		children = append(children, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
@@ -294,12 +310,17 @@ func (c *Component) layoutProviderEditorPane(gtx layout.Context, input Providers
 				gtx.Constraints.Min.X = gtx.Constraints.Max.X
 			}
 			c.providerForm.Axis = layout.Vertical
-			return c.providerForm.Layout(gtx, 1, func(gtx layout.Context, _ int) layout.Dimensions {
+			viewportW, viewportH := gtx.Constraints.Max.X, gtx.Constraints.Max.Y
+			dims := c.providerForm.Layout(gtx, 1, func(gtx layout.Context, _ int) layout.Dimensions {
 				if gtx.Constraints.Max.X > 0 {
 					gtx.Constraints.Min.X = gtx.Constraints.Max.X
 				}
-				return uikit.Inset{Top: topInset, Bottom: 18, Left: 14, Right: 16}.Layout(gtx, input.Form)
+				return uikit.Inset{Top: topInset, Bottom: 12, Left: 14, Right: 16}.Layout(gtx, input.Form)
 			})
+			if compact && c.providerForm.Position.BeforeEnd {
+				layoutSettingsScrollHint(gtx, input.Chrome, viewportW, viewportH)
+			}
+			return dims
 		}))
 	}
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
@@ -307,21 +328,57 @@ func (c *Component) layoutProviderEditorPane(gtx layout.Context, input Providers
 
 func (c *Component) layoutProviderEmptyPane(gtx layout.Context, chrome Chrome) layout.Dimensions {
 	gtx = fillSettingsConstraints(gtx)
-	return uikit.Inset{Top: 28, Bottom: 20, Left: 24, Right: 24}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+	return layout.Stack{Alignment: layout.Center}.Layout(gtx, layout.Stacked(func(gtx layout.Context) layout.Dimensions {
+		gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(300))
+		return layout.Flex{Axis: layout.Vertical, Alignment: layout.Start}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return chrome.Label(gtx, "Select a provider", uikit.TextTitleMedium, font.SemiBold, chrome.Colors.OnSurface, 1)
+				size := gtx.Dp(34)
+				gtx.Constraints.Min = image.Pt(size, size)
+				gtx.Constraints.Max = image.Pt(size, size)
+				return chrome.RoundedSurface(gtx, uikit.ShapeFull, chrome.Colors.SurfaceContainerLow, func(gtx layout.Context) layout.Dimensions {
+					return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						if chrome.ActionIcon == nil {
+							return layout.Dimensions{}
+						}
+						return chrome.ActionIcon(gtx, uikit.IconBolt, 15, chrome.Colors.Primary)
+					})
+				})
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return uikit.Inset{Top: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return uikit.Inset{Top: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return chrome.Label(gtx, "Select a provider", uikit.TextTitleMedium, font.SemiBold, chrome.Colors.OnSurface, 1)
+				})
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return uikit.Inset{Top: 5}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					return chrome.Label(gtx, "Choose a provider from the list to edit its endpoint, key, and default model, or add a custom OpenAI-compatible provider.", uikit.TextLabelSmall, font.Normal, chrome.Colors.OnSurfaceVariant, 3)
 				})
 			}),
 		)
-	})
+	}))
 }
 
-// LayoutProviderCard renders one provider summary card and owns its click state.
+func providerEndpointSummary(provider ProviderItem) string {
+	endpoint := strings.TrimSpace(provider.BaseURL)
+	if endpoint != "" {
+		lower := strings.ToLower(endpoint)
+		switch {
+		case strings.HasPrefix(lower, "https://"):
+			endpoint = endpoint[len("https://"):]
+		case strings.HasPrefix(lower, "http://"):
+			endpoint = endpoint[len("http://"):]
+		}
+		endpoint = strings.TrimSuffix(endpoint, "/")
+		return endpoint
+	}
+	protocol := strings.TrimSpace(provider.Protocol)
+	if strings.EqualFold(protocol, "openai") {
+		return "OpenAI-compatible"
+	}
+	return protocol
+}
+
+// LayoutProviderCard renders one flat provider list row and owns its click state.
 func (c *Component) LayoutProviderCard(gtx layout.Context, input ProviderCardInput) layout.Dimensions {
 	p, chrome := input.Provider, input.Chrome
 	button := c.provider.CardButtons[p.ID]
@@ -340,15 +397,19 @@ func (c *Component) LayoutProviderCard(gtx layout.Context, input ProviderCardInp
 	semantic.EnabledOp(input.Enabled).Add(rowGtx.Ops)
 	semantic.SelectedOp(input.Selected).Add(rowGtx.Ops)
 	semantic.DescriptionOp("Configure provider " + p.Name).Add(rowGtx.Ops)
-	bg, border, borderWidth := chrome.Colors.SurfaceContainerLow, chrome.Colors.OutlineVariant, 1
+	background := color.NRGBA{}
+	border := color.NRGBA{}
+	borderWidth := 0
 	if input.Selected {
-		bg, border, borderWidth = chrome.Colors.SurfaceContainerHigh, chrome.Colors.Primary, 2
+		background = uikit.InterpolateColor(chrome.Colors.SurfaceContainerHigh, chrome.Colors.SurfaceContainerHighest, 0.78)
+		border = uikit.WithAlpha(chrome.Colors.Primary, 0.34)
+		borderWidth = 1
 	} else if input.Enabled && button.Hovered() {
-		bg = chrome.Colors.SurfaceContainerHighest
+		background = uikit.InterpolateColor(chrome.Colors.SurfaceContainerHigh, chrome.Colors.SurfaceContainerHighest, 0.38)
 	}
 	return button.Layout(rowGtx, func(gtx layout.Context) layout.Dimensions {
-		return chrome.BorderSurface(gtx, uikit.ShapeLarge, bg, border, borderWidth, func(gtx layout.Context) layout.Dimensions {
-			return uikit.Inset{Top: 10, Bottom: 10, Left: 12, Right: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		content := func(gtx layout.Context) layout.Dimensions {
+			return uikit.Inset{Top: 9, Bottom: 9, Left: 11, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
@@ -382,16 +443,16 @@ func (c *Component) LayoutProviderCard(gtx layout.Context, input ProviderCardInp
 							}))
 						}
 						if p.IsActive {
-							addBadge("Active Default", chrome.Colors.Primary, chrome.Colors.OnPrimary)
+							addBadge("Active Default", chrome.Colors.PrimaryContainer, chrome.Colors.OnPrimaryContainer)
 						}
 						if p.IsFree {
 							addBadge("Free", chrome.Colors.SuccessContainer, chrome.Colors.OnSuccessContainer)
 						}
 						if p.RequiresKey && !p.IsActive {
 							if p.HasKey {
-								addBadge("Configured", chrome.Colors.SecondaryContainer, chrome.Colors.OnSecondaryContainer)
+								addBadge("Configured", uikit.InterpolateColor(chrome.Colors.SurfaceContainerHigh, chrome.Colors.SurfaceContainerHighest, 0.35), chrome.Colors.OnSurfaceVariant)
 							} else {
-								addBadge("API Key Required", chrome.Colors.SurfaceContainerHighest, chrome.Colors.OnSurfaceVariant)
+								addBadge("API Key Required", uikit.InterpolateColor(chrome.Colors.SurfaceContainerHigh, chrome.Colors.WarningContainer, 0.55), chrome.Colors.OnWarningContainer)
 							}
 						}
 						if len(badges) == 0 {
@@ -402,16 +463,7 @@ func (c *Component) LayoutProviderCard(gtx layout.Context, input ProviderCardInp
 						})
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						sub := strings.TrimSpace(p.BaseURL)
-						if p.DefaultModel != "" {
-							if sub != "" {
-								sub += " · "
-							}
-							sub += "Default: " + p.DefaultModel
-						}
-						if sub == "" {
-							sub = strings.TrimSpace(p.Protocol)
-						}
+						sub := providerEndpointSummary(p)
 						if sub == "" {
 							return layout.Dimensions{}
 						}
@@ -421,11 +473,24 @@ func (c *Component) LayoutProviderCard(gtx layout.Context, input ProviderCardInp
 					}),
 				)
 			})
-		})
+		}
+		var dims layout.Dimensions
+		if borderWidth > 0 {
+			dims = chrome.BorderSurface(gtx, uikit.ShapeMedium, background, border, borderWidth, content)
+		} else {
+			dims = chrome.RoundedSurface(gtx, uikit.ShapeMedium, background, content)
+		}
+		if input.Enabled && gtx.Focused(button) {
+			widget.Border{Color: uikit.WithAlpha(chrome.Colors.Primary, 0.75), CornerRadius: uikit.ShapeMedium, Width: 1}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Dimensions{Size: dims.Size}
+			})
+		}
+		return dims
 	})
 }
 
 func (c *Component) LayoutProviderForm(gtx layout.Context, input ProviderFormInput) layout.Dimensions {
+	c.drainProviderSaveResult()
 	isPreset := providerIsPreset(c.provider.FormSelectedID)
 	nameValue := c.provider.nameValue()
 	title := "Configure " + nameValue
@@ -435,9 +500,14 @@ func (c *Component) LayoutProviderForm(gtx layout.Context, input ProviderFormInp
 		title = "Configure Provider"
 	}
 	chrome := input.Chrome
-	enabled := !input.Updating
+	updating := input.Updating || c.provider.savePending
+	enabled := !updating
 	if !enabled {
 		gtx = gtx.Disabled()
+	}
+	saveError := strings.TrimSpace(input.SaveError)
+	if saveError == "" {
+		saveError = strings.TrimSpace(c.provider.saveError)
 	}
 	c.provider.SelectedType = "openai"
 	c.provider.APIKeyEditor.Mask = '•'
@@ -479,70 +549,80 @@ func (c *Component) LayoutProviderForm(gtx layout.Context, input ProviderFormInp
 
 	children := []layout.FlexChild{
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return chrome.Label(gtx, title, uikit.TextTitleMedium, font.SemiBold, chrome.Colors.OnSurface, 1)
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					return chrome.Label(gtx, title, uikit.TextTitleMedium, font.SemiBold, chrome.Colors.OnSurface, 1)
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					switch {
+					case updating:
+						return chrome.Label(gtx, "Saving…", uikit.TextLabelSmall, font.Medium, chrome.Colors.OnSurfaceVariant, 1)
+					case c.provider.SaveStatus == "Saved" && !c.provider.dirty():
+						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								if chrome.ActionIcon == nil {
+									return layout.Dimensions{}
+								}
+								return chrome.ActionIcon(gtx, uikit.IconCheck, 12, chrome.Colors.OnSuccessContainer)
+							}),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return uikit.Inset{Left: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+									return chrome.Label(gtx, "Saved", uikit.TextLabelSmall, font.Medium, chrome.Colors.OnSuccessContainer, 1)
+								})
+							}),
+						)
+					default:
+						return layout.Dimensions{}
+					}
+				}),
+			)
 		}),
 	}
-	if strings.TrimSpace(input.SaveError) != "" {
+	if saveError != "" {
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return uikit.Inset{Top: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layoutSettingsInlineWarning(gtx, chrome, strings.TrimSpace(input.SaveError))
+				return layoutSettingsInlineWarning(gtx, chrome, saveError)
 			})
 		}))
 	}
 	children = append(children,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return uikit.Inset{Top: 12, Bottom: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return uikit.Inset{Top: 10, Bottom: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layoutSettingsEditor(gtx, chrome, "Provider Name", "", &c.provider.NameEditor, nameEditable, unit.Dp(38), nameError)
 			})
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return uikit.Inset{Bottom: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return uikit.Inset{Bottom: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layoutSettingsEditor(gtx, chrome, "Base URL / Endpoint", "", &c.provider.EndpointEditor, enabled, unit.Dp(38), endpointError)
 			})
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return uikit.Inset{Bottom: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return uikit.Inset{Bottom: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return chrome.Label(gtx, "Protocol", uikit.TextLabelSmall, font.Medium, chrome.Colors.OnSurfaceVariant, 1)
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return uikit.Inset{Left: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return layoutSettingsBadge(gtx, chrome, "OpenAI-compatible", chrome.Colors.PrimaryContainer, chrome.Colors.OnPrimaryContainer)
+							return layoutSettingsBadge(gtx, chrome, "OpenAI-compatible", chrome.Colors.SurfaceContainerHigh, chrome.Colors.OnSurfaceVariant)
 						})
 					}),
 				)
 			})
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return uikit.Inset{Bottom: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return uikit.Inset{Bottom: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-								layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-									return chrome.Label(gtx, "API Key", uikit.TextLabelSmall, font.Medium, chrome.Colors.OnSurfaceVariant, 1)
-								}),
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									icon := uikit.IconEye
-									description := "Show API key"
-									if c.provider.ShowKey {
-										icon = uikit.IconEyeOff
-										description = "Hide API key"
-									}
-									return layoutSettingsIconButton(gtx, chrome, &c.provider.ShowKeyButton, icon, unit.Dp(28), description, enabled)
-								}),
-							)
-						})
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return layoutSettingsEditor(gtx, chrome, "", "Leave blank to keep existing key", &c.provider.APIKeyEditor, enabled, unit.Dp(38), "")
-					}),
-				)
+			icon := uikit.IconEye
+			description := "Show API key"
+			if c.provider.ShowKey {
+				icon = uikit.IconEyeOff
+				description = "Hide API key"
+			}
+			return uikit.Inset{Bottom: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layoutSettingsPasswordEditor(gtx, chrome, "API Key", "Leave blank to keep existing key", &c.provider.APIKeyEditor, enabled, unit.Dp(38), &c.provider.ShowKeyButton, icon, description)
 			})
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return uikit.Inset{Bottom: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return uikit.Inset{Bottom: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return c.layoutTestConnectionRow(gtx, testConnectionInput{
 					Loading: input.ProviderModelsLoading, Enabled: enabled, Chrome: chrome, OnFetch: input.OnFetchModels,
 				})
@@ -556,14 +636,14 @@ func (c *Component) LayoutProviderForm(gtx layout.Context, input ProviderFormInp
 	}
 	if len(models) > 0 {
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return uikit.Inset{Bottom: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return uikit.Inset{Bottom: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return c.layoutModelSelectionDropdown(gtx, models, enabled, chrome)
 			})
 		}))
 	}
 
 	children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-		return uikit.Inset{Top: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return uikit.Inset{Top: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return c.layoutProviderFormButtons(gtx, providerFormInput{
 				IsPreset: isPreset, Enabled: enabled, Chrome: chrome, OnSave: input.OnSave, OnDelete: input.OnDelete,
 				Validate: validate,
@@ -571,8 +651,8 @@ func (c *Component) LayoutProviderForm(gtx layout.Context, input ProviderFormInp
 		})
 	}))
 
-	return chrome.BorderSurface(gtx, uikit.ShapeLarge, chrome.Colors.SurfaceContainerLow, chrome.Colors.OutlineVariant, 1, func(gtx layout.Context) layout.Dimensions {
-		return uikit.Inset{Top: 16, Bottom: 16, Left: 16, Right: 16}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	return chrome.BorderSurface(gtx, uikit.ShapeLarge, chrome.Colors.SurfaceContainerLow, uikit.WithAlpha(chrome.Colors.OutlineVariant, 0.72), 1, func(gtx layout.Context) layout.Dimensions {
+		return uikit.Inset{Top: 16, Bottom: 14, Left: 16, Right: 16}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 		})
 	})
@@ -601,7 +681,7 @@ func (c *Component) layoutTestConnectionRow(gtx layout.Context, in testConnectio
 	}
 	children := []layout.FlexChild{
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return chrome.Button(gtx, &c.provider.TestButton, btnText, enabled && !isLoading, func() {
+			return layoutSettingsActionButton(gtx, chrome, &c.provider.TestButton, btnText, enabled && !isLoading, 34, settingsActionGhostAccent, func() {
 				c.provider.TestStatus = "Connecting & discovering models…"
 				c.provider.TestError = ""
 				endpoint := strings.TrimSpace(c.provider.EndpointEditor.Text())
@@ -681,9 +761,13 @@ func (c *Component) layoutModelSelectionDropdown(gtx layout.Context, models []st
 			if gtx.Constraints.Max.X > 0 {
 				gtx.Constraints.Min.X = gtx.Constraints.Max.X
 			}
-			return c.provider.ModelsDropdownButton.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return chrome.BorderSurface(gtx, uikit.ShapeSmall, chrome.Colors.Surface, chrome.Colors.OutlineVariant, 1, func(gtx layout.Context) layout.Dimensions {
-					return uikit.Inset{Top: 8, Bottom: 8, Left: 10, Right: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			border := chrome.Colors.OutlineVariant
+			if enabled && c.provider.ModelsDropdownButton.Hovered() {
+				border = uikit.InterpolateColor(chrome.Colors.OutlineVariant, chrome.Colors.OnSurfaceVariant, 0.35)
+			}
+			dims := c.provider.ModelsDropdownButton.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return chrome.BorderSurface(gtx, uikit.ShapeMedium, chrome.Colors.Surface, border, 1, func(gtx layout.Context) layout.Dimensions {
+					return uikit.Inset{Top: 7, Bottom: 7, Left: 10, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle, Spacing: layout.SpaceBetween}.Layout(gtx,
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 								return chrome.Label(gtx, current, uikit.TextLabelMedium, font.Medium, chrome.Colors.OnSurface, 1)
@@ -702,6 +786,12 @@ func (c *Component) layoutModelSelectionDropdown(gtx layout.Context, models []st
 					})
 				})
 			})
+			if enabled && gtx.Focused(&c.provider.ModelsDropdownButton) {
+				widget.Border{Color: uikit.WithAlpha(chrome.Colors.Primary, 0.75), CornerRadius: uikit.ShapeMedium, Width: 1}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return layout.Dimensions{Size: dims.Size}
+				})
+			}
+			return dims
 		}),
 	}
 	if c.provider.ModelsDropdownOpen {
@@ -710,7 +800,7 @@ func (c *Component) layoutModelSelectionDropdown(gtx layout.Context, models []st
 		// unbounded in height. Height fits ~8 rows; the list scrolls beyond.
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return uikit.Inset{Top: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return chrome.BorderSurface(gtx, uikit.ShapeSmall, chrome.Colors.SurfaceContainerHigh, chrome.Colors.OutlineVariant, 1, func(gtx layout.Context) layout.Dimensions {
+				return chrome.BorderSurface(gtx, uikit.ShapeMedium, chrome.Colors.SurfaceContainerHigh, chrome.Colors.OutlineVariant, 1, func(gtx layout.Context) layout.Dimensions {
 					return uikit.Inset{Top: 4, Bottom: 4, Left: 4, Right: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						gtx.Constraints.Min.Y = 0
 						gtx.Constraints.Max.Y = gtx.Dp(31 * 8)
@@ -772,48 +862,58 @@ func (c *Component) layoutProviderFormButtons(gtx layout.Context, in providerFor
 	providerName := c.provider.nameValue()
 	canRemove := !in.IsPreset && c.provider.FormSelectedID != ""
 	if c.provider.ConfirmDelete && canRemove {
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return chrome.BorderSurface(gtx, uikit.ShapeSmall, chrome.Colors.ErrorContainer, chrome.Colors.ErrorContainer, 1, func(gtx layout.Context) layout.Dimensions {
-					return uikit.Inset{Top: 10, Bottom: 10, Left: 12, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		panelBackground := uikit.InterpolateColor(chrome.Colors.SurfaceContainerLow, chrome.Colors.ErrorContainer, 0.38)
+		panelBorder := uikit.WithAlpha(chrome.Colors.OnErrorContainer, 0.28)
+		return chrome.BorderSurface(gtx, uikit.ShapeMedium, panelBackground, panelBorder, 1, func(gtx layout.Context) layout.Dimensions {
+			return uikit.Inset{Top: 10, Bottom: 10, Left: 12, Right: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return chrome.Label(gtx, "Delete this provider? This cannot be undone.", uikit.TextLabelSmall, font.SemiBold, chrome.Colors.OnErrorContainer, 2)
+								if chrome.ActionIcon == nil {
+									return layout.Dimensions{}
+								}
+								return chrome.ActionIcon(gtx, uikit.IconWarning, 13, chrome.Colors.OnErrorContainer)
 							}),
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return uikit.Inset{Top: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-									return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-										layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-											return chrome.Button(gtx, &c.provider.CancelDeleteButton, "Cancel", enabled, func() {
-												c.provider.ConfirmDelete = false
-											})
-										}),
-										layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return layout.Spacer{}.Layout(gtx) }),
-										layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-											return chrome.DangerButton(gtx, &c.provider.ConfirmDeleteButton, "Confirm Delete", enabled, func() {
-												if in.OnDelete == nil {
-													return
-												}
-												target := providerName
-												c.provider.ConfirmDelete = false
-												in.OnDelete(target, func(err error) {
-													if err == nil {
-														c.CloseProviderForm()
-													}
-												})
-											})
-										}),
-									)
+							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+								return uikit.Inset{Left: 7}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+									return chrome.Label(gtx, "Delete this provider? This cannot be undone.", uikit.TextLabelSmall, font.Medium, chrome.Colors.OnErrorContainer, 2)
 								})
 							}),
 						)
-					})
-				})
-			}),
-		)
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return uikit.Inset{Top: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									return layoutSettingsActionButton(gtx, chrome, &c.provider.CancelDeleteButton, "Cancel", enabled, 32, settingsActionGhost, func() {
+										c.provider.ConfirmDelete = false
+									})
+								}),
+								layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return layout.Spacer{}.Layout(gtx) }),
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									return layoutSettingsActionButton(gtx, chrome, &c.provider.ConfirmDeleteButton, "Confirm Delete", enabled, 32, settingsActionDangerSolid, func() {
+										if in.OnDelete == nil {
+											return
+										}
+										target := providerName
+										c.provider.ConfirmDelete = false
+										in.OnDelete(target, func(err error) {
+											if err == nil {
+												c.CloseProviderForm()
+											}
+										})
+									})
+								}),
+							)
+						})
+					}),
+				)
+			})
+		})
 	}
 	saveActivate := func(gtx layout.Context) layout.Dimensions {
-		return chrome.PrimaryButton(gtx, &c.provider.SaveActivateButton, "Save & Activate", enabled, func() {
+		return layoutSettingsActionButton(gtx, chrome, &c.provider.SaveActivateButton, "Save & Activate", enabled, 34, settingsActionPrimary, func() {
 			if in.Validate != nil && !in.Validate() {
 				return
 			}
@@ -821,7 +921,7 @@ func (c *Component) layoutProviderFormButtons(gtx layout.Context, in providerFor
 		})
 	}
 	save := func(gtx layout.Context) layout.Dimensions {
-		return chrome.Button(gtx, &c.provider.SaveButton, "Save", enabled, func() {
+		return layoutSettingsActionButton(gtx, chrome, &c.provider.SaveButton, "Save", enabled, 34, settingsActionSecondary, func() {
 			if in.Validate != nil && !in.Validate() {
 				return
 			}
@@ -829,7 +929,7 @@ func (c *Component) layoutProviderFormButtons(gtx layout.Context, in providerFor
 		})
 	}
 	cancel := func(gtx layout.Context) layout.Dimensions {
-		return chrome.Button(gtx, &c.provider.CancelButton, "Cancel", enabled, func() {
+		return layoutSettingsActionButton(gtx, chrome, &c.provider.CancelButton, "Cancel", enabled, 34, settingsActionGhost, func() {
 			c.CloseProviderForm()
 		})
 	}
@@ -837,7 +937,7 @@ func (c *Component) layoutProviderFormButtons(gtx layout.Context, in providerFor
 		if !canRemove {
 			return layout.Dimensions{}
 		}
-		return chrome.DangerButton(gtx, &c.provider.DeleteButton, "Delete Provider", enabled, func() {
+		return layoutSettingsActionButton(gtx, chrome, &c.provider.DeleteButton, "Delete Provider", enabled, 34, settingsActionDanger, func() {
 			c.provider.ConfirmDelete = true
 		})
 	}
@@ -845,12 +945,12 @@ func (c *Component) layoutProviderFormButtons(gtx layout.Context, in providerFor
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Rigid(saveActivate),
+					layout.Rigid(cancel),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return uikit.Inset{Left: 8}.Layout(gtx, save)
+						return uikit.Inset{Left: 6}.Layout(gtx, save)
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return uikit.Inset{Left: 8}.Layout(gtx, cancel)
+						return uikit.Inset{Left: 6}.Layout(gtx, saveActivate)
 					}),
 				)
 			}),
@@ -858,25 +958,20 @@ func (c *Component) layoutProviderFormButtons(gtx layout.Context, in providerFor
 				if !canRemove {
 					return layout.Dimensions{}
 				}
-				return uikit.Inset{Top: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-						layout.Rigid(deleteButton),
-						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return layout.Spacer{}.Layout(gtx) }),
-					)
-				})
+				return uikit.Inset{Top: 8}.Layout(gtx, deleteButton)
 			}),
 		)
 	}
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-		layout.Rigid(saveActivate),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return uikit.Inset{Left: 8}.Layout(gtx, save)
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return uikit.Inset{Left: 8}.Layout(gtx, cancel)
-		}),
-		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return layout.Spacer{}.Layout(gtx) }),
 		layout.Rigid(deleteButton),
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return layout.Spacer{}.Layout(gtx) }),
+		layout.Rigid(cancel),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return uikit.Inset{Left: 6}.Layout(gtx, save)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return uikit.Inset{Left: 6}.Layout(gtx, saveActivate)
+		}),
 	)
 }
 
@@ -884,6 +979,13 @@ func (c *Component) submitProviderSave(name string, activate bool, onSave func(P
 	if onSave == nil {
 		return
 	}
+	c.provider.saveSeq++
+	seq := c.provider.saveSeq
+	result := make(chan providerSaveResult, 1)
+	c.provider.saveResult = result
+	c.provider.savePending = true
+	c.provider.SaveStatus = ""
+	c.provider.saveError = ""
 	params := ProviderSaveParams{
 		ProviderName: name,
 		ProviderType: c.provider.SelectedType,
@@ -894,8 +996,45 @@ func (c *Component) submitProviderSave(name string, activate bool, onSave func(P
 		Activate:     activate,
 	}
 	onSave(params, func(err error) {
-		if err == nil {
-			c.CloseProviderForm()
+		select {
+		case result <- providerSaveResult{seq: seq, err: err}:
+		default:
 		}
 	})
+}
+
+// drainProviderSaveResult applies an asynchronous save outcome on the layout
+// goroutine. The controller callback may arrive from a background task, so it
+// only writes to a buffered channel and never mutates widget state directly.
+func (c *Component) drainProviderSaveResult() {
+	if !c.provider.savePending || c.provider.saveResult == nil {
+		return
+	}
+	select {
+	case res := <-c.provider.saveResult:
+		if res.seq != c.provider.saveSeq {
+			return
+		}
+		c.provider.savePending = false
+		c.provider.saveResult = nil
+		if res.err != nil {
+			c.provider.SaveStatus = ""
+			c.provider.saveError = res.err.Error()
+			return
+		}
+		// Keep the saved provider open so Save can be repeated without
+		// collapsing the detail pane back to the empty selection state.
+		c.provider.SaveStatus = "Saved"
+		c.provider.saveError = ""
+		c.provider.ShowValidation = false
+		c.provider.ConfirmDelete = false
+		c.provider.ShowKey = false
+		c.provider.APIKeyEditor.SetText("")
+		c.provider.initialName = c.provider.NameEditor.Text()
+		c.provider.initialEndpoint = c.provider.EndpointEditor.Text()
+		c.provider.initialAPIKey = c.provider.APIKeyEditor.Text()
+		c.provider.initialType = c.provider.SelectedType
+		c.provider.initialModel = c.provider.SelectedModel
+	default:
+	}
 }

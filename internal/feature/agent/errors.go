@@ -19,6 +19,7 @@ var (
 	ErrDependencyNotFound = errors.New("subagent dependency not found")
 	ErrDependencyScope    = errors.New("subagent dependency belongs to another turn")
 	ErrDependencyFailed   = errors.New("subagent dependency did not complete successfully")
+	ErrDepthLimit         = errors.New("subagent depth limit reached")
 )
 
 type ShutdownTimeoutError struct {

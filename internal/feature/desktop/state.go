@@ -97,6 +97,41 @@ type RuntimeSettingsState struct {
 	PermissionMode string
 }
 
+// ConfigOptionState is the Desktop projection of one ACP session config option.
+type ConfigOptionState struct {
+	ID           string
+	Name         string
+	Description  string
+	Category     string
+	Type         string
+	CurrentValue string
+	BoolValue    bool
+	Options      []string
+}
+
+// ModeState is the Desktop projection of one ACP session mode.
+type ModeState struct {
+	ID          string
+	Name        string
+	Description string
+}
+
+// UsageState is the Desktop projection of ACP session/update usage_update.
+type UsageState struct {
+	Used       uint64
+	Size       uint64
+	CostAmount float64
+	Currency   string
+	HasCost    bool
+}
+
+// AvailableCommandState is one agent-advertised ACP slash command.
+type AvailableCommandState struct {
+	Name        string
+	Description string
+	InputHint   string
+}
+
 // MCPIntegrationState is one Desktop-managed ACP MCP server definition.
 type MCPIntegrationState struct {
 	Name    string
@@ -216,6 +251,10 @@ type SessionState struct {
 	Skills                []SkillState
 	SkillsRevision        uint64
 	AvailableModels       []string
+	ConfigOptions         []ConfigOptionState
+	Modes                 []ModeState
+	Usage                 UsageState
+	AvailableCommands     []AvailableCommandState
 }
 
 func (s SessionState) Ref() SessionRef {
@@ -455,7 +494,21 @@ func cloneSession(session SessionState) SessionState {
 	session.Context = cloneSessionContext(session.Context)
 	session.Skills = cloneSkillStates(session.Skills)
 	session.AvailableModels = slices.Clone(session.AvailableModels)
+	session.ConfigOptions = cloneConfigOptionStates(session.ConfigOptions)
+	session.Modes = slices.Clone(session.Modes)
+	session.AvailableCommands = slices.Clone(session.AvailableCommands)
 	return session
+}
+
+func cloneConfigOptionStates(items []ConfigOptionState) []ConfigOptionState {
+	if items == nil {
+		return nil
+	}
+	out := slices.Clone(items)
+	for i := range out {
+		out[i].Options = slices.Clone(out[i].Options)
+	}
+	return out
 }
 
 func cloneSkillStates(skills []SkillState) []SkillState {

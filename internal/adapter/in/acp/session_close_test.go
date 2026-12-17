@@ -4,15 +4,15 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"strings"
 	"testing"
+	"time"
 
 	"github.com/phongsathornpt/protonman/internal/core/permission"
 )
 
 func TestACPInitializeAdvertisesSessionClose(t *testing.T) {
 	server := newTestServer(t, permission.ModeAsk)
-	result, _, err := server.dispatch(context.Background(), RPCRequest{Method: "initialize"}, &bytes.Buffer{})
+	result, _, err := server.dispatch(context.Background(), RPCRequest{Method: "initialize", Params: json.RawMessage(`{"protocolVersion":1}`)}, &bytes.Buffer{})
 	if err != nil {
 		t.Fatalf("initialize error = %v", err)
 	}
@@ -28,7 +28,7 @@ func TestACPInitializeAdvertisesSessionClose(t *testing.T) {
 
 func TestACPSessionCloseReleasesActiveSession(t *testing.T) {
 	server := newTestServer(t, permission.ModeAsk)
-	created, _, err := server.dispatch(context.Background(), RPCRequest{Method: "session/new"}, &bytes.Buffer{})
+	created, _, err := server.dispatch(context.Background(), RPCRequest{Method: "session/new", Params: mustJSON(t, SessionNewParams{Cwd: t.TempDir()})}, &bytes.Buffer{})
 	if err != nil {
 		t.Fatalf("session/new error = %v", err)
 	}
@@ -51,7 +51,7 @@ func TestACPSessionCloseReleasesActiveSession(t *testing.T) {
 
 func TestACPSessionCloseDoesNotDeletePersistedHistory(t *testing.T) {
 	server := newTestServer(t, permission.ModeAsk)
-	created, _, err := server.dispatch(context.Background(), RPCRequest{Method: "session/new"}, &bytes.Buffer{})
+	created, _, err := server.dispatch(context.Background(), RPCRequest{Method: "session/new", Params: mustJSON(t, SessionNewParams{Cwd: t.TempDir()})}, &bytes.Buffer{})
 	if err != nil {
 		t.Fatalf("session/new error = %v", err)
 	}
@@ -69,13 +69,59 @@ func TestACPSessionCloseDoesNotDeletePersistedHistory(t *testing.T) {
 	}
 }
 
-func TestACPSessionCloseRejectsUnknownSession(t *testing.T) {
+func TestACPSessionCloseUnknownSessionIsIdempotent(t *testing.T) {
 	server := newTestServer(t, permission.ModeAsk)
-	_, _, err := server.dispatch(context.Background(), RPCRequest{
+	result, _, err := server.dispatch(context.Background(), RPCRequest{
 		Method: "session/close",
 		Params: json.RawMessage(`{"sessionId":"missing"}`),
 	}, &bytes.Buffer{})
-	if err == nil || !strings.Contains(err.Error(), "unknown session") {
-		t.Fatalf("session/close error = %v, want unknown session", err)
+	if err != nil {
+		t.Fatalf("session/close unknown error = %v, want success", err)
+	}
+	if result == nil {
+		t.Fatal("session/close unknown result = nil, want empty success object")
+	}
+}
+
+func TestACPSessionCloseWaitsForPromptToStop(t *testing.T) {
+	runner := &blockingACPRunner{started: make(chan struct{}), canceled: make(chan struct{})}
+	server := newTestServerWithRunner(t, permission.ModeAlwaysApprove, runner)
+	created, _, err := server.dispatch(context.Background(), RPCRequest{
+		Method: "session/new", Params: mustJSON(t, SessionNewParams{Cwd: t.TempDir()}),
+	}, &bytes.Buffer{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessionID := created.(SessionNewResult).SessionID
+	sess, ok := server.lookupSession(sessionID)
+	if !ok {
+		t.Fatal("session not found")
+	}
+	promptDone := make(chan error, 1)
+	go func() {
+		_, err := sess.ExecutePrompt(context.Background(), []ContentBlock{{Type: BlockTypeText, Text: "wait"}}, func(RPCNotification) error { return nil })
+		promptDone <- err
+	}()
+	select {
+	case <-runner.started:
+	case <-time.After(time.Second):
+		t.Fatal("prompt did not start")
+	}
+	closeCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if _, _, err := server.dispatch(closeCtx, RPCRequest{
+		Method: "session/close", Params: mustJSON(t, SessionCloseParams{SessionID: sessionID}),
+	}, &bytes.Buffer{}); err != nil {
+		t.Fatalf("session/close error = %v", err)
+	}
+	select {
+	case <-promptDone:
+	case <-time.After(time.Second):
+		t.Fatal("session/close returned before prompt finished")
+	}
+	select {
+	case <-runner.canceled:
+	default:
+		t.Fatal("runner did not observe cancellation")
 	}
 }

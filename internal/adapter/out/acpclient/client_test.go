@@ -413,3 +413,78 @@ func TestStderrDrainTerminatesOnReaderEOF(t *testing.T) {
 		t.Fatalf("stderr tail = %q", tail)
 	}
 }
+
+func TestNotifyWritesNotificationWithoutID(t *testing.T) {
+	client, writer := newTestClient(t)
+	if err := client.Notify(context.Background(), "session/cancel", map[string]any{"sessionId": "s1"}); err != nil {
+		t.Fatal(err)
+	}
+	var got envelope
+	if err := json.Unmarshal(bytes.TrimSpace(writer.Bytes()), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.JSONRPC != "2.0" || got.Method != "session/cancel" || len(got.ID) != 0 {
+		t.Fatalf("notification = %#v", got)
+	}
+	if !strings.Contains(string(got.Params), `"sessionId":"s1"`) {
+		t.Fatalf("params = %s", got.Params)
+	}
+}
+
+func TestIncomingCancelRequestCancelsQueuedReverseRequest(t *testing.T) {
+	client, writer := newTestClient(t)
+	pr, pw := io.Pipe()
+	readDone := make(chan struct{})
+	go func() {
+		client.readLoop(pr)
+		close(readDone)
+	}()
+	defer func() {
+		_ = pw.Close()
+		<-readDone
+	}()
+	if _, err := io.WriteString(pw, `{"jsonrpc":"2.0","id":5,"method":"session/request_permission","params":{}}`+"\n"); err != nil {
+		t.Fatal(err)
+	}
+	var queued incomingRequest
+	select {
+	case queued = <-client.requests:
+	case <-time.After(time.Second):
+		t.Fatal("reverse request was not queued")
+	}
+	if _, err := io.WriteString(pw, `{"jsonrpc":"2.0","method":"$/cancel_request","params":{"requestId":5}}`+"\n"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-queued.ctx.Done():
+	case <-time.After(time.Second):
+		t.Fatal("incoming cancellation did not cancel the reverse request context")
+	}
+	client.SetRequestHandler(func(ctx context.Context, _ Request) (any, error) {
+		return nil, ctx.Err()
+	})
+	client.handleRequestWithContext(queued.ctx, queued.request)
+	var got envelope
+	if err := json.Unmarshal(bytes.TrimSpace(writer.Bytes()), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Error == nil || got.Error.Code != codeRequestCancelled {
+		t.Fatalf("cancel response = %#v, want code %d", got.Error, codeRequestCancelled)
+	}
+	if string(got.ID) != "5" {
+		t.Fatalf("cancel response id = %s", got.ID)
+	}
+}
+
+func TestIncomingCancelRequestMatchesStringRequestID(t *testing.T) {
+	client, _ := newTestClient(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	token := client.registerIncomingCancel(canonicalRequestID(json.RawMessage(`"req-1"`)), cancel)
+	defer client.unregisterIncomingCancel(token)
+	client.cancelIncomingRequest(json.RawMessage(`{"requestId":"req-1"}`))
+	select {
+	case <-ctx.Done():
+	case <-time.After(time.Second):
+		t.Fatal("string requestId cancellation did not cancel context")
+	}
+}

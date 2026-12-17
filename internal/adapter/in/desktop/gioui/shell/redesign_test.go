@@ -63,12 +63,17 @@ func TestActivityGroupCollapsesWhenHeaderClicked(t *testing.T) {
 		gtx.Constraints = layout.Constraints{Max: image.Pt(700, 500)}
 		return gtx
 	}
-	expanded := view.layoutActivityGroup(ctx(), session, row)
+	collapsed := view.layoutActivityGroup(ctx(), session, row)
 	key := activityGroupKey(session, row)
 	view.activityButton(key).Click()
-	collapsed := view.layoutActivityGroup(ctx(), session, row)
-	if collapsed.Size.Y >= expanded.Size.Y {
-		t.Fatalf("collapsed activity height = %d, expanded = %d; clicking the activity header should hide its body", collapsed.Size.Y, expanded.Size.Y)
+	expanded := view.layoutActivityGroup(ctx(), session, row)
+	if expanded.Size.Y <= collapsed.Size.Y {
+		t.Fatalf("expanded activity height = %d, collapsed = %d; clicking the activity header should reveal its body", expanded.Size.Y, collapsed.Size.Y)
+	}
+	view.activityButton(key).Click()
+	recollapsed := view.layoutActivityGroup(ctx(), session, row)
+	if recollapsed.Size.Y >= expanded.Size.Y {
+		t.Fatalf("recollapsed activity height = %d, expanded = %d; clicking again should hide the body", recollapsed.Size.Y, expanded.Size.Y)
 	}
 }
 

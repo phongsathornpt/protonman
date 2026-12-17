@@ -1,13 +1,23 @@
 package acp
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"testing"
+	"time"
 
+	"github.com/phongsathornpt/protonman/internal/app"
+	"github.com/phongsathornpt/protonman/internal/core/permission"
+	"github.com/phongsathornpt/protonman/internal/core/tool"
+	"github.com/phongsathornpt/protonman/internal/engine/toolcall"
+	applicationturn "github.com/phongsathornpt/protonman/internal/engine/turn"
 	"github.com/phongsathornpt/protonman/internal/feature/agent"
+	domain "github.com/phongsathornpt/protonman/pkg/proton-sdk/domain"
 )
 
-func TestNotifySubagentBuildsStructuredSessionUpdate(t *testing.T) {
+func TestNotifySubagentBuildsStandardSessionUpdate(t *testing.T) {
 	var got RPCNotification
 	err := notifySubagent(func(notification RPCNotification) error {
 		got = notification
@@ -26,12 +36,19 @@ func TestNotifySubagentBuildsStructuredSessionUpdate(t *testing.T) {
 	var payload struct {
 		SessionID string `json:"sessionId"`
 		Update    struct {
-			Kind    string `json:"sessionUpdate"`
-			AgentID string `json:"agentId"`
-			Profile string `json:"profile"`
-			Task    string `json:"task"`
-			Status  string `json:"status"`
-			Summary string `json:"summary"`
+			Kind        string `json:"sessionUpdate"`
+			SessionID   string `json:"sessionId"`
+			Title       string `json:"title"`
+			Description string `json:"description"`
+			State       struct {
+				State      string `json:"state"`
+				StopReason string `json:"stopReason"`
+			} `json:"state"`
+			Meta struct {
+				Protonman struct {
+					Summary string `json:"summary"`
+				} `json:"protonman"`
+			} `json:"_meta"`
 		} `json:"update"`
 	}
 	if err := json.Unmarshal(encoded, &payload); err != nil {
@@ -40,11 +57,14 @@ func TestNotifySubagentBuildsStructuredSessionUpdate(t *testing.T) {
 	if payload.SessionID != "s1" || payload.Update.Kind != sessionUpdateSubagent {
 		t.Fatalf("payload = %#v", payload)
 	}
-	if payload.Update.AgentID != "a1" || payload.Update.Profile != "strength" || payload.Update.Status != "running" {
+	if payload.Update.SessionID != "a1" || payload.Update.Title != "strength" || payload.Update.Description != "Implement ACP" {
 		t.Fatalf("update = %#v", payload.Update)
 	}
-	if payload.Update.Task != "Implement ACP" || payload.Update.Summary != "editing session adapter" {
-		t.Fatalf("content = %#v", payload.Update)
+	if payload.Update.State.State != "running" {
+		t.Fatalf("state = %#v, want running", payload.Update.State)
+	}
+	if payload.Update.Meta.Protonman.Summary != "editing session adapter" {
+		t.Fatalf("summary meta = %q", payload.Update.Meta.Protonman.Summary)
 	}
 }
 
@@ -61,4 +81,358 @@ func TestSubagentStateForEvent(t *testing.T) {
 			t.Fatalf("%s => %q, want %q", kind, got, want)
 		}
 	}
+}
+
+func TestSubagentStatePayloadMapsLifecycleOntoACPWorkState(t *testing.T) {
+	tests := map[string]map[string]any{
+		"running":   {"state": "running"},
+		"completed": {"state": "idle", "stopReason": "end_turn"},
+		"failed":    {"state": "idle", "stopReason": "error"},
+		"canceled":  {"state": "idle", "stopReason": "cancelled"},
+		"unknown-x": {"state": "unknown"},
+	}
+	for status, want := range tests {
+		got, ok := subagentStatePayload(status)
+		if !ok {
+			t.Fatalf("status %q produced no state payload", status)
+		}
+		if len(got) != len(want) || got["state"] != want["state"] || got["stopReason"] != want["stopReason"] {
+			t.Fatalf("status %q payload = %#v, want %#v", status, got, want)
+		}
+	}
+	if _, ok := subagentStatePayload("queued"); ok {
+		t.Fatal("queued work must be announced without asserting foreground activity")
+	}
+}
+
+func TestReplaySubagentsRequiresClientCapability(t *testing.T) {
+	started := make(chan struct{})
+	coord := agent.NewCoordinator(nil, nil, nil, nil, agent.WithRunnerFactory(func(agent.Profile, *toolcall.Service) (applicationturn.Runner, error) {
+		return subagentCancelRunner{started: started}, nil
+	}))
+	defer coord.Close()
+	handle, err := coord.Spawn(context.Background(), agent.Request{
+		SessionID: "session-a", ParentID: "turn-1", Profile: agent.ProfileAgility, Task: "background",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("subagent did not start")
+	}
+	if err := coord.Cancel(handle.ID); err != nil {
+		t.Fatal(err)
+	}
+	sess := &Session{id: "session-a", agents: app.NewAgentsForSession(coord, "session-a")}
+	calls := 0
+	notifier := func(RPCNotification) error {
+		calls++
+		return nil
+	}
+	if err := sess.replaySubagents(notifier); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 0 {
+		t.Fatalf("replay sent %d subagent notifications before capability negotiation", calls)
+	}
+	sess.setClientSupportsSubagents(true)
+	if err := sess.replaySubagents(notifier); err != nil {
+		t.Fatal(err)
+	}
+	if calls == 0 {
+		t.Fatal("replay sent no subagent notifications after capability negotiation")
+	}
+}
+
+func TestSubagentEventEmitsParentAssociationAndChildTraffic(t *testing.T) {
+	sess := &Session{id: "parent-session", cwd: "/workspace"}
+	var notes []RPCNotification
+	notify := func(n RPCNotification) error {
+		notes = append(notes, n)
+		return nil
+	}
+	if err := sess.notifySubagentEvent(notify, agent.Event{
+		Kind: agent.EventAgentStarted, SessionID: "parent-session", AgentID: "child-1",
+		Profile: agent.ProfileAgility, Message: "Inspect the repository",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(notes) != 3 {
+		t.Fatalf("started notifications = %d, want association + message + chunk", len(notes))
+	}
+	for _, n := range notes {
+		assertACPSchema(t, "SessionNotification", n.Params)
+	}
+	first := updateKind(t, notes[0])
+	if first["sessionUpdate"] != "subagent_update" || first["sessionId"] != "child-1" {
+		t.Fatalf("first update = %#v, want parent subagent_update", first)
+	}
+	if caps, ok := first["capabilities"].(map[string]any); !ok || caps["cancel"] == nil {
+		t.Fatalf("subagent capabilities = %#v, want cancel", first["capabilities"])
+	}
+	parentParams := notes[0].Params.(map[string]any)
+	if parentParams["sessionId"] != "parent-session" {
+		t.Fatalf("announcement outer session = %#v", parentParams["sessionId"])
+	}
+	msgParams := notes[1].Params.(map[string]any)
+	if msgParams["sessionId"] != "child-1" {
+		t.Fatalf("message outer session = %#v", msgParams["sessionId"])
+	}
+	msgUpdate := updateKind(t, notes[1])
+	if msgUpdate["sessionUpdate"] != "session_message" || msgUpdate["senderSessionId"] != "parent-session" || msgUpdate["recipientSessionId"] != "child-1" {
+		t.Fatalf("initial message update = %#v", msgUpdate)
+	}
+	chunkUpdate := updateKind(t, notes[2])
+	if chunkUpdate["sessionUpdate"] != "session_message_chunk" || chunkUpdate["messageId"] != msgUpdate["messageId"] {
+		t.Fatalf("initial message chunk = %#v", chunkUpdate)
+	}
+	notes = nil
+	call := &tool.Call{ID: "call-1", Name: "read", Arguments: json.RawMessage(`{"path":"README.md"}`)}
+	for _, ev := range []agent.Event{
+		{Kind: agent.EventAgentProgress, SessionID: "parent-session", AgentID: "child-1", Profile: agent.ProfileAgility, ProgressKind: "thought", Text: "thinking"},
+		{Kind: agent.EventAgentProgress, SessionID: "parent-session", AgentID: "child-1", Profile: agent.ProfileAgility, ProgressKind: "text", Text: "working"},
+		{Kind: agent.EventAgentProgress, SessionID: "parent-session", AgentID: "child-1", Profile: agent.ProfileAgility, ProgressKind: "tool_call", Call: call},
+		{Kind: agent.EventAgentProgress, SessionID: "parent-session", AgentID: "child-1", Profile: agent.ProfileAgility, ProgressKind: "tool_result", Call: call, ToolStatus: "completed", ToolOutput: "package main"},
+	} {
+		if err := sess.notifySubagentEvent(notify, ev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(notes) != 4 {
+		t.Fatalf("child progress notifications = %d, want 4", len(notes))
+	}
+	wants := []string{"agent_thought_chunk", "agent_message_chunk", "tool_call", "tool_call_update"}
+	for i, n := range notes {
+		assertACPSchema(t, "SessionNotification", n.Params)
+		params := n.Params.(map[string]any)
+		if params["sessionId"] != "child-1" {
+			t.Fatalf("child update %d outer session = %#v", i, params["sessionId"])
+		}
+		if kind := updateKind(t, n)["sessionUpdate"]; kind != wants[i] {
+			t.Fatalf("child update %d kind = %v, want %s", i, kind, wants[i])
+		}
+	}
+}
+
+func TestServerRestrictsChildSessionMethodsAndAllowsCancel(t *testing.T) {
+	started := make(chan struct{})
+	coord := agent.NewCoordinator(nil, nil, nil, nil, agent.WithRunnerFactory(func(agent.Profile, *toolcall.Service) (applicationturn.Runner, error) {
+		return subagentCancelRunner{started: started}, nil
+	}))
+	defer coord.Close()
+	handle, err := coord.Spawn(context.Background(), agent.Request{
+		SessionID: "root-session", ParentID: "turn-1", Profile: agent.ProfileAgility, Task: "background",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("subagent did not start")
+	}
+	server := newTestServer(t, permission.ModeAsk)
+	server.agents = app.NewAgents(coord)
+	if !server.isChildSession(handle.ID) {
+		t.Fatalf("child session %q not recognized", handle.ID)
+	}
+	_, _, err = server.dispatch(context.Background(), RPCRequest{
+		Method: "session/set_mode",
+		Params: mustJSON(t, SessionSetModeParams{SessionID: handle.ID, ModeID: "ask"}),
+	}, &bytes.Buffer{})
+	if err == nil {
+		t.Fatal("set_mode on child session succeeded")
+	}
+	var invalid invalidParamsError
+	if !errors.As(err, &invalid) {
+		t.Fatalf("set_mode child error = %T %v, want invalid params", err, err)
+	}
+	if _, _, err := server.dispatch(context.Background(), RPCRequest{
+		Method: "session/cancel", Params: mustJSON(t, SessionCancelParams{SessionID: handle.ID}),
+	}, &bytes.Buffer{}); err != nil {
+		t.Fatalf("session/cancel on child error = %v", err)
+	}
+	wr, err := coord.Wait(context.Background(), handle.ID, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if wr.State != agent.StateCanceled {
+		t.Fatalf("child state = %s, want canceled", wr.State)
+	}
+}
+
+func TestSubagentReplyEmitsParentBoundSessionMessage(t *testing.T) {
+	sess := &Session{id: "parent-session", cwd: "/workspace"}
+	var notes []RPCNotification
+	notify := func(n RPCNotification) error {
+		notes = append(notes, n)
+		return nil
+	}
+	if err := sess.notifySubagentEvent(notify, agent.Event{
+		Kind: agent.EventAgentStarted, SessionID: "parent-session", AgentID: "child-1",
+		Profile: agent.ProfileAgility, Message: "inspect repository",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	notes = nil
+	if err := sess.notifySubagentEvent(notify, agent.Event{
+		Kind: agent.EventAgentProgress, SessionID: "parent-session", AgentID: "child-1",
+		Profile: agent.ProfileAgility, ProgressKind: "reply", Text: "child reply",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(notes) != 2 {
+		t.Fatalf("reply notifications = %d, want message + chunk", len(notes))
+	}
+	for _, n := range notes {
+		assertACPSchema(t, "SessionNotification", n.Params)
+		params := n.Params.(map[string]any)
+		if params["sessionId"] != "parent-session" {
+			t.Fatalf("reply outer session = %#v, want parent-session", params["sessionId"])
+		}
+	}
+	message := updateKind(t, notes[0])
+	if message["sessionUpdate"] != "session_message" || message["senderSessionId"] != "child-1" || message["recipientSessionId"] != "parent-session" {
+		t.Fatalf("reply message update = %#v", message)
+	}
+	chunk := updateKind(t, notes[1])
+	if chunk["sessionUpdate"] != "session_message_chunk" || chunk["messageId"] != message["messageId"] {
+		t.Fatalf("reply chunk update = %#v", chunk)
+	}
+	content, _ := chunk["content"].(map[string]any)
+	if content["text"] != "child reply" {
+		t.Fatalf("reply content = %#v", chunk["content"])
+	}
+}
+
+func TestSubagentActionMessageEmitsChildBoundSessionMessage(t *testing.T) {
+	started := make(chan struct{})
+	coord := agent.NewCoordinator(nil, nil, nil, nil, agent.WithRunnerFactory(func(agent.Profile, *toolcall.Service) (applicationturn.Runner, error) {
+		return subagentCancelRunner{started: started}, nil
+	}))
+	defer coord.Close()
+	child, err := coord.Spawn(context.Background(), agent.Request{
+		SessionID: "parent-session", ParentID: "turn-1", Profile: agent.ProfileAgility, Task: "inspect repository",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("subagent did not start")
+	}
+	sess := &Session{id: "parent-session", cwd: "/workspace", agents: app.NewAgentsForSession(coord, "parent-session"), clientSupportsSubagents: true}
+	var notes []RPCNotification
+	notify := func(n RPCNotification) error {
+		notes = append(notes, n)
+		return nil
+	}
+	if err := sess.notifySubagentEvent(notify, agent.Event{
+		Kind: agent.EventAgentStarted, SessionID: "parent-session", AgentID: child.ID,
+		Profile: agent.ProfileAgility, Message: "inspect repository",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	notes = nil
+	args, err := json.Marshal(map[string]any{"action": "message", "agentId": child.ID, "message": "focus on tests"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	structured, err := json.Marshal(map[string]any{"agent": map[string]any{"id": child.ID}, "result": nil})
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := &tool.Call{ID: "call-message", Name: tool.NameSubagent, Arguments: args}
+	result := tool.Result{CallID: call.ID, ToolName: call.Name, Output: "message sent", StructuredOutput: structured}
+	if err := sess.notifyToolCallUpdateForSession(notify, call, result, nil); err != nil {
+		t.Fatal(err)
+	}
+	var messageFrames []RPCNotification
+	for _, n := range notes {
+		assertACPSchema(t, "SessionNotification", n.Params)
+		switch updateKind(t, n)["sessionUpdate"] {
+		case "session_message", "session_message_chunk":
+			messageFrames = append(messageFrames, n)
+		}
+	}
+	if len(messageFrames) != 2 {
+		t.Fatalf("message frames = %d, want message + chunk", len(messageFrames))
+	}
+	for _, n := range messageFrames {
+		params := n.Params.(map[string]any)
+		if params["sessionId"] != child.ID {
+			t.Fatalf("message outer session = %#v, want child %q", params["sessionId"], child.ID)
+		}
+	}
+	message := updateKind(t, messageFrames[0])
+	if message["senderSessionId"] != "parent-session" || message["recipientSessionId"] != child.ID {
+		t.Fatalf("message update = %#v", message)
+	}
+	content, _ := updateKind(t, messageFrames[1])["content"].(map[string]any)
+	if content["text"] != "focus on tests" {
+		t.Fatalf("message chunk content = %#v", content)
+	}
+}
+
+func TestSubagentContinuationMessageIsNotDuplicated(t *testing.T) {
+	coord := agent.NewCoordinator(nil, nil, nil, nil, agent.WithRunnerFactory(func(agent.Profile, *toolcall.Service) (applicationturn.Runner, error) {
+		return subagentResultRunner{}, nil
+	}))
+	defer coord.Close()
+	ctx := context.Background()
+	original, err := coord.Spawn(ctx, agent.Request{SessionID: "parent-session", ParentID: "turn-1", Profile: agent.ProfileAgility, Task: "initial task"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := coord.Wait(ctx, original.ID, 2*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	continuation, err := coord.SendMessage(ctx, agent.AgentRef{SessionID: "parent-session", AgentID: original.ID}, "follow up task")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := coord.Wait(ctx, continuation.ID, 2*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	sess := &Session{id: "parent-session", cwd: "/workspace", agents: app.NewAgentsForSession(coord, "parent-session"), clientSupportsSubagents: true}
+	var notes []RPCNotification
+	notify := func(n RPCNotification) error {
+		notes = append(notes, n)
+		return nil
+	}
+	args, _ := json.Marshal(map[string]any{"agent": "general", "description": "Continue task", "prompt": "follow up task", "sessionID": original.ID})
+	structured, _ := json.Marshal(map[string]any{"sessionID": continuation.ID, "status": "running", "output": "working"})
+	call := &tool.Call{ID: "call-continuation", Name: tool.NameSubagent, Arguments: args}
+	result := tool.Result{CallID: call.ID, ToolName: call.Name, Output: "working", StructuredOutput: structured}
+	if err := sess.notifyToolCallUpdateForSession(notify, call, result, nil); err != nil {
+		t.Fatal(err)
+	}
+	var messageFrames []RPCNotification
+	for _, n := range notes {
+		assertACPSchema(t, "SessionNotification", n.Params)
+		switch updateKind(t, n)["sessionUpdate"] {
+		case "session_message", "session_message_chunk":
+			messageFrames = append(messageFrames, n)
+		}
+	}
+	if len(messageFrames) != 2 {
+		t.Fatalf("continuation message frames = %d, want message + chunk without duplicate", len(messageFrames))
+	}
+	params := messageFrames[0].Params.(map[string]any)
+	if params["sessionId"] != continuation.ID {
+		t.Fatalf("continuation message outer session = %#v, want %q", params["sessionId"], continuation.ID)
+	}
+	content, _ := updateKind(t, messageFrames[1])["content"].(map[string]any)
+	if content["text"] != "follow up task" {
+		t.Fatalf("continuation message content = %#v", content)
+	}
+}
+
+type subagentResultRunner struct{}
+
+func (subagentResultRunner) Run(context.Context, []domain.Message, applicationturn.Sink) (applicationturn.Result, error) {
+	return applicationturn.Result{Message: domain.Message{Role: domain.RoleAssistant, Content: "done"}}, nil
 }

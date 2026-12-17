@@ -113,7 +113,7 @@ func (c *controller) SetRuntimeModel(provider, model string) {
 	if provider != "" {
 		params["provider"] = provider
 	}
-	c.startRuntimeMutation("protonman/session/set_model", params)
+	c.startRuntimeMutation("_protonman/session/set_model", params)
 }
 
 func equalProviderID(a, b string) bool {
@@ -166,7 +166,7 @@ func (c *controller) setRuntimeModelWithProvider(provider, model string) {
 	c.spawn(func() {
 		defer c.finishRuntimeMutation(client, sessionID)
 		var result sessionRuntimeResult
-		if err := c.callInspector(client, "protonman/session/set_model", params, &result); err != nil {
+		if err := c.callInspector(client, "_protonman/session/set_model", params, &result); err != nil {
 			c.mu.Lock()
 			if sess := desktopstateSessionPointer(&c.state, sessionID, session.AgentID); sess != nil {
 				sess.Runtime = previous
@@ -205,11 +205,11 @@ func runtimeBlockedReason(ok bool, client *acpclient.Client, connection Connecti
 }
 
 func (c *controller) SetRuntimeReasoning(value string) {
-	c.setRuntimeChoice("protonman/session/set_reasoning", "reasoning", value)
+	c.setRuntimeChoice("_protonman/session/set_reasoning", "reasoning", value)
 }
 
 func (c *controller) SetRuntimeLowConcurrency(value string) {
-	c.setRuntimeChoice("protonman/session/set_low_concurrency", "lowConcurrency", value)
+	c.setRuntimeChoice("_protonman/session/set_low_concurrency", "lowConcurrency", value)
 }
 
 func (c *controller) SetRuntimePermissionMode(value string) {
@@ -246,7 +246,7 @@ func (c *controller) SetRuntimePermissionMode(value string) {
 		return
 	}
 	c.mu.Unlock()
-	c.setRuntimeChoice("protonman/session/set_permission_mode", "permissionMode", value)
+	c.setRuntimeChoice("_protonman/session/set_permission_mode", "permissionMode", value)
 }
 
 func (c *controller) setRuntimeChoice(method, field, value string) {
@@ -290,15 +290,18 @@ func (c *controller) startRuntimeMutation(method string, values map[string]any) 
 		var configID string
 		var configVal string
 		switch method {
-		case "protonman/session/set_permission_mode":
+		case "_protonman/session/set_permission_mode", "protonman/session/set_permission_mode":
 			configID = "permissionMode"
 			configVal = fmt.Sprint(values["permissionMode"])
-		case "protonman/session/set_reasoning":
+		case "_protonman/session/set_reasoning", "protonman/session/set_reasoning":
 			configID = "reasoning"
 			configVal = fmt.Sprint(values["reasoning"])
-		case "protonman/session/set_model":
+		case "_protonman/session/set_model", "protonman/session/set_model":
 			configID = "model"
 			configVal = fmt.Sprint(values["model"])
+		case "_protonman/session/set_low_concurrency", "protonman/session/set_low_concurrency":
+			configID = "lowConcurrency"
+			configVal = fmt.Sprint(values["lowConcurrency"])
 		}
 
 		if configID != "" {
@@ -370,4 +373,92 @@ func (c *controller) setRuntimeStatus(client *acpclient.Client, sessionID, statu
 	c.revision++
 	c.mu.Unlock()
 	c.notify()
+}
+
+// SetSessionConfigBoolean sends a typed boolean session/set_config_option
+// request for an advertised boolean option (for example autoApprove).
+func (c *controller) SetSessionConfigBoolean(configID string, value bool) {
+	configID = strings.TrimSpace(configID)
+	if configID == "" {
+		return
+	}
+	c.mu.Lock()
+	sessionID := strings.TrimSpace(c.state.ActiveSessionID)
+	session, ok := SessionByID(c.state, sessionID, c.state.ActiveAgentID)
+	client, agentID := c.clientForSession(sessionID, c.state.ActiveAgentID)
+	if !ok || (session.AgentID != "" && session.AgentID != ProtonmanAgentID) || SessionBusy(session.Status) || client == nil || c.connection != ConnectionConnected || c.runtimeMutation != "" {
+		reason := runtimeBlockedReason(ok, client, c.connection, session)
+		c.status = "Runtime not updated · " + reason
+		c.revision++
+		c.mu.Unlock()
+		c.notify()
+		return
+	}
+	isBooleanOption := false
+	if sink := desktopstateSessionPointer(&c.state, sessionID, c.state.ActiveAgentID); sink != nil {
+		for _, option := range sink.ConfigOptions {
+			if strings.EqualFold(strings.TrimSpace(option.ID), configID) && strings.EqualFold(strings.TrimSpace(option.Type), "boolean") {
+				isBooleanOption = true
+				break
+			}
+		}
+	}
+	if !isBooleanOption {
+		c.status = "Runtime not updated · " + configID + " is not a boolean config option"
+		c.revision++
+		c.mu.Unlock()
+		c.notify()
+		return
+	}
+	mutationKey := SessionRefStorageKey(desktopstate.SessionRef{AgentID: agentID, SessionID: sessionID})
+	c.runtimeMutation = mutationKey
+	c.status = "Updating runtime…"
+	c.revision++
+	c.mu.Unlock()
+	c.notify()
+
+	c.spawn(func() {
+		defer c.finishRuntimeMutation(client, sessionID)
+		callCtx, cancel := context.WithTimeout(c.context(), reconnectRequestTimeout)
+		defer cancel()
+		var result struct {
+			ConfigOptions []acpConfigOption `json:"configOptions"`
+		}
+		err := client.Call(callCtx, "session/set_config_option", map[string]any{
+			"sessionId": sessionID,
+			"configId":  configID,
+			"type":      "boolean",
+			"value":     value,
+		}, &result)
+		if err != nil {
+			if c.context().Err() == nil {
+				c.setRuntimeStatus(client, sessionID, "Runtime update failed · "+compactError(err))
+			}
+			return
+		}
+		c.mu.Lock()
+		if c.isCurrentClient(client) {
+			if sess := desktopstateSessionPointer(&c.state, sessionID, agentID); sess != nil {
+				if len(result.ConfigOptions) > 0 {
+					applyConfigOptionsLocked(c, sess, result.ConfigOptions)
+				} else {
+					for i := range sess.ConfigOptions {
+						if strings.EqualFold(sess.ConfigOptions[i].ID, configID) {
+							sess.ConfigOptions[i].Type = "boolean"
+							sess.ConfigOptions[i].BoolValue = value
+							if value {
+								sess.ConfigOptions[i].CurrentValue = "true"
+							} else {
+								sess.ConfigOptions[i].CurrentValue = "false"
+							}
+						}
+					}
+				}
+				c.revision++
+			}
+		}
+		c.mu.Unlock()
+		c.notify()
+		c.setRuntimeStatus(client, sessionID, "Runtime updated")
+	})
 }

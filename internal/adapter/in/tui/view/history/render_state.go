@@ -461,8 +461,9 @@ func (s *HistoryState) Raw() string {
 	return out.String()
 }
 
-// RawTailContent returns the newest raw transcript lines without rebuilding
-// the committed transcript prefix. The boolean reports omitted older lines.
+// RawTailContent returns the newest raw transcript lines by scanning cells
+// backwards from the tail instead of materializing the full joined committed
+// transcript. The boolean reports omitted older lines.
 func (s *HistoryState) RawTailContent(maxLines int) (string, bool) {
 	if s == nil {
 		return "", false
@@ -470,22 +471,23 @@ func (s *HistoryState) RawTailContent(maxLines int) (string, bool) {
 	if maxLines <= 0 {
 		return s.Raw(), false
 	}
-	committed := s.committedRawText()
-	activeLines := []string(nil)
+	var activeLines []string
 	if s.active != nil {
 		activeLines = s.active.RawLines()
 	}
-	committedCount := 0
-	if committed != "" {
-		committedCount = strings.Count(committed, "\n") + 1
-	}
-	truncated := committedCount+len(activeLines) > maxLines
 	if len(activeLines) >= maxLines {
-		activeLines = activeLines[len(activeLines)-maxLines:]
-		return strings.Join(activeLines, "\n"), truncated || committedCount > 0
+		tail := activeLines
+		truncated := len(activeLines) > maxLines
+		if len(tail) > maxLines {
+			tail = tail[len(tail)-maxLines:]
+		}
+		if !truncated {
+			truncated = s.committedHasRawLines()
+		}
+		return strings.Join(tail, "\n"), truncated
 	}
 	remaining := maxLines - len(activeLines)
-	committedTail := rawTextTail(committed, remaining)
+	committedTail, truncated := s.committedRawTail(remaining)
 	if committedTail == "" {
 		return strings.Join(activeLines, "\n"), truncated
 	}
@@ -495,24 +497,57 @@ func (s *HistoryState) RawTailContent(maxLines int) (string, bool) {
 	return committedTail + "\n" + strings.Join(activeLines, "\n"), truncated
 }
 
-func rawTextTail(text string, maxLines int) string {
-	text = strings.TrimRight(text, "\n")
-	if text == "" || maxLines <= 0 {
-		return ""
-	}
-	start := len(text)
-	for line := 0; line < maxLines && start > 0; line++ {
-		separator := strings.LastIndexByte(text[:start], '\n')
-		if separator < 0 {
-			start = 0
-			break
+func (s *HistoryState) committedHasRawLines() bool {
+	for i := len(s.committed) - 1; i >= 0; i-- {
+		if len(s.committed[i].RawLines()) > 0 {
+			return true
 		}
-		start = separator
 	}
-	if start < len(text) && text[start] == '\n' {
-		start++
+	return false
+}
+
+// committedRawTail returns the newest maxLines committed raw lines. It walks
+// cells from the tail, matching rawTextTail's trailing-newline trim and line
+// count semantics without joining the whole committed transcript.
+func (s *HistoryState) committedRawTail(maxLines int) (string, bool) {
+	if maxLines <= 0 {
+		return "", s.committedHasRawLines()
 	}
-	return text[start:]
+	collectedRev := make([]string, 0, maxLines)
+	need := maxLines
+	extra := 0 // trailing empty lines trimmed by rawTextTail
+	trimmingTail := true
+	truncated := false
+
+scan:
+	for i := len(s.committed) - 1; i >= 0; i-- {
+		lines := s.committed[i].RawLines()
+		for j := len(lines) - 1; j >= 0; j-- {
+			line := lines[j]
+			if trimmingTail && line == "" {
+				extra++
+				continue
+			}
+			trimmingTail = false
+			if need == 0 {
+				truncated = true
+				break scan
+			}
+			collectedRev = append(collectedRev, line)
+			need--
+		}
+	}
+	if !truncated && len(collectedRev)+extra > maxLines {
+		truncated = true
+	}
+	if len(collectedRev) == 0 {
+		return "", truncated
+	}
+	lines := make([]string, len(collectedRev))
+	for i := range collectedRev {
+		lines[i] = collectedRev[len(collectedRev)-1-i]
+	}
+	return strings.Join(lines, "\n"), truncated
 }
 
 func (s *HistoryState) committedRawText() string {

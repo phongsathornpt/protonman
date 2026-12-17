@@ -29,7 +29,7 @@ func TestRegisteredBuiltinToolContracts(t *testing.T) {
 	expected := map[string]bool{
 		"read": true, "math": true, "bash": true, "edit": true,
 		"grep": true, "find": true, "ls": true, "git": true,
-		"web": true, "subagent": true,
+		"web": true, "subagent": true, "wait": true, "cancel": true,
 		"todo": true, "skill": true,
 	}
 	seen := make(map[string]bool, len(expected))
@@ -211,8 +211,6 @@ func TestOptionalZeroNumericArgumentsMatchOmittedSemantics(t *testing.T) {
 		{"ls", map[string]any{"limit": 0}, map[string]any{"limit": -1}},
 		{"grep", map[string]any{"pattern": "x", "limit": 0}, map[string]any{"pattern": "x", "limit": -1}},
 		{"bash", map[string]any{"command": "true", "timeoutSeconds": 0}, map[string]any{"command": "true", "timeoutSeconds": -1}},
-		{"subagent_spawn", map[string]any{"action": "spawn", "task": "inspect", "profile": "agility", "timeoutSeconds": 0}, map[string]any{"action": "spawn", "task": "inspect", "profile": "agility", "timeoutSeconds": -1}},
-		{"subagent_wait", map[string]any{"action": "wait", "timeoutSeconds": 0}, map[string]any{"action": "wait", "timeoutSeconds": -1}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

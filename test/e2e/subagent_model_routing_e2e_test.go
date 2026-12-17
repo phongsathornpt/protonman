@@ -15,9 +15,9 @@ func TestE2ESubagentUsesConfiguredProjectModelRoute(t *testing.T) {
 	primary := newMockLLMServer(t)
 	child := newMockLLMServer(t)
 
-	primary.AddToolCallResponse("delegate-1", "subagent", `{"action":"spawn","task":"Inspect hello.txt","profile":"agility","timeoutSeconds":30}`)
-	primary.AddTextResponse("Delegation complete from automatic child result.")
-	primary.AddTextResponse("Delegation complete from automatic child result.")
+	primary.AddToolCallResponse("delegate-1", "subagent", `{"agent":"explore","description":"Inspect hello.txt","prompt":"Inspect hello.txt"}`)
+	primary.AddToolCallResponse("wait-1", "wait", `{}`)
+	primary.AddTextResponse("Delegation complete from inline child result.")
 
 	child.AddToolCallResponse("child-read-1", "read", `{"path":"hello.txt"}`)
 	child.AddTextResponse(`Child inspected hello.txt.
@@ -84,35 +84,38 @@ func TestE2ESubagentUsesConfiguredProjectModelRoute(t *testing.T) {
 		if got, _ := request["reasoning_effort"].(string); got != "low" {
 			t.Fatalf("child request %d reasoning_effort = %q, want low", i, got)
 		}
-		if !requestMessagesContain(request, `<proton-system-prompt version="16">`) {
+		if !requestMessagesContain(request, `<proton-system-prompt version="17">`) {
 			t.Fatalf("child request %d missing Prompt ABI v16: %#v", i, request["messages"])
 		}
 	}
 
 	primaryRequests := primary.Requests()
-	if len(primaryRequests) < 2 || len(primaryRequests) > 3 {
-		t.Fatalf("primary requests = %d, want 2-3 event-driven rounds without lifecycle polling", len(primaryRequests))
+	if len(primaryRequests) != 3 {
+		t.Fatalf("primary requests = %d, want 3 (spawn, wait, final)", len(primaryRequests))
 	}
 	finalRequest := primaryRequests[len(primaryRequests)-1]
-	runtimeContext := ""
+	waitOutput := ""
 	for _, message := range requestMessages(t, finalRequest) {
+		if role, _ := message["role"].(string); role != "tool" {
+			continue
+		}
 		content, _ := message["content"].(string)
-		if strings.Contains(content, `proton-runtime-context kind="subagent-results"`) {
-			runtimeContext = content
+		if strings.Contains(content, "Child inspected hello.txt") {
+			waitOutput = content
 			break
 		}
 	}
-	if runtimeContext == "" {
-		t.Fatalf("final primary request missing automatically delivered child result: %#v", finalRequest["messages"])
+	if waitOutput == "" {
+		t.Fatalf("final primary request missing wait inline child result: %#v", finalRequest["messages"])
 	}
-	for _, want := range []string{`"conclusion":"Child inspected hello.txt."`, `"claim":"hello.txt was inspected"`, `"confidence":"high"`, `"tool":"read"`, `"target":"hello.txt"`} {
-		if !strings.Contains(runtimeContext, want) {
-			t.Fatalf("runtime context missing %q: %s", want, runtimeContext)
+	for _, want := range []string{"background-result kind=", "Child inspected hello.txt", "hello.txt"} {
+		if !strings.Contains(waitOutput, want) {
+			t.Fatalf("wait result missing %q: %s", want, waitOutput)
 		}
 	}
-	for _, forbidden := range []string{`<proton-subagent-result>`, `"summary"`, `missing.txt`} {
-		if strings.Contains(runtimeContext, forbidden) {
-			t.Fatalf("runtime context leaked %q: %s", forbidden, runtimeContext)
+	for _, forbidden := range []string{`<proton-subagent-result>`, "missing.txt"} {
+		if strings.Contains(waitOutput, forbidden) {
+			t.Fatalf("wait result leaked %q: %s", forbidden, waitOutput)
 		}
 	}
 	for i, request := range primaryRequests {
@@ -130,7 +133,7 @@ func TestE2ESubagentUsesConfiguredProjectModelRoute(t *testing.T) {
 		}
 		for _, action := range []string{`\"action\":\"wait\"`, `\"action\":\"get\"`, `\"action\":\"list\"`} {
 			if strings.Contains(string(payload), action) {
-				t.Fatalf("primary request %d contains lifecycle polling action %s: %s", i, action, payload)
+				t.Fatalf("primary request %d contains legacy lifecycle polling action %s: %s", i, action, payload)
 			}
 		}
 	}

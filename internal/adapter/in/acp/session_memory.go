@@ -8,12 +8,12 @@ import (
 	"github.com/phongsathornpt/protonman/internal/app"
 )
 
-const methodSessionMemory = "protonman/session/memory"
+const methodSessionMemory = "_protonman/session/memory"
 
 // methodSessionMemoryForget is the correction capability for durable memory.
 // It is separate from inspection because forgetting changes future model
 // behavior, whereas inspection is side-effect free.
-const methodSessionMemoryForget = "protonman/session/memory/forget"
+const methodSessionMemoryForget = "_protonman/session/memory/forget"
 
 type ProtonmanSessionMemoryParams struct {
 	SessionID string `json:"sessionId"`
@@ -73,7 +73,7 @@ func (s *Server) sessionWorkspaceKey(ctx context.Context, sessionID string) (str
 func (s *Server) sessionMemory(ctx context.Context, sessionID string) (ProtonmanSessionMemoryResult, error) {
 	sessionID = strings.TrimSpace(sessionID)
 	if sessionID == "" {
-		return ProtonmanSessionMemoryResult{}, fmt.Errorf("sessionId is required")
+		return ProtonmanSessionMemoryResult{}, invalidParamsf("sessionId is required")
 	}
 	if s.memories == nil {
 		return ProtonmanSessionMemoryResult{}, fmt.Errorf("memory inspection is unavailable")
@@ -97,7 +97,7 @@ func (s *Server) sessionMemory(ctx context.Context, sessionID string) (Protonman
 func (s *Server) sessionMemoryForget(ctx context.Context, params ProtonmanSessionMemoryForgetParams) (ProtonmanSessionMemoryForgetResult, error) {
 	sessionID := strings.TrimSpace(params.SessionID)
 	if sessionID == "" {
-		return ProtonmanSessionMemoryForgetResult{}, fmt.Errorf("sessionId is required")
+		return ProtonmanSessionMemoryForgetResult{}, invalidParamsf("sessionId is required")
 	}
 	if s.memories == nil {
 		return ProtonmanSessionMemoryForgetResult{}, fmt.Errorf("memory inspection is unavailable")

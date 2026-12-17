@@ -199,7 +199,9 @@ func (v *slashPaneView) selectionStatus(width int) string {
 }
 
 func (v *slashPaneView) HandlePaneKey(ctx paneRenderContext, message tea.KeyPressMsg) paneKeyResult {
-	v.sync(ctx)
+	if !v.ready {
+		v.sync(ctx)
+	}
 	switch {
 	// The slash pane renders below the composer and shares the draft with it,
 	// so it may only claim navigation keys that cannot be typed. Matching the
@@ -293,11 +295,10 @@ func (m *bubbleModel) syncSlashView() {
 	if m.panes.bottom == nil {
 		return
 	}
-	m.panes.bottom.syncPromptChrome()
 	matches := m.slashMatches()
 	if len(matches) == 0 {
 		m.panes.bottom.remove(slashViewID)
-		m.syncMentionView()
+		m.syncMentionViewKnownNoSlash()
 		return
 	}
 	m.panes.bottom.remove(mentionViewID)
@@ -580,7 +581,9 @@ func (v *mentionPaneView) selectionStatus(width int) string {
 }
 
 func (v *mentionPaneView) HandlePaneKey(ctx paneRenderContext, message tea.KeyPressMsg) paneKeyResult {
-	v.sync(ctx)
+	if !v.ready {
+		v.sync(ctx)
+	}
 	switch {
 	case key.Matches(message, paneutil.Keys.CompletionNav):
 		updated, cmd := v.picker.Update(message)
@@ -599,6 +602,7 @@ func (v *mentionPaneView) HandlePaneKey(ctx paneRenderContext, message tea.KeyPr
 type workspaceFileCache struct {
 	workDir     string
 	items       []mentionview.Item
+	dirTag      string
 	lastIndexed time.Time
 }
 
@@ -723,14 +727,26 @@ func (m *bubbleModel) getWorkspaceMentionItems() []mentionview.Item {
 	if m == nil || m.workDir == "" {
 		return nil
 	}
-	if m.mentionCache.workDir == m.workDir && time.Since(m.mentionCache.lastIndexed) < workspaceCacheTTL && len(m.mentionCache.items) > 0 {
+	dirTag := strings.TrimSpace(tuistyle.OrUnicodeIcons(m.icons).Dir)
+	if m.mentionCache.workDir == m.workDir &&
+		m.mentionCache.dirTag == dirTag &&
+		time.Since(m.mentionCache.lastIndexed) < workspaceCacheTTL &&
+		len(m.mentionCache.items) > 0 {
 		return m.mentionCache.items
 	}
 
 	items := scanWorkspaceFiles(m.workDir)
+	if dirTag != "" {
+		for i := range items {
+			if items[i].Kind == mentionview.ItemKindDir {
+				items[i].PrefixTag = dirTag
+			}
+		}
+	}
 	m.mentionCache = workspaceFileCache{
 		workDir:     m.workDir,
 		items:       items,
+		dirTag:      dirTag,
 		lastIndexed: time.Now(),
 	}
 	return items
@@ -772,10 +788,18 @@ func (m *bubbleModel) textBeforeCursor() string {
 }
 
 func (m *bubbleModel) parseMentionContext() (mentionview.Context, bool) {
+	return m.parseMentionContextKnownSlashState(false)
+}
+
+func (m *bubbleModel) parseMentionContextKnownNoSlash() (mentionview.Context, bool) {
+	return m.parseMentionContextKnownSlashState(true)
+}
+
+func (m *bubbleModel) parseMentionContextKnownSlashState(noSlash bool) (mentionview.Context, bool) {
 	if m == nil || m.panes.bottom == nil || m.panes.bottom.bashMode() || m.panes.bottom.has(permissionViewID) || m.panes.bottom.has(skillsViewID) {
 		return mentionview.Context{}, false
 	}
-	if m.slashOpen() {
+	if !noSlash && m.slashOpen() {
 		return mentionview.Context{}, false
 	}
 	// Fast path: a mention requires an '@' somewhere in the draft. Checking
@@ -789,7 +813,15 @@ func (m *bubbleModel) parseMentionContext() (mentionview.Context, bool) {
 }
 
 func (m *bubbleModel) mentionMatches() []mentionview.Item {
-	ctx, ok := m.parseMentionContext()
+	return m.mentionMatchesKnownSlashState(false)
+}
+
+func (m *bubbleModel) mentionMatchesKnownNoSlash() []mentionview.Item {
+	return m.mentionMatchesKnownSlashState(true)
+}
+
+func (m *bubbleModel) mentionMatchesKnownSlashState(noSlash bool) []mentionview.Item {
+	ctx, ok := m.parseMentionContextKnownSlashState(noSlash)
 	if !ok {
 		return nil
 	}
@@ -799,17 +831,6 @@ func (m *bubbleModel) mentionMatches() []mentionview.Item {
 		agents[i].PrefixTag = strings.TrimSpace(icons.Agent)
 	}
 	workspaceFiles := m.getWorkspaceMentionItems()
-	if len(workspaceFiles) > 0 {
-		marked := make([]mentionview.Item, len(workspaceFiles))
-		copy(marked, workspaceFiles)
-		dirTag := strings.TrimSpace(icons.Dir)
-		for i := range marked {
-			if marked[i].Kind == mentionview.ItemKindDir {
-				marked[i].PrefixTag = dirTag
-			}
-		}
-		workspaceFiles = marked
-	}
 	return mentionview.Matches(ctx, agents, workspaceFiles)
 }
 
@@ -822,10 +843,18 @@ func (m *bubbleModel) mentionState() *mentionPaneView {
 }
 
 func (m *bubbleModel) syncMentionView() {
+	m.syncMentionViewKnownSlashState(false)
+}
+
+func (m *bubbleModel) syncMentionViewKnownNoSlash() {
+	m.syncMentionViewKnownSlashState(true)
+}
+
+func (m *bubbleModel) syncMentionViewKnownSlashState(noSlash bool) {
 	if m.panes.bottom == nil {
 		return
 	}
-	matches := m.mentionMatches()
+	matches := m.mentionMatchesKnownSlashState(noSlash)
 	if len(matches) == 0 {
 		m.panes.bottom.remove(mentionViewID)
 		return

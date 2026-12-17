@@ -83,7 +83,7 @@ func TestE2EACPServerSessionFlow(t *testing.T) {
 	}
 
 	// 1. Send initialize
-	send(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`)
+	send(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}`)
 	initResp := readResponse(1)
 	result, ok := initResp["result"].(map[string]any)
 	if !ok {
@@ -94,7 +94,7 @@ func TestE2EACPServerSessionFlow(t *testing.T) {
 	}
 
 	// 2. Send session/new
-	send(`{"jsonrpc":"2.0","id":2,"method":"session/new","params":{}}`)
+	send(fmt.Sprintf(`{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":%q,"mcpServers":[]}}`, ws))
 	newResp := readResponse(2)
 	newResult, ok := newResp["result"].(map[string]any)
 	if !ok {
@@ -177,11 +177,11 @@ func TestE2EACPCancellation(t *testing.T) {
 	}
 
 	// Initialize
-	send(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`)
+	send(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}`)
 	_ = readResponse(1)
 
 	// New session
-	send(`{"jsonrpc":"2.0","id":2,"method":"session/new","params":{}}`)
+	send(fmt.Sprintf(`{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":%q,"mcpServers":[]}}`, ws))
 	newResp := readResponse(2)
 	sessionID := newResp["result"].(map[string]any)["sessionId"].(string)
 

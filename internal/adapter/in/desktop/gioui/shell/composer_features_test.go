@@ -13,8 +13,10 @@ import (
 	"testing"
 	"time"
 
+	"gioui.org/f32"
 	"gioui.org/io/input"
 	"gioui.org/io/key"
+	"gioui.org/io/pointer"
 	"gioui.org/io/transfer"
 	"gioui.org/layout"
 	"gioui.org/op"
@@ -380,5 +382,195 @@ func TestComposerAgentChipRemovesMentionToken(t *testing.T) {
 	sh.layoutComposerAgentChipRow(composerFeatureContext(800, 400), true)
 	if got := sh.conversationUI.Editor().Text(); got != "fix this @agility inspect" {
 		t.Fatalf("editor text after removing strength chip = %q", got)
+	}
+}
+
+// The paste transfer target covers the editor. It must stay pointer
+// pass-through, otherwise clicking the editor never focuses it and the
+// keyboard shortcuts that depend on editor focus silently do nothing.
+func TestComposerPointerClickFocusesEditorAndEnterSends(t *testing.T) {
+	var sent []string
+	sh := New(NewTheme("mocha"), Bindings{SendPrompt: func(prompt controller.ExpandedPrompt) string {
+		sent = append(sent, prompt.TurnPrompt)
+		return ""
+	}})
+	snapshot := desktopCaptureSnapshot()
+	snapshot.State.Sessions[0].Status = desktopstate.TaskIdle
+	session := snapshot.State.Sessions[0]
+	var ops op.Ops
+	var router input.Router
+	gtx := layout.Context{
+		Ops:         &ops,
+		Constraints: layout.Constraints{Max: image.Pt(960, 300)},
+		Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+		Now:         time.Unix(2, 0),
+		Source:      router.Source(),
+	}
+	render := func() {
+		ops.Reset()
+		gtx.Ops = &ops
+		sh.layoutComposer(gtx, session, snapshot)
+		router.Frame(gtx.Ops)
+	}
+	render()
+	render()
+	if gtx.Focused(sh.conversationUI.Editor()) {
+		t.Fatal("editor should not be focused before a click")
+	}
+	router.Queue(
+		pointer.Event{Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Kind: pointer.Press, Position: f32.Pt(400, 34)},
+		pointer.Event{Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Kind: pointer.Release, Position: f32.Pt(400, 34)},
+	)
+	render()
+	render()
+	if !gtx.Focused(sh.conversationUI.Editor()) {
+		t.Fatal("clicking the composer editor did not focus it")
+	}
+
+	sh.setComposerText("ship it")
+	if start, end := sh.conversationUI.Editor().Selection(); start != len("ship it") || end != start {
+		t.Fatalf("caret after setComposerText = (%d,%d), want end of text", start, end)
+	}
+	render()
+
+	// Shift+Enter inserts a line break instead of sending; Enter then sends.
+	router.Queue(key.Event{Name: key.NameReturn, Modifiers: key.ModShift, State: key.Press})
+	render()
+	if got := sh.conversationUI.Editor().Text(); got != "ship it\n" {
+		t.Fatalf("Shift+Enter text = %q, want newline appended", got)
+	}
+	if len(sent) != 0 {
+		t.Fatalf("Shift+Enter sent %v, want no send", sent)
+	}
+	router.Queue(key.Event{Name: key.NameReturn, State: key.Press})
+	render()
+	if len(sent) != 1 || sent[0] != "ship it" {
+		t.Fatalf("Enter sent %v, want [ship it]", sent)
+	}
+	if got := sh.conversationUI.Editor().Text(); got != "" {
+		t.Fatalf("editor text after send = %q, want empty", got)
+	}
+}
+
+func TestComposerPointerClickBelowFirstLineFocusesEditor(t *testing.T) {
+	sh := New(NewTheme("mocha"), Bindings{})
+	snapshot := desktopCaptureSnapshot()
+	snapshot.State.Sessions[0].Status = desktopstate.TaskIdle
+	session := snapshot.State.Sessions[0]
+	var ops op.Ops
+	var router input.Router
+	gtx := layout.Context{
+		Ops:         &ops,
+		Constraints: layout.Constraints{Max: image.Pt(960, 300)},
+		Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+		Now:         time.Unix(2, 0),
+		Source:      router.Source(),
+	}
+	render := func() {
+		ops.Reset()
+		gtx.Ops = &ops
+		sh.layoutComposer(gtx, session, snapshot)
+		router.Frame(gtx.Ops)
+	}
+	render()
+	render()
+	// y=46 is inside the 44dp editor box below the first text line.
+	router.Queue(
+		pointer.Event{Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Kind: pointer.Press, Position: f32.Pt(400, 46)},
+		pointer.Event{Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Kind: pointer.Release, Position: f32.Pt(400, 46)},
+	)
+	render()
+	render()
+	if !gtx.Focused(sh.conversationUI.Editor()) {
+		t.Fatal("clicking the lower editor area did not focus the composer")
+	}
+}
+
+func TestShellAutoFocusesComposerAndShortcutsWork(t *testing.T) {
+	sh := New(NewTheme("mocha"), Bindings{})
+	snapshot := desktopCaptureSnapshot()
+	snapshot.State.Sessions[0].Status = desktopstate.TaskIdle
+	var ops op.Ops
+	var router input.Router
+	gtx := layout.Context{
+		Ops:         &ops,
+		Constraints: layout.Exact(image.Pt(1360, 900)),
+		Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+		Now:         time.Unix(2, 0),
+		Source:      router.Source(),
+	}
+	render := func() {
+		ops.Reset()
+		gtx.Ops = &ops
+		sh.Layout(gtx, snapshot)
+		router.Frame(gtx.Ops)
+	}
+	render()
+	render()
+	if !gtx.Focused(sh.conversationUI.Editor()) {
+		t.Fatal("composer was not focused on startup")
+	}
+	widgets := sh.runtimeComponent.Widgets()
+	for _, test := range []struct {
+		name string
+		key  key.Name
+		open func() bool
+	}{
+		{name: "model", key: "M", open: func() bool { return widgets.ModelPopoverVisible }},
+		{name: "reasoning", key: "R", open: func() bool { return widgets.ReasoningPopoverVisible }},
+		{name: "permission mode", key: "P", open: func() bool { return widgets.PermissionModePopoverVisible }},
+	} {
+		router.Queue(key.Event{Name: test.key, Modifiers: key.ModAlt, State: key.Press})
+		render()
+		if !test.open() {
+			t.Fatalf("Alt+%s did not open the %s popover while the composer was focused", test.key, test.name)
+		}
+		router.Queue(key.Event{Name: key.NameEscape, State: key.Press})
+		render()
+		if test.open() {
+			t.Fatalf("Escape did not close the %s popover", test.name)
+		}
+	}
+}
+
+func TestComposerLoadingAllowsDraftingWithoutSending(t *testing.T) {
+	var sent int
+	sh := New(NewTheme("mocha"), Bindings{SendPrompt: func(controller.ExpandedPrompt) string {
+		sent++
+		return ""
+	}})
+	snapshot := desktopCaptureSnapshot()
+	snapshot.State.Sessions[0].Status = desktopstate.TaskIdle
+	snapshot.HistoryState = controller.HistoryStateLoading
+	session := snapshot.State.Sessions[0]
+	var ops op.Ops
+	var router input.Router
+	gtx := layout.Context{
+		Ops:         &ops,
+		Constraints: layout.Constraints{Max: image.Pt(960, 300)},
+		Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+		Now:         time.Unix(2, 0),
+		Source:      router.Source(),
+	}
+	render := func() {
+		ops.Reset()
+		gtx.Ops = &ops
+		sh.layoutComposer(gtx, session, snapshot)
+		router.Frame(gtx.Ops)
+	}
+	render()
+	render()
+	if sh.conversationUI.Editor().ReadOnly {
+		t.Fatal("composer editor should remain editable while session history loads")
+	}
+	sh.setComposerText("draft while loading")
+	render()
+	router.Queue(key.Event{Name: key.NameReturn, State: key.Press})
+	render()
+	if sent != 0 {
+		t.Fatalf("Enter during history loading sent %d prompts, want 0", sent)
+	}
+	if got := sh.conversationUI.Editor().Text(); got != "draft while loading" {
+		t.Fatalf("draft after loading Enter = %q, want preserved", got)
 	}
 }

@@ -74,6 +74,30 @@ func (c *Coordinator) WaitActivityDeltaForTurn(ctx context.Context, ref TurnRef,
 	return c.waitActivity(ctx, ref.normalized(), nil, timeout, false)
 }
 
+// PollActivityDeltaForTurn returns already-recorded lifecycle deltas for one
+// scope without blocking. It advances the compatibility cursor exactly like a
+// successful non-empty wait.
+func (c *Coordinator) PollActivityDeltaForTurn(ref TurnRef) ActivityWaitResult {
+	if c == nil {
+		return ActivityWaitResult{Events: []Event{}}
+	}
+	ref = ref.normalized()
+	c.activityMu.Lock()
+	defer c.activityMu.Unlock()
+	mailbox := c.activityMailboxes[activityScopeKey(ref)]
+	if mailbox == nil {
+		return ActivityWaitResult{Events: []Event{}}
+	}
+	mailbox.updatedAt = time.Now()
+	events, nextCursor, truncated := activityEventsAfter(mailbox, mailbox.seen)
+	if len(events) == 0 {
+		return ActivityWaitResult{Events: []Event{}, Cursor: mailbox.seen}
+	}
+	mailbox.seen = nextCursor
+	last := events[len(events)-1]
+	return ActivityWaitResult{Event: &last, Events: events, Cursor: nextCursor, Truncated: truncated}
+}
+
 // WaitActivityAfter reads activity after an explicit cursor without advancing the
 // compatibility cursor. Independent waiters can therefore observe the same stream.
 func (c *Coordinator) WaitActivityAfter(ctx context.Context, ref TurnRef, after uint64, timeout time.Duration) (ActivityWaitResult, error) {

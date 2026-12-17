@@ -110,29 +110,35 @@ func TestWindowWidthDpRespectsMetric(t *testing.T) {
 	if got := layoutInspectorWidth(inspectorcomponent.PanelWidth, unit.Dp(100)); got != uikit.InspectorMinWidth {
 		t.Fatalf("layoutInspectorWidth = %v, want the %v minimum when space is tight", got, uikit.InspectorMinWidth)
 	}
-	if got := layoutInspectorWidth(400, unit.Dp(2000)); got != inspectorcomponent.PanelWidth {
-		t.Fatalf("layoutInspectorWidth = %v, want the full panel when space allows", got)
+	if got := layoutInspectorWidth(400, unit.Dp(2000)); got != 400 {
+		t.Fatalf("layoutInspectorWidth = %v, want the user-resized width 400", got)
 	}
 	if got := layoutInspectorWidth(100, unit.Dp(2000)); got != uikit.InspectorMinWidth {
 		t.Fatalf("layoutInspectorWidth = %v, want the %v floor", got, uikit.InspectorMinWidth)
 	}
+	if got := layoutInspectorWidth(900, unit.Dp(2000)); got != uikit.InspectorMaxWidth {
+		t.Fatalf("layoutInspectorWidth = %v, want the %v ceiling", got, uikit.InspectorMaxWidth)
+	}
+	if got := layoutInspectorWidth(400, unit.Dp(200)); got != uikit.InspectorMinWidth {
+		t.Fatalf("layoutInspectorWidth = %v, want the minimum when only 200dp is offered", got)
+	}
 }
 
-// The topbar toggle, the shortcut, and the dock decision share one
-// whole-window rule: toggling twice returns to the default visibility.
+// The topbar toggle, the shortcut, and the session reset share one rule: the
+// inspector starts hidden and toggling twice returns it to hidden.
 func TestInspectorToggleRoundTripMatchesDefault(t *testing.T) {
 	view := New(NewTheme("dark"), Bindings{})
 	const width = unit.Dp(1180)
+	if view.inspectorComponent.ShouldShowForWidth(width, true) {
+		t.Fatal("default should hide the inspector at 1180dp")
+	}
+	view.inspectorComponent.ToggleForWidth(width, true)
 	if !view.inspectorComponent.ShouldShowForWidth(width, true) {
-		t.Fatal("default should show the inspector at 1180dp")
+		t.Fatal("first toggle should show the inspector")
 	}
 	view.inspectorComponent.ToggleForWidth(width, true)
 	if view.inspectorComponent.ShouldShowForWidth(width, true) {
-		t.Fatal("first toggle should hide the inspector")
-	}
-	view.inspectorComponent.ToggleForWidth(width, true)
-	if !view.inspectorComponent.ShouldShowForWidth(width, true) {
-		t.Fatal("second toggle should restore the default visibility")
+		t.Fatal("second toggle should hide the inspector again")
 	}
 }
 

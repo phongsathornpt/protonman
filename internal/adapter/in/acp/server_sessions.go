@@ -2,10 +2,12 @@ package acp
 
 import (
 	"context"
+	"encoding/base64"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -111,9 +113,11 @@ func (s *Server) loadOrCreateSession(ctx context.Context, sessionID string, cwd 
 	return sess, err
 }
 
-// loadSession resolves or creates a session and reports per-stage timings.
-// A session that is already resident returns zeroed timings, which is itself the
-// signal that no disk load or restore work happened on this request.
+// loadSession resolves an existing resident or persisted session and reports
+// per-stage timings. A missing session is a Resource not found error rather
+// than a freshly constructed empty session. A session that is already resident
+// returns zeroed timings, which is itself the signal that no disk load or
+// restore work happened on this request.
 func (s *Server) loadSession(ctx context.Context, sessionID string, cwd string, additionalDirectories []string, mcpSets ...[]MCPServerConfig) (*Session, loadTimings, error) {
 	var timings loadTimings
 	var mcpServers []MCPServerConfig
@@ -124,6 +128,7 @@ func (s *Server) loadSession(ctx context.Context, sessionID string, cwd string, 
 	existing, ok := s.sessions[sessionID]
 	currentDirectories := cloneDirectories(s.sessionDirectories[sessionID])
 	s.mu.Unlock()
+	hadResident := ok
 	if ok {
 		if cwd != "" && existing.cwd != "" && !cwdMatches(existing.cwd, cwd) {
 			return nil, timings, fmt.Errorf("session %q belongs to cwd %q, not %q", sessionID, existing.cwd, cwd)
@@ -153,58 +158,69 @@ func (s *Server) loadSession(ctx context.Context, sessionID string, cwd string, 
 		s.mu.Unlock()
 	}
 
+	var state session.State
+	found := false
+	if s.sessionService != nil {
+		diskLoadStart := time.Now()
+		loaded, exists, err := s.sessionService.Load(ctx, sessionID)
+		timings.diskLoad = time.Since(diskLoadStart)
+		if err != nil {
+			return nil, timings, fmt.Errorf("load session state %q: %w", sessionID, err)
+		}
+		state, found = loaded, exists
+	} else if !hadResident {
+		return nil, timings, unknownSessionError(sessionID)
+	}
+	if !found && !hadResident {
+		return nil, timings, unknownSessionError(sessionID)
+	}
+	if found && cwd != "" && state.WorkspaceKey != "" && !workspaceKeyMatches(cwd, state.WorkspaceKey) {
+		return nil, timings, invalidParamsf("session %q belongs to another workspace", sessionID)
+	}
+
 	newSessionStart := time.Now()
 	sess, err := s.newSession(ctx, sessionID, cwd, additionalDirectories, mcpServers)
 	timings.newSession = time.Since(newSessionStart)
 	if err != nil {
 		return nil, timings, err
 	}
-	if s.sessionService != nil {
-		diskLoadStart := time.Now()
-		state, found, err := s.sessionService.Load(ctx, sessionID)
-		timings.diskLoad = time.Since(diskLoadStart)
+	if found {
+		restoreStart := time.Now()
+		if state.WorkspaceKey != "" {
+			sess.workspaceKey = state.WorkspaceKey
+		}
+		if state.WorkspaceName != "" {
+			sess.workspaceName = state.WorkspaceName
+		}
+		sess.title = strings.TrimSpace(state.Title)
+		sess.systemPrompt = strings.TrimSpace(state.ClientSystemPrompt)
+		sess.stateRevision = state.Revision
+		sess.SetMessages(session.ToModelMessages(state.Messages))
+		mode, err := permission.ParseMode(state.PermissionMode)
 		if err != nil {
-			return nil, timings, fmt.Errorf("load session state %q: %w", sessionID, err)
+			return nil, timings, fmt.Errorf("session permission mode %q: %w", sessionID, err)
 		}
-		if found {
-			restoreStart := time.Now()
-			if cwd != "" && state.WorkspaceKey != "" && !workspaceKeyMatches(cwd, state.WorkspaceKey) {
-				return nil, timings, fmt.Errorf("session %q belongs to another workspace", sessionID)
-			}
-			if state.WorkspaceKey != "" {
-				sess.workspaceKey = state.WorkspaceKey
-			}
-			if state.WorkspaceName != "" {
-				sess.workspaceName = state.WorkspaceName
-			}
-			sess.stateRevision = state.Revision
-			sess.SetMessages(session.ToModelMessages(state.Messages))
-			mode, err := permission.ParseMode(state.PermissionMode)
-			if err != nil {
-				return nil, timings, fmt.Errorf("session permission mode %q: %w", sessionID, err)
-			}
-			if err := sess.service.SetMode(mode); err != nil {
-				return nil, timings, fmt.Errorf("restore session mode %q: %w", sessionID, err)
-			}
-			if strings.TrimSpace(state.ReasoningEffort) != "" {
-				effort, parseErr := domain.ParseReasoningEffort(state.ReasoningEffort)
-				if parseErr != nil {
-					return nil, timings, fmt.Errorf("restore session reasoning %q: %w", sessionID, parseErr)
-				}
-				if err := sess.restoreReasoningEffort(effort); err != nil {
-					return nil, timings, fmt.Errorf("restore session reasoning %q: %w", sessionID, err)
-				}
-			}
-			if err := restoreSessionRuntime(ctx, s, sess, state); err != nil {
-				return nil, timings, fmt.Errorf("restore session runtime %q: %w", sessionID, err)
-			}
-			if s.skillRegistry != nil && len(state.ActiveSkills) > 0 {
-				for _, name := range state.ActiveSkills {
-					_ = s.skillRegistry.Activate(name)
-				}
-			}
-			timings.restore = time.Since(restoreStart)
+		if err := sess.service.SetMode(mode); err != nil {
+			return nil, timings, fmt.Errorf("restore session mode %q: %w", sessionID, err)
 		}
+		if strings.TrimSpace(state.ReasoningEffort) != "" {
+			effort, parseErr := domain.ParseReasoningEffort(state.ReasoningEffort)
+			if parseErr != nil {
+				return nil, timings, fmt.Errorf("restore session reasoning %q: %w", sessionID, parseErr)
+			}
+			if err := sess.restoreReasoningEffort(effort); err != nil {
+				return nil, timings, fmt.Errorf("restore session reasoning %q: %w", sessionID, err)
+			}
+		}
+		if err := restoreSessionRuntime(ctx, s, sess, state); err != nil {
+			return nil, timings, fmt.Errorf("restore session runtime %q: %w", sessionID, err)
+		}
+		if s.skillRegistry != nil && len(state.ActiveSkills) > 0 {
+			for _, name := range state.ActiveSkills {
+				_ = s.skillRegistry.Activate(name)
+			}
+		}
+		timings.restore = time.Since(restoreStart)
 	}
 	s.mu.Lock()
 	s.sessions[sessionID] = sess
@@ -243,6 +259,16 @@ func (s *Server) newSession(ctx context.Context, sessionID string, cwd string, a
 		}
 		mcpResource = resource
 	}
+	if s.supportsClientTerminal() {
+		if original, ok := registry.Lookup(tool.NameBash); ok {
+			handler := clientTerminalBashHandler{
+				server: s, sessionID: sessionID, cwd: cwd, definition: original.Definition(),
+			}
+			if overlaid, err := tool.NewOverlayRegistry(registry, handler); err == nil {
+				registry = overlaid
+			}
+		}
+	}
 	if s.questions != nil {
 		if registrar, ok := registry.(tool.Registrar); ok {
 			_ = registrar.Register(questiontool.NewAskQuestion(s.questions.prompter(sessionID)))
@@ -279,6 +305,7 @@ func (s *Server) newSession(ctx context.Context, sessionID string, cwd string, a
 	}
 	sess.mcpServers = cloneMCPServerConfigs(mcpServers)
 	sess.resource = mcpResource
+	sess.setClientCapabilities(s.clientCapabilitiesSnapshot())
 	return sess, nil
 }
 
@@ -294,11 +321,15 @@ func (s *Server) listSessions(ctx context.Context, cwd string) ([]SessionInfo, e
 		seen[id] = true
 		preview := session.Preview(session.FromModelMessages(sess.Messages()))
 		activeIndexes[id] = len(list)
+		title := strings.TrimSpace(sess.Title())
+		if title == "" {
+			title = sessionListTitle(id, sess.workspaceName, preview)
+		}
 		list = append(list, SessionInfo{
 			SessionID:             id,
 			Cwd:                   sess.cwd,
 			AdditionalDirectories: cloneDirectories(s.sessionDirectories[id]),
-			Title:                 sessionListTitle(id, sess.workspaceName, preview),
+			Title:                 title,
 			WorkspaceKey:          sess.workspaceKey,
 			WorkspaceName:         sess.workspaceName,
 		})
@@ -320,10 +351,18 @@ func (s *Server) listSessions(ctx context.Context, cwd string) ([]SessionInfo, e
 				}
 				continue
 			}
+			title := strings.TrimSpace(summary.Title)
+			if title == "" {
+				title = sessionListTitle(summary.ID, summary.WorkspaceName, summary.Preview)
+			}
+			sessionCwd := strings.TrimSpace(summary.WorkspacePath)
+			if sessionCwd == "" {
+				sessionCwd = cwd
+			}
 			list = append(list, SessionInfo{
 				SessionID:     summary.ID,
-				Cwd:           cwd,
-				Title:         sessionListTitle(summary.ID, summary.WorkspaceName, summary.Preview),
+				Cwd:           sessionCwd,
+				Title:         title,
 				WorkspaceKey:  summary.WorkspaceKey,
 				WorkspaceName: summary.WorkspaceName,
 				UpdatedAt:     summary.UpdatedAt.Format(time.RFC3339Nano),
@@ -331,6 +370,100 @@ func (s *Server) listSessions(ctx context.Context, cwd string) ([]SessionInfo, e
 		}
 	}
 	return list, nil
+}
+
+const sessionListPageSize = 50
+
+// listSessionsPage returns a deterministic cursor-paginated view of sessions.
+func (s *Server) listSessionsPage(ctx context.Context, cwd, cursor string) (SessionListResult, error) {
+	sessions, err := s.listSessions(ctx, cwd)
+	if err != nil {
+		return SessionListResult{}, err
+	}
+	sort.SliceStable(sessions, func(i, j int) bool {
+		left, leftErr := time.Parse(time.RFC3339Nano, sessions[i].UpdatedAt)
+		right, rightErr := time.Parse(time.RFC3339Nano, sessions[j].UpdatedAt)
+		if leftErr == nil && rightErr == nil && !left.Equal(right) {
+			return left.After(right)
+		}
+		return sessions[i].SessionID < sessions[j].SessionID
+	})
+	start := 0
+	if cursor = strings.TrimSpace(cursor); cursor != "" {
+		decoded, err := base64.RawURLEncoding.DecodeString(cursor)
+		if err != nil || len(decoded) == 0 {
+			return SessionListResult{}, invalidParamsf("invalid session/list cursor")
+		}
+		lastID := string(decoded)
+		found := -1
+		for i := range sessions {
+			if sessions[i].SessionID == lastID {
+				found = i
+				break
+			}
+		}
+		if found < 0 {
+			return SessionListResult{}, invalidParamsf("invalid session/list cursor")
+		}
+		start = found + 1
+	}
+	end := start + sessionListPageSize
+	nextCursor := ""
+	if end < len(sessions) {
+		nextCursor = base64.RawURLEncoding.EncodeToString([]byte(sessions[end-1].SessionID))
+	} else if end > len(sessions) {
+		end = len(sessions)
+	}
+	if start > len(sessions) {
+		start = len(sessions)
+	}
+	return SessionListResult{Sessions: sessions[start:end], NextCursor: nextCursor}, nil
+}
+
+// setSessionTitle stores a client-provided title for a resident or persisted
+// session. It does not resume an inactive session.
+func (s *Server) setSessionTitle(ctx context.Context, sessionID, title string) (SessionSetTitleResult, *RPCNotification, error) {
+	sessionID = strings.TrimSpace(sessionID)
+	title = strings.TrimSpace(title)
+	if sessionID == "" {
+		return SessionSetTitleResult{}, nil, invalidParamsf("sessionId is required")
+	}
+	if title == "" {
+		return SessionSetTitleResult{}, nil, invalidParamsf("title must be non-empty")
+	}
+	if s.isChildSession(sessionID) {
+		return SessionSetTitleResult{}, nil, invalidParamsf("session %q is a subagent child session; session/set_title is restricted", sessionID)
+	}
+	if sess, ok := s.lookupSession(sessionID); ok {
+		sess.SetTitle(title)
+		if err := sess.saveStateDetached(ctx); err != nil {
+			return SessionSetTitleResult{}, nil, fmt.Errorf("save session %q: %w", sessionID, err)
+		}
+		notify := &RPCNotification{JSONRPC: "2.0", Method: "session/update", Params: map[string]any{
+			"sessionId": sessionID,
+			"update": map[string]any{
+				"sessionUpdate": "session_info_update",
+				"title":         title,
+				"updatedAt":     time.Now().UTC().Format(time.RFC3339Nano),
+			},
+		}}
+		return SessionSetTitleResult{Title: title}, notify, nil
+	}
+	if s.sessionService == nil {
+		return SessionSetTitleResult{}, nil, unknownSessionError(sessionID)
+	}
+	state, found, err := s.sessionService.Load(ctx, sessionID)
+	if err != nil {
+		return SessionSetTitleResult{}, nil, fmt.Errorf("load session state %q: %w", sessionID, err)
+	}
+	if !found {
+		return SessionSetTitleResult{}, nil, unknownSessionError(sessionID)
+	}
+	state.Title = title
+	if err := s.sessionService.Save(ctx, sessionID, state); err != nil {
+		return SessionSetTitleResult{}, nil, fmt.Errorf("save session %q: %w", sessionID, err)
+	}
+	return SessionSetTitleResult{Title: title}, nil, nil
 }
 
 func sessionListTitle(id, workspaceName, preview string) string {
@@ -343,6 +476,28 @@ func sessionListTitle(id, workspaceName, preview string) string {
 	return "Session " + id
 }
 
+func (s *Server) rememberClientTerminal(sessionID, terminalID string) {
+	if strings.TrimSpace(sessionID) == "" || strings.TrimSpace(terminalID) == "" {
+		return
+	}
+	s.clientTerminalsMu.Lock()
+	if s.clientTerminals == nil {
+		s.clientTerminals = make(map[string][]string)
+	}
+	s.clientTerminals[sessionID] = append(s.clientTerminals[sessionID], terminalID)
+	s.clientTerminalsMu.Unlock()
+}
+
+func (s *Server) releaseClientTerminals(ctx context.Context, sessionID string) {
+	s.clientTerminalsMu.Lock()
+	ids := s.clientTerminals[sessionID]
+	delete(s.clientTerminals, sessionID)
+	s.clientTerminalsMu.Unlock()
+	for _, id := range ids {
+		_ = s.ReleaseTerminal(ctx, sessionID, id)
+	}
+}
+
 func (s *Server) closeSession(ctx context.Context, sessionID string) error {
 	s.mu.Lock()
 	sess, ok := s.sessions[sessionID]
@@ -353,13 +508,18 @@ func (s *Server) closeSession(ctx context.Context, sessionID string) error {
 	}
 	s.mu.Unlock()
 	if !ok || sess == nil {
-		return fmt.Errorf("unknown session %q", sessionID)
+		// Closing a session that is not active is idempotent per ACP v1.
+		return nil
 	}
 
 	sess.Cancel()
 	if _, err := s.agents.ForSession(sessionID).CancelSessionAndWait(ctx); err != nil {
 		return fmt.Errorf("cancel session subagents %q: %w", sessionID, err)
 	}
+	if err := sess.WaitPrompt(ctx); err != nil {
+		return fmt.Errorf("wait for session %q prompt cancellation: %w", sessionID, err)
+	}
+	s.releaseClientTerminals(ctx, sessionID)
 	if err := sess.Close(); err != nil {
 		return fmt.Errorf("close session %q: %w", sessionID, err)
 	}

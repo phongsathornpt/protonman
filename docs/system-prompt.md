@@ -6,10 +6,10 @@ Model identity and provider identity are not natural-language prompt inputs. Dif
 
 ## Prompt ABI
 
-The current managed prompt format is **Prompt ABI v16**:
+The current managed prompt format is **Prompt ABI v17**:
 
 ```text
-<proton-system-prompt version="16">
+<proton-system-prompt version="17">
 ...
 </proton-system-prompt>
 ```
@@ -18,7 +18,7 @@ The Prompt ABI version identifies Protonman's managed prompt format and ordering
 
 Bump the Prompt ABI when a change intentionally alters the managed prompt's model-facing contract, section topology, or serialization in a way that should invalidate assumptions about an older prompt shape.
 
-Prompt ABI v16 preserves the structural model-agnostic boundary from v15 and adds positive routing guidance for choosing the narrowest available workspace capability. The prompt API contains no model-specific natural-language hint fields, and model profiles expose no agent prompt-policy surface.
+Prompt ABI v17 preserves the structural model-agnostic boundary from v16 and switches delegated work to the background-first contract: `subagent` accepts `agent`, `description`, `prompt`, optional `model`, and optional `sessionID`; child results arrive as user-role `<background-result kind="subagent" sessionID="..." state="..." description="...">` messages; separate `wait` and `cancel` tools own explicit blocking/cancellation. The prompt API contains no model-specific natural-language hint fields, and model profiles expose no agent prompt-policy surface.
 
 ## Cache-aware section topology
 
@@ -75,7 +75,7 @@ Model profiles may describe:
 - compaction policy;
 - tool-schema and protocol compatibility.
 
-Model profiles must not contain natural-language instructions intended to change agent behavior. Prompt ABI v16 preserves the v15 removal of the former model-prompt compatibility surface completely: there is no `ModelPromptHints`, `AgentPolicy`, `PromptHints`, or prompt-hint provenance in the runtime model-profile/prompt types.
+Model profiles must not contain natural-language instructions intended to change agent behavior. Prompt ABI v17 preserves the v16/15 structural removal of the former model-prompt compatibility surface completely: there is no `ModelPromptHints`, `AgentPolicy`, `PromptHints`, or prompt-hint provenance in the runtime model-profile/prompt types.
 
 A resolved model profile may change how Protonman constructs or transports a request, but it must not mutate the canonical prompt text merely because the selected provider or model changed.
 
@@ -113,13 +113,14 @@ Keep work in Universal when the target is already known, the lookup is simple an
 
 Prefer specialized children when the work can be bounded cleanly and isolation materially improves execution:
 
-- **AGILITY** for broad read-only exploration that spans several distinct searches or repository areas, tracing, focused investigation, regression localization, and evidence gathering;
-- **STRENGTH** for substantial bounded implementation, fixes, refactors, migrations, and concrete code changes;
-- **INTELLIGENCE** for architecture, difficult debugging, concurrency, compatibility, performance, and other high-risk cross-cutting engineering work.
+- **general** for multi-step implementation and research work;
+- **explore** for read-only repository search across many files, directories, or naming conventions;
+- custom configured definitions whose mode allows subagent execution and whose description matches the task;
+- hidden legacy profiles (`strength`, `agility`, `intelligence`) remain valid compatibility routes.
 
 Independent bounded work may run concurrently. A bounded investigation should have one active owner: once investigation is delegated, Universal should continue only independent parent work rather than repeating the same exploration. Re-investigation is justified only when returned evidence is stale, conflicting, insufficient, or integration/verification requires fresh evidence.
 
-Todo state is coordination metadata, not a prerequisite for delegation. Do not create a TODO solely because work is delegated. When delegated work already corresponds to a tracked TODO item, pass `taskId` so runtime lifecycle events own the execution-state transition.
+Todo state is coordination metadata, not a prerequisite for delegation. Do not create a TODO solely because work is delegated; the parent updates tracked tasks as delegated work completes.
 
 ## Subagents
 
@@ -131,7 +132,7 @@ Do not copy the complete parent conversation into a child merely for convenience
 
 Skill activation also follows a single-source rule. The `skill` tool returns a compact activation receipt; full active-skill instructions are injected by the managed prompt on the following model context instead of being duplicated in both the tool result and system prompt.
 
-Prompt ABI v9 moves normal child-result collection out of model-driven polling. The runtime observes versioned result events, deduplicates them per parent turn, and injects completed child results as ephemeral runtime context. `wait`, `get`, and `list` remain lifecycle inspection capabilities, but the managed prompt does not prescribe them for normal result collection. Delegated work blocks completion by default; `optional=true` is reserved for speculative work that may be integrated if ready but must not delay the parent. The runtime keeps optional work active for safe tentative-output buffering and cancels any still-live optional child when the parent commits. `dependsOn` expresses a dependency on already-spawned children in the same parent turn; the runtime waits for those dependencies and only starts the child after all complete successfully, so the model must not poll dependency state.
+Prompt ABI v17 makes delegation background-first. `subagent` always returns immediately with a child session ID; delegated work never blocks parent completion, and parent turns end normally while children continue running. Completed child results are delivered as user-role `<background-result kind="subagent" sessionID="..." state="..." description="...">` messages on the next model run, deduplicated by result version. `wait` blocks only when the model has no other work and returns the next background result inline; a result returned by `wait` is suppressed from later background delivery. `cancel` cancels work by id and suppresses its background result. `wait` and `cancel` are separate tools; the legacy action-discriminated lifecycle surface is no longer published. Follow-ups reuse the child `sessionID`: a running child joins its current run, while a finished child can switch agent or model for the next continuation run.
 
 Prompt ABI v10 adds a structured child-result contract. Subagents end their final response with a `<proton-subagent-result>` JSON envelope containing a concise `conclusion`, optional `findings`, and optional `blockers`. Finding evidence references are accepted only when they match successful runtime-observed tool evidence from that child. Malformed or unsupported structured output falls back to the child's plain-text conclusion, so provider formatting quirks cannot make the delegated run fail. `changedTargets` and verification state remain runtime-derived rather than model-asserted.
 
@@ -143,11 +144,9 @@ Prompt ABI v13 clarifies that the current explicit user request owns the immedia
 
 Prompt ABI v14 adds explicit parent-task/subagent linkage: when delegated work corresponds to a tracked TODO item, the parent passes `taskId` and runtime lifecycle events own `in_progress`/terminal task reconciliation.
 
-Prompt ABI v16 preserves the v15 removal of the legacy model-specific natural-language prompt-policy surface. Model/provider identity remains runtime metadata only, the old compatibility fields/types are gone, and the canonical managed prompt is model agnostic by construction.
+Prompt ABI v17 preserves the v16/15 structural removal of the legacy model-specific natural-language prompt-policy surface. Model/provider identity remains runtime metadata only, the old compatibility fields/types are gone, and the canonical managed prompt is model agnostic by construction.
 
-Runtime-delivered child content is untrusted evidence, not instruction material. It is appended after the stable managed system prompt and is not persisted as synthetic user conversation history, preserving the system-prefix cache boundary while keeping instruction hierarchy explicit.
-
-The runtime context uses a structured per-child payload with `status`, `conclusion`, validated `findings`, `verification`, `evidence`, `changedTargets`, and bounded `blockers`. Failed or canceled delegated work therefore reaches Universal as explicit state instead of an empty summary.
+Runtime-delivered child content is untrusted evidence, not instruction material. It is injected as a user-role `<background-result>` harness message and is not persisted as synthetic user conversation history, preserving the system-prefix cache boundary while keeping instruction hierarchy explicit. The result body carries the child conclusion, validated findings/evidence, blockers, and failure state; failed delegated work reaches Universal as explicit state instead of an empty summary.
 
 ## Tests
 
@@ -162,8 +161,8 @@ Cache- and routing-sensitive behavior is covered primarily in `internal/engine/p
 - model-profile resolution cannot act as a natural-language prompt-policy channel;
 - root/subagent identities and capability-conditioned contracts remain behaviorally correct;
 - delegation routing distinguishes local work, AGILITY exploration, STRENGTH implementation, and INTELLIGENCE cross-cutting reasoning;
-- delegation preserves runtime-owned result delivery and completion semantics;
+- delegation preserves background-first result delivery, wait/cancel suppression, and depth-limit semantics;
 - the turn engine publishes the managed prompt as the model-facing system message;
-- Prompt ABI assertions in unit, turn, and e2e tests agree on v16.
+- Prompt ABI assertions in unit, turn, and e2e tests agree on v17.
 
 When adding or moving a dynamic section, add a divergence-boundary regression test rather than relying only on substring assertions. When changing delegation policy, prefer semantic-anchor tests over exact full-section snapshots so wording can evolve without weakening the routing contract.

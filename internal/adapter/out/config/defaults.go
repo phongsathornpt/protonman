@@ -18,9 +18,11 @@ func DefaultSnapshot() Snapshot {
 		Agent: AgentConfig{
 			SubagentsEnabled:     true,
 			Subagents:            make(map[string]SubagentModelConfig),
+			Definitions:          make(map[string]AgentDefinitionConfig),
 			MaxToolCalls:         runtimepolicy.TurnMaxToolCalls,
 			MaxLiveSubagents:     runtimepolicy.AgentMaxLive,
 			MaxRetainedSubagents: runtimepolicy.AgentMaxRetained,
+			SubagentDepth:        runtimepolicy.AgentDepthLimit,
 			SubagentMaxRuntime:   runtimepolicy.AgentMaxRuntime,
 			SubagentWaitTimeout:  runtimepolicy.AgentWaitTimeout,
 			SubagentQueueTimeout: runtimepolicy.AgentQueueTimeout,
@@ -41,6 +43,7 @@ func defaultProvenance() map[string]ValueSource {
 		FieldAgentSubagentsEnabled: SourceDefault,
 		FieldAgentReasoningEffort:  SourceDefault,
 		FieldAgentMaxToolCalls:     SourceDefault,
+		FieldAgentSubagentDepth:    SourceDefault,
 		FieldUIPermissionMode:      SourceDefault,
 		FieldSkillsActive:          SourceDefault,
 	}
