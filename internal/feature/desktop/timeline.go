@@ -87,6 +87,9 @@ func MergeTimelineItem(previous, next TimelineItem) TimelineItem {
 	if previous.Streaming {
 		next.Streaming = true
 	}
+	if previous.Historical {
+		next.Historical = true
+	}
 	if next.Title == "" {
 		next.Title = previous.Title
 	}

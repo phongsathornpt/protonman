@@ -33,6 +33,7 @@ type transcriptRowKind uint8
 const (
 	transcriptRowUser transcriptRowKind = iota
 	transcriptRowAssistant
+	transcriptRowTool
 	transcriptRowActivity
 	transcriptRowPermission
 	transcriptRowStatus
@@ -87,6 +88,11 @@ func buildTranscriptRows(session desktopstate.SessionState) []transcriptRow {
 			flushActivity()
 			rows = append(rows, transcriptRow{kind: transcriptRowAssistant, index: index})
 		case desktopstate.TimelineTool:
+			if item.Historical {
+				flushActivity()
+				rows = append(rows, transcriptRow{kind: transcriptRowTool, index: index})
+				continue
+			}
 			if activeActivity == nil {
 				rows = append(rows, transcriptRow{kind: transcriptRowActivity, index: index})
 				activeActivity = &rows[len(rows)-1]

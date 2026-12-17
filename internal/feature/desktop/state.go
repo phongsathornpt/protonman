@@ -45,6 +45,10 @@ type TimelineItem struct {
 	// whole texts. Zero means "unversioned" (e.g. transient/test items);
 	// caches must fall back to full comparison for those.
 	Rev uint64
+	// Historical marks a tool item recovered from a legacy plain-text
+	// historical tool result. Historical outputs are shown expanded so the
+	// replayed data remains immediately inspectable.
+	Historical bool
 }
 
 // SubagentState is the desktop projection of a delegated agent participant.

@@ -593,13 +593,57 @@ func TestHistoryReplayChunksBecomeSeparateTimelineItems(t *testing.T) {
 	if len(got) != 3 {
 		t.Fatalf("replayed timeline items = %d, want 3 separate items: %#v", len(got), got)
 	}
-	for index, want := range []string{
-		"Historical tool read failed [permission_denied]: no permission prompt is configured",
-		"Historical tool git failed [permission_denied]: no permission prompt is configured",
-		"file README.md",
-	} {
-		if got[index].Text != want || got[index].Kind != desktopstate.TimelineAssistant {
-			t.Fatalf("item %d = %#v, want assistant %q", index, got[index], want)
+	wantTools := []struct {
+		name, status, text string
+	}{
+		{"read", "failed", "[permission_denied]: no permission prompt is configured"},
+		{"git", "failed", "[permission_denied]: no permission prompt is configured"},
+	}
+	for index, want := range wantTools {
+		item := got[index]
+		if item.Kind != desktopstate.TimelineTool || item.Title != want.name || item.Status != want.status ||
+			item.Text != want.text || !item.Historical || item.Streaming {
+			t.Fatalf("item %d = %#v, want historical tool %q %s %q", index, item, want.name, want.status, want.text)
+		}
+	}
+	if last := got[2]; last.Kind != desktopstate.TimelineAssistant || last.Text != "file README.md" || last.Historical {
+		t.Fatalf("item 2 = %#v, want assistant message", last)
+	}
+}
+
+func TestHistoryReplayProjectsDiskUsageSessionAsExpandedToolItems(t *testing.T) {
+	controller := newTestController()
+	controller.state.ActiveSessionID = "session-1"
+	controller.histories["session-1"] = HistoryStateLoading
+
+	dfOutput := "Filesystem        Size    Used   Avail Capacity iused ifree %iused  Mounted on\n" +
+		"/dev/disk3s1     228Gi   203Gi   413Mi   100%    3.9M  4.2M   48%   /System/Volumes/Data\n"
+	homeOutput := "/Users/gg\ngg\nHOME: /Users/gg\n"
+	duOutput := "129G\t/Users/gg\n 36G\t/Users/gg/Library\n 16G\t/Users/gg/Documents\n"
+
+	controller.handleACPEvent(sessionChunkEvent("session-1", "user_message_chunk", "smell disk space, list top ten who use too much dispace"))
+	controller.handleACPEvent(sessionChunkEvent("session-1", "agent_message_chunk", "Historical tool bash result:\n"+dfOutput))
+	controller.handleACPEvent(sessionChunkEvent("session-1", "agent_message_chunk", "Historical tool bash result:\n"+homeOutput))
+	controller.handleACPEvent(sessionChunkEvent("session-1", "agent_message_chunk", "Historical tool bash result:\n"+duOutput))
+
+	controller.finishSessionHistoryLoad(controller.client, "session-1", nil)
+
+	got := controller.state.Sessions[0].Timeline
+	if len(got) != 4 {
+		t.Fatalf("timeline items = %d, want prompt + 3 historical bash tools: %#v", len(got), got)
+	}
+	if got[0].Kind != desktopstate.TimelineUser || got[0].Text != "smell disk space, list top ten who use too much dispace" {
+		t.Fatalf("prompt item = %#v", got[0])
+	}
+	wantOutputs := []string{dfOutput, homeOutput, duOutput}
+	for index, wantText := range wantOutputs {
+		item := got[index+1]
+		if item.Kind != desktopstate.TimelineTool || item.Title != "bash" || item.Status != "completed" ||
+			item.Text != wantText || !item.Historical || item.Streaming {
+			t.Fatalf("tool item %d = %#v, want expanded historical bash output", index, item)
+		}
+		if item.ID == "" {
+			t.Fatalf("tool item %d has empty ID", index)
 		}
 	}
 }

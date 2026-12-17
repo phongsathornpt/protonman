@@ -131,6 +131,10 @@ func (s *Shell) layoutToolItem(gtx layout.Context, sessionID string, index int, 
 		}
 	}
 
+	if item.Historical {
+		return s.layoutHistoricalToolItem(gtx, sessionID, index, item, cacheKey, toolKey, btn, statusLabel, statusColor, isFailed)
+	}
+
 	displayTitle := item.Title
 	if displayTitle == "" {
 		displayTitle = "Tool call"
@@ -241,6 +245,151 @@ func (s *Shell) layoutToolItem(gtx layout.Context, sessionID string, index int, 
 	})
 }
 
+func historicalToolPreview(text string) string {
+	line, _, _ := strings.Cut(strings.TrimSpace(text), "\n")
+	preview := strings.Join(strings.Fields(expandToolTabs(line, 8)), " ")
+	if preview == "" {
+		return "No output"
+	}
+	return preview
+}
+
+func (s *Shell) historicalButtonSurface(gtx layout.Context, btn *widget.Clickable, content layout.Widget) layout.Dimensions {
+	background := color.NRGBA{}
+	if btn.Pressed() {
+		background = s.theme.Colors.SurfaceContainerHigh
+	} else if btn.Hovered() {
+		background = s.theme.Colors.SurfaceContainerLow
+	}
+	if background.A == 0 {
+		return content(gtx)
+	}
+	return s.roundedSurface(gtx, shapeSmall, background, content)
+}
+
+func (s *Shell) layoutHistoricalToolHeader(gtx layout.Context, displayTitle string, icon uikit.IconKind, statusLabel string, statusColor color.NRGBA, isFailed bool, chevron uikit.IconKind) layout.Dimensions {
+	statusTextColor := s.theme.Colors.OnSurfaceVariant
+	if isFailed {
+		statusTextColor = statusColor
+	}
+	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return uikit.LayoutActionIcon(gtx, icon, 12, s.theme.Colors.OnSurfaceVariant)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return uikit.Inset{Left: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return s.layoutLabel(gtx, displayTitle, textLabelSmall, font.Medium, s.theme.Colors.OnSurface, 1)
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return uikit.Inset{Left: 9}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return s.statusDot(gtx, statusColor, 5)
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return uikit.Inset{Left: 5}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return s.layoutLabel(gtx, statusLabel, textLabelSmall, font.Normal, statusTextColor, 1)
+						})
+					}),
+				)
+			})
+		}),
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return layout.Spacer{}.Layout(gtx) }),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return uikit.Inset{Left: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return uikit.LayoutActionIcon(gtx, chevron, 12, s.theme.Colors.OnSurfaceVariant)
+			})
+		}),
+	)
+}
+
+// layoutHistoricalToolItem renders a replayed historical tool result as a
+// compact disclosure row: a quiet header plus a one-line mono preview when
+// collapsed, expanding inline to the full tab-aligned output without nested
+// card borders.
+func (s *Shell) layoutHistoricalToolItem(gtx layout.Context, sessionID string, index int, item desktopstate.TimelineItem, cacheKey conversationCacheKey, toolKey string, btn *widget.Clickable, statusLabel string, statusColor color.NRGBA, isFailed bool) layout.Dimensions {
+	displayTitle := item.Title
+	if displayTitle == "" {
+		displayTitle = "Tool call"
+	}
+	icon := toolCategoryIcon(item.Title)
+	expanded := s.toolExpanded[toolKey]
+	chevron := uikit.KindChevronRight
+	if expanded {
+		chevron = uikit.KindChevronDown
+	}
+	padded := func(content layout.Widget) layout.Widget {
+		return func(gtx layout.Context) layout.Dimensions {
+			return uikit.Inset{Top: 4, Bottom: 4, Left: 16, Right: 16}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return content(gtx)
+			})
+		}
+	}
+	headerButton := func(gtx layout.Context, includePreview bool) layout.Dimensions {
+		if includePreview {
+			gtx.Constraints.Min.Y = gtx.Dp(28)
+		} else {
+			gtx.Constraints.Min.Y = gtx.Dp(26)
+		}
+		dims := btn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			semantic.Button.Add(gtx.Ops)
+			semantic.DescriptionOp(s.conversationDescription(cacheKey, item)).Add(gtx.Ops)
+			content := func(gtx layout.Context) layout.Dimensions {
+				return uikit.Inset{Top: 3, Bottom: 3, Left: 6, Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					children := []layout.FlexChild{
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return s.layoutHistoricalToolHeader(gtx, displayTitle, icon, statusLabel, statusColor, isFailed, chevron)
+						}),
+					}
+					if includePreview {
+						children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return uikit.Inset{Top: 5, Left: 18, Right: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return s.layoutMonoLabel(gtx, historicalToolPreview(item.Text), textBodySmall, font.Normal,
+									uikit.WithAlpha(s.theme.Colors.OnSurfaceVariant, 0.78), 1)
+							})
+						}))
+					}
+					return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+				})
+			}
+			return s.historicalButtonSurface(gtx, btn, content)
+		})
+		if gtx.Focused(btn) {
+			widget.Border{Color: s.theme.Colors.Primary, CornerRadius: shapeSmall, Width: 1}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return dims
+			})
+		}
+		return dims
+	}
+
+	return padded(func(gtx layout.Context) layout.Dimensions {
+		if !expanded {
+			return headerButton(gtx, true)
+		}
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						return headerButton(gtx, false)
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return s.layoutMessageCopyButton(gtx, conversationButtonKey(sessionID, "historical-copy", index, item), item.Text)
+					}),
+				)
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return uikit.Inset{Top: 6, Left: 24, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					if strings.TrimSpace(item.Text) == "" {
+						return s.layoutLabel(gtx, "No output", textBodySmall, font.Normal, s.theme.Colors.OnSurfaceVariant, 1)
+					}
+					return s.layoutToolText(gtx, cacheKey, item.Text, item.Rev, 0)
+				})
+			}),
+		)
+	})(gtx)
+}
+
 type toolOutputPageButtons struct {
 	previous widget.Clickable
 	next     widget.Clickable
@@ -303,6 +452,7 @@ func parseNumberedLines(text string) (lines []numberedLine, numbered bool) {
 		if lines[i].number != "" {
 			lines[i].number = strings.Repeat(" ", maxDigits-len(lines[i].number)) + lines[i].number
 		}
+		lines[i].text = expandToolTabs(lines[i].text, 8)
 	}
 	return lines, true
 }
@@ -405,7 +555,7 @@ func (s *Shell) layoutToolText(gtx layout.Context, key conversationCacheKey, tex
 		}
 	}
 	lines, numbered := parseNumberedLines(text)
-	entry := toolTextCacheEntry{rev: rev, numbered: numbered, lines: lines, plain: breakOpportunities(text)}
+	entry := toolTextCacheEntry{rev: rev, numbered: numbered, lines: lines, plain: breakOpportunities(expandToolTabs(text, 8))}
 	if rev != 0 {
 		s.numberedTextCache.Put(key, entry)
 	}
@@ -421,6 +571,41 @@ func (s *Shell) renderToolText(gtx layout.Context, entry toolTextCacheEntry, max
 		return s.layoutNumberedText(gtx, lines)
 	}
 	return s.layoutMonoLabel(gtx, entry.plain, textBodySmall, font.Normal, s.theme.Colors.OnSurfaceVariant, maxLines)
+}
+
+// expandToolTabs converts terminal tabs to deterministic monospace columns.
+// Gio's shaper drops tab glyphs, which collapses column-separated output such
+// as `du -sh` directory sizes into unreadable adjacent text.
+func expandToolTabs(text string, tabWidth int) string {
+	if tabWidth <= 0 {
+		tabWidth = 8
+	}
+	if !strings.ContainsRune(text, '\t') {
+		return text
+	}
+	var out strings.Builder
+	out.Grow(len(text) + 16)
+	column := 0
+	for _, r := range text {
+		switch r {
+		case '\n':
+			out.WriteRune(r)
+			column = 0
+		case '\t':
+			spaces := tabWidth - column%tabWidth
+			if spaces == 0 {
+				spaces = tabWidth
+			}
+			out.WriteString(strings.Repeat(" ", spaces))
+			column += spaces
+		default:
+			out.WriteRune(r)
+			if r != '\r' {
+				column++
+			}
+		}
+	}
+	return out.String()
 }
 
 // breakOpportunities inserts zero-width spaces after slashes in long text so
@@ -581,8 +766,9 @@ func (s *Shell) layoutDiffToolItem(gtx layout.Context, cacheKey conversationCach
 		// re-render their line list on every frame while scrolling through
 		// history, which dominated frame cost in diff-heavy sessions.
 		// Failed edits default expanded (like plain tools) so the failure
-		// output is visible without hunting for the chevron.
-		expanded = isFailed
+		// output is visible without hunting for the chevron. Historical
+		// results stay expanded because they are replayed evidence.
+		expanded = isFailed || item.Historical
 	}
 
 	chevron := uikit.KindChevronRight

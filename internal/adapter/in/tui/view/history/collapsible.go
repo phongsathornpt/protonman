@@ -53,6 +53,8 @@ func (s *HistoryState) SetHighlightedCell(target CollapsibleCell) {
 			c.Highlighted = (target != nil && c == target)
 		case *AgentRunCell:
 			c.Highlighted = (target != nil && c == target)
+		case *HistoricalToolCell:
+			c.Highlighted = (target != nil && c == target)
 		}
 	}
 	for _, cell := range s.committed {

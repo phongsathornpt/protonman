@@ -214,6 +214,7 @@ See [SECURITY.md](SECURITY.md) and [docs/architecture.md](docs/architecture.md) 
 The terminal UI uses a Catppuccin Mocha palette aligned with the desktop app: mauve primary accent, blue info, green/yellow/red state colors, and subtle rounded card borders.
 
 - **Question cards** (`askQuestion`): numbered flat options with the recommended choice first, inline `Other (write your answer)`, multi-select support, and right-aligned Skip/Back/Next/Submit actions.
+- **Historical tool results**: replayed legacy `Historical tool …` results use compact disclosure rows with a one-line preview. Click a row, or press `Esc` for transcript navigation and `j`/`k` plus `Space`/`Enter`, to expand the full tab-aligned output inline.
 - **Provider and model settings**: below-composer panes mirror the composer width with a separating gap so the draft stays visible; blocking cards such as the provider editor and question card center vertically in normal terminals. Provider rows surface `current`, `saved`, and `needs key`; the editor shows full field labels, focused-field highlighting, and right-aligned primary actions.
 - **Responsive layout**: normal, compact, and tiny modes adapt card width, visible list rows, help/status text, and panel placement so the frame stays within the terminal height. Tiny terminals use borderless compact cards.
 - **TUI icons**: choose `auto`, `unicode`, or `ascii` with `PROTONMAN_ICONS`; see [TUI icon profiles](docs/tui-icons.md).

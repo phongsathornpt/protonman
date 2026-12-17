@@ -3,11 +3,16 @@
 package shell
 
 import (
+	"image"
+	"image/color"
 	"strings"
 	"testing"
 
+	"gioui.org/layout"
 	"gioui.org/x/markdown"
 	"gioui.org/x/richtext"
+
+	desktopstate "github.com/phongsathornpt/protonman/internal/feature/desktop"
 )
 
 func renderSpanContents(t *testing.T, source string) string {
@@ -92,5 +97,67 @@ func TestMarkdownSpanPostprocessingKeepsSpacingAndLineBreaks(t *testing.T) {
 	}
 	if got, want := joined.String(), "Commit Cart/Product now\nNext → line\n"; got != want {
 		t.Fatalf("postprocessed span text = %q, want %q", got, want)
+	}
+}
+
+func TestCoalesceMarkdownSpansMergesAdjacentSameStyle(t *testing.T) {
+	spans := []richtext.SpanStyle{
+		{Content: "one "},
+		{Content: "two"},
+		{Content: "", Size: 15},
+		{Content: "code", Size: 15},
+		{Content: " three", Size: 15},
+	}
+	got := coalesceMarkdownSpans(spans)
+	if len(got) != 2 {
+		t.Fatalf("coalesced spans = %d, want 2: %#v", len(got), got)
+	}
+	if got[0].Content != "one two" || got[1].Content != "code three" {
+		t.Fatalf("coalesced contents = %#v", got)
+	}
+}
+
+func TestMarkdownLineBreakSpansIsolateNewlines(t *testing.T) {
+	for _, text := range []string{"first\nsecond", "first\nบรรทัด"} {
+		spans := splitMarkdownLineBreakSpans([]richtext.SpanStyle{{Content: text}})
+		if len(spans) < 3 {
+			t.Fatalf("newline in %q was not isolated: %#v", text, spans)
+		}
+		foundDedicated := false
+		var joined strings.Builder
+		for _, span := range spans {
+			if strings.ContainsRune(span.Content, '\n') && span.Content != "\n" {
+				t.Fatalf("span %q still mixes text and newline", span.Content)
+			}
+			if span.Content == "\n" {
+				foundDedicated = true
+			}
+			joined.WriteString(span.Content)
+		}
+		if !foundDedicated || joined.String() != text {
+			t.Fatalf("split spans for %q = %#v", text, spans)
+		}
+	}
+}
+
+func TestMarkdownSpanBudgetFallsBackToPagedPreview(t *testing.T) {
+	view := New(NewTheme("dark"), Bindings{})
+	key := conversationCacheKey{sessionID: "session", itemID: "dense-spans", kind: desktopstate.TimelineAssistant}
+	source := strings.Repeat("**a** `b` ", 700)
+	if len(source) >= maxMarkdownRenderBytes {
+		t.Fatalf("fixture too large: %d bytes", len(source))
+	}
+	gtx, _, _ := layoutTestContext(840, 600)
+	gtx.Constraints = layout.Constraints{Max: image.Pt(840, 600)}
+	view.layoutMarkdown(gtx, key, source, color.NRGBA{})
+	cached, ok := view.conversationCache[key]
+	if !ok || !cached.paged || len(cached.spans) != 0 {
+		t.Fatalf("dense span markdown cache = %#v, want paged fallback", cached)
+	}
+	// A second frame reuses the paged decision without reparsing markdown.
+	beforeBytes := view.conversationCacheBytes
+	view.layoutMarkdown(gtx, key, source, color.NRGBA{})
+	if view.conversationCacheBytes != beforeBytes {
+		t.Fatalf("paged fallback cache changed on reuse: bytes=%d want %d", view.conversationCacheBytes, beforeBytes)
 	}
 }

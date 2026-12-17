@@ -76,6 +76,14 @@ func TestMergeTimelineItemPreservesSparseFields(t *testing.T) {
 	}
 }
 
+func TestMergeTimelineItemPreservesHistoricalMarker(t *testing.T) {
+	previous := TimelineItem{Kind: TimelineTool, ID: "call-1", Title: "bash", Historical: true}
+	got := MergeTimelineItem(previous, TimelineItem{Kind: TimelineTool, ID: "call-1", Status: "completed"})
+	if !got.Historical {
+		t.Fatalf("merge dropped historical marker: %#v", got)
+	}
+}
+
 func TestMergeTimelineItemConcatenatesMessageChunks(t *testing.T) {
 	previous := TimelineItem{Kind: TimelineAssistant, ID: "message-1", Text: "Hello", Streaming: true}
 	next := TimelineItem{Kind: TimelineAssistant, ID: "message-1", Text: " world", Streaming: true}
