@@ -12,7 +12,6 @@ import (
 	"charm.land/bubbles/v2/list"
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/modelpicker"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/paneutil"
 	providerdomain "github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/provider"
@@ -672,22 +671,19 @@ func (v *providerPaneView) Render(ctx paneRenderContext) string {
 			}
 		}
 		title := "Select Model"
-		return renderProviderModal(ctx, accentAssistant, paneSection(title, listRows, help, status, providerModalContentWidth(ctx)+4))
+		return renderProviderModal(ctx, accentAssistant, settingsSection(title, listRows, help, status, providerModalContentWidth(ctx)))
 	}
 	rows, tone := providerpane.ProviderEditorRows(providerEditorSnapshot(ctx, v))
-	if len(rows) > 1 && layoutModeForHeight(ctx.height) != layoutTiny {
-		rows = appendPaneGroup(rows[:1], rows[1:]...)
-	}
 	help := providerEditorKeyboardHelp(providerModalContentWidth(ctx), v.state, v.isEditing, v.activateOnSave)
 	if help != "" {
 		rows = appendPaneGroup(rows, help)
 	}
-	status := strings.TrimSpace(v.nameInput.Value())
+	status := ""
 	if v.isEditing && !v.activateOnSave && v.state == providerStateInput {
-		status = strings.TrimSpace(status + " · active stays")
+		status = "active stays"
 	}
 	if status != "" {
-		rows = append(rows, paneRightStatus(providerModalContentWidth(ctx)+4, status))
+		rows = append(rows, paneRightStatus(providerModalContentWidth(ctx), status))
 	}
 	return renderProviderModal(ctx, paneToneColor(tone), rows)
 }
@@ -695,13 +691,13 @@ func (v *providerPaneView) Render(ctx paneRenderContext) string {
 func providerEditorKeyboardHelp(width int, state providerPaneState, editing, activateOnSave bool) string {
 	switch state {
 	case providerStateFetching:
-		return paneKeyboardHelp(width, "esc", "Cancel")
+		return settingsActionFooter(width, "", settingsActionItem{key: "esc", label: "Cancel"})
 	case providerStateConfirmOverwrite:
-		return paneKeyboardHelp(width, "enter", "Overwrite", "esc", "Go Back", "ctrl+c", "Cancel")
+		return settingsActionFooter(width, "", settingsActionItem{key: "esc", label: "Go Back"}, settingsActionItem{key: "enter", label: "Overwrite", primary: true})
 	case providerStateSaveError:
-		return paneKeyboardHelp(width, "enter", "Retry", "esc", "Go Back", "ctrl+c", "Cancel")
+		return settingsActionFooter(width, "", settingsActionItem{key: "esc", label: "Go Back"}, settingsActionItem{key: "enter", label: "Retry", primary: true})
 	case providerStateError:
-		return paneKeyboardHelp(width, "enter", "Go Back", "esc", "Go Back")
+		return settingsActionFooter(width, "", settingsActionItem{key: "enter/esc", label: "Go Back", primary: true})
 	case providerStateSaving:
 		return ""
 	default:
@@ -709,12 +705,12 @@ func providerEditorKeyboardHelp(width int, state providerPaneState, editing, act
 		if editing && !activateOnSave {
 			action = "Save"
 		}
-		return paneKeyboardHelp(width, "tab", "Fields", "enter", action, "esc", "Go Back")
+		return settingsActionFooter(width, "tab fields", settingsActionItem{key: "esc", label: "Go Back"}, settingsActionItem{key: "enter", label: action, primary: true})
 	}
 }
 
-func (v *providerPaneView) resizeInputs(width int) {
-	inputWidth := max(1, width-18)
+func (v *providerPaneView) resizeInputs(width, height int) {
+	inputWidth := max(1, settingsCardInnerWidthForSize(width, height)-2)
 	v.nameInput.SetWidth(inputWidth)
 	v.endpointInput.SetWidth(inputWidth)
 	v.apiKeyInput.SetWidth(inputWidth)
@@ -724,7 +720,7 @@ func (v *providerPaneView) resize(width, height int) {
 	if v == nil {
 		return
 	}
-	v.resizeInputs(width)
+	v.resizeInputs(width, height)
 	if v.state != providerStateSelectModel {
 		return
 	}
@@ -744,7 +740,7 @@ func providerEditorSnapshot(ctx paneRenderContext, v *providerPaneView) provider
 		return providerpane.ProviderEditorSnapshot{}
 	}
 	fieldErrors := [3]string{v.fieldErrors[providerFieldName], v.fieldErrors[providerFieldEndpoint], v.fieldErrors[providerFieldAPIKey]}
-	return providerpane.ProviderEditorSnapshot{Width: ctx.width, Height: ctx.height, State: providerEditorPaneState(v.state), Name: v.nameInput.Value(), Endpoint: v.endpointInput.Value(), Spinner: ctx.spinner, UserConfigPath: appdirs.UserConfigDisplay(), ErrorMessage: v.errorMessage, IsEditing: v.isEditing, ActivateOnSave: v.activateOnSave, ProviderType: v.providerType, ProtocolLabel: v.protocolLabel(), RequiresAPIKey: v.requiresAPIKey, NameInput: v.nameInput.View(), EndpointInput: v.endpointInput.View(), APIKeyInput: v.apiKeyInput.View(), FieldErrors: fieldErrors}
+	return providerpane.ProviderEditorSnapshot{Width: ctx.width, Height: ctx.height, State: providerEditorPaneState(v.state), Name: v.nameInput.Value(), Endpoint: v.endpointInput.Value(), Spinner: ctx.spinner, UserConfigPath: appdirs.UserConfigDisplay(), ErrorMessage: v.errorMessage, IsEditing: v.isEditing, ActivateOnSave: v.activateOnSave, ProviderType: v.providerType, ProtocolLabel: v.protocolLabel(), RequiresAPIKey: v.requiresAPIKey, FocusField: v.focusIndex, NameInput: v.nameInput.View(), EndpointInput: v.endpointInput.View(), APIKeyInput: v.apiKeyInput.View(), FieldErrors: fieldErrors}
 }
 
 func providerEditorPaneState(state providerPaneState) providerpane.ProviderEditorState {
@@ -765,19 +761,9 @@ func providerEditorPaneState(state providerPaneState) providerpane.ProviderEdito
 }
 
 func renderProviderModal(ctx paneRenderContext, border color.Color, rows []string) string {
-	contentWidth := providerModalContentWidth(ctx)
-	wrappedRows := make([]string, 0, len(rows))
-	for _, row := range rows {
-		if row == "" || lipgloss.Width(row) <= contentWidth {
-			wrappedRows = append(wrappedRows, row)
-			continue
-		}
-		wrappedRows = append(wrappedRows, strings.Split(wrapWords(row, contentWidth), "\n")...)
-	}
-	return renderModalRows(ctx, border, wrappedRows)
+	return renderBlockingSettingsCard(ctx, border, rows)
 }
 
 func providerModalContentWidth(ctx paneRenderContext) int {
-	// Modal inset: 4 outer + 6 inner; max(1, max(1, ctx.width-4)-6) == max(1, ctx.width-10).
-	return max(1, ctx.width-10)
+	return settingsCardInnerWidth(ctx)
 }

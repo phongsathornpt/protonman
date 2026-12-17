@@ -70,6 +70,9 @@ func (m *bubbleModel) computeLiveView() string {
 			parts = append(parts, frame.composer)
 		}
 		if frame.top != "" {
+			if frame.paneGap {
+				parts = append(parts, "")
+			}
 			parts = append(parts, frame.top)
 		}
 	} else {
@@ -299,6 +302,7 @@ type frameLayout struct {
 	top        string
 	composer   string
 	footer     string
+	paneGap    bool
 	height     int
 }
 
@@ -308,6 +312,20 @@ func (m *bubbleModel) layoutProfile() panecommon.Profile {
 	}
 	hasBottomView := m.panes.bottom != nil && m.panes.bottom.top() != nil
 	return panecommon.ResolveProfile(m.layout.width, m.layout.height, hasBottomView)
+}
+
+func (m *bubbleModel) paneComposerGap(frame frameLayout) bool {
+	if m == nil || m.panes.bottom == nil || !m.panes.bottom.composerVisible() {
+		return false
+	}
+	if frame.top == "" || frame.composer == "" {
+		return false
+	}
+	if panecommon.ModeForSize(m.layout.width, m.layout.height) == panecommon.LayoutTiny || m.layout.width < 24 {
+		return false
+	}
+	top := m.panes.bottom.top()
+	return top != nil && top.PresentationMode() == paneBelowComposer
 }
 
 func (m *bubbleModel) buildFrameLayout() frameLayout {
@@ -340,6 +358,12 @@ func (m *bubbleModel) buildFrameLayout() frameLayout {
 		if part != "" {
 			frame.height += lipgloss.Height(part)
 		}
+	}
+	// Reserve the separator row only when a transcript row still fits;
+	// compact terminals otherwise overflow by one row.
+	if m.paneComposerGap(frame) && frame.height+2 <= m.layout.height {
+		frame.paneGap = true
+		frame.height++
 	}
 	if profile.Mode == panecommon.LayoutTiny || m.layout.width < 24 || !m.panes.bottom.composerVisible() {
 		if frame.footer != "" {

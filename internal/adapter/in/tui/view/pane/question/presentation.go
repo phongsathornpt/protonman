@@ -4,10 +4,13 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/charmbracelet/x/ansi"
 	panecommon "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/pane/common"
 	tuistyle "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/style"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/textview"
 )
+
+const questionCardMaxWidth = 76
 
 // QuestionSnapshot captures the state of the question prompt for rendering.
 type QuestionSnapshot struct {
@@ -32,127 +35,259 @@ type QuestionRender struct {
 	Tone panecommon.Tone
 }
 
-// QuestionView renders the question modal rows.
+// QuestionView renders the question card following the Antigravity pattern:
+// a rounded card with a flat numbered option list, recommended option first,
+// an inline Other row, and right-aligned Skip/Submit actions.
 func QuestionView(snapshot QuestionSnapshot) QuestionRender {
-	contentWidth := max(1, snapshot.Width-8)
-	titleStyle := tuistyle.UserStyle
-	if snapshot.Tone == panecommon.ToneAssistant {
-		titleStyle = tuistyle.AssistantStyle
+	width := snapshot.Width
+	height := snapshot.Height
+	mode := panecommon.ModeForSize(width, height)
+	tiny := mode == panecommon.LayoutTiny
+
+	innerWidth := max(1, width-8)
+	cardWidth := innerWidth
+	leftPad := 0
+	if !tiny {
+		outerAvailable := max(1, width-6)
+		cardWidth = min(outerAvailable, questionCardMaxWidth)
+		innerWidth = max(1, cardWidth-4)
+		leftPad = max(0, (outerAvailable-cardWidth)/2)
 	}
 
-	mode := panecommon.ModeForSize(snapshot.Width, snapshot.Height)
-	rows := make([]string, 0, 16)
-
-	// Title
-	titleText := "Question from Assistant"
-	if snapshot.TotalQuestions > 1 {
-		titleText = fmt.Sprintf("Question %d of %d", snapshot.QuestionIndex+1, snapshot.TotalQuestions)
-	}
-	rows = append(rows, titleStyle.Render(titleText))
-
-	// Question text
-	qLines := textview.WrapLines(snapshot.Question, contentWidth)
-	maxQLines := 4
-	if mode == panecommon.LayoutCompact {
-		maxQLines = 2
-	}
-	if len(qLines) > maxQLines {
-		qLines = append(qLines[:maxQLines], textview.TruncateEllipsis("...", contentWidth))
-	}
-	for _, l := range qLines {
-		rows = append(rows, tuistyle.BodyStyle.Render(l))
-	}
-	rows = append(rows, "")
-
-	hasOptions := len(snapshot.Options) > 0
-
-	if snapshot.WriteInMode || !hasOptions {
-		// Render text input prompt
-		promptLabel := "Your answer: "
-		if hasOptions {
-			promptLabel = "Custom answer: "
-		}
-		inputText := snapshot.WriteInText
-		cursor := "_"
-		rows = append(rows, tuistyle.GlyphPrompt+" "+titleStyle.Render(promptLabel)+inputText+tuistyle.FocusStyle.Render(cursor))
-		rows = append(rows, "")
-		help := "enter: submit · esc: "
-		if hasOptions {
-			help += "cancel write-in"
-		} else {
-			help += "decline"
-		}
-		rows = append(rows, tuistyle.MutedStyle.Render(help))
+	rows := renderQuestionRows(snapshot, innerWidth, tiny, mode)
+	if tiny {
 		return QuestionRender{Rows: rows, Tone: snapshot.Tone}
 	}
 
-	// Render Options
-	for i, opt := range snapshot.Options {
-		isCursor := i == snapshot.Index
-		cursor := "  "
-		if isCursor {
-			cursor = tuistyle.GlyphPrompt + " "
+	borderStyle := tuistyle.QuestionBorderStyle
+	top := borderStyle.Render("╭" + strings.Repeat("─", max(0, cardWidth-2)) + "╮")
+	bottom := borderStyle.Render("╰" + strings.Repeat("─", max(0, cardWidth-2)) + "╯")
+	card := make([]string, 0, len(rows)+2)
+	card = append(card, top)
+	for _, row := range rows {
+		if ansi.StringWidth(row) > innerWidth {
+			row = ansi.Truncate(row, innerWidth, "")
 		}
-
-		check := ""
-		if snapshot.Multiple {
-			if snapshot.Selected[i] {
-				check = "[x] "
-			} else {
-				check = "[ ] "
-			}
+		if pad := innerWidth - ansi.StringWidth(row); pad > 0 {
+			row += strings.Repeat(" ", pad)
 		}
-
-		shortcut := ""
-		if i < 9 {
-			shortcut = fmt.Sprintf("[%d] ", i+1)
-		}
-
-		optLabel := opt
-		if (snapshot.Recommended != "" && (opt == snapshot.Recommended || strings.EqualFold(opt, snapshot.Recommended))) || strings.Contains(opt, "(Recommended)") {
-			if !strings.Contains(optLabel, "(Recommended)") {
-				optLabel += " (Recommended)"
-			}
-		}
-
-		line := textview.TruncateEllipsis(cursor+shortcut+check+optLabel, contentWidth)
-		if isCursor {
-			rows = append(rows, tuistyle.SelectionStyle.Render(line))
-		} else {
-			rows = append(rows, tuistyle.MutedStyle.Render(line))
+		card = append(card, borderStyle.Render("│")+" "+row+" "+borderStyle.Render("│"))
+	}
+	card = append(card, bottom)
+	if leftPad > 0 {
+		pad := strings.Repeat(" ", leftPad)
+		for i := range card {
+			card[i] = pad + card[i]
 		}
 	}
+	return QuestionRender{Rows: card, Tone: snapshot.Tone}
+}
 
-	// Write-in option row
-	writeInIdx := len(snapshot.Options)
-	isWriteInCursor := snapshot.Index == writeInIdx
-	wCursor := "  "
-	if isWriteInCursor {
-		wCursor = tuistyle.GlyphPrompt + " "
-	}
-	wLine := textview.TruncateEllipsis(wCursor+"[W] Write custom response...", contentWidth)
-	if isWriteInCursor {
-		rows = append(rows, tuistyle.SelectionStyle.Render(wLine))
-	} else {
-		rows = append(rows, tuistyle.MutedStyle.Render(wLine))
-	}
+func renderQuestionRows(snapshot QuestionSnapshot, width int, tiny bool, mode panecommon.LayoutMode) []string {
+	rows := make([]string, 0, 14)
+	options := snapshot.Options
+	hasOptions := len(options) > 0
+	multiple := snapshot.Multiple
 
-	rows = append(rows, "")
-	helpParts := []string{"↑/↓: move", "1-N: pick"}
-	if snapshot.Multiple {
-		helpParts = append(helpParts, "space: toggle")
-	}
-	helpParts = append(helpParts, "w: write-in", "enter: confirm")
+	eyebrow := "Agent question"
 	if snapshot.TotalQuestions > 1 {
-		if snapshot.QuestionIndex > 0 {
-			helpParts = append(helpParts, "esc/←: back")
-		} else {
-			helpParts = append(helpParts, "esc: decline")
-		}
-	} else {
-		helpParts = append(helpParts, "esc: decline")
+		eyebrow = "Agent interview"
 	}
-	rows = append(rows, tuistyle.MutedStyle.Render(strings.Join(helpParts, " · ")))
+	headerLeft := tuistyle.QuestionHeaderStyle.Render("? " + eyebrow)
+	headerRight := ""
+	if snapshot.TotalQuestions > 1 {
+		headerRight = tuistyle.QuestionSubtitleStyle.Render(fmt.Sprintf("Question %d of %d", snapshot.QuestionIndex+1, snapshot.TotalQuestions))
+	}
+	rows = append(rows, alignQuestionLine(headerLeft, headerRight, width))
 
-	return QuestionRender{Rows: rows, Tone: snapshot.Tone}
+	maxQLines := 4
+	if mode == panecommon.LayoutCompact || tiny {
+		maxQLines = 2
+	}
+	qLines := textview.WrapLines(snapshot.Question, width)
+	if len(qLines) > maxQLines {
+		qLines = append([]string(nil), qLines[:maxQLines]...)
+		last := qLines[len(qLines)-1]
+		if maxQLines == 1 {
+			last = ""
+		}
+		qLines[len(qLines)-1] = textview.TruncateEllipsis(last+"…", width)
+	}
+	for _, line := range qLines {
+		rows = append(rows, tuistyle.QuestionPromptStyle.Render(line))
+	}
+	if multiple && !tiny {
+		rows = append(rows, tuistyle.QuestionSubtitleStyle.Render("Select all that apply"))
+	}
+	if !tiny {
+		rows = append(rows, "")
+	}
+
+	inputRow := func(marker bool, shortcut string, label, text string, mutedLabel bool) string {
+		cursor := "  "
+		if marker {
+			cursor = tuistyle.SelectionStyle.Render(tuistyle.GlyphPrompt)
+		}
+		prefixPlain := plainPromptMarker(marker) + shortcut
+		avail := max(1, width-ansi.StringWidth(prefixPlain)-2)
+		text = textview.TruncateEllipsis(text, avail)
+		labelStyle := tuistyle.BodyStyle
+		if mutedLabel {
+			labelStyle = tuistyle.MutedStyle
+		}
+		if marker && !mutedLabel {
+			labelStyle = tuistyle.SelectionStyle
+		} else if marker {
+			labelStyle = tuistyle.SelectionStyle
+		}
+		return cursor + tuistyle.MutedStyle.Render(shortcut) + labelStyle.Render(label+text) + tuistyle.SelectionStyle.Render("_")
+	}
+
+	if snapshot.WriteInMode || !hasOptions {
+		if hasOptions {
+			// Keep the numbered choices visible and turn the Other row into an
+			// inline input field, matching the Antigravity card.
+			for i, opt := range options {
+				selected := snapshot.Selected != nil && snapshot.Selected[i]
+				recommended := snapshot.Recommended != "" && (opt == snapshot.Recommended || strings.EqualFold(opt, snapshot.Recommended) || strings.Contains(opt, "(Recommended)"))
+				rows = append(rows, renderQuestionOption(width, i+1, opt, selected, multiple, recommended, false, !tiny))
+			}
+			otherNumber := fmt.Sprintf("[%d] ", len(options)+1)
+			rows = append(rows, inputRow(true, otherNumber, "Other (write your answer): ", snapshot.WriteInText, false))
+		} else {
+			rows = append(rows, inputRow(true, "", "Your answer: ", snapshot.WriteInText, false))
+		}
+		if !tiny {
+			rows = append(rows, "")
+		}
+		rows = append(rows, renderQuestionFooter(snapshot, width, tiny, true))
+		return rows
+	}
+
+	for i, opt := range options {
+		selected := snapshot.Selected != nil && snapshot.Selected[i]
+		recommended := snapshot.Recommended != "" && (opt == snapshot.Recommended || strings.EqualFold(opt, snapshot.Recommended) || strings.Contains(opt, "(Recommended)"))
+		rows = append(rows, renderQuestionOption(width, i+1, opt, selected, multiple, recommended, i == snapshot.Index, !tiny))
+	}
+	// Inline Other option as the final numbered row.
+	otherNumber := len(options) + 1
+	otherSelected := snapshot.Index == len(options)
+	rows = append(rows, renderQuestionOption(width, otherNumber, "Other (write your answer)", false, false, false, otherSelected, !tiny))
+
+	if !tiny {
+		rows = append(rows, "")
+	}
+	rows = append(rows, renderQuestionFooter(snapshot, width, tiny, false))
+	return rows
+}
+
+func plainPromptMarker(marker bool) string {
+	if marker {
+		return tuistyle.GlyphPrompt
+	}
+	return "  "
+}
+
+func renderQuestionOption(width, number int, label string, selected, multiple, recommended, cursor, showShortcut bool) string {
+	shortcut := ""
+	if showShortcut && number <= 9 {
+		shortcut = fmt.Sprintf("[%d] ", number)
+	}
+	check := ""
+	if multiple {
+		if selected {
+			check = "[x] "
+		} else {
+			check = "[ ] "
+		}
+	}
+	prefixPlain := plainPromptMarker(cursor) + shortcut + check
+	labelPlain := label
+	if recommended && !strings.Contains(labelPlain, "(Recommended)") {
+		labelPlain = "(Recommended) " + labelPlain
+	}
+	labelWidth := max(1, width-ansi.StringWidth(prefixPlain))
+	labelPlain = textview.TruncateEllipsis(labelPlain, labelWidth)
+	if label == "Other (write your answer)" && !cursor {
+		// Match the reference's muted Other row when not focused.
+		labelPlain = textview.TruncateEllipsis(label, labelWidth)
+	}
+
+	cursorText := "  "
+	if cursor {
+		cursorText = tuistyle.SelectionStyle.Render(tuistyle.GlyphPrompt)
+	}
+	shortcutText := tuistyle.MutedStyle.Render(shortcut)
+	checkText := tuistyle.MutedStyle.Render(check)
+	labelStyle := tuistyle.BodyStyle
+	otherMuted := label == "Other (write your answer)" && !cursor && !selected
+	if selected || cursor {
+		labelStyle = tuistyle.SelectionStyle
+	} else if otherMuted {
+		labelStyle = tuistyle.MutedStyle
+	}
+	return cursorText + shortcutText + checkText + labelStyle.Render(labelPlain)
+}
+
+func renderQuestionFooter(snapshot QuestionSnapshot, width int, tiny, writeInMode bool) string {
+	hasOptions := len(snapshot.Options) > 0
+	skipLabel := "Skip"
+	if snapshot.TotalQuestions > 1 && snapshot.QuestionIndex > 0 && !writeInMode {
+		skipLabel = "Back"
+	}
+	if writeInMode && hasOptions {
+		skipLabel = "Cancel"
+	}
+	primaryLabel := "Submit"
+	if snapshot.TotalQuestions > 1 && snapshot.QuestionIndex < snapshot.TotalQuestions-1 {
+		primaryLabel = "Next"
+	}
+
+	skipKey := "esc"
+	if skipLabel == "Back" {
+		skipKey = "esc/←"
+	}
+	skipText := tuistyle.MutedStyle.Render(skipLabel + " " + skipKey)
+	primaryText := tuistyle.QuestionActionStyle.Render(primaryLabel) + " " + tuistyle.MutedStyle.Render("enter")
+	right := skipText + "   " + primaryText
+
+	hint := "↑/↓ move · 1-N pick"
+	if snapshot.Multiple && !writeInMode {
+		hint = "↑/↓ move · 1-N pick · space toggle"
+	}
+	if writeInMode || !hasOptions {
+		hint = "type answer"
+	}
+	if tiny {
+		hint = ""
+	}
+	left := tuistyle.MutedStyle.Render(hint)
+	return alignQuestionLine(left, right, width)
+}
+
+func alignQuestionLine(left, right string, width int) string {
+	if width < 1 {
+		return ""
+	}
+	if right == "" {
+		if ansi.StringWidth(left) > width {
+			return ansi.Truncate(left, width, "")
+		}
+		return left
+	}
+	rw := ansi.StringWidth(right)
+	if rw >= width {
+		return ansi.Truncate(right, width, "")
+	}
+	lw := ansi.StringWidth(left)
+	if lw+rw+1 > width {
+		limit := max(0, width-rw-1)
+		if limit == 0 {
+			return strings.Repeat(" ", max(0, width-rw)) + right
+		}
+		left = ansi.Truncate(left, limit, "")
+		lw = ansi.StringWidth(left)
+	}
+	gap := max(1, width-lw-rw)
+	return left + strings.Repeat(" ", gap) + right
 }
