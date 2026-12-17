@@ -22,6 +22,7 @@ type Bindings struct {
 	TogglePinSession         func(string, string)
 	ToggleSkill              func(string, string)
 	SetFilterMode            func(string)
+	RefreshSessions          func()
 	SendPrompt               func(controller.ExpandedPrompt) string
 	CancelPrompt             func()
 	ResolvePermission        func(string, string)
@@ -73,6 +74,9 @@ func (b Bindings) withDefaults() Bindings {
 	}
 	if b.SetFilterMode == nil {
 		b.SetFilterMode = func(string) {}
+	}
+	if b.RefreshSessions == nil {
+		b.RefreshSessions = func() {}
 	}
 	if b.SendPrompt == nil {
 		b.SendPrompt = func(controller.ExpandedPrompt) string { return "" }

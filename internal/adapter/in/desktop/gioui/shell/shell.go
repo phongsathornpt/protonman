@@ -5,6 +5,7 @@ package shell
 import (
 	"fmt"
 	"image"
+	"strings"
 	"time"
 
 	"gioui.org/font"
@@ -124,6 +125,7 @@ type Shell struct {
 	permissionRawToggles         map[string]bool
 	permissionRawClickable       map[string]*widget.Clickable
 	permissionCopyButtons        map[string]*widget.Clickable
+	permissionCopiedAt           map[string]time.Time
 	questionStates               map[string]*questionInteractionState
 	activeQuestionRequestID      string
 	activeSessionID              string
@@ -195,6 +197,7 @@ func New(theme *Theme, bind Bindings) *Shell {
 		permissionRawToggles:         make(map[string]bool),
 		permissionRawClickable:       make(map[string]*widget.Clickable),
 		permissionCopyButtons:        make(map[string]*widget.Clickable),
+		permissionCopiedAt:           make(map[string]time.Time),
 		questionStates:               make(map[string]*questionInteractionState),
 		codeCopyButtons:              make(map[string]*widget.Clickable),
 		codeCopiedAt:                 make(map[string]time.Time),
@@ -236,6 +239,9 @@ func (s *Shell) handleGlobalShortcuts(gtx layout.Context, snapshot controller.Sn
 			key.Filter{Name: "M", Required: key.ModAlt},
 			key.Filter{Name: "R", Required: key.ModAlt},
 			key.Filter{Name: "P", Required: key.ModAlt},
+			key.Filter{Name: "P", Required: key.ModShortcut | key.ModShift},
+			key.Filter{Name: key.NameF2},
+			key.Filter{Name: key.NameDeleteBackward, Required: key.ModShortcut},
 			key.Filter{Name: key.NameEscape},
 		)
 		if !ok {
@@ -282,11 +288,28 @@ func (s *Shell) handleGlobalShortcuts(gtx layout.Context, snapshot controller.Sn
 					gtx.Execute(key.FocusCmd{Tag: s.conversationUI.Editor()})
 				}
 			case "P":
+				if ev.Modifiers.Contain(key.ModShortcut) && ev.Modifiers.Contain(key.ModShift) {
+					if session, ok := selectedSession(snapshot.State); ok {
+						s.bind.TogglePinSession(session.AgentID, session.ID)
+					}
+					break
+				}
 				if s.runtimeComponent.Widgets().PermissionModePopoverVisible {
 					s.closePopovers()
 				} else {
 					s.openPermissionModePopover()
 					gtx.Execute(key.FocusCmd{Tag: s.conversationUI.Editor()})
+				}
+			case key.NameF2:
+				if session, ok := selectedSession(snapshot.State); ok {
+					s.sidebarData.SetVisible(true)
+					s.sidebarData.BeginRename(gtx, session.AgentID, session.ID, sidebarSessionTitle(snapshot, session))
+				}
+			case key.NameDeleteBackward:
+				if ev.Modifiers.Contain(key.ModShortcut) {
+					if session, ok := selectedSession(snapshot.State); ok {
+						s.sidebarData.RequestDelete(session.AgentID, session.ID, sidebarSessionTitle(snapshot, session))
+					}
 				}
 			case key.NameEscape:
 				if s.mentionActive {
@@ -308,6 +331,18 @@ func (s *Shell) handleGlobalShortcuts(gtx layout.Context, snapshot controller.Sn
 			}
 		}
 	}
+}
+
+func sidebarSessionTitle(snapshot controller.Snapshot, session desktopstate.SessionState) string {
+	title := strings.TrimSpace(session.Title)
+	key := sidebarcomponent.SessionWidgetKey(session.ID, session.AgentID)
+	if custom := strings.TrimSpace(snapshot.CustomTitles[key]); custom != "" {
+		title = custom
+	}
+	if title == "" {
+		title = "Untitled conversation"
+	}
+	return title
 }
 
 // SetSystemDark records the last observed OS appearance so render paths can
@@ -477,7 +512,7 @@ func (s *Shell) layoutConversationPane(gtx layout.Context, session desktopstate.
 			}
 			return layout.Stack{Alignment: layout.Center}.Layout(gtx, layout.Stacked(func(gtx layout.Context) layout.Dimensions {
 				gtx.Constraints.Min = image.Point{}
-				gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(uikit.ConversationContentMaxWidth))
+				gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(uikit.ComposerMaxWidth))
 				return uikit.Inset{Top: 4, Bottom: 4, Left: 16, Right: 16}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					return s.layoutPermissionPanel(gtx, snapshot.State, *permission)
 				})

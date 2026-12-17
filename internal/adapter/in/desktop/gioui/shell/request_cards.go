@@ -8,6 +8,7 @@ import (
 	"image/color"
 	"io"
 	"strings"
+	"time"
 
 	"gioui.org/font"
 	"gioui.org/io/clipboard"
@@ -64,6 +65,87 @@ func (s *Shell) layoutRequestCardHeader(gtx layout.Context, icon uikit.IconKind,
 	)
 }
 
+func centerFixedHeight(gtx layout.Context, height int, content layout.Widget) layout.Dimensions {
+	// Fixed-height rows pass their minimum height down through constraints;
+	// labels then grow to that height but paint their glyph at the top. Center
+	// natural-height content explicitly instead so icons, labels, and keycaps
+	// share one optical center.
+	gtx.Constraints.Min.Y = 0
+	macro := op.Record(gtx.Ops)
+	dims := content(gtx)
+	call := macro.Stop()
+	offset := max(0, (height-dims.Size.Y)/2)
+	trans := op.Offset(image.Pt(0, offset)).Push(gtx.Ops)
+	call.Add(gtx.Ops)
+	trans.Pop()
+	dims.Size.Y = max(dims.Size.Y, height)
+	return dims
+}
+
+func (s *Shell) layoutPermissionMetaChip(gtx layout.Context, label string, bg, fg color.NRGBA) layout.Dimensions {
+	return s.roundedSurface(gtx, shapeSmall, bg, func(gtx layout.Context) layout.Dimensions {
+		return uikit.Inset{Top: 2, Bottom: 2, Left: 7, Right: 7}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return s.layoutLabel(gtx, label, textLabelSmall, font.Medium, fg, 1)
+		})
+	})
+}
+
+func (s *Shell) layoutPermissionKeycap(gtx layout.Context, label string, bg, fg color.NRGBA) layout.Dimensions {
+	return s.roundedSurface(gtx, shapeSmall, bg, func(gtx layout.Context) layout.Dimensions {
+		return uikit.Inset{Top: 2, Bottom: 2, Left: 6, Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return s.layoutLabel(gtx, label, textLabelSmall, font.Medium, fg, 1)
+		})
+	})
+}
+
+type permissionOptionKind uint8
+
+const (
+	permissionOptionAllowOnce permissionOptionKind = iota
+	permissionOptionAllowSession
+	permissionOptionAllowAlways
+	permissionOptionDeny
+)
+
+func classifyPermissionOption(option desktopstate.PermissionOption) permissionOptionKind {
+	optLower := strings.ToLower(option.ID + " " + option.Name + " " + option.Kind)
+	switch {
+	case strings.Contains(optLower, "reject"), strings.Contains(optLower, "deny"):
+		return permissionOptionDeny
+	case strings.Contains(optLower, "session"):
+		return permissionOptionAllowSession
+	case strings.Contains(optLower, "always"), strings.Contains(optLower, "project"), strings.Contains(optLower, "global"):
+		return permissionOptionAllowAlways
+	default:
+		return permissionOptionAllowOnce
+	}
+}
+
+// orderedPermissionOptions keeps the compact action bar predictable: secondary
+// and destructive choices sit on the left, while the primary allow action is
+// anchored at the right edge like Antigravity's approval controls.
+func orderedPermissionOptions(options []desktopstate.PermissionOption) []desktopstate.PermissionOption {
+	var deny, session, always, once []desktopstate.PermissionOption
+	for _, option := range options {
+		switch classifyPermissionOption(option) {
+		case permissionOptionDeny:
+			deny = append(deny, option)
+		case permissionOptionAllowSession:
+			session = append(session, option)
+		case permissionOptionAllowAlways:
+			always = append(always, option)
+		default:
+			once = append(once, option)
+		}
+	}
+	ordered := make([]desktopstate.PermissionOption, 0, len(options))
+	ordered = append(ordered, deny...)
+	ordered = append(ordered, session...)
+	ordered = append(ordered, always...)
+	ordered = append(ordered, once...)
+	return ordered
+}
+
 func (s *Shell) layoutPermissionRequestCard(gtx layout.Context, state desktopstate.State, request desktopstate.PermissionRequest) layout.Dimensions {
 	qIdx := 1
 	qTotal := 0
@@ -80,11 +162,15 @@ func (s *Shell) layoutPermissionRequestCard(gtx layout.Context, state desktopsta
 	if toolLabel == "" {
 		toolLabel = "Tool"
 	}
+	title := strings.TrimSpace(request.Title)
+	if title == "" {
+		title = "Tool permission"
+	}
 	displayCmd := strings.TrimSpace(request.Command)
 	if displayCmd == "" {
 		displayCmd = strings.TrimSpace(request.Detail)
 	}
-	borderColor := s.theme.Colors.OutlineVariant
+	borderColor := uikit.WithAlpha(s.theme.Colors.OutlineVariant, 0.72)
 	borderWidth := 1
 	if isElevatedRisk {
 		borderColor = s.theme.Colors.OnErrorContainer
@@ -92,55 +178,68 @@ func (s *Shell) layoutPermissionRequestCard(gtx layout.Context, state desktopsta
 	}
 	children := []layout.FlexChild{
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return s.layoutRequestCardHeader(gtx, uikit.KindBolt, "Permission required", request.Title, func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						label := toolLabel
-						if isElevatedRisk {
-							label = "High risk · " + label
-						}
-						bg := s.theme.Colors.SurfaceContainerLow
-						fg := s.theme.Colors.OnSurfaceVariant
-						if isElevatedRisk {
-							bg = s.theme.Colors.ErrorContainer
-							fg = s.theme.Colors.OnErrorContainer
-						}
-						return s.roundedSurface(gtx, shapeSmall, bg, func(gtx layout.Context) layout.Dimensions {
-							return uikit.Inset{Top: 2, Bottom: 2, Left: 7, Right: 7}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								return s.layoutLabel(gtx, label, textLabelSmall, font.SemiBold, fg, 1)
-							})
-						})
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						if qTotal <= 1 {
-							return layout.Dimensions{}
-						}
-						return uikit.Inset{Left: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return s.layoutLabel(gtx, fmt.Sprintf("%d of %d", qIdx, qTotal), textLabelSmall, font.Normal, s.theme.Colors.OnSurfaceVariant, 1)
-						})
-					}),
-				)
+			return s.layoutRequestCardHeader(gtx, uikit.KindBolt, "Permission required", title, func(gtx layout.Context) layout.Dimensions {
+				chips := make([]layout.FlexChild, 0, 3)
+				if isElevatedRisk {
+					chips = append(chips, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return s.layoutPermissionMetaChip(gtx, "High risk", s.theme.Colors.ErrorContainer, s.theme.Colors.OnErrorContainer)
+					}))
+				}
+				if toolLabel != "" && !strings.Contains(strings.ToLower(title), strings.ToLower(toolLabel)) {
+					chips = append(chips, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return s.layoutPermissionMetaChip(gtx, toolLabel, s.theme.Colors.SurfaceContainerLow, s.theme.Colors.OnSurfaceVariant)
+					}))
+				}
+				if qTotal > 1 {
+					chips = append(chips, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return s.layoutPermissionMetaChip(gtx, fmt.Sprintf("%d of %d", qIdx, qTotal), s.theme.Colors.SurfaceContainerLow, s.theme.Colors.OnSurfaceVariant)
+					}))
+				}
+				if len(chips) == 0 {
+					return layout.Dimensions{}
+				}
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle, Gap: gtx.Dp(6)}.Layout(gtx, chips...)
 			})
 		}),
 	}
 	if displayCmd != "" {
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return uikit.Inset{Top: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return s.roundedBorderSurface(gtx, shapeMedium, s.theme.Colors.SurfaceContainerLowest, s.theme.Colors.OutlineVariant, 1, func(gtx layout.Context) layout.Dimensions {
-					return uikit.Inset{Top: 8, Bottom: 8, Left: 12, Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return s.roundedBorderSurface(gtx, shapeMedium, s.theme.Colors.SurfaceContainerLowest, uikit.WithAlpha(s.theme.Colors.OutlineVariant, 0.72), 1, func(gtx layout.Context) layout.Dimensions {
+					return uikit.Inset{Top: 10, Bottom: 10, Left: 14, Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
 							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-								return s.layoutMonoLabel(gtx, displayCmd, textLabelMedium, font.Normal, s.theme.Colors.OnSurface, 6)
+								return s.layoutMonoLabel(gtx, displayCmd, textLabelMedium, font.Normal, s.theme.Colors.OnSurface, 8)
 							}),
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 								if s.permissionCopyButtons[request.RequestID] == nil {
 									s.permissionCopyButtons[request.RequestID] = new(widget.Clickable)
 								}
 								copyBtn := s.permissionCopyButtons[request.RequestID]
-								return s.layoutIconActionButton(gtx, copyBtn, uikit.KindCopy, "Copy command", func() {
-									gtx.Execute(clipboard.WriteCmd{
-										Type: "application/text",
-										Data: io.NopCloser(strings.NewReader(displayCmd)),
+								copiedAt := s.permissionCopiedAt[request.RequestID]
+								copied := !copiedAt.IsZero() && gtx.Now.Sub(copiedAt) >= 0 && gtx.Now.Sub(copiedAt) < 1500*time.Millisecond
+								if !copiedAt.IsZero() && !copied {
+									delete(s.permissionCopiedAt, request.RequestID)
+								}
+								if copied {
+									gtx.Execute(op.InvalidateCmd{At: copiedAt.Add(1500 * time.Millisecond)})
+								}
+								icon := uikit.KindCopy
+								tooltip := "Copy command"
+								if copied {
+									icon = uikit.KindCheck
+									tooltip = "Copied"
+								}
+								return uikit.Inset{Left: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+									return s.layoutIconActionButton(gtx, copyBtn, icon, tooltip, func() {
+										gtx.Execute(clipboard.WriteCmd{
+											Type: "application/text",
+											Data: io.NopCloser(strings.NewReader(displayCmd)),
+										})
+										if s.permissionCopiedAt == nil {
+											s.permissionCopiedAt = make(map[string]time.Time)
+										}
+										s.permissionCopiedAt[request.RequestID] = gtx.Now
 									})
 								})
 							}),
@@ -156,39 +255,49 @@ func (s *Shell) layoutPermissionRequestCard(gtx layout.Context, state desktopsta
 				s.permissionRawClickable[request.RequestID] = new(widget.Clickable)
 			}
 			toggleBtn := s.permissionRawClickable[request.RequestID]
-			if toggleBtn.Clicked(gtx) {
-				s.permissionRawToggles[request.RequestID] = !s.permissionRawToggles[request.RequestID]
-			}
 			expanded := s.permissionRawToggles[request.RequestID]
+			if toggleBtn.Clicked(gtx) {
+				expanded = !expanded
+				s.permissionRawToggles[request.RequestID] = expanded
+				gtx.Execute(op.InvalidateCmd{})
+			}
 			toggleLabel := "Show raw parameters (JSON)"
 			chevron := uikit.KindChevronRight
 			if expanded {
 				toggleLabel = "Hide raw parameters (JSON)"
 				chevron = uikit.KindChevronDown
 			}
-			return uikit.Inset{Top: 4, Bottom: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return uikit.Inset{Top: 6, Bottom: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						hoverBG := color.NRGBA{}
+						if toggleBtn.Hovered() {
+							hoverBG = s.theme.Colors.SurfaceContainerLow
+						}
 						return material.Clickable(gtx, toggleBtn, func(gtx layout.Context) layout.Dimensions {
-							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return uikit.LayoutActionIcon(gtx, chevron, 11, s.theme.Colors.OnSurfaceVariant)
-								}),
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return uikit.Inset{Left: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-										return s.layoutLabel(gtx, toggleLabel, textLabelSmall, font.Medium, s.theme.Colors.OnSurfaceVariant, 1)
-									})
-								}),
-							)
+							return s.roundedSurface(gtx, shapeSmall, hoverBG, func(gtx layout.Context) layout.Dimensions {
+								return uikit.Inset{Top: 4, Bottom: 4, Left: 6, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+									return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+										layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+											return uikit.LayoutActionIcon(gtx, chevron, 11, s.theme.Colors.OnSurfaceVariant)
+										}),
+										layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+											return uikit.Inset{Left: 5}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+												return s.layoutLabel(gtx, toggleLabel, textLabelSmall, font.Medium, s.theme.Colors.OnSurfaceVariant, 1)
+											})
+										}),
+									)
+								})
+							})
 						})
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						if !expanded {
 							return layout.Dimensions{}
 						}
-						return uikit.Inset{Top: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return s.roundedBorderSurface(gtx, shapeSmall, s.theme.Colors.SurfaceContainerLowest, s.theme.Colors.OutlineVariant, 1, func(gtx layout.Context) layout.Dimensions {
-								return uikit.Inset{Top: 6, Bottom: 6, Left: 10, Right: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return uikit.Inset{Top: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return s.roundedBorderSurface(gtx, shapeSmall, s.theme.Colors.SurfaceContainerLowest, uikit.WithAlpha(s.theme.Colors.OutlineVariant, 0.72), 1, func(gtx layout.Context) layout.Dimensions {
+								return uikit.Inset{Top: 8, Bottom: 8, Left: 10, Right: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 									return s.layoutMonoLabel(gtx, request.RawJSON, textLabelSmall, font.Normal, s.theme.Colors.OnSurfaceVariant, 16)
 								})
 							})
@@ -199,92 +308,150 @@ func (s *Shell) layoutPermissionRequestCard(gtx layout.Context, state desktopsta
 		}))
 	}
 	children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-		options := make([]layout.FlexChild, 0, len(request.Options))
-		for _, option := range request.Options {
-			option := option
-			btn := s.permissionButtons[request.RequestID][option.ID]
-			options = append(options, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return s.layoutPermissionOptionRow(gtx, btn, request.RequestID, option)
-			}))
+		ordered := orderedPermissionOptions(request.Options)
+		if len(ordered) == 0 {
+			return layout.Dimensions{}
 		}
-		return uikit.Inset{Top: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, options...)
+		// Keep the action strip compact and right-aligned; split into rows of
+		// three when a provider advertises more than the common three options.
+		const optionsPerRow = 3
+		rows := make([][]desktopstate.PermissionOption, 0, (len(ordered)+optionsPerRow-1)/optionsPerRow)
+		for i := 0; i < len(ordered); i += optionsPerRow {
+			end := min(i+optionsPerRow, len(ordered))
+			rows = append(rows, ordered[i:end])
+		}
+		return uikit.Inset{Top: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			rowWidgets := make([]layout.FlexChild, 0, len(rows))
+			for _, rowOptions := range rows {
+				rowOptions := rowOptions
+				rowWidgets = append(rowWidgets, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					buttons := make([]layout.FlexChild, 0, len(rowOptions))
+					for _, option := range rowOptions {
+						option := option
+						btn := s.permissionButtons[request.RequestID][option.ID]
+						buttons = append(buttons, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return s.layoutPermissionActionButton(gtx, btn, request.RequestID, option)
+						}))
+					}
+					if gtx.Constraints.Max.X > 0 {
+						gtx.Constraints.Min.X = gtx.Constraints.Max.X
+					}
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle, Spacing: layout.SpaceEnd, Gap: gtx.Dp(8)}.Layout(gtx, buttons...)
+				}))
+			}
+			return layout.Flex{Axis: layout.Vertical, Gap: gtx.Dp(8)}.Layout(gtx, rowWidgets...)
 		})
 	}))
-	return s.roundedBorderSurface(gtx, shapeLarge, s.theme.Colors.SurfaceContainerHigh, borderColor, borderWidth, func(gtx layout.Context) layout.Dimensions {
+	return s.roundedBorderSurface(gtx, shapeExtraLarge, s.theme.Colors.SurfaceContainerHigh, borderColor, borderWidth, func(gtx layout.Context) layout.Dimensions {
 		return uikit.Inset{Top: 14, Bottom: 14, Left: 16, Right: 16}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 		})
 	})
 }
 
-func (s *Shell) layoutPermissionOptionRow(gtx layout.Context, button *widget.Clickable, requestID string, option desktopstate.PermissionOption) layout.Dimensions {
+func (s *Shell) layoutPermissionActionButton(gtx layout.Context, button *widget.Clickable, requestID string, option desktopstate.PermissionOption) layout.Dimensions {
 	if button == nil {
 		return layout.Dimensions{}
 	}
-	optLower := strings.ToLower(option.ID + " " + option.Name)
-	deny := strings.Contains(optLower, "reject") || strings.Contains(optLower, "deny")
-	session := strings.Contains(optLower, "session") || strings.Contains(optLower, "always")
-	primary := !deny && !session
+	kind := classifyPermissionOption(option)
 	if button.Clicked(gtx) {
 		s.bind.ResolvePermission(requestID, option.ID)
+		gtx.Execute(op.InvalidateCmd{})
 	}
-	background := s.theme.Colors.SurfaceContainerLow
+	base := s.theme.Colors.SurfaceContainerLow
+	background := base
+	border := uikit.WithAlpha(s.theme.Colors.OutlineVariant, 0.9)
 	foreground := s.theme.Colors.OnSurface
-	border := s.theme.Colors.OutlineVariant
+	iconColor := s.theme.Colors.OnSurfaceVariant
 	icon := uikit.KindCheck
+	weight := font.Medium
 	hint := ""
-	switch {
-	case deny:
-		background = s.theme.Colors.ErrorContainer
+	keycapBG := s.theme.Colors.SurfaceContainerHigh
+	keycapFG := s.theme.Colors.OnSurfaceVariant
+	switch kind {
+	case permissionOptionDeny:
+		background = uikit.InterpolateColor(base, s.theme.Colors.ErrorContainer, 0.20)
+		border = uikit.WithAlpha(s.theme.Colors.OnErrorContainer, 0.30)
 		foreground = s.theme.Colors.OnErrorContainer
-		border = s.theme.Colors.ErrorContainer
+		iconColor = s.theme.Colors.OnErrorContainer
 		icon = uikit.KindClose
 		hint = "Esc"
-	case session:
+		keycapBG = uikit.InterpolateColor(s.theme.Colors.SurfaceContainerHigh, s.theme.Colors.ErrorContainer, 0.35)
+		keycapFG = s.theme.Colors.OnErrorContainer
+	case permissionOptionAllowSession:
 		icon = uikit.KindStar
-	case primary:
-		background = s.theme.Colors.PrimaryContainer
-		foreground = s.theme.Colors.OnPrimaryContainer
+		iconColor = s.theme.Colors.Primary
+	case permissionOptionAllowAlways:
+		icon = uikit.KindStar
+		iconColor = s.theme.Colors.Primary
+	default:
+		background = s.theme.Colors.Primary
 		border = s.theme.Colors.Primary
+		foreground = s.theme.Colors.OnPrimary
+		iconColor = s.theme.Colors.OnPrimary
+		icon = uikit.KindCheck
+		weight = font.SemiBold
 		hint = "Enter"
+		keycapBG = uikit.WithAlpha(s.theme.Colors.OnPrimary, 0.18)
+		keycapFG = s.theme.Colors.OnPrimary
 	}
 	if button.Hovered() && !button.Pressed() {
-		background = s.theme.Colors.SurfaceContainerHighest
+		switch kind {
+		case permissionOptionDeny:
+			background = uikit.InterpolateColor(base, s.theme.Colors.ErrorContainer, 0.36)
+			border = uikit.WithAlpha(s.theme.Colors.OnErrorContainer, 0.46)
+		case permissionOptionAllowSession, permissionOptionAllowAlways:
+			background = s.theme.Colors.SurfaceContainerHighest
+		default:
+			background = uikit.InterpolateColor(s.theme.Colors.Primary, s.theme.Colors.OnSurface, 0.12)
+			border = background
+		}
 	}
 	if button.Pressed() {
 		background = uikit.Darken(background, 0.12)
+		if kind == permissionOptionAllowOnce {
+			border = background
+		}
 	}
-	gtx.Constraints.Min.Y = gtx.Dp(38)
+	gtx.Constraints.Min.Y = gtx.Dp(32)
 	semantic.Button.Add(gtx.Ops)
 	semantic.DescriptionOp("Permission option " + option.Name).Add(gtx.Ops)
-	return uikit.Inset{Top: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return button.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			gtx.Constraints.Min.Y = gtx.Dp(38)
-			return s.roundedBorderSurface(gtx, shapeMedium, background, border, 1, func(gtx layout.Context) layout.Dimensions {
-				return uikit.Inset{Top: 8, Bottom: 8, Left: 12, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+	dims := button.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		gtx.Constraints.Min.Y = gtx.Dp(32)
+		return s.roundedBorderSurface(gtx, shapeMedium, background, border, 1, func(gtx layout.Context) layout.Dimensions {
+			return uikit.Inset{Top: 7, Bottom: 7, Left: 11, Right: 11}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return centerFixedHeight(gtx, gtx.Dp(18), func(gtx layout.Context) layout.Dimensions {
+					items := []layout.FlexChild{
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return uikit.LayoutActionIcon(gtx, icon, 14, foreground)
-						}),
-						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-							return uikit.Inset{Left: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								return s.layoutLabel(gtx, option.Name, textLabelMedium, font.SemiBold, foreground, 1)
-							})
+							return uikit.LayoutActionIcon(gtx, icon, 14, iconColor)
 						}),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							if hint == "" {
-								return layout.Dimensions{}
+							if gtx.Constraints.Max.X > gtx.Dp(240) {
+								gtx.Constraints.Max.X = gtx.Dp(240)
 							}
-							return uikit.Inset{Left: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								return s.layoutLabel(gtx, hint, textLabelSmall, font.Medium, s.theme.Colors.OnSurfaceVariant, 1)
+							return uikit.Inset{Left: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return s.layoutLabel(gtx, option.Name, textLabelSmall, weight, foreground, 1)
 							})
 						}),
-					)
+					}
+					if hint != "" {
+						items = append(items, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return uikit.Inset{Left: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return s.layoutPermissionKeycap(gtx, hint, keycapBG, keycapFG)
+							})
+						}))
+					}
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, items...)
 				})
 			})
 		})
 	})
+	if gtx.Focused(button) {
+		widget.Border{Color: uikit.WithAlpha(s.theme.Colors.Secondary, 0.65), CornerRadius: shapeMedium, Width: 1}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Dimensions{Size: dims.Size}
+		})
+	}
+	return dims
 }
 
 func (s *Shell) layoutQuestionRequestCard(gtx layout.Context, request desktopstate.QuestionRequest, qs *questionInteractionState) layout.Dimensions {

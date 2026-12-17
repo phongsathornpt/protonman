@@ -93,6 +93,7 @@ func Run(ctx context.Context, mcpIntegrations application.MCPIntegrations, prefe
 		TogglePinSession:         func(agentID, sessionID string) { ctrl.TogglePinSession(sessionID, agentID) },
 		ToggleSkill:              ctrl.ToggleSkill,
 		SetFilterMode:            ctrl.SetFilterMode,
+		RefreshSessions:          ctrl.RefreshSessionsAsync,
 		SendPrompt:               ctrl.SendExpandedPrompt,
 		CancelPrompt:             ctrl.CancelPrompt,
 		ResolvePermission:        ctrl.ResolvePermission,

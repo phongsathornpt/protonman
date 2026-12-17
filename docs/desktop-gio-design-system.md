@@ -118,10 +118,12 @@ The desktop application is structured as a native macOS 3-column split-view work
 
 1. **Unified Top Toolbar (60dp)**: Aligned across panes with the native window titlebar. Contains icon-driven sidebar toggle (`◧`), project/session context, active session title, connection status pill, and inspector toggle (`◨`).
 2. **Left Sidebar (260dp, 220dp below a 900dp window width, full-height and collapsible)**:
-   - Extends the full window height in a quiet `surfaceDim` background.
-   - Top bar with the Protonman brand and a compact new-session icon action, thread search on its own row below, and a Projects section label.
-   - Collapsible project directory groups with toggle chevrons (`▾`/`▸`) and hover `+` quick action to start new threads directly in that workspace. Expanded empty projects display an inline `"No conversations yet"` + `"+ New"` CTA. Pinned sessions sit under their own collapsible group header above projects.
-   - Active thread visual anchoring: prominent 3dp rounded accent indicator bar (`Primary`) on the leading edge of the active session card, filled pill (`primaryContainer` on `onPrimaryContainer`) with an 8dp horizontal gutter, 44dp minimum row height, colored status dots, and relative timestamps. Hover actions (pin, rename, delete) reveal on the active or hovered row. Full arrow key navigation (`UpArrow`/`DownArrow`) traverses between threads and smoothly transitions into search.
+   - Extends the full window height in a quiet `surfaceDim` background with flat, quiet-workbench rows rather than nested card islands.
+   - Single header row: surfacing project switcher on the left (monogram, active project name, chevron); compact `New chat`, `Search`, and `Filter` icon actions on the right. No separate brand row. The switcher menu shows a distinct monogram chip, project name, home-compacted workspace path (`~/…`), aligned session count, and an active check.
+   - The active project's sessions render as one flat recency-ordered list. Pinned sessions in the active project sit under a collapsible `Pinned` header above the remaining rows. Search expands across all projects and tags results with their project name.
+   - Row anatomy: compact two-line rows with a status dot beside the single-line title; the meta line below holds relative time, attention labels only for `Running` / `Needs input` / `Failed`, the non-default profile badge, and the search project tag. Hover reveals pin/`⋯` actions (pinned rows keep the star). Right-click opens the Pin / Rename / Delete context menu; row actions and shortcuts include `F2` rename, `Cmd/Ctrl+Shift+P` pin, and `Cmd/Ctrl+Backspace` delete confirmation.
+   - Loading shows four skeleton rows after a 150ms delay to avoid flicker. Empty state offers `New chat`; initial load failure shows a retry state, while a refresh failure keeps existing rows visible with an inline error banner and `Retry`.
+   - Active thread visual anchoring uses a subtle surface pill, primary-tinted dot/label for attention states, and a focused row outline. `UpArrow`/`DownArrow` navigate rows; `Enter` opens the focused session. The sidebar collapses fully with `Cmd/Ctrl+B`.
 3. **Center Conversation Pane (Flexible width, max 840dp text constraint)**:
    - Clean canvas stream: AI assistant messages flow directly onto the canvas (`surface`) without enclosing card borders.
    - User prompts rendered as refined rounded speech bubbles (`shapeLarge` / 12-14dp radius) in elevated `secondaryContainer`.
@@ -143,7 +145,11 @@ The desktop application is structured as a native macOS 3-column split-view work
 | `Ctrl/Cmd+B` | Toggle left sidebar visibility |
 | `Ctrl/Cmd+I` | Toggle right inspector drawer visibility |
 | `Ctrl/Cmd+N` | Create a new session in the active workspace |
-| `Enter` | Send prompt in composer |
+| `Ctrl/Cmd+K` | Focus sidebar session search across all projects |
+| `F2` | Rename the active session |
+| `Ctrl/Cmd+Shift+P` | Pin/unpin the active session |
+| `Ctrl/Cmd+Backspace` | Delete the active session (with confirmation) |
+| `Enter` | Send prompt in composer (or open the focused sidebar session) |
 | `Shift+Enter` | Insert new line in composer |
 
 ## Shapes
