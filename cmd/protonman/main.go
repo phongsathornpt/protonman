@@ -115,7 +115,9 @@ func run(ctx context.Context, args []string) error {
 		}
 		server, serverErr := acp.New(
 			runtimeState.service, runtimeState.registry, runtimeState.runner,
-			acp.WithSessions(app.NewSessions(runtimeState.stateStore).WithTodoOpener(todo.OpenGoalBoundStore)),
+			acp.WithSessions(app.NewSessions(runtimeState.stateStore).
+				WithTodoOpener(todo.OpenGoalBoundStore).
+				WithWorkspacePathResolver(runtimeState.workspacePathResolver)),
 			acp.WithMemories(memories),
 			acp.WithAgents(app.NewAgents(runtimeState.coordinator)),
 			acpSessionRuntimeOption(runtimeState),
@@ -165,7 +167,10 @@ func run(ctx context.Context, args []string) error {
 		tui.WithApplicationServices(runtimeState.application),
 		tui.WithWorkDir(runtimeState.workDir),
 		tui.WithSessionID(runtimeState.sessionID),
-		tui.WithSessions(app.NewSessions(runtimeState.stateStore).WithSessionsRoot(runtimeState.sessionsRoot).WithTodoOpener(todo.OpenGoalBoundStore), workspaceKey(runtimeState.workDir)),
+		tui.WithSessions(app.NewSessions(runtimeState.stateStore).
+			WithSessionsRoot(runtimeState.sessionsRoot).
+			WithTodoOpener(todo.OpenGoalBoundStore).
+			WithWorkspacePathResolver(runtimeState.workspacePathResolver), workspaceKey(runtimeState.workDir)),
 		tui.WithTodoHandlerFactory(todotool.NewTodoForSession),
 		tui.WithInitialMessages(session.ToModelMessages(runtimeState.state.Messages)),
 		tui.WithActiveGoal(runtimeState.state.ActiveGoal),
@@ -191,6 +196,7 @@ func run(ctx context.Context, args []string) error {
 		Revision:           runtimeState.state.Revision,
 		WorkspaceKey:       runtimeState.state.WorkspaceKey,
 		WorkspaceName:      runtimeState.state.WorkspaceName,
+		WorkspacePath:      runtimeState.state.WorkspacePath,
 		CreatedAt:          runtimeState.state.CreatedAt,
 		PermissionMode:     runtimeState.service.Mode().String(),
 		ActiveSkills:       activeSkills,

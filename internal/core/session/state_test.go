@@ -64,6 +64,29 @@ func TestSessionStatePreservesActiveGoal(t *testing.T) {
 	}
 }
 
+func TestPrepareStateForSavePreservesWorkspacePathWhenOmitted(t *testing.T) {
+	now := time.Date(2026, 12, 17, 0, 0, 0, 0, time.UTC)
+	existing := State{
+		Revision:       1,
+		PermissionMode: "ask",
+		WorkspaceKey:   "abc123",
+		WorkspaceName:  "proton",
+		WorkspacePath:  "/workspace/proton",
+	}
+	prepared, err := PrepareStateForSave("workspace-abc123-session", State{
+		Revision:       1,
+		PermissionMode: "ask",
+		WorkspaceKey:   "abc123",
+		WorkspaceName:  "proton",
+	}, &existing, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if prepared.WorkspacePath != "/workspace/proton" {
+		t.Fatalf("workspace path = %q, want /workspace/proton", prepared.WorkspacePath)
+	}
+}
+
 func TestSessionStatePreservesLowConcurrencyMode(t *testing.T) {
 	state := State{PermissionMode: "ask", LowConcurrencyMode: "on"}
 	prepared, err := PrepareStateForSave("low-mode", state, nil, time.Now())
