@@ -1,0 +1,139 @@
+#!/bin/sh
+set -eu
+
+usage() {
+	cat <<'USAGE'
+Usage: scripts/package_macos_dmg.sh <version> <desktop-binary> <cli-runtime> <output-dmg>
+
+Builds Protonman.app with the bundled CLI/ACP runtime and wraps it in a
+compressed, verified macOS disk image (UDZO) containing an Applications link.
+USAGE
+}
+
+die() {
+	printf 'package_macos_dmg: %s\n' "$*" >&2
+	exit 1
+}
+
+[ "$#" -eq 4 ] || {
+	usage >&2
+	exit 2
+}
+
+version=${1#v}
+desktop_binary=$2
+cli_runtime=$3
+output_dmg=$4
+
+script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+icon_path=${PROTONMAN_APP_ICON:-"$script_dir/../packaging/macos/AppIcon.icns"}
+
+printf '%s\n' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z][0-9A-Za-z.-]*)?$' ||
+	die "invalid version: $version"
+[ -x "$desktop_binary" ] || die "desktop binary not executable: $desktop_binary"
+[ -x "$cli_runtime" ] || die "CLI runtime not executable: $cli_runtime"
+[ -f "$icon_path" ] || die "app icon not found: $icon_path"
+command -v hdiutil >/dev/null 2>&1 || die "hdiutil is required (run on macOS)"
+
+build_number=${BUILD_NUMBER:-}
+if [ -z "$build_number" ]; then
+	build_number=$(git rev-list --count HEAD 2>/dev/null || printf '1')
+fi
+case "$build_number" in
+*[!0-9]* | '') build_number=1 ;;
+esac
+
+work=$(mktemp -d "${TMPDIR:-/tmp}/protonman-dmg.XXXXXX")
+mounted=""
+cleanup() {
+	if [ -n "$mounted" ]; then
+		hdiutil detach "$mounted" >/dev/null 2>&1 || true
+	fi
+	rm -rf "$work"
+}
+trap cleanup EXIT HUP INT TERM
+
+app="$work/Protonman.app"
+mkdir -p "$app/Contents/MacOS/libexec" "$app/Contents/Resources"
+install -m 0755 "$desktop_binary" "$app/Contents/MacOS/protonman-desktop-gio"
+install -m 0755 "$cli_runtime" "$app/Contents/MacOS/libexec/protonman"
+install -m 0644 "$icon_path" "$app/Contents/Resources/AppIcon.icns"
+printf 'APPL????' > "$app/Contents/PkgInfo"
+
+cat > "$app/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleDisplayName</key>
+	<string>Protonman</string>
+	<key>CFBundleExecutable</key>
+	<string>protonman-desktop-gio</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
+	<key>CFBundleIdentifier</key>
+	<string>dev.protonman.desktop</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>Protonman</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>${version}</string>
+	<key>CFBundleVersion</key>
+	<string>${build_number}</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.developer-tools</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSPrincipalClass</key>
+	<string>NSApplication</string>
+</dict>
+</plist>
+PLIST
+if command -v plutil >/dev/null 2>&1; then
+	plutil -lint "$app/Contents/Info.plist" >/dev/null || die "generated Info.plist is invalid"
+fi
+
+# The app executable resolves its ACP runtime as a sibling libexec/protonman,
+# keeping the GUI and bundled CLI on the exact same release tag.
+dmg_root="$work/dmg-root"
+mkdir -p "$dmg_root"
+cp -R "$app" "$dmg_root/Protonman.app"
+ln -s /Applications "$dmg_root/Applications"
+
+mkdir -p "$(dirname -- "$output_dmg")"
+rm -f "$output_dmg"
+hdiutil create \
+	-volname "Protonman" \
+	-srcfolder "$dmg_root" \
+	-ov \
+	-fs HFS+ \
+	-format UDZO \
+	-imagekey zlib-level=9 \
+	"$output_dmg" >/dev/null
+hdiutil verify "$output_dmg" >/dev/null
+
+mount_dir="$work/mount"
+mkdir -p "$mount_dir"
+hdiutil attach -nobrowse -readonly -mountpoint "$mount_dir" "$output_dmg" >/dev/null
+mounted="$mount_dir"
+
+[ -d "$mount_dir/Protonman.app" ] || die "DMG missing Protonman.app"
+[ -L "$mount_dir/Applications" ] || die "DMG missing Applications shortcut"
+[ -f "$mount_dir/Protonman.app/Contents/Resources/AppIcon.icns" ] || die "DMG app missing AppIcon.icns"
+actual_desktop=$("$mount_dir/Protonman.app/Contents/MacOS/protonman-desktop-gio" --version 2>/dev/null) ||
+	die "DMG app binary failed version verification"
+[ "$actual_desktop" = "Protonman Desktop $version" ] ||
+	die "DMG app version mismatch: got '$actual_desktop', want 'Protonman Desktop $version'"
+actual_runtime=$("$mount_dir/Protonman.app/Contents/MacOS/libexec/protonman" --version 2>/dev/null) ||
+	die "DMG bundled runtime failed version verification"
+[ "$actual_runtime" = "Protonman $version" ] ||
+	die "DMG bundled runtime version mismatch: got '$actual_runtime', want 'Protonman $version'"
+
+hdiutil detach "$mount_dir" >/dev/null
+mounted=""
+printf 'Created %s\n' "$output_dmg"

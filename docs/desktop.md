@@ -211,14 +211,42 @@ The package remains importable without the tag for tooling compatibility, but
 built with `-tags desktop`.
 
 ```sh
-go test -tags desktop ./internal/feature/desktop ./internal/adapter/in/desktop/gioui ./cmd/protonman-desktop-gio
+make test-desktop
+make test-architecture-desktop
 make desktop
 make desktop-run
 make desktop-gio
 make desktop-gio-run
+./bin/protonman-desktop-gio --version
 ```
 
-Release packaging builds the CLI and Desktop from the same Git tag/version so the bundled ACP runtime and UI stay aligned.
+The desktop binary supports `--version` and `--help` without starting the GUI,
+so release smoke checks can verify the embedded tag without a display.
+
+Release packaging builds the CLI/TUI and Desktop from the same Git tag/version
+so the bundled ACP runtime and UI stay aligned. Desktop packages are published
+as `protonman-desktop_<version>_<os>_<arch>.tar.gz` containing
+`protonman-desktop-gio`, `run.sh`, and `libexec/protonman`; macOS also publishes
+a `protonman-desktop_<version>_darwin_arm64.dmg` containing `Protonman.app`
+(`Contents/MacOS/protonman-desktop-gio` plus
+`Contents/MacOS/libexec/protonman`) and an `Applications` shortcut.
+
+Linux desktop bundles also contain `dev.protonman.desktop` and its scalable SVG
+icon; the desktop binary is linked with Gio app ID `dev.protonman.desktop` so
+GNOME Wayland app_id and X11 WM_CLASS match the launcher entry. The canonical
+app icon source is `packaging/linux/dev.protonman.desktop.svg`; Linux installs
+use it directly, and macOS embeds `packaging/macos/AppIcon.icns` (generated from
+that SVG) as `Contents/Resources/AppIcon.icns`.
+
+Install the desktop app through the release installer with
+`install.sh --desktop`, which creates the `protonman-desktop` launcher against
+the bundled runtime. On Linux this also installs the GNOME/XDG application
+entry and icon. On macOS you can instead open the DMG and drag `Protonman.app`
+onto `Applications`. `scripts/package_macos_dmg.sh` builds and verifies the app
+bundle and DMG; `protonman-desktop-gio --version` reports `Protonman Desktop
+<version>` from both the raw binary and the app bundle. For local development,
+`make install-desktop` installs the same desktop launcher and Linux GNOME
+integration.
 
 Sessions are also retained in Desktop's local session index. Newly created
 sessions appear immediately and are resumed through the Protonman ACP process

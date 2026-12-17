@@ -52,10 +52,18 @@ func TestOptionalChildDoesNotBlockParentCompletion(t *testing.T) {
 }
 
 func TestOptionalOnlyTurnIsLiveButNotBlocking(t *testing.T) {
-	coord := NewCoordinator(nil, emptyRegistry{}, nil, nil)
+	coord := NewCoordinator(nil, emptyRegistry{}, nil, nil,
+		WithMaxConcurrency(2),
+		WithRunnerFactory(func(Profile, *toolcall.Service) (turn.Runner, error) {
+			return &mockRunner{runFunc: func(ctx context.Context, _ []model.Message, _ turn.Sink) (turn.Result, error) {
+				<-ctx.Done()
+				return turn.Result{}, ctx.Err()
+			}}, nil
+		}),
+	)
 	defer coord.Close()
 	ref := TurnRef{SessionID: "session-a", TurnID: "turn-a"}
-	_, err := coord.Spawn(context.Background(), Request{SessionID: ref.SessionID, ParentID: ref.TurnID, Profile: ProfileAgility, Task: "speculative", Optional: true})
+	handle, err := coord.Spawn(context.Background(), Request{SessionID: ref.SessionID, ParentID: ref.TurnID, Profile: ProfileAgility, Task: "speculative", Optional: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,5 +73,11 @@ func TestOptionalOnlyTurnIsLiveButNotBlocking(t *testing.T) {
 	if coord.HasBlockingLiveForTurn(ref) {
 		t.Fatal("optional child must not hold the parent completion barrier")
 	}
-	coord.CancelOptionalByTurn(ref)
+	if got := coord.CancelOptionalByTurn(ref); got != 1 {
+		t.Fatalf("CancelOptionalByTurn()=%d, want 1", got)
+	}
+	waitForTest(t, time.Second, func() bool {
+		status, ok := coord.Get(handle.ID)
+		return ok && status.State.Terminal()
+	})
 }
