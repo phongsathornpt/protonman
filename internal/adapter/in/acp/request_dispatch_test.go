@@ -9,7 +9,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/phongsathornpt/protonman/internal/adapter/out/sessionfs"
+	"github.com/phongsathornpt/protonman/internal/app"
 	"github.com/phongsathornpt/protonman/internal/core/permission"
+	"github.com/phongsathornpt/protonman/internal/core/session"
 	"github.com/phongsathornpt/protonman/internal/core/tool"
 )
 
@@ -65,6 +68,15 @@ func startServeHarness(t *testing.T, server *Server) *serveHarness {
 		}
 	})
 	return h
+}
+
+func (h *serveHarness) initialize() {
+	h.t.Helper()
+	h.request(0, "initialize", InitializeParams{ProtocolVersion: ProtocolVersion})
+	frame := h.response(0, 2*time.Second)
+	if len(frame["error"]) != 0 {
+		h.t.Fatalf("initialize failed: %s", frame["error"])
+	}
 }
 
 func (h *serveHarness) send(line string) {
@@ -214,6 +226,7 @@ func TestCancelRequestAbortsSlowRequestWithoutBlockingReadLoop(t *testing.T) {
 	gated := newGatedConfigurer()
 	server.mcpRegistryConfigurer = gated.configure
 	h := startServeHarness(t, server)
+	h.initialize()
 
 	h.request(7, "session/new", SessionNewParams{Cwd: t.TempDir(), MCPServers: slowMCP})
 	gated.waitStarted(t)
@@ -235,6 +248,7 @@ func TestCancelRequestAbortsSlowRequestWithoutBlockingReadLoop(t *testing.T) {
 func TestCancelRequestForUnknownIDIsIgnored(t *testing.T) {
 	server := newTestServer(t, permission.ModeAsk)
 	h := startServeHarness(t, server)
+	h.initialize()
 	h.notify(methodCancelRequest, CancelRequestParams{RequestID: json.RawMessage("999")})
 	h.notify(methodCancelRequest, map[string]any{"requestId": nil})
 	h.send(`{"jsonrpc":"2.0","method":"$/cancel_request","params":"garbage"}`)
@@ -249,6 +263,7 @@ func TestCancelRequestDistinguishesStringAndNumericIDs(t *testing.T) {
 	gated := newGatedConfigurer()
 	server.mcpRegistryConfigurer = gated.configure
 	h := startServeHarness(t, server)
+	h.initialize()
 
 	h.send(`{"jsonrpc":"2.0","id":"7","method":"session/new","params":{"cwd":"` + t.TempDir() + `","mcpServers":[{"name":"slow","command":"mcp-server"}]}}`)
 	gated.waitStarted(t)
@@ -271,11 +286,27 @@ func TestCancelRequestDistinguishesStringAndNumericIDs(t *testing.T) {
 	}
 }
 
+func seedACPSession(t *testing.T, server *Server, ids ...string) {
+	t.Helper()
+	store, err := sessionfs.NewFileStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	server.sessionService = app.NewSessions(store)
+	for _, id := range ids {
+		if err := store.Save(context.Background(), id, session.State{SessionID: id, PermissionMode: "ask"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestRequestsOnOneSessionStartInArrivalOrder(t *testing.T) {
 	server := newTestServer(t, permission.ModeAsk)
+	seedACPSession(t, server, "order-1")
 	gated := newGatedConfigurer()
 	server.mcpRegistryConfigurer = gated.configure
 	h := startServeHarness(t, server)
+	h.initialize()
 
 	cwd := t.TempDir()
 	h.request(1, "session/resume", SessionResumeParams{SessionID: "order-1", Cwd: cwd, MCPServers: slowMCP})
@@ -300,9 +331,11 @@ func TestRequestsOnOneSessionStartInArrivalOrder(t *testing.T) {
 
 func TestCancelRequestAbortsRequestWaitingBehindPredecessor(t *testing.T) {
 	server := newTestServer(t, permission.ModeAsk)
+	seedACPSession(t, server, "queue-1")
 	gated := newGatedConfigurer()
 	server.mcpRegistryConfigurer = gated.configure
 	h := startServeHarness(t, server)
+	h.initialize()
 
 	h.request(1, "session/resume", SessionResumeParams{SessionID: "queue-1", Cwd: t.TempDir(), MCPServers: slowMCP})
 	gated.waitStarted(t)
@@ -321,12 +354,13 @@ func TestCancelRequestAbortsRequestWaitingBehindPredecessor(t *testing.T) {
 func TestCancelRequestStopsInFlightPromptWithCancelledStopReason(t *testing.T) {
 	runner := &blockingACPRunner{started: make(chan struct{}), canceled: make(chan struct{})}
 	server := newTestServerWithRunner(t, permission.ModeAlwaysApprove, runner)
-	created, _, err := server.dispatch(context.Background(), RPCRequest{Method: "session/new"}, io.Discard)
+	created, _, err := server.dispatch(context.Background(), RPCRequest{Method: "session/new", Params: mustJSON(t, SessionNewParams{Cwd: t.TempDir()})}, io.Discard)
 	if err != nil {
 		t.Fatalf("session/new error = %v", err)
 	}
 	sessionID := created.(SessionNewResult).SessionID
 	h := startServeHarness(t, server)
+	h.initialize()
 
 	h.request(3, "session/prompt", SessionPromptParams{SessionID: sessionID, Prompt: []ContentBlock{{Type: BlockTypeText, Text: "wait"}}})
 	select {
@@ -349,12 +383,13 @@ func TestCancelRequestStopsInFlightPromptWithCancelledStopReason(t *testing.T) {
 func TestSessionCancelRacingSubmittedPromptIsNotLost(t *testing.T) {
 	runner := &blockingACPRunner{started: make(chan struct{}), canceled: make(chan struct{})}
 	server := newTestServerWithRunner(t, permission.ModeAlwaysApprove, runner)
-	created, _, err := server.dispatch(context.Background(), RPCRequest{Method: "session/new"}, io.Discard)
+	created, _, err := server.dispatch(context.Background(), RPCRequest{Method: "session/new", Params: mustJSON(t, SessionNewParams{Cwd: t.TempDir()})}, io.Discard)
 	if err != nil {
 		t.Fatalf("session/new error = %v", err)
 	}
 	sessionID := created.(SessionNewResult).SessionID
 	h := startServeHarness(t, server)
+	h.initialize()
 
 	// Prompt and cancel are written back to back; the cancel must win even if the
 	// prompt goroutine has not activated the turn yet.
@@ -375,6 +410,7 @@ func TestDuplicateInFlightRequestIDIsRejected(t *testing.T) {
 	gated := newGatedConfigurer()
 	server.mcpRegistryConfigurer = gated.configure
 	h := startServeHarness(t, server)
+	h.initialize()
 
 	h.request(5, "session/new", SessionNewParams{Cwd: t.TempDir(), MCPServers: slowMCP})
 	gated.waitStarted(t)

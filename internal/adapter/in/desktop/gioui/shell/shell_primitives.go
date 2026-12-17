@@ -125,21 +125,49 @@ func (s *Shell) layoutLabel(gtx layout.Context, value string, size unit.Sp, weig
 	return widget.Label{MaxLines: maxLines}.Layout(gtx, s.theme.Material.Shaper, s.theme.TextFont(weight), size, value, material.Stop())
 }
 
+// layoutFixedLineLabel pins line height so fallback scripts with taller font
+// metrics (for example Thai) do not change fixed-height chrome geometry.
+func (s *Shell) layoutFixedLineLabel(gtx layout.Context, value string, size, lineHeight unit.Sp, weight font.Weight, color color.NRGBA, maxLines int) layout.Dimensions {
+	material := op.Record(gtx.Ops)
+	paint.ColorOp{Color: color}.Add(gtx.Ops)
+	return widget.Label{MaxLines: maxLines, LineHeight: lineHeight, LineHeightScale: 1}.Layout(gtx, s.theme.Material.Shaper, s.theme.TextFont(weight), size, value, material.Stop())
+}
+
 func (s *Shell) roundedBorderSurface(gtx layout.Context, radius unit.Dp, background color.NRGBA, borderColor color.NRGBA, borderWidth int, content layout.Widget) layout.Dimensions {
 	dims := s.roundedSurface(gtx, radius, background, content)
 	if borderWidth > 0 && dims.Size.X > 0 && dims.Size.Y > 0 {
-		widget.Border{Color: borderColor, CornerRadius: radius, Width: unit.Dp(borderWidth)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		borderRadius := cornerRadiusDp(gtx, radius, dims.Size)
+		widget.Border{Color: borderColor, CornerRadius: borderRadius, Width: unit.Dp(borderWidth)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Dimensions{Size: dims.Size}
 		})
 	}
 	return dims
 }
 
+// clampCornerRadiusPx bounds a requested corner radius to half the laid-out
+// surface. Full-radius tokens such as ShapeFull otherwise overflow small
+// rings and chips into widget.Border arc geometry that paints far outside the
+// widget bounds.
+func clampCornerRadiusPx(gtx layout.Context, radius unit.Dp, size image.Point) int {
+	if size.X <= 0 || size.Y <= 0 {
+		return 0
+	}
+	return min(gtx.Dp(radius), size.X/2, size.Y/2)
+}
+
+func cornerRadiusDp(gtx layout.Context, radius unit.Dp, size image.Point) unit.Dp {
+	px := clampCornerRadiusPx(gtx, radius, size)
+	if gtx.Metric.PxPerDp <= 0 {
+		return unit.Dp(px)
+	}
+	return unit.Dp(float32(px) / gtx.Metric.PxPerDp)
+}
+
 func (s *Shell) roundedSurface(gtx layout.Context, radius unit.Dp, background color.NRGBA, content layout.Widget) layout.Dimensions {
 	material := op.Record(gtx.Ops)
 	dims := content(gtx)
 	call := material.Stop()
-	cornerRadius := min(gtx.Dp(radius), dims.Size.X/2, dims.Size.Y/2)
+	cornerRadius := clampCornerRadiusPx(gtx, radius, dims.Size)
 	stack := clip.RRect{
 		Rect: image.Rectangle{Max: dims.Size},
 		SE:   cornerRadius,

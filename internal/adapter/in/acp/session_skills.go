@@ -9,8 +9,8 @@ import (
 )
 
 const (
-	methodSessionSkills       = "protonman/session/skills"
-	methodSessionSkillsToggle = "protonman/session/skills/toggle"
+	methodSessionSkills       = "_protonman/session/skills"
+	methodSessionSkillsToggle = "_protonman/session/skills/toggle"
 )
 
 // SkillSaver persists active skills to project/user config.
@@ -57,7 +57,7 @@ type ProtonmanSessionSkillToggleResult struct {
 func (s *Server) sessionSkills(ctx context.Context, sessionID string) (ProtonmanSessionSkillsResult, error) {
 	sessionID = strings.TrimSpace(sessionID)
 	if sessionID == "" {
-		return ProtonmanSessionSkillsResult{}, fmt.Errorf("sessionId is required")
+		return ProtonmanSessionSkillsResult{}, invalidParamsf("sessionId is required")
 	}
 	if s.skillRegistry == nil {
 		return ProtonmanSessionSkillsResult{
@@ -89,11 +89,11 @@ func (s *Server) sessionSkills(ctx context.Context, sessionID string) (Protonman
 func (s *Server) sessionSkillToggle(ctx context.Context, params ProtonmanSessionSkillToggleParams) (ProtonmanSessionSkillToggleResult, error) {
 	sessionID := strings.TrimSpace(params.SessionID)
 	if sessionID == "" {
-		return ProtonmanSessionSkillToggleResult{}, fmt.Errorf("sessionId is required")
+		return ProtonmanSessionSkillToggleResult{}, invalidParamsf("sessionId is required")
 	}
 	skillName := strings.TrimSpace(params.Name)
 	if skillName == "" {
-		return ProtonmanSessionSkillToggleResult{}, fmt.Errorf("skill name is required")
+		return ProtonmanSessionSkillToggleResult{}, invalidParamsf("skill name is required")
 	}
 	if s.skillRegistry == nil {
 		return ProtonmanSessionSkillToggleResult{}, fmt.Errorf("skill registry is unavailable")

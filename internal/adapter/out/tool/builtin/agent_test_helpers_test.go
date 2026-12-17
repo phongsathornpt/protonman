@@ -6,5 +6,5 @@ import (
 )
 
 func withAgentTools(coordinator *agent.Coordinator) RegistryOption {
-	return WithAdditionalHandlers(agenttool.NewSubagent(coordinator))
+	return WithAdditionalHandlers(agenttool.NewSubagent(coordinator), agenttool.NewWaitTool(coordinator), agenttool.NewCancelTool(coordinator))
 }

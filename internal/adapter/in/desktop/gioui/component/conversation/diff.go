@@ -105,6 +105,13 @@ func analyzeToolDiff(text string) ToolDiffCacheEntry {
 	} else {
 		entry.Preview = content
 	}
+	// Clone retained strings: preview lines and filename are substrings of
+	// the source, so caching the entry would otherwise pin the entire diff
+	// text for every cached entry.
+	entry.Filename = strings.Clone(entry.Filename)
+	for i := range entry.Preview {
+		entry.Preview[i] = strings.Clone(entry.Preview[i])
+	}
 	return entry
 }
 

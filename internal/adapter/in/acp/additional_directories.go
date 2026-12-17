@@ -9,15 +9,13 @@ import (
 
 func normalizeSessionDirectories(cwd string, directories []string) (string, []string, error) {
 	cwd = strings.TrimSpace(cwd)
-	if cwd != "" {
-		if !filepath.IsAbs(cwd) {
-			return "", nil, fmt.Errorf("cwd %q must be absolute", cwd)
-		}
-		cwd = filepath.Clean(cwd)
+	if cwd == "" {
+		return "", nil, fmt.Errorf("cwd is required")
 	}
-	if len(directories) > 0 && cwd == "" {
-		return "", nil, fmt.Errorf("cwd is required when additionalDirectories are provided")
+	if !filepath.IsAbs(cwd) {
+		return "", nil, fmt.Errorf("cwd %q must be absolute", cwd)
 	}
+	cwd = filepath.Clean(cwd)
 
 	out := make([]string, 0, len(directories))
 	seen := make(map[string]struct{}, len(directories))

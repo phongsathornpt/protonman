@@ -40,29 +40,14 @@ func SmartFilter(term string, targets []string) []list.Rank {
 			itemScore += 50000
 		}
 
-		targetWords := strings.FieldsFunc(lowerTarget, func(r rune) bool {
-			return r == ' ' || r == '-' || r == '_' || r == '/' || r == '.' || r == ':'
-		})
-
 		for _, token := range tokens {
 			tokenMatched := false
 			bestTokenScore := 0
 			var tokenIndices []int
 
-			for wIdx, word := range targetWords {
-				if word == token {
-					score := 5000 - min(wIdx*10, 500)
-					if score > bestTokenScore {
-						bestTokenScore = score
-					}
-					tokenMatched = true
-				} else if strings.HasPrefix(word, token) {
-					score := 3000 - min(wIdx*10, 500)
-					if score > bestTokenScore {
-						bestTokenScore = score
-					}
-					tokenMatched = true
-				}
+			if score, ok := targetWordScore(lowerTarget, token); ok {
+				bestTokenScore = score
+				tokenMatched = true
 			}
 
 			if idx := strings.Index(lowerTarget, token); idx >= 0 {
@@ -126,6 +111,54 @@ func SmartFilter(term string, targets []string) []list.Rank {
 		}
 	}
 	return ranks
+}
+
+// targetWordScore scans word boundaries without allocating a split slice,
+// matching the legacy FieldsFunc(' ', '-', '_', '/', '.', ':') behaviour.
+func targetWordScore(target, token string) (int, bool) {
+	best := 0
+	matched := false
+	wordIdx := 0
+	start := -1
+	for i := 0; i <= len(target); i++ {
+		separator := i == len(target) || isWordSeparator(target[i])
+		if !separator {
+			if start < 0 {
+				start = i
+			}
+			continue
+		}
+		if start < 0 {
+			continue
+		}
+		word := target[start:i]
+		switch {
+		case word == token:
+			score := 5000 - min(wordIdx*10, 500)
+			if score > best {
+				best = score
+			}
+			matched = true
+		case strings.HasPrefix(word, token):
+			score := 3000 - min(wordIdx*10, 500)
+			if score > best {
+				best = score
+			}
+			matched = true
+		}
+		start = -1
+		wordIdx++
+	}
+	return best, matched
+}
+
+func isWordSeparator(b byte) bool {
+	switch b {
+	case ' ', '-', '_', '/', '.', ':':
+		return true
+	default:
+		return false
+	}
 }
 
 func deduplicateIndices(indices []int) []int {

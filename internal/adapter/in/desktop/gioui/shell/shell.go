@@ -71,11 +71,14 @@ type Shell struct {
 	transcriptCache              transcriptRowsCache
 	conversationThinkingCache    uikit.BoundedCache[conversationCacheKey, thinkingParseCacheEntry]
 	toolDiffCache                uikit.BoundedCache[string, toolDiffCacheEntry]
+	numberedTextCache            uikit.BoundedCache[conversationCacheKey, toolTextCacheEntry]
 	inspectorComponent           *inspectorcomponent.Component
 	inspectorToggle              widget.Clickable
 	settingsActionButton         widget.Clickable
 	communityActionButton        widget.Clickable
 	composerError                string
+	composerErrorDismiss         widget.Clickable
+	focusComposerPending         bool
 	composerTextCached           string
 	composerTextValid            bool
 	composerMentionsCached       []controller.AgentMention
@@ -124,6 +127,13 @@ type Shell struct {
 	activeSessionID              string
 	activeSessionAgentID         string
 	syncRevision                 uint64
+
+	// User-draggable pane preferences in dp. Zero selects the responsive
+	// defaults; effective widths are resolved per frame against window space.
+	sidebarWidth     unit.Dp
+	inspectorWidth   unit.Dp
+	sidebarResizer   paneResizer
+	inspectorResizer paneResizer
 	// Revision-keyed caches for snapshot conversions that Layout would
 	// otherwise rebuild (and allocate) on every frame before the callee's
 	// own revision gate can early-out.
@@ -161,6 +171,7 @@ func New(theme *Theme, bind Bindings) *Shell {
 		conversationCache:            make(map[conversationCacheKey]conversationMarkdownCache),
 		conversationCodeCache:        make(map[conversationCacheKey]conversationCodeCache),
 		conversationResponseCache:    make(map[conversationCacheKey]conversationResponseCache),
+		focusComposerPending:         true,
 		mentionStateDirty:            true,
 		skillToggleButtons:           make(map[string]*widget.Clickable),
 		skillToggleList:              layout.List{Axis: layout.Vertical},
@@ -175,6 +186,7 @@ func New(theme *Theme, bind Bindings) *Shell {
 		conversationThinkingButtons:  make(map[conversationCacheKey]*widget.Clickable),
 		conversationThinkingCache:    uikit.NewBoundedCache[conversationCacheKey, thinkingParseCacheEntry](maxThinkingParseCacheEntries),
 		toolDiffCache:                uikit.NewBoundedCache[string, toolDiffCacheEntry](maxToolDiffCacheEntries),
+		numberedTextCache:            uikit.NewBoundedCache[conversationCacheKey, toolTextCacheEntry](maxToolDiffCacheEntries),
 		conversationDescriptions:     uikit.NewBoundedCache[conversationCacheKey, descriptionCacheEntry](maxConversationDescriptionCacheEntries),
 		permissionButtons:            make(map[string]map[string]*widget.Clickable),
 		permissionButtonLive:         make(map[string]struct{}),
@@ -197,8 +209,16 @@ func New(theme *Theme, bind Bindings) *Shell {
 func newMarkdownRenderer(theme *Theme) *markdown.Renderer {
 	renderer := markdown.NewRenderer()
 	renderer.Config.DefaultFont = theme.TextFont(font.Normal)
+	renderer.Config.MonospaceFont = theme.MonoFont(font.Normal)
+	renderer.Config.DefaultSize = textChatBody
+	renderer.Config.H1Size = 24
+	renderer.Config.H2Size = 21
+	renderer.Config.H3Size = 19
+	renderer.Config.H4Size = 17
+	renderer.Config.H5Size = 16
+	renderer.Config.H6Size = textChatBody
 	renderer.Config.DefaultColor = theme.Colors.OnSurface
-	renderer.Config.InteractiveColor = theme.Colors.Primary
+	renderer.Config.InteractiveColor = theme.Colors.Secondary
 	return renderer
 }
 
@@ -267,6 +287,12 @@ func (s *Shell) handleGlobalShortcuts(gtx layout.Context, snapshot controller.Sn
 					gtx.Execute(key.FocusCmd{Tag: s.conversationUI.Editor()})
 				}
 			case key.NameEscape:
+				if s.mentionActive {
+					s.mentionDismissed = true
+					s.mentionDismissedQuery = s.mentionContext.Query
+					s.mentionActive = false
+					break
+				}
 				if s.settingsComponent.IsOpen() {
 					s.settingsComponent.HandleEscape(func() {
 						gtx.Execute(key.FocusCmd{Tag: s.conversationUI.Editor()})
@@ -318,21 +344,28 @@ func (s *Shell) Layout(gtx layout.Context, snapshot controller.Snapshot) layout.
 	s.syncConversation(snapshot.State)
 	s.syncRuntimeEditors(snapshot.State)
 	s.syncMCPIntegrationEditors(snapshot.State)
+	if s.focusComposerPending && !s.settingsComponent.IsOpen() {
+		s.focusComposerPending = false
+		gtx.Execute(key.FocusCmd{Tag: s.conversationUI.Editor()})
+	}
 	s.handleGlobalShortcuts(gtx, snapshot)
 	paint.Fill(gtx.Ops, s.theme.Colors.Surface)
+	windowWidth := windowWidthDp(gtx)
+	panes := s.resolvePanes(windowWidth)
 
 	children := make([]layout.FlexChild, 0, 3)
 	if s.sidebarData.Visible() {
 		children = append(children,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return s.layoutSidebar(gtx, snapshot)
+				gtx.Constraints.Min.X = gtx.Dp(panes.sidebarWidth)
+				gtx.Constraints.Max.X = gtx.Dp(panes.sidebarWidth)
+				return s.layoutSidebar(gtx, snapshot, panes.sidebarWidth)
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return s.layoutVerticalDivider(gtx)
 			}),
 		)
 	}
-	windowWidth := windowWidthDp(gtx)
 	children = append(children, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -342,14 +375,17 @@ func (s *Shell) Layout(gtx layout.Context, snapshot controller.Snapshot) layout.
 				return s.layoutGoalStrip(gtx, snapshot)
 			}),
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				return s.layoutMain(gtx, snapshot, windowWidth)
+				return s.layoutMainWithPanes(gtx, snapshot, windowWidth, panes)
 			}),
 		)
 	}))
 
 	dims := layout.Flex{Axis: layout.Horizontal}.Layout(gtx, children...)
+	if !s.settingsComponent.IsOpen() && !s.sidebarData.HasDeleteTarget() {
+		s.layoutPaneResizers(gtx, panes, windowWidth, dims.Size.Y)
+	}
 	if s.sidebarData.HasDeleteTarget() {
-		s.sidebarData.LayoutDeleteModal(gtx, s.sidebarViewInput(snapshot))
+		s.sidebarData.LayoutDeleteModal(gtx, s.sidebarViewInput(snapshot, panes.sidebarWidth))
 	}
 	if s.settingsComponent.IsOpen() {
 		s.layoutSettingsModal(gtx, snapshot)
@@ -370,7 +406,7 @@ func windowWidthDp(gtx layout.Context) unit.Dp {
 func (s *Shell) layoutVerticalDivider(gtx layout.Context) layout.Dimensions {
 	gtx.Constraints.Min.X = gtx.Dp(1)
 	gtx.Constraints.Max.X = gtx.Dp(1)
-	paint.FillShape(gtx.Ops, s.theme.Colors.OutlineVariant, clip.Rect{
+	paint.FillShape(gtx.Ops, uikit.WithAlpha(s.theme.Colors.OutlineVariant, 0.72), clip.Rect{
 		Max: image.Pt(gtx.Dp(1), gtx.Constraints.Max.Y),
 	}.Op())
 	return layout.Dimensions{Size: image.Pt(gtx.Dp(1), gtx.Constraints.Max.Y)}
@@ -379,41 +415,32 @@ func (s *Shell) layoutVerticalDivider(gtx layout.Context) layout.Dimensions {
 func (s *Shell) layoutHorizontalDivider(gtx layout.Context) layout.Dimensions {
 	gtx.Constraints.Min.Y = gtx.Dp(1)
 	gtx.Constraints.Max.Y = gtx.Dp(1)
-	paint.FillShape(gtx.Ops, s.theme.Colors.OutlineVariant, clip.Rect{
+	paint.FillShape(gtx.Ops, uikit.WithAlpha(s.theme.Colors.OutlineVariant, 0.72), clip.Rect{
 		Max: image.Pt(gtx.Constraints.Max.X, gtx.Dp(1)),
 	}.Op())
 	return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, gtx.Dp(1))}
 }
 
 func (s *Shell) layoutMain(gtx layout.Context, snapshot controller.Snapshot, windowWidth unit.Dp) layout.Dimensions {
+	return s.layoutMainWithPanes(gtx, snapshot, windowWidth, s.resolvePanes(windowWidth))
+}
+
+func (s *Shell) layoutMainWithPanes(gtx layout.Context, snapshot controller.Snapshot, windowWidth unit.Dp, panes paneLayoutState) layout.Dimensions {
 	session, ok := selectedSession(snapshot.State)
 	if !ok {
 		return s.roundedSurface(gtx, shapeNone, s.theme.Colors.Surface, func(gtx layout.Context) layout.Dimensions {
 			return s.layoutMainEmptyState(gtx, snapshot)
 		})
 	}
-	sidebarVisible := s.sidebarData.Visible()
-	showInspector := s.inspectorComponent.ShouldShowForWidth(windowWidth, sidebarVisible)
-	docked := showInspector && inspectorcomponent.Docked(windowWidth, sidebarVisible)
-	if showInspector && !docked {
+	if panes.showInspector && !panes.inspectorDocked {
 		return s.layoutInspector(gtx, session, snapshot, true)
 	}
-	if !showInspector {
+	if !panes.showInspector {
 		return s.layoutConversationPane(gtx, session, snapshot)
 	}
-	// Docked: guarantee the conversation keeps a usable minimum width by
-	// capping the inspector when the window is only just wide enough.
-	inspectorWidth := inspectorcomponent.PanelWidth
-	available := windowWidth
-	if sidebarVisible {
-		sidebar := uikit.SidebarWidth
-		if windowWidth < uikit.SidebarCompactBreakpoint {
-			sidebar = uikit.SidebarWidthCompact
-		}
-		available -= sidebar + 1
-	}
-	if maxInspector := available - uikit.ConversationMinWidth - 1; maxInspector < inspectorWidth {
-		inspectorWidth = max(uikit.InspectorMinWidth, maxInspector)
+	inspectorWidth := panes.inspectorWidth
+	if inspectorWidth <= 0 {
+		inspectorWidth = inspectorcomponent.PanelWidth
 	}
 	return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {

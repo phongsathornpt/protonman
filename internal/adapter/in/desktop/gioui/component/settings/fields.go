@@ -59,15 +59,13 @@ func layoutSettingsEditor(gtx layout.Context, chrome Chrome, label, hint string,
 			gtx.Constraints.Min.X = gtx.Constraints.Max.X
 		}
 		borderColor := chrome.Colors.OutlineVariant
-		borderWidth := 1
 		if enabled && gtx.Focused(editor) {
-			borderColor = chrome.Colors.Primary
-			borderWidth = 2
+			borderColor = uikit.InterpolateColor(chrome.Colors.OutlineVariant, chrome.Colors.OnSurfaceVariant, 0.35)
 		}
 		if errorText != "" {
 			borderColor = chrome.Colors.OnErrorContainer
 		}
-		return chrome.BorderSurface(gtx, uikit.ShapeSmall, chrome.Colors.Surface, borderColor, borderWidth, func(gtx layout.Context) layout.Dimensions {
+		return chrome.BorderSurface(gtx, uikit.ShapeMedium, chrome.Colors.Surface, borderColor, 1, func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints.Min.Y = height
 			if gtx.Constraints.Max.X > 0 {
 				gtx.Constraints.Min.X = gtx.Constraints.Max.X
@@ -84,7 +82,7 @@ func layoutSettingsEditor(gtx layout.Context, chrome Chrome, label, hint string,
 	}))
 	if errorText != "" {
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return uikit.Inset{Top: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return uikit.Inset{Top: 5, Bottom: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						if chrome.ActionIcon == nil {
@@ -101,6 +99,63 @@ func layoutSettingsEditor(gtx layout.Context, chrome Chrome, label, hint string,
 			})
 		}))
 	}
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+}
+
+// layoutSettingsPasswordEditor is the single-line editor variant with an
+// in-field trailing action (show/hide secret). Keeping the action inside the
+// field avoids a floating icon on its own row and keeps the form rhythm
+// aligned with the surrounding inputs.
+func layoutSettingsPasswordEditor(gtx layout.Context, chrome Chrome, label, hint string, editor *widget.Editor, enabled bool, minHeight unit.Dp, toggle *widget.Clickable, toggleIcon uikit.Icon, toggleDescription string) layout.Dimensions {
+	textColor := chrome.Colors.OnSurface
+	if !enabled {
+		textColor = chrome.Colors.OnSurfaceVariant
+	}
+	height := gtx.Dp(minHeight)
+	children := make([]layout.FlexChild, 0, 2)
+	if strings.TrimSpace(label) != "" {
+		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return uikit.Inset{Bottom: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return chrome.Label(gtx, label, uikit.TextLabelSmall, font.Medium, chrome.Colors.OnSurfaceVariant, 1)
+			})
+		}))
+	}
+	children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+		gtx.Constraints.Min.Y = height
+		if gtx.Constraints.Max.X > 0 {
+			gtx.Constraints.Min.X = gtx.Constraints.Max.X
+		}
+		borderColor := chrome.Colors.OutlineVariant
+		if enabled && gtx.Focused(editor) {
+			borderColor = uikit.InterpolateColor(chrome.Colors.OutlineVariant, chrome.Colors.OnSurfaceVariant, 0.35)
+		}
+		return chrome.BorderSurface(gtx, uikit.ShapeMedium, chrome.Colors.Surface, borderColor, 1, func(gtx layout.Context) layout.Dimensions {
+			if gtx.Constraints.Max.X > 0 {
+				gtx.Constraints.Min.X = gtx.Constraints.Max.X
+			}
+			gtx.Constraints.Min.Y = height
+			gtx.Constraints.Max.Y = height
+			return uikit.Inset{Top: 4, Bottom: 4, Left: 10, Right: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				// Drop the tight inner minimum before laying out the row so the
+				// editor and trailing icon center instead of stretching.
+				return layout.Stack{Alignment: layout.W}.Layout(gtx, layout.Stacked(func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+							ed := material.Editor(chrome.Material, editor, hint)
+							ed.TextSize = uikit.TextLabelMedium
+							ed.Color = textColor
+							ed.HintColor = chrome.Colors.OnSurfaceVariant
+							ed.SelectionColor = chrome.Colors.PrimaryContainer
+							return ed.Layout(gtx)
+						}),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return layoutSettingsIconButton(gtx, chrome, toggle, toggleIcon, unit.Dp(28), toggleDescription, enabled)
+						}),
+					)
+				}))
+			})
+		})
+	}))
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 }
 
@@ -143,40 +198,135 @@ func layoutSettingsIconButton(gtx layout.Context, chrome Chrome, button *widget.
 	return dims
 }
 
-func layoutSettingsOutlineButton(gtx layout.Context, chrome Chrome, button *widget.Clickable, label string, enabled bool, action func()) layout.Dimensions {
-	if enabled && button.Clicked(gtx) && action != nil {
+type settingsActionVariant uint8
+
+const (
+	settingsActionSecondary settingsActionVariant = iota
+	settingsActionPrimary
+	settingsActionGhost
+	settingsActionGhostAccent
+	settingsActionDanger
+	settingsActionDangerSolid
+	settingsActionTonal
+)
+
+// layoutSettingsActionButton renders the compact modal action vocabulary.
+// All variants share one height and corner radius so primary, secondary, and
+// destructive actions align cleanly in the same row.
+func layoutSettingsActionButton(gtx layout.Context, chrome Chrome, button *widget.Clickable, label string, enabled bool, heightDp unit.Dp, variant settingsActionVariant, action func()) layout.Dimensions {
+	if enabled && action != nil && button.Clicked(gtx) {
 		action()
 		gtx.Execute(op.InvalidateCmd{})
 	}
-	btnGtx := gtx
 	if !enabled {
-		btnGtx = btnGtx.Disabled()
+		gtx = gtx.Disabled()
 	}
-	background := chrome.Colors.SurfaceContainerLow
-	border := chrome.Colors.OutlineVariant
+	if heightDp <= 0 {
+		heightDp = 34
+	}
+	height := gtx.Dp(heightDp)
+	background := color.NRGBA{}
 	foreground := chrome.Colors.OnSurface
-	if !enabled {
-		foreground = chrome.Colors.Outline
-	} else if button.Pressed() {
-		background = chrome.Colors.SurfaceContainerHighest
-	} else if button.Hovered() {
-		background = chrome.Colors.SurfaceContainerHigh
-		border = chrome.Colors.Primary
+	borderColor := color.NRGBA{}
+	borderWidth := 0
+	padding := unit.Dp(10)
+	switch variant {
+	case settingsActionPrimary:
+		background = chrome.Colors.Primary
+		foreground = chrome.Colors.OnPrimary
+		padding = 12
+	case settingsActionGhost:
+		foreground = chrome.Colors.OnSurfaceVariant
+	case settingsActionGhostAccent:
 		foreground = chrome.Colors.Primary
+	case settingsActionDanger:
+		foreground = chrome.Colors.OnErrorContainer
+	case settingsActionDangerSolid:
+		background = chrome.Colors.ErrorContainer
+		foreground = chrome.Colors.OnErrorContainer
+	case settingsActionTonal:
+		background = uikit.InterpolateColor(chrome.Colors.SurfaceContainerHigh, chrome.Colors.SurfaceContainerHighest, 0.35)
+		foreground = chrome.Colors.OnSurfaceVariant
+	case settingsActionSecondary:
+		background = chrome.Colors.SurfaceContainerLow
+		foreground = chrome.Colors.OnSurface
+		borderColor = chrome.Colors.OutlineVariant
+		borderWidth = 1
 	}
-	height := btnGtx.Dp(32)
-	semantic.Button.Add(btnGtx.Ops)
-	semantic.EnabledOp(enabled).Add(btnGtx.Ops)
-	semantic.DescriptionOp(label).Add(btnGtx.Ops)
-	return button.Layout(btnGtx, func(gtx layout.Context) layout.Dimensions {
-		gtx.Constraints.Min.Y = height
-		return chrome.BorderSurface(gtx, uikit.ShapeSmall, background, border, 1, func(gtx layout.Context) layout.Dimensions {
-			gtx.Constraints.Min.Y = height
-			return uikit.Inset{Top: 6, Bottom: 6, Left: 10, Right: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return chrome.Label(gtx, label, uikit.TextLabelSmall, font.SemiBold, foreground, 1)
-			})
+	if !enabled {
+		background = color.NRGBA{}
+		foreground = chrome.Colors.Outline
+		if variant == settingsActionPrimary || variant == settingsActionDangerSolid || variant == settingsActionTonal {
+			background = chrome.Colors.SurfaceContainerLow
+		}
+		if variant == settingsActionSecondary {
+			borderColor = uikit.WithAlpha(chrome.Colors.OutlineVariant, 0.65)
+		}
+	} else if button.Pressed() {
+		switch variant {
+		case settingsActionPrimary:
+			background = uikit.InterpolateColor(background, chrome.Colors.OnSurface, 0.16)
+		case settingsActionGhost, settingsActionGhostAccent:
+			background = chrome.Colors.SurfaceContainerHighest
+			foreground = chrome.Colors.OnSurface
+		case settingsActionDanger:
+			background = chrome.Colors.ErrorContainer
+			foreground = chrome.Colors.OnErrorContainer
+		case settingsActionTonal:
+			background = uikit.InterpolateColor(chrome.Colors.SurfaceContainerHigh, chrome.Colors.SurfaceContainerHighest, 0.72)
+			foreground = chrome.Colors.OnSurface
+		default:
+			background = uikit.Darken(background, 0.10)
+		}
+	} else if button.Hovered() {
+		switch variant {
+		case settingsActionPrimary:
+			background = uikit.InterpolateColor(background, chrome.Colors.OnSurface, 0.10)
+		case settingsActionGhost:
+			background = chrome.Colors.SurfaceContainerHighest
+			foreground = chrome.Colors.OnSurface
+		case settingsActionGhostAccent:
+			background = chrome.Colors.PrimaryContainer
+			foreground = chrome.Colors.OnPrimaryContainer
+		case settingsActionDanger:
+			background = chrome.Colors.ErrorContainer
+			foreground = chrome.Colors.OnErrorContainer
+		case settingsActionDangerSolid:
+			background = uikit.InterpolateColor(background, chrome.Colors.OnErrorContainer, 0.12)
+		case settingsActionTonal:
+			background = uikit.InterpolateColor(chrome.Colors.SurfaceContainerHigh, chrome.Colors.SurfaceContainerHighest, 0.72)
+			foreground = chrome.Colors.OnSurface
+		default:
+			background = chrome.Colors.SurfaceContainerHighest
+		}
+	}
+	semantic.Button.Add(gtx.Ops)
+	semantic.EnabledOp(enabled).Add(gtx.Ops)
+	semantic.DescriptionOp(label).Add(gtx.Ops)
+	gtx.Constraints.Min.Y = height
+	draw := func(gtx layout.Context) layout.Dimensions {
+		return uikit.Inset{Left: padding, Right: padding}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Stack{Alignment: layout.Center}.Layout(gtx, layout.Stacked(func(gtx layout.Context) layout.Dimensions {
+				return chrome.Label(gtx, label, uikit.TextLabelMedium, font.SemiBold, foreground, 1)
+			}))
 		})
-	})
+	}
+	var dims layout.Dimensions
+	if borderWidth > 0 {
+		dims = chrome.BorderSurface(gtx, uikit.ShapeMedium, background, borderColor, borderWidth, draw)
+	} else {
+		dims = chrome.RoundedSurface(gtx, uikit.ShapeMedium, background, draw)
+	}
+	if enabled && gtx.Focused(button) {
+		widget.Border{Color: chrome.Colors.Primary, CornerRadius: uikit.ShapeMedium, Width: 1}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Dimensions{Size: dims.Size}
+		})
+	}
+	return dims
+}
+
+func layoutSettingsOutlineButton(gtx layout.Context, chrome Chrome, button *widget.Clickable, label string, enabled bool, action func()) layout.Dimensions {
+	return layoutSettingsActionButton(gtx, chrome, button, label, enabled, 32, settingsActionSecondary, action)
 }
 
 func layoutSettingsBackRow(gtx layout.Context, chrome Chrome, button *widget.Clickable, label string, action func()) layout.Dimensions {
@@ -189,7 +339,7 @@ func layoutSettingsBackRow(gtx layout.Context, chrome Chrome, button *widget.Cli
 		background = chrome.Colors.SurfaceContainerHighest
 	}
 	gtx.Constraints.Min.Y = gtx.Dp(36)
-	return button.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	dims := button.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		gtx.Constraints.Min.Y = gtx.Dp(36)
 		return chrome.RoundedSurface(gtx, uikit.ShapeSmall, background, func(gtx layout.Context) layout.Dimensions {
 			return uikit.Inset{Top: 8, Bottom: 8, Left: 8, Right: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -209,6 +359,12 @@ func layoutSettingsBackRow(gtx layout.Context, chrome Chrome, button *widget.Cli
 			})
 		})
 	})
+	if gtx.Focused(button) {
+		widget.Border{Color: uikit.WithAlpha(chrome.Colors.Primary, 0.75), CornerRadius: uikit.ShapeSmall, Width: 1}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Dimensions{Size: dims.Size}
+		})
+	}
+	return dims
 }
 
 func layoutSettingsSectionLabel(gtx layout.Context, chrome Chrome, label string) layout.Dimensions {
@@ -237,4 +393,23 @@ func layoutSettingsInlineWarning(gtx layout.Context, chrome Chrome, text string)
 			})
 		}),
 	)
+}
+
+// layoutSettingsScrollHint draws a quiet bottom-center chevron while a compact
+// settings pane still has content below the fold.
+func layoutSettingsScrollHint(gtx layout.Context, chrome Chrome, viewportW, viewportH int) {
+	if chrome.ActionIcon == nil || viewportW <= 0 || viewportH <= 0 {
+		return
+	}
+	size := gtx.Dp(26)
+	hintGtx := gtx
+	hintGtx.Constraints = layout.Exact(image.Pt(size, size))
+	trans := op.Offset(image.Pt((viewportW-size)/2, viewportH-size-8)).Push(gtx.Ops)
+	bg := uikit.InterpolateColor(chrome.Colors.SurfaceContainerHigh, chrome.Colors.SurfaceContainerHighest, 0.85)
+	chrome.RoundedSurface(hintGtx, uikit.ShapeFull, bg, func(gtx layout.Context) layout.Dimensions {
+		return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return chrome.ActionIcon(gtx, uikit.IconChevronDown, 12, chrome.Colors.OnSurfaceVariant)
+		})
+	})
+	trans.Pop()
 }

@@ -219,17 +219,22 @@ func buildMCPServersPayload(items []desktopstate.MCPIntegrationState, lookup fun
 	}
 	servers := make([]map[string]any, 0, len(items))
 	for _, item := range items {
-		server := map[string]any{
+		// Emit the pinned ACP McpServer stdio shape: explicit type, and always
+		// present args/env arrays; env entries are {"name","value"} objects
+		// (never bare KEY=value strings).
+		args := append([]string{}, item.Args...)
+		env := make([]map[string]string, 0)
+		for _, entry := range resolveMCPEnvironment(item.Env, lookup) {
+			name, value, _ := strings.Cut(entry, "=")
+			env = append(env, map[string]string{"name": name, "value": value})
+		}
+		servers = append(servers, map[string]any{
+			"type":    "stdio",
 			"name":    item.Name,
 			"command": item.Command,
-		}
-		if len(item.Args) > 0 {
-			server["args"] = append([]string(nil), item.Args...)
-		}
-		if env := resolveMCPEnvironment(item.Env, lookup); len(env) > 0 {
-			server["env"] = env
-		}
-		servers = append(servers, server)
+			"args":    args,
+			"env":     env,
+		})
 	}
 	return servers
 }

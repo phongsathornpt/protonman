@@ -5,6 +5,7 @@ package acpclient
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -108,12 +109,16 @@ type Client struct {
 	pending  map[uint64]chan response
 	handler  RequestHandler
 	requests chan incomingRequest
-	nextID   atomic.Uint64
-	onEvent  func(Event)
-	closed   chan struct{}
-	once     sync.Once
-	stderrMu sync.Mutex
-	stderr   []byte
+	// incomingMu guards cancellation of in-flight server-to-client requests by
+	// `$/cancel_request` notifications received from the agent.
+	incomingMu      sync.Mutex
+	incomingCancels map[string]*incomingCancelToken
+	nextID          atomic.Uint64
+	onEvent         func(Event)
+	closed          chan struct{}
+	once            sync.Once
+	stderrMu        sync.Mutex
+	stderr          []byte
 	// stderrDone is non-nil only for clients started by StartCommand. shutdown
 	// uses it to avoid reporting a partial stderr tail while the drain is still
 	// reading the last bytes of a dead process.
@@ -126,6 +131,8 @@ type Client struct {
 }
 
 const (
+	methodCancelRequest          = "$/cancel_request"
+	codeRequestCancelled         = -32800
 	incomingRequestWorkers       = 4
 	incomingRequestQueueCapacity = 16
 	maxIncomingRequestParams     = 256 << 10
@@ -139,6 +146,18 @@ type incomingRequest struct {
 	request   Request
 	errorCode int
 	errorText string
+	ctx       context.Context
+	cancel    *incomingCancelToken
+}
+
+type incomingCancelToken struct {
+	cancel context.CancelFunc
+}
+
+func (t *incomingCancelToken) Cancel() {
+	if t != nil && t.cancel != nil {
+		t.cancel()
+	}
 }
 
 // stderrTailLimit bounds the retained child stderr. Startup and crash diagnostics
@@ -342,6 +361,23 @@ func (c *Client) Call(ctx context.Context, method string, params any, result any
 	}
 }
 
+// Notify sends a JSON-RPC notification (no id and no response expected).
+func (c *Client) Notify(ctx context.Context, method string, params any) error {
+	if method == "" {
+		return errors.New("ACP method is required")
+	}
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+	}
+	paramsJSON, err := json.Marshal(params)
+	if err != nil {
+		return fmt.Errorf("encode %s params: %w", method, err)
+	}
+	return c.write(envelope{JSONRPC: "2.0", Method: method, Params: paramsJSON})
+}
+
 func (c *Client) Close() error {
 	c.shutdown(ErrClosed)
 	if c.cmd != nil && c.cmd.Process != nil {
@@ -402,13 +438,24 @@ func (c *Client) readLoop(r io.Reader) {
 						request.errorText = "ACP request parameters exceed the supported size"
 					} else if request.errorCode == 0 {
 						request.request.Params = append(json.RawMessage(nil), msg.Params...)
+						requestCtx, cancel := context.WithCancel(c.ctx)
+						request.ctx = requestCtx
+						request.cancel = c.registerIncomingCancel(canonicalRequestID(msg.ID), cancel)
 					}
 					select {
 					case c.requests <- request:
 					default:
+						if request.cancel != nil {
+							request.cancel.Cancel()
+							c.unregisterIncomingCancel(request.cancel)
+						}
 						c.shutdown(errIncomingRequestQueueFull)
 						return
 					}
+					continue
+				}
+				if msg.Method == methodCancelRequest {
+					c.cancelIncomingRequest(msg.Params)
 					continue
 				}
 				if c.onEvent != nil {
@@ -504,12 +551,24 @@ func (c *Client) requestLoop() {
 				})
 				continue
 			}
-			c.handleRequest(incoming.request)
+			requestCtx := incoming.ctx
+			if requestCtx == nil {
+				requestCtx = c.ctx
+			}
+			c.handleRequestWithContext(requestCtx, incoming.request)
+			if incoming.cancel != nil {
+				incoming.cancel.Cancel()
+				c.unregisterIncomingCancel(incoming.cancel)
+			}
 		}
 	}
 }
 
 func (c *Client) handleRequest(request Request) {
+	c.handleRequestWithContext(c.ctx, request)
+}
+
+func (c *Client) handleRequestWithContext(requestCtx context.Context, request Request) {
 	c.mu.Lock()
 	handler := c.handler
 	c.mu.Unlock()
@@ -522,13 +581,22 @@ func (c *Client) handleRequest(request Request) {
 		})
 		return
 	}
+	if requestCtx == nil {
+		requestCtx = c.ctx
+	}
 
-	result, err := handler(c.ctx, request)
+	result, err := handler(requestCtx, request)
 	if err != nil {
+		code := -32000
+		message := err.Error()
+		if errors.Is(err, context.Canceled) || requestCtx.Err() != nil && c.ctx.Err() == nil {
+			code = codeRequestCancelled
+			message = "Request cancelled"
+		}
 		_ = c.write(envelope{
 			JSONRPC: "2.0",
 			ID:      request.ID,
-			Error:   &RPCError{Code: -32000, Message: err.Error()},
+			Error:   &RPCError{Code: code, Message: message},
 		})
 		return
 	}
@@ -543,6 +611,69 @@ func (c *Client) handleRequest(request Request) {
 		return
 	}
 	_ = c.write(envelope{JSONRPC: "2.0", ID: request.ID, Result: resultJSON})
+}
+
+func canonicalRequestID(raw json.RawMessage) string {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 {
+		return ""
+	}
+	var text string
+	if json.Unmarshal(raw, &text) == nil {
+		return "s:" + text
+	}
+	var number json.Number
+	if json.Unmarshal(raw, &number) == nil {
+		return "n:" + number.String()
+	}
+	return "r:" + string(raw)
+}
+
+func (c *Client) registerIncomingCancel(key string, cancel context.CancelFunc) *incomingCancelToken {
+	if key == "" || cancel == nil {
+		return nil
+	}
+	token := &incomingCancelToken{cancel: cancel}
+	c.incomingMu.Lock()
+	if c.incomingCancels == nil {
+		c.incomingCancels = make(map[string]*incomingCancelToken)
+	}
+	c.incomingCancels[key] = token
+	c.incomingMu.Unlock()
+	return token
+}
+
+func (c *Client) unregisterIncomingCancel(token *incomingCancelToken) {
+	if token == nil {
+		return
+	}
+	c.incomingMu.Lock()
+	for key, existing := range c.incomingCancels {
+		if existing == token {
+			delete(c.incomingCancels, key)
+			break
+		}
+	}
+	c.incomingMu.Unlock()
+}
+
+func (c *Client) cancelIncomingRequest(params json.RawMessage) {
+	var payload struct {
+		RequestID json.RawMessage `json:"requestId"`
+	}
+	if json.Unmarshal(params, &payload) != nil {
+		return
+	}
+	key := canonicalRequestID(payload.RequestID)
+	if key == "" {
+		return
+	}
+	c.incomingMu.Lock()
+	token := c.incomingCancels[key]
+	c.incomingMu.Unlock()
+	if token != nil {
+		token.Cancel()
+	}
 }
 
 func (c *Client) removePending(id uint64) {

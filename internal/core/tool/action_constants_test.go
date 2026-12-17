@@ -6,12 +6,13 @@ import "testing"
 // turn safety budgets, and lifecycle presentation all match on exact values.
 func TestSubagentActionValuesAreStable(t *testing.T) {
 	want := map[string]string{
-		ActionSpawn:  "spawn",
-		ActionWait:   "wait",
-		ActionGet:    "get",
-		ActionList:   "list",
-		ActionCancel: "cancel",
-		ActionResume: "resume",
+		ActionSpawn:   "spawn",
+		ActionWait:    "wait",
+		ActionGet:     "get",
+		ActionList:    "list",
+		ActionCancel:  "cancel",
+		ActionResume:  "resume",
+		ActionMessage: "message",
 	}
 	for got, expected := range want {
 		if got != expected {

@@ -62,8 +62,8 @@ type Server struct {
 	// sessionOrder tracks resident sessions LRU→MRU for bounded residency:
 	// each resident session holds its full message history in memory, and
 	// clients may touch hundreds of sessions.
-	sessionOrder  []string
-	permissionSeq uint64
+	sessionOrder     []string
+	serverRequestSeq uint64
 	// output is the transport used for server-initiated requests such as
 	// session/request_permission. It is set for the duration of Serve.
 	output io.Writer
@@ -73,7 +73,12 @@ type Server struct {
 	// questions routes client answers to interactive clarifying questions. It is non-nil
 	// only while Serve is running.
 	questions          *questionBroker
+	reverse            *reverseBroker
 	clientCapabilities ClientCapabilities
+	authControl        *AuthControl
+	initialized        bool
+	clientTerminalsMu  sync.Mutex
+	clientTerminals    map[string][]string
 }
 
 func (s *Server) supportsFormElicitation() bool {
@@ -83,6 +88,33 @@ func (s *Server) supportsFormElicitation() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.clientCapabilities.Elicitation != nil && s.clientCapabilities.Elicitation.Form != nil
+}
+
+func (s *Server) supportsSubagents() bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.clientCapabilities.Subagents != nil
+}
+
+func (s *Server) clientCapabilitiesSnapshot() ClientCapabilities {
+	if s == nil {
+		return ClientCapabilities{}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.clientCapabilities
+}
+
+func (s *Server) isInitialized() bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.initialized
 }
 
 func New(service *toolcall.Service, registry tool.Registry, runner app.Conversation, opts ...Option) (*Server, error) {
@@ -130,23 +162,30 @@ func (s *Server) Serve(ctx context.Context, input io.Reader, output io.Writer) e
 	// by matching inbound responses to the requests this server emitted.
 	broker := newPermissionBroker(s)
 	qBroker := newQuestionBroker(s)
+	reverse := newReverseBroker(s)
 	s.mu.Lock()
 	s.output = output
 	s.permissions = broker
 	s.questions = qBroker
+	s.reverse = reverse
 	s.mu.Unlock()
 	defer func() {
 		broker.close()
 		qBroker.close()
+		reverse.close()
 		s.mu.Lock()
 		s.output = nil
 		s.permissions = nil
 		s.questions = nil
+		s.reverse = nil
 		s.mu.Unlock()
 	}()
 
 	scanner := bufio.NewScanner(input)
-	scanner.Buffer(make([]byte, 0, 64*1024), 10*1024*1024)
+	// Match the client transport cap (acpclient.maxACPMessageBytes): prompt
+	// payloads can carry base64 images up to ~43MB, and a lower cap killed
+	// the whole connection with "token too long" instead of one error.
+	scanner.Buffer(make([]byte, 0, 64*1024), maxACPLineBytes)
 	serveCtx, cancelServe := context.WithCancel(ctx)
 	defer cancelServe()
 	dispatcher := newRequestDispatcher(serveCtx, s, output)
@@ -185,29 +224,66 @@ func (s *Server) Serve(ctx context.Context, input io.Reader, output io.Writer) e
 			dispatcher.cancelRequest(request.Params)
 			continue
 		}
+		if request.Method == "initialize" {
+			if dispatcher.hasInFlight(request.ID) {
+				if err := dispatcher.submit(request); err != nil {
+					return stop(err)
+				}
+				continue
+			}
+			// Initialize establishes connection capabilities and must complete
+			// before later requests on the same stream are admitted.
+			result, notify, err := s.route(serveCtx, request, output)
+			if err := s.writeResponse(output, request.ID, result, notify, err); err != nil {
+				return stop(err)
+			}
+			continue
+		}
+		if !s.isInitialized() {
+			if err := s.writeResponse(output, request.ID, nil, nil, invalidRequestError{errors.New("initialize required before other requests")}); err != nil {
+				return stop(err)
+			}
+			continue
+		}
 		if request.Method != "session/prompt" {
 			if err := dispatcher.submit(request); err != nil {
 				return stop(err)
 			}
 			continue
 		}
+		if err := s.requireAuthenticated(serveCtx); err != nil {
+			if err := s.writeResponse(output, request.ID, nil, nil, err); err != nil {
+				return stop(err)
+			}
+			continue
+		}
 		var params SessionPromptParams
 		if err := json.Unmarshal(request.Params, &params); err != nil {
-			if err := s.writeResponse(output, request.ID, nil, nil, fmt.Errorf("%w: %v", ErrInvalidRequest, err)); err != nil {
+			if err := s.writeResponse(output, request.ID, nil, nil, invalidParamsf("decode session/prompt: %v", err)); err != nil {
 				return stop(err)
 			}
 			continue
 		}
 		params.SessionID = strings.TrimSpace(params.SessionID)
 		if params.SessionID == "" {
-			if err := s.writeResponse(output, request.ID, nil, nil, errors.New("sessionId is required")); err != nil {
+			if err := s.writeResponse(output, request.ID, nil, nil, invalidParams(errors.New("sessionId is required"))); err != nil {
+				return stop(err)
+			}
+			continue
+		}
+		if err := validatePromptBlocks(params.Prompt); err != nil {
+			if err := s.writeResponse(output, request.ID, nil, nil, err); err != nil {
 				return stop(err)
 			}
 			continue
 		}
 		sess, ok := s.lookupSession(params.SessionID)
 		if !ok {
-			if err := s.writeResponse(output, request.ID, nil, nil, fmt.Errorf("unknown session %q", params.SessionID)); err != nil {
+			err := unknownSessionError(params.SessionID)
+			if s.isChildSession(params.SessionID) {
+				err = invalidParamsf("session %q is a subagent child session and cannot be prompted", params.SessionID)
+			}
+			if err := s.writeResponse(output, request.ID, nil, nil, err); err != nil {
 				return stop(err)
 			}
 			continue
@@ -248,10 +324,22 @@ func watchInputCancellation(ctx context.Context, input io.Reader) func() {
 	return func() { close(done) }
 }
 
+const maxACPLineBytes = 64 * 1024 * 1024
+
 func decodeRequest(line []byte) (RPCRequest, *RPCResponse) {
+	if !json.Valid(line) {
+		return RPCRequest{}, &RPCResponse{JSONRPC: "2.0", Error: &RPCError{Code: CodeParseError, Message: "parse error"}}
+	}
 	var request RPCRequest
 	if err := json.Unmarshal(line, &request); err != nil {
-		return RPCRequest{}, &RPCResponse{JSONRPC: "2.0", Error: &RPCError{Code: CodeParseError, Message: "parse error"}}
+		var probe struct {
+			ID json.RawMessage `json:"id"`
+		}
+		_ = json.Unmarshal(line, &probe)
+		return RPCRequest{}, &RPCResponse{JSONRPC: "2.0", ID: probe.ID, Error: &RPCError{Code: CodeInvalidRequest, Message: "invalid request: expected a JSON-RPC object"}}
+	}
+	if request.JSONRPC != "2.0" {
+		return RPCRequest{}, &RPCResponse{JSONRPC: "2.0", ID: request.ID, Error: &RPCError{Code: CodeInvalidRequest, Message: `invalid request: jsonrpc must be "2.0"`}}
 	}
 	if request.Method == "" {
 		return RPCRequest{}, &RPCResponse{JSONRPC: "2.0", ID: request.ID, Error: &RPCError{Code: CodeInvalidRequest, Message: "invalid request: method required"}}
@@ -262,6 +350,7 @@ func decodeRequest(line []byte) (RPCRequest, *RPCResponse) {
 // route resolves one request to its result, optional trailing notification, and
 // error without writing anything, so callers decide how the outcome is framed.
 func (s *Server) route(ctx context.Context, request RPCRequest, output io.Writer) (any, *RPCNotification, error) {
+	request.Method = canonicalMethodName(request.Method)
 	if result, notify, handled, err := s.dispatchSessionConfig(ctx, request); handled {
 		return result, notify, err
 	}
@@ -274,30 +363,55 @@ func (s *Server) route(ctx context.Context, request RPCRequest, output io.Writer
 	return s.dispatch(ctx, request, output)
 }
 
+func rpcErrorFor(err error) *RPCError {
+	var invalidRequest invalidRequestError
+	var invalidParams invalidParamsError
+	var sessionNotFound *sessionNotFoundError
+	switch {
+	case errors.Is(err, ErrMethodNotSupported):
+		return &RPCError{Code: CodeMethodNotFound, Message: err.Error()}
+	case errors.Is(err, errRequestCancelled):
+		return &RPCError{Code: CodeRequestCancelled, Message: "Request cancelled"}
+	case errors.Is(err, errAuthRequired):
+		return &RPCError{Code: CodeAuthRequired, Message: "Authentication required"}
+	case errors.As(err, &invalidRequest):
+		return &RPCError{Code: CodeInvalidRequest, Message: invalidRequest.Error()}
+	case errors.Is(err, ErrInvalidRequest):
+		return &RPCError{Code: CodeInvalidRequest, Message: err.Error()}
+	case errors.As(err, &invalidParams):
+		return &RPCError{Code: CodeInvalidParams, Message: invalidParams.Error()}
+	case errors.As(err, &sessionNotFound):
+		return &RPCError{
+			Code:    CodeResourceNotFound,
+			Message: err.Error(),
+			Data:    map[string]string{"sessionId": sessionNotFound.sessionID},
+		}
+	case errors.Is(err, errSessionNotFound):
+		return &RPCError{Code: CodeResourceNotFound, Message: err.Error()}
+	default:
+		return &RPCError{Code: CodeInternalError, Message: err.Error()}
+	}
+}
+
 func (s *Server) writeResponse(output io.Writer, id json.RawMessage, result any, notify *RPCNotification, requestErr error) error {
+	isNotification := len(id) == 0 || string(id) == "null"
 	if requestErr != nil {
-		if len(id) == 0 || string(id) == "null" {
+		if isNotification {
 			return nil
 		}
-		if errors.Is(requestErr, ErrMethodNotSupported) {
-			return WriteJSON(output, &s.writeMu, RPCResponse{JSONRPC: "2.0", ID: id, Error: &RPCError{Code: CodeMethodNotFound, Message: requestErr.Error()}})
-		}
-		if errors.Is(requestErr, errRequestCancelled) {
-			return WriteJSON(output, &s.writeMu, RPCResponse{JSONRPC: "2.0", ID: id, Error: &RPCError{Code: CodeRequestCancelled, Message: "Request cancelled"}})
-		}
-		var invalid invalidRequestError
-		if errors.As(requestErr, &invalid) {
-			return WriteJSON(output, &s.writeMu, RPCResponse{JSONRPC: "2.0", ID: id, Error: &RPCError{Code: CodeInvalidRequest, Message: invalid.Error()}})
-		}
-		return WriteJSON(output, &s.writeMu, RPCResponse{JSONRPC: "2.0", ID: id, Error: &RPCError{Code: CodeServerError, Message: requestErr.Error()}})
+		return WriteJSON(output, &s.writeMu, RPCResponse{JSONRPC: "2.0", ID: id, Error: rpcErrorFor(requestErr)})
 	}
-	if notify != nil {
-		if err := WriteJSON(output, &s.writeMu, notify); err != nil {
+	// Response before trailing notifications: session-scoped updates (for
+	// example session/new's available_commands_update) reference an id the
+	// client only learns from the response; writing them first led clients
+	// to drop updates for unknown sessions.
+	if !isNotification {
+		if err := WriteJSON(output, &s.writeMu, RPCResponse{JSONRPC: "2.0", ID: id, Result: result}); err != nil {
 			return err
 		}
 	}
-	if len(id) == 0 || string(id) == "null" {
-		return nil
+	if notify != nil {
+		return WriteJSON(output, &s.writeMu, notify)
 	}
-	return WriteJSON(output, &s.writeMu, RPCResponse{JSONRPC: "2.0", ID: id, Result: result})
+	return nil
 }

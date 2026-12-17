@@ -3,6 +3,7 @@ package agent
 import (
 	"strings"
 
+	"github.com/phongsathornpt/protonman/internal/core/agentcatalog"
 	"github.com/phongsathornpt/protonman/internal/core/tool"
 )
 
@@ -141,4 +142,47 @@ func subagentResultContract() string {
 - Evidence refs must name successful tool observations from this run. Invented or unmatched refs are discarded by the runtime.
 - Do not report changedTargets or verification in the envelope; the runtime derives those from observed execution.
 - Keep the envelope concise. If structured output is unavailable, return a concise plain-text conclusion; the runtime will fall back safely.`
+}
+
+// FilterRegistryForDefinition narrows the parent registry for one catalog agent
+// definition. Unlike the legacy profile filter it honors the definition's
+// mutability and allowed tool kinds, and permits nested delegation while the
+// configured depth budget remains.
+func FilterRegistryForDefinition(base tool.Registry, def agentcatalog.Definition, depth, maxDepth int) tool.Registry {
+	if base == nil {
+		return &scopedRegistry{handlers: make(map[string]tool.Handler)}
+	}
+	handlers := make(map[string]tool.Handler)
+	order := make([]string, 0)
+	for _, definition := range base.Definitions() {
+		if !isToolAllowedForDefinition(def, definition, depth, maxDepth) {
+			continue
+		}
+		if handler, ok := base.Lookup(definition.Name); ok {
+			handlers[definition.Name] = handler
+			order = append(order, definition.Name)
+		}
+	}
+	return &scopedRegistry{handlers: handlers, order: order}
+}
+
+func isToolAllowedForDefinition(def agentcatalog.Definition, toolDef tool.Definition, depth, maxDepth int) bool {
+	switch toolDef.Kind {
+	case tool.KindTask, tool.KindQuestion:
+		return false
+	case tool.KindAgent:
+		if !def.AllowsKind(tool.KindAgent) {
+			return false
+		}
+		if strings.TrimSpace(toolDef.Name) == tool.NameSubagent && maxDepth > 0 && depth >= maxDepth {
+			return false
+		}
+		return true
+	case tool.KindMCP:
+		if !def.Mutating {
+			return tool.EffectiveMutability(toolDef) == tool.MutabilityReadOnly
+		}
+		return def.AllowsKind(tool.KindMCP)
+	}
+	return def.AllowsKind(toolDef.Kind)
 }

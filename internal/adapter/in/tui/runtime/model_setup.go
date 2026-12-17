@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"sync"
 	"time"
 
 	"charm.land/bubbles/v2/key"
@@ -110,11 +111,30 @@ func newModelSetupPaneViewForProvider(m *bubbleModel, targetProvider string) *mo
 	return view
 }
 
+type lazyModelPresentation struct {
+	once           sync.Once
+	providerName   string
+	activeProvider string
+	activeModel    string
+	model          model.RemoteModel
+	value          modelsetup.Presentation
+}
+
+func (l *lazyModelPresentation) get() modelsetup.Presentation {
+	if l == nil {
+		return modelsetup.Presentation{}
+	}
+	l.once.Do(func() {
+		l.value = modelsetup.Present(l.providerName, l.activeProvider, l.activeModel, l.model)
+	})
+	return l.value
+}
+
 type modelListItem struct {
 	model        model.RemoteModel
 	providerName string
 	current      bool
-	presentation modelsetup.Presentation
+	presentation *lazyModelPresentation
 }
 
 func newModelListItem(md model.RemoteModel, providerName, activeProvider, activeModel string) modelListItem {
@@ -123,7 +143,12 @@ func newModelListItem(md model.RemoteModel, providerName, activeProvider, active
 		model:        md,
 		providerName: providerName,
 		current:      current,
-		presentation: modelsetup.Present(providerName, activeProvider, activeModel, md),
+		presentation: &lazyModelPresentation{
+			providerName:   providerName,
+			activeProvider: activeProvider,
+			activeModel:    activeModel,
+			model:          md,
+		},
 	}
 }
 
@@ -132,22 +157,22 @@ func (i modelListItem) projection() modelsetup.Projection {
 }
 
 func (i modelListItem) FilterValue() string {
-	if i.presentation.FilterValue != "" {
-		return i.presentation.FilterValue
+	if i.presentation == nil {
+		return modelsetup.FilterValue(i.projection())
 	}
-	return modelsetup.FilterValue(i.projection())
+	return i.presentation.get().FilterValue
 }
 func (i modelListItem) Title() string {
-	if i.presentation.Title != "" {
-		return i.presentation.Title
+	if i.presentation == nil {
+		return modelsetup.Title(i.projection())
 	}
-	return modelsetup.Title(i.projection())
+	return i.presentation.get().Title
 }
 func (i modelListItem) Metadata() []string {
-	if i.presentation.Title != "" {
-		return i.presentation.Metadata
+	if i.presentation == nil {
+		return modelsetup.Metadata(i.projection())
 	}
-	return modelsetup.Metadata(i.projection())
+	return i.presentation.get().Metadata
 }
 
 type modelSetupDelegate struct{}
@@ -182,10 +207,19 @@ func (modelSetupDelegate) Render(w io.Writer, m list.Model, index int, item list
 }
 
 func (i modelListItem) Description() string {
-	if i.presentation.Title != "" {
-		return i.presentation.Description
+	if i.presentation == nil {
+		return modelsetup.Description(i.projection())
 	}
-	return modelsetup.Description(i.projection())
+	return i.presentation.get().Description
+}
+
+func (i modelListItem) reasoningChoices(providerName string) []domain.ReasoningEffort {
+	if i.presentation != nil {
+		if choices := i.presentation.get().ReasoningChoices; len(choices) > 0 {
+			return choices
+		}
+	}
+	return modelsetup.ReasoningChoices(providerName, i.model)
 }
 
 func (v *modelSetupPaneView) initPicker() {
@@ -338,10 +372,7 @@ func (v *modelSetupPaneView) syncReasoningForSelection(desired domain.ReasoningE
 		v.reasoningIndex = 0
 		return
 	}
-	choices := item.presentation.ReasoningChoices
-	if len(choices) == 0 {
-		choices = modelsetup.ReasoningChoices(v.activeProviderName(), item.model)
-	}
+	choices := item.reasoningChoices(v.activeProviderName())
 	if len(choices) == 0 {
 		choices = []domain.ReasoningEffort{domain.ReasoningDefault}
 	}

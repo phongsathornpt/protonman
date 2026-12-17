@@ -234,3 +234,19 @@ func TestExpansionEvictionClearsAllExpansionMaps(t *testing.T) {
 		t.Fatal("expansion maps must stay within the shared bound")
 	}
 }
+
+func TestHumanToolStatusLabels(t *testing.T) {
+	cases := map[string]string{
+		"completed":    "Completed",
+		"in_progress":  "Running",
+		"failed":       "Failed",
+		"canceled":     "Canceled",
+		"":             "Unknown",
+		"custom_state": "Custom state",
+	}
+	for input, want := range cases {
+		if got := humanToolStatus(input); got != want {
+			t.Fatalf("humanToolStatus(%q) = %q, want %q", input, got, want)
+		}
+	}
+}

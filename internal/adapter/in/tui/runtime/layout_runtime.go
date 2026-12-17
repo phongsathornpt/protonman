@@ -468,8 +468,9 @@ func (m *bubbleModel) preparePaneViews() {
 	if m == nil || m.panes.bottom == nil {
 		return
 	}
-	ctx := newPaneRenderContext(m)
-	switch view := m.panes.bottom.top().(type) {
+	top := m.panes.bottom.top()
+	ctx := m.paneRenderContextForRender(top)
+	switch view := top.(type) {
 	case *skillsPaneView:
 		view.resize(ctx)
 	case *todoPaneView:

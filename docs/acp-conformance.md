@@ -1,6 +1,6 @@
 # ACP Conformance
 
-Protonman targets Agent Client Protocol (ACP) wire protocol version `1` and pins schema artifact release `1.7.0` as the current conformance baseline.
+Protonman targets Agent Client Protocol (ACP) wire protocol version `1` and pins schema artifact release `1.38.0` as the current conformance baseline.
 
 These versions are deliberately tracked separately. ACP can publish multiple schema artifact releases that describe the same wire protocol version, while optional features are negotiated through capabilities.
 
@@ -17,16 +17,18 @@ These versions are deliberately tracked separately. ACP can publish multiple sch
 
 The machine-readable migration status lives in `internal/adapter/in/acp/conformance.go`. It is intentionally allowed to contain unsupported entries while this branch closes the remaining gaps. An entry may only be marked advertised when it is implemented.
 
-The first implementation milestones are:
+Current baseline (`1.38.0`) includes:
 
-- protocol metadata preservation and conformance tests;
-- truthful capability negotiation;
-- complete stable session lifecycle, beginning with `session/close`;
-- standard Session Config Options replacing overlapping Protonman runtime RPCs;
-- session usage and session info updates;
-- elicitation and authentication;
-- request cancellation and reverse client services where supported.
+- protocol metadata preservation, schema validation tests, initialize gating, and truthful capability negotiation;
+- complete session lifecycle (`new/load/resume/list/delete/close/set_mode/set_title/options`), including cursor pagination, system prompts, and initial config options;
+- standard Session Config Options (including capability-gated boolean options), session titles, session usage, and session info updates;
+- streaming text/thought/tool updates with `rawInput`/`rawOutput` and `diff`/`terminal`/`session` tool-call content variants, standard plan, plan_update/plan_removed, notices, compaction updates, and session messages;
+- full conversation history replay including tool calls/results, thoughts, plans, and retained subagents;
+- embedded text/blob prompt resources and absolute tool-call locations;
+- request cancellation, form and URL elicitation, authentication status/logout/authenticate methods, and reverse client filesystem/terminal services;
+- standard `subagent_update` child sessions, child traffic, restricted child methods, and bidirectional parent/child `session_message` updates including queued follow-ups, child replies, and retained-child continuation;
+- underscore-prefixed custom extensions (`_protonman/...`) with temporary legacy aliases.
 
-## Desktop model compat matrix
+## Desktop client coverage
 
-Desktop drives the Protonman ACP process only. Proton sessions use `protonman/session/runtime` and `protonman/session/set_model {model}`. Missing `session/load` keeps the local transcript and resumes; missing `session/list` uses the local index.
+Desktop drives the Protonman ACP process only and acts as a full ACP v1 client for the pinned baseline: it advertises fs, terminal, plan, elicitation (form/url), notices, compaction, boolean config options, and subagents; handles permission/fs/terminal/elicitation reverse requests; supports paginated `session/list`, `session/load`, `session/resume`, `session/close`, `session/delete`, `session/options`, `session/set_title`, modes, select/boolean config options, authentication status/logout, and the full `session/update` set. Missing `session/load` keeps the local transcript and resumes; missing `session/list` uses the local index. Proton-only runtime state still uses underscore-prefixed extensions such as `_protonman/session/runtime`, `_protonman/session/context`, `_protonman/session/memory`, `_protonman/session/skills`, and provider-scoped `_protonman/session/set_model`.

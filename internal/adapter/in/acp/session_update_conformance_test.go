@@ -3,12 +3,15 @@ package acp
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/phongsathornpt/protonman/internal/adapter/out/model"
 	"github.com/phongsathornpt/protonman/internal/app"
+	"github.com/phongsathornpt/protonman/internal/core/conversation"
 	"github.com/phongsathornpt/protonman/internal/core/permission"
+	"github.com/phongsathornpt/protonman/internal/engine/toolcall"
 	domain "github.com/phongsathornpt/protonman/pkg/proton-sdk/domain"
 )
 
@@ -48,6 +51,7 @@ func TestUsageUpdateAndSessionInfoUpdateConformToSchema(t *testing.T) {
 	}
 	server := newTestServerWithRunner(t, permission.ModeAlwaysApprove, runner)
 	h := startServeHarness(t, server)
+	h.initialize()
 
 	// Create session
 	h.request(1, "session/new", SessionNewParams{Cwd: t.TempDir()})
@@ -150,5 +154,87 @@ done:
 	}
 	if infoParams.Update.UpdatedAt == nil || *infoParams.Update.UpdatedAt == "" {
 		t.Errorf("expected non-empty updatedAt in session_info_update")
+	}
+}
+
+type reasoningStreamingRunner struct{}
+
+func (reasoningStreamingRunner) Run(ctx context.Context, _ []model.Message, sink app.Sink) (app.Result, error) {
+	if err := sink(ctx, app.Event{Kind: app.EventReasoningDelta, Text: "thinking"}); err != nil {
+		return app.Result{}, err
+	}
+	if err := sink(ctx, app.Event{Kind: app.EventTextDelta, Text: "answer"}); err != nil {
+		return app.Result{}, err
+	}
+	return app.Result{Message: model.Message{Role: model.RoleAssistant, Content: "answer"}}, nil
+}
+
+func TestReasoningDeltaEmitsAgentThoughtChunk(t *testing.T) {
+	server := newTestServerWithRunner(t, permission.ModeAlwaysApprove, reasoningStreamingRunner{})
+	h := startServeHarness(t, server)
+	h.initialize()
+	h.request(1, "session/new", SessionNewParams{Cwd: t.TempDir()})
+	var created SessionNewResult
+	if err := json.Unmarshal(h.response(1, 2*time.Second)["result"], &created); err != nil {
+		t.Fatal(err)
+	}
+	h.request(2, "session/prompt", SessionPromptParams{SessionID: created.SessionID, Prompt: []ContentBlock{{Type: BlockTypeText, Text: "hello"}}})
+	h.response(2, 2*time.Second)
+	for {
+		select {
+		case frame := <-h.notifications:
+			if string(frame["method"]) != `"session/update"` {
+				continue
+			}
+			assertACPSchema(t, "SessionNotification", frame["params"])
+			var params struct {
+				Update struct {
+					SessionUpdate string `json:"sessionUpdate"`
+					Content       struct {
+						Type string `json:"type"`
+						Text string `json:"text"`
+					} `json:"content"`
+				} `json:"update"`
+			}
+			if err := json.Unmarshal(frame["params"], &params); err != nil {
+				t.Fatal(err)
+			}
+			if params.Update.SessionUpdate == "agent_thought_chunk" {
+				if params.Update.Content.Type != "text" || params.Update.Content.Text != "thinking" {
+					t.Fatalf("thought chunk = %#v", params.Update.Content)
+				}
+				return
+			}
+		case <-time.After(500 * time.Millisecond):
+			t.Fatal("agent_thought_chunk notification not received")
+		}
+	}
+}
+
+type capturingConversation struct {
+	messages []model.Message
+}
+
+func (c *capturingConversation) Run(ctx context.Context, messages []model.Message, sink app.Sink) (app.Result, error) {
+	c.messages = append([]model.Message(nil), messages...)
+	return app.Result{Message: model.Message{Role: model.RoleAssistant, Content: "ok"}}, nil
+}
+
+func TestExecutePromptInjectsClientSystemPrompt(t *testing.T) {
+	runner := &capturingConversation{}
+	sess := &Session{id: "system-prompt-session", cwd: "/workspace", runner: runner, retention: conversation.DefaultRetentionPolicy()}
+	sess.SetSystemPrompt("Follow these client instructions.")
+	sess.service = &toolcall.Service{}
+	// ExecutePrompt without tools only needs a non-nil loop guard; use direct history path.
+	// A nil service is tolerated until a tool is requested by the runner.
+	_, _ = sess.ExecutePrompt(context.Background(), []ContentBlock{{Type: BlockTypeText, Text: "hello"}}, func(RPCNotification) error { return nil })
+	if len(runner.messages) == 0 {
+		t.Fatal("runner received no history")
+	}
+	if runner.messages[0].Role != model.RoleSystem || !strings.Contains(runner.messages[0].Content, "Follow these client instructions.") {
+		t.Fatalf("first message = %#v, want client system instructions", runner.messages[0])
+	}
+	if runner.messages[len(runner.messages)-1].Role != model.RoleUser {
+		t.Fatalf("last message = %#v, want user prompt", runner.messages[len(runner.messages)-1])
 	}
 }

@@ -9,10 +9,10 @@ import (
 )
 
 const (
-	methodProvidersList   = "protonman/providers/list"
-	methodProvidersSave   = "protonman/providers/save"
-	methodProvidersDelete = "protonman/providers/delete"
-	methodProvidersModels = "protonman/providers/models"
+	methodProvidersList   = "_protonman/providers/list"
+	methodProvidersSave   = "_protonman/providers/save"
+	methodProvidersDelete = "_protonman/providers/delete"
+	methodProvidersModels = "_protonman/providers/models"
 )
 
 // ProviderInfo describes a configured or preset model provider exposed to native clients.
@@ -124,11 +124,11 @@ func (s *Server) dispatchProviders(ctx context.Context, request RPCRequest) (any
 		}
 		var params ProtonmanProvidersSaveParams
 		if err := json.Unmarshal(request.Params, &params); err != nil {
-			return nil, true, fmt.Errorf("decode %s: %w", methodProvidersSave, err)
+			return nil, true, invalidParams(fmt.Errorf("decode %s: %w", methodProvidersSave, err))
 		}
 		params.ProviderName = strings.TrimSpace(params.ProviderName)
 		if params.ProviderName == "" {
-			return nil, true, fmt.Errorf("providerName is required")
+			return nil, true, invalidParamsf("providerName is required")
 		}
 		res, err := control.Save(ctx, params)
 		if err != nil {
@@ -143,11 +143,11 @@ func (s *Server) dispatchProviders(ctx context.Context, request RPCRequest) (any
 		}
 		var params ProtonmanProvidersDeleteParams
 		if err := json.Unmarshal(request.Params, &params); err != nil {
-			return nil, true, fmt.Errorf("decode %s: %w", methodProvidersDelete, err)
+			return nil, true, invalidParams(fmt.Errorf("decode %s: %w", methodProvidersDelete, err))
 		}
 		params.ProviderName = strings.TrimSpace(params.ProviderName)
 		if params.ProviderName == "" {
-			return nil, true, fmt.Errorf("providerName is required")
+			return nil, true, invalidParamsf("providerName is required")
 		}
 		if err := control.Delete(ctx, params.ProviderName); err != nil {
 			return nil, true, err
@@ -161,7 +161,7 @@ func (s *Server) dispatchProviders(ctx context.Context, request RPCRequest) (any
 		}
 		var params ProtonmanProvidersModelsParams
 		if err := json.Unmarshal(request.Params, &params); err != nil {
-			return nil, true, fmt.Errorf("decode %s: %w", methodProvidersModels, err)
+			return nil, true, invalidParams(fmt.Errorf("decode %s: %w", methodProvidersModels, err))
 		}
 		params.ProviderName = strings.TrimSpace(params.ProviderName)
 		models, err := control.Models(ctx, params)

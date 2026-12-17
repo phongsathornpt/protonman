@@ -24,19 +24,51 @@ type acpAuthMethod struct {
 
 type acpAgentFeatures struct {
 	AuthMethods                   []acpAuthMethod
+	SupportsLoadSession           bool
 	SupportsAdditionalDirectories bool
 	SupportsSessionList           bool
+	SupportsSessionDelete         bool
+	SupportsSessionClose          bool
 	SupportsSessionResume         bool
+	SupportsSessionTitle          bool
+	SupportsSessionOptions        bool
+	SupportsSessionSystemPrompt   bool
+	SupportsAuthStatus            bool
+	SupportsLogout                bool
+	SupportsPromptImage           bool
+	SupportsPromptAudio           bool
+	SupportsPromptEmbeddedContext bool
+	SupportsMCPHTTP               bool
+	SupportsMCPSSE                bool
 }
 
 type initializeACPResponse struct {
 	ProtocolVersion   int `json:"protocolVersion"`
 	AgentCapabilities struct {
+		LoadSession        bool `json:"loadSession"`
+		PromptCapabilities struct {
+			Image           bool `json:"image"`
+			Audio           bool `json:"audio"`
+			EmbeddedContext bool `json:"embeddedContext"`
+		} `json:"promptCapabilities"`
+		McpCapabilities struct {
+			HTTP bool `json:"http"`
+			SSE  bool `json:"sse"`
+		} `json:"mcpCapabilities"`
 		SessionCapabilities struct {
 			AdditionalDirectories json.RawMessage `json:"additionalDirectories"`
 			List                  json.RawMessage `json:"list"`
+			Delete                json.RawMessage `json:"delete"`
+			Close                 json.RawMessage `json:"close"`
 			Resume                json.RawMessage `json:"resume"`
+			Title                 json.RawMessage `json:"title"`
+			Options               json.RawMessage `json:"options"`
+			SystemPrompt          json.RawMessage `json:"systemPrompt"`
 		} `json:"sessionCapabilities"`
+		Auth struct {
+			Status json.RawMessage `json:"status"`
+			Logout json.RawMessage `json:"logout"`
+		} `json:"auth"`
 	} `json:"agentCapabilities"`
 	AuthMethods []acpAuthMethod `json:"authMethods"`
 }
@@ -44,9 +76,22 @@ type initializeACPResponse struct {
 func (r initializeACPResponse) features() acpAgentFeatures {
 	return acpAgentFeatures{
 		AuthMethods:                   slices.Clone(r.AuthMethods),
+		SupportsLoadSession:           r.AgentCapabilities.LoadSession,
 		SupportsAdditionalDirectories: acpCapabilityObjectAdvertised(r.AgentCapabilities.SessionCapabilities.AdditionalDirectories),
 		SupportsSessionList:           acpCapabilityObjectAdvertised(r.AgentCapabilities.SessionCapabilities.List),
+		SupportsSessionDelete:         acpCapabilityObjectAdvertised(r.AgentCapabilities.SessionCapabilities.Delete),
+		SupportsSessionClose:          acpCapabilityObjectAdvertised(r.AgentCapabilities.SessionCapabilities.Close),
 		SupportsSessionResume:         acpCapabilityObjectAdvertised(r.AgentCapabilities.SessionCapabilities.Resume),
+		SupportsSessionTitle:          acpCapabilityObjectAdvertised(r.AgentCapabilities.SessionCapabilities.Title),
+		SupportsSessionOptions:        acpCapabilityObjectAdvertised(r.AgentCapabilities.SessionCapabilities.Options),
+		SupportsSessionSystemPrompt:   acpCapabilityObjectAdvertised(r.AgentCapabilities.SessionCapabilities.SystemPrompt),
+		SupportsAuthStatus:            acpCapabilityObjectAdvertised(r.AgentCapabilities.Auth.Status),
+		SupportsLogout:                acpCapabilityObjectAdvertised(r.AgentCapabilities.Auth.Logout),
+		SupportsPromptImage:           r.AgentCapabilities.PromptCapabilities.Image,
+		SupportsPromptAudio:           r.AgentCapabilities.PromptCapabilities.Audio,
+		SupportsPromptEmbeddedContext: r.AgentCapabilities.PromptCapabilities.EmbeddedContext,
+		SupportsMCPHTTP:               r.AgentCapabilities.McpCapabilities.HTTP,
+		SupportsMCPSSE:                r.AgentCapabilities.McpCapabilities.SSE,
 	}
 }
 
@@ -78,6 +123,55 @@ func (c *controller) supportsSessionList() bool {
 func (c *controller) supportsSessionResume() bool {
 	c.mu.RLock()
 	supported := c.features.SupportsSessionResume
+	c.mu.RUnlock()
+	return supported
+}
+
+func (c *controller) supportsLoadSession() bool {
+	c.mu.RLock()
+	supported := c.features.SupportsLoadSession
+	c.mu.RUnlock()
+	return supported
+}
+
+func (c *controller) supportsSessionDelete() bool {
+	c.mu.RLock()
+	supported := c.features.SupportsSessionDelete
+	c.mu.RUnlock()
+	return supported
+}
+
+func (c *controller) supportsSessionClose() bool {
+	c.mu.RLock()
+	supported := c.features.SupportsSessionClose
+	c.mu.RUnlock()
+	return supported
+}
+
+func (c *controller) supportsSessionTitle() bool {
+	c.mu.RLock()
+	supported := c.features.SupportsSessionTitle
+	c.mu.RUnlock()
+	return supported
+}
+
+func (c *controller) supportsSessionOptions() bool {
+	c.mu.RLock()
+	supported := c.features.SupportsSessionOptions
+	c.mu.RUnlock()
+	return supported
+}
+
+func (c *controller) supportsAuthStatus() bool {
+	c.mu.RLock()
+	supported := c.features.SupportsAuthStatus
+	c.mu.RUnlock()
+	return supported
+}
+
+func (c *controller) supportsLogout() bool {
+	c.mu.RLock()
+	supported := c.features.SupportsLogout
 	c.mu.RUnlock()
 	return supported
 }

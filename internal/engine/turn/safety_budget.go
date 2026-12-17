@@ -90,9 +90,8 @@ func executionAdvancesSafetyBudget(definition tool.Definition, execution execute
 		return false
 	}
 	if definition.Kind == tool.KindAgent {
-		action := strings.ToLower(tool.ExtractString(execution.call.ArgumentsMap(), "action"))
-		switch action {
-		case tool.ActionSpawn, tool.ActionResume, tool.ActionCancel:
+		switch strings.TrimSpace(definition.Name) {
+		case tool.NameSubagent, tool.NameCancel:
 			return true
 		default:
 			return false

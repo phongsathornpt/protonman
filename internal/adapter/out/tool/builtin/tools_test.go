@@ -307,7 +307,7 @@ func TestDefaultRegistryContainsCodingTools(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewDefaultRegistry(WithAgentCoordinator) error = %v", err)
 	}
-	if got, want := len(regWithCoord.Definitions()), 9; got != want {
+	if got, want := len(regWithCoord.Definitions()), 11; got != want {
 		t.Fatalf("definition count with coordinator = %d, want %d", got, want)
 	}
 	if _, ok := regWithCoord.Lookup("subagent"); !ok {
@@ -328,7 +328,7 @@ func TestDefaultRegistryPublishesCanonicalToolNames(t *testing.T) {
 	allowed := map[string]bool{
 		tool.NameRead: true, tool.NameLS: true, tool.NameFind: true, tool.NameMath: true,
 		tool.NameGit: true, tool.NameEdit: true, tool.NameWeb: true, tool.NameTodo: true,
-		tool.NameSkill: true, tool.NameSubagent: true, tool.NameBash: true, "grep": true,
+		tool.NameSkill: true, tool.NameSubagent: true, tool.NameWait: true, tool.NameCancel: true, tool.NameBash: true, "grep": true,
 	}
 	for _, definition := range definitions {
 		if !allowed[definition.Name] {

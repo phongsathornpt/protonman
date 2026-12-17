@@ -25,7 +25,7 @@ import (
 )
 
 const (
-	sidebarSessionRowMinHeight   = 34
+	sidebarSessionRowMinHeight   = 30
 	RowGlyphSize                 = 14
 	sidebarPinnedHeaderHeight    = 28
 	sidebarProjectMenuItemHeight = 46
@@ -55,9 +55,12 @@ func (c *Component) FocusSearch(gtx layout.Context) {
 }
 
 func (c *Component) layoutSidebar(gtx layout.Context, snapshot Snapshot) layout.Dimensions {
-	width := uikit.SidebarWidth
-	if gtx.Constraints.Max.X < gtx.Dp(uikit.SidebarCompactBreakpoint) {
-		width = uikit.SidebarWidthCompact
+	width := c.view.Width
+	if width <= 0 {
+		width = uikit.SidebarWidth
+		if gtx.Constraints.Max.X < gtx.Dp(uikit.SidebarCompactBreakpoint) {
+			width = uikit.SidebarWidthCompact
+		}
 	}
 	gtx.Constraints.Min.X = gtx.Dp(width)
 	gtx.Constraints.Max.X = gtx.Dp(width)
@@ -181,13 +184,13 @@ func (c *Component) layoutSidebarHeader(gtx layout.Context, snapshot Snapshot, r
 		filterTip = "Filter: Running"
 	}
 
-	return uikit.Inset{Top: 10, Bottom: 6, Left: 8, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	return uikit.Inset{Top: 8, Bottom: 4, Left: 8, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		items := []layout.FlexChild{
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return uikit.Inset{Left: 8, Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return c.view.Chrome.ActionIcon(gtx, uikit.IconBrandLogo, 16, c.view.Chrome.Colors.Primary)
+							return c.view.Chrome.ActionIcon(gtx, uikit.IconBrandLogo, 15, c.view.Chrome.Colors.Primary)
 						})
 					}),
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
@@ -446,10 +449,10 @@ func (c *Component) layoutToolbarIconButton(gtx layout.Context, btn *widget.Clic
 	bg := color.NRGBA{}
 	fg := c.view.Chrome.Colors.OnSurfaceVariant
 	if !enabled {
-		fg = c.view.Chrome.Colors.OutlineVariant
+		fg = c.view.Chrome.Colors.Outline
 	} else if active {
-		bg = c.view.Chrome.Colors.PrimaryContainer
-		fg = c.view.Chrome.Colors.OnPrimaryContainer
+		bg = c.view.Chrome.Colors.SurfaceContainerHigh
+		fg = c.view.Chrome.Colors.OnSurface
 	} else if btn.Pressed() {
 		bg = c.view.Chrome.Colors.SurfaceContainerHighest
 		fg = c.view.Chrome.Colors.OnSurface
@@ -470,7 +473,7 @@ func (c *Component) layoutToolbarIconButton(gtx layout.Context, btn *widget.Clic
 		})
 	})
 	if enabled && btnGtx.Focused(btn) {
-		widget.Border{Color: c.view.Chrome.Colors.Primary, CornerRadius: uikit.ShapeSmall, Width: 1}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		widget.Border{Color: uikit.WithAlpha(c.view.Chrome.Colors.Secondary, 0.65), CornerRadius: uikit.ShapeSmall, Width: 1}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Dimensions{Size: dims.Size}
 		})
 	}
@@ -569,9 +572,9 @@ func (c *Component) layoutSidebarSearch(gtx layout.Context, rows []Row) layout.D
 	borderWidth := 0
 	iconColor := c.view.Chrome.Colors.OnSurfaceVariant
 	if isFocused {
-		borderColor = c.view.Chrome.Colors.Primary
+		borderColor = uikit.WithAlpha(c.view.Chrome.Colors.Secondary, 0.65)
 		borderWidth = 1
-		iconColor = c.view.Chrome.Colors.Primary
+		iconColor = c.view.Chrome.Colors.Secondary
 	}
 
 	return c.view.Chrome.BorderSurface(gtx, uikit.ShapeMedium, c.view.Chrome.Colors.SurfaceContainerHigh, borderColor, borderWidth, func(gtx layout.Context) layout.Dimensions {
@@ -665,18 +668,16 @@ func (c *Component) layoutProjectHeaderRow(gtx layout.Context, row Row, activePr
 		c.filterMenuOpen = false
 		c.projectMenuOpen = false
 	}
-	expanded := c.ProjectExpanded(row.ProjectID)
-	chevron := uikit.IconChevronRight
-	if expanded {
-		chevron = uikit.IconChevronDown
-	}
 	background := color.NRGBA{}
 	foreground := c.view.Chrome.Colors.OnSurfaceVariant
 	if row.ProjectID == activeProjectID {
 		foreground = c.view.Chrome.Colors.OnSurface
 	}
-	if button.Hovered() || button.Pressed() {
-		background = c.view.Chrome.Colors.SurfaceContainerHigh
+	if button.Pressed() {
+		background = c.view.Chrome.Colors.SurfaceContainerHighest
+		foreground = c.view.Chrome.Colors.OnSurface
+	} else if button.Hovered() {
+		background = c.view.Chrome.Colors.SurfaceContainerLow
 		foreground = c.view.Chrome.Colors.OnSurface
 	}
 	semantic.Button.Add(gtx.Ops)
@@ -685,15 +686,15 @@ func (c *Component) layoutProjectHeaderRow(gtx layout.Context, row Row, activePr
 		return button.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints.Min.Y = gtx.Dp(28)
 			return c.view.Chrome.RoundedSurface(gtx, uikit.ShapeSmall, background, func(gtx layout.Context) layout.Dimensions {
-				return uikit.Inset{Top: 4, Bottom: 4, Left: 6, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return uikit.Inset{Top: 4, Bottom: 4, Left: 7, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return uikit.Inset{Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								return c.view.Chrome.ActionIcon(gtx, chevron, 12, c.view.Chrome.Colors.OnSurfaceVariant)
+							return uikit.Inset{Right: 7}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return c.view.Chrome.ActionIcon(gtx, uikit.IconFolder, 13, c.view.Chrome.Colors.OnSurfaceVariant)
 							})
 						}),
 						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-							return c.view.Chrome.Label(gtx, row.ProjectName, uikit.TextLabelSmall, font.SemiBold, foreground, 1)
+							return c.view.Chrome.Label(gtx, row.ProjectName, uikit.TextLabelSmall, font.Medium, foreground, 1)
 						}),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							return c.layoutCountPill(gtx, row.SessionCount)
@@ -865,12 +866,13 @@ func (c *Component) layoutSidebarRow(gtx layout.Context, row Row, state desktops
 				background = c.view.Chrome.Colors.SurfaceContainerHighest
 			}
 
-			foreground := c.view.Chrome.Colors.OnSurface
+			emphasis := max(activeT, hoverT)
+			foreground := uikit.InterpolateColor(c.view.Chrome.Colors.OnSurfaceVariant, c.view.Chrome.Colors.OnSurface, emphasis)
 			metaColor := c.view.Chrome.Colors.OnSurfaceVariant
-			return c.view.Chrome.RoundedSurface(gtx, uikit.ShapeMedium, background, func(gtx layout.Context) layout.Dimensions {
+			return c.view.Chrome.RoundedSurface(gtx, uikit.ShapeSmall, background, func(gtx layout.Context) layout.Dimensions {
 				innerInset := uikit.Inset{Top: 4, Bottom: 4, Left: 8, Right: 2}
 				if row.Nested {
-					innerInset.Left = 16
+					innerInset.Left = 14
 				}
 				if isRenaming {
 					dims := innerInset.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -899,11 +901,14 @@ func (c *Component) layoutSidebarRow(gtx layout.Context, row Row, state desktops
 
 				weight := font.Normal
 				if selected || activeT >= 0.5 {
-					weight = font.SemiBold
+					weight = font.Medium
 				}
 				dims := innerInset.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							if !sessionStatusVisible(row.Status) {
+								return layout.Dimensions{}
+							}
 							return uikit.Inset{Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 								return c.layoutStatusDot(gtx, row.Status)
 							})
@@ -977,31 +982,6 @@ func (c *Component) layoutSidebarRow(gtx layout.Context, row Row, state desktops
 					)
 				})
 
-				if activeT > 0 {
-					barWidth := gtx.Dp(3)
-					barInsetY := gtx.Dp(4)
-					fullHeight := dims.Size.Y - (barInsetY * 2)
-					curHeight := int(float32(fullHeight)*activeT + 0.5)
-					if curHeight > 0 {
-						radius := barWidth / 2
-						if radius < 1 {
-							radius = 1
-						}
-						centerY := barInsetY + fullHeight/2
-						topY := centerY - curHeight/2
-						bottomY := topY + curHeight
-						barRect := image.Rect(gtx.Dp(2), topY, gtx.Dp(2)+barWidth, bottomY)
-						stack := clip.RRect{
-							Rect: barRect,
-							SE:   radius,
-							SW:   radius,
-							NW:   radius,
-							NE:   radius,
-						}.Push(gtx.Ops)
-						paint.Fill(gtx.Ops, uikit.WithAlpha(c.view.Chrome.Colors.Primary, activeT))
-						stack.Pop()
-					}
-				}
 				return dims
 			})
 		})
@@ -1035,6 +1015,17 @@ func (c *Component) statusDotColor(status string) color.NRGBA {
 		return c.view.Chrome.Colors.OnErrorContainer
 	default:
 		return c.view.Chrome.Colors.Outline
+	}
+}
+
+// sessionStatusVisible limits row status dots to active/waiting/failed states
+// so resting and completed rows stay as quiet as Antigravity's list chrome.
+func sessionStatusVisible(status string) bool {
+	switch desktopstate.TaskStatus(status) {
+	case desktopstate.TaskRunning, desktopstate.TaskWaitingPermission, desktopstate.TaskWaitingUser, desktopstate.TaskFailed:
+		return true
+	default:
+		return false
 	}
 }
 

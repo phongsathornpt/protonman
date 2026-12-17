@@ -378,7 +378,7 @@ func (s *Shell) layoutComposerImageChips(gtx layout.Context, enabled, compact bo
 				chips = append(chips, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					gtx.Constraints.Min.X = chipWidth
 					gtx.Constraints.Max.X = chipWidth
-					return s.layoutComposerImageChip(gtx, index, chipWidthDp)
+					return s.layoutComposerImageChip(gtx, index, chipWidthDp, enabled)
 				}))
 				if index+1 < rowEnd {
 					chips = append(chips, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -392,7 +392,7 @@ func (s *Shell) layoutComposerImageChips(gtx layout.Context, enabled, compact bo
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
 }
 
-func (s *Shell) layoutComposerImageChip(gtx layout.Context, index int, widthDp int) layout.Dimensions {
+func (s *Shell) layoutComposerImageChip(gtx layout.Context, index int, widthDp int, enabled bool) layout.Dimensions {
 	if index < 0 || index >= len(s.composerImages) {
 		return layout.Dimensions{}
 	}
@@ -425,16 +425,21 @@ func (s *Shell) layoutComposerImageChip(gtx layout.Context, index int, widthDp i
 					button := &s.imageRemoveButtons[index]
 					background := color.NRGBA{}
 					foreground := s.theme.Colors.OnSurfaceVariant
-					if button.Pressed() {
+					if enabled && button.Pressed() {
 						background = s.theme.Colors.SurfaceContainerHighest
 						foreground = s.theme.Colors.OnSurface
-					} else if button.Hovered() {
+					} else if enabled && button.Hovered() {
 						background = s.theme.Colors.SurfaceContainerHighest
 						foreground = s.theme.Colors.OnSurface
 					}
-					semantic.Button.Add(gtx.Ops)
-					semantic.DescriptionOp("Remove image " + attachment.Name).Add(gtx.Ops)
-					return button.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					btnGtx := gtx
+					if !enabled {
+						btnGtx = gtx.Disabled()
+					}
+					semantic.Button.Add(btnGtx.Ops)
+					semantic.EnabledOp(enabled).Add(btnGtx.Ops)
+					semantic.DescriptionOp("Remove image " + attachment.Name).Add(btnGtx.Ops)
+					return button.Layout(btnGtx, func(gtx layout.Context) layout.Dimensions {
 						size := gtx.Dp(24)
 						gtx.Constraints.Min = image.Pt(size, size)
 						gtx.Constraints.Max = image.Pt(size, size)
@@ -486,14 +491,15 @@ func (s *Shell) layoutComposerAttachButton(gtx layout.Context, enabled, pending 
 	size := btnGtx.Dp(32)
 	btnGtx.Constraints.Min = image.Pt(size, size)
 	btnGtx.Constraints.Max = image.Pt(size, size)
-	background := s.theme.Colors.SurfaceContainerHigh
+	background := color.NRGBA{}
 	foreground := s.theme.Colors.OnSurfaceVariant
 	if !enabled {
 		foreground = s.theme.Colors.OutlineVariant
 	} else if button.Pressed() {
-		background = uikit.Darken(background, 0.12)
-	} else if button.Hovered() {
 		background = s.theme.Colors.SurfaceContainerHighest
+		foreground = s.theme.Colors.OnSurface
+	} else if button.Hovered() {
+		background = s.theme.Colors.SurfaceContainerHigh
 		foreground = s.theme.Colors.OnSurface
 	}
 	description := "Attach image (up to 4)"
@@ -508,14 +514,18 @@ func (s *Shell) layoutComposerAttachButton(gtx layout.Context, enabled, pending 
 	dims := button.Layout(btnGtx, func(gtx layout.Context) layout.Dimensions {
 		gtx.Constraints.Min = image.Pt(size, size)
 		gtx.Constraints.Max = image.Pt(size, size)
-		return s.roundedSurface(gtx, shapeFull, background, func(gtx layout.Context) layout.Dimensions {
+		content := func(gtx layout.Context) layout.Dimensions {
 			return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return uikit.LayoutActionIcon(gtx, uikit.KindImage, 16, foreground)
+				return uikit.LayoutActionIcon(gtx, uikit.KindAdd, 17, foreground)
 			})
-		})
+		}
+		if background.A > 0 {
+			return s.roundedSurface(gtx, shapeFull, background, content)
+		}
+		return content(gtx)
 	})
 	if enabled && btnGtx.Focused(button) {
-		widget.Border{Color: s.theme.Colors.Primary, CornerRadius: shapeFull, Width: 1}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		widget.Border{Color: uikit.WithAlpha(s.theme.Colors.Secondary, 0.65), CornerRadius: shapeFull, Width: 1}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Dimensions{Size: dims.Size}
 		})
 	}

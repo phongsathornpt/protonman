@@ -3,6 +3,7 @@
 package settings
 
 import (
+	"image/color"
 	"strings"
 
 	"gioui.org/font"
@@ -19,7 +20,7 @@ type MCPIntegration struct {
 	Args, Env     []string
 }
 
-// LayoutMCPIntegrationRow owns card presentation, selection, and row click state.
+// LayoutMCPIntegrationRow owns flat row presentation, selection, and click state.
 func (c *Component) LayoutMCPIntegrationRow(gtx layout.Context, item MCPIntegration, selected, enabled bool, chrome Chrome) layout.Dimensions {
 	mcp := &c.mcp
 	button := mcp.IntegrationButtons[item.Name]
@@ -50,11 +51,15 @@ func (c *Component) LayoutMCPIntegrationRow(gtx layout.Context, item MCPIntegrat
 	semantic.EnabledOp(enabled).Add(rowContext.Ops)
 	semantic.SelectedOp(selected).Add(rowContext.Ops)
 	semantic.DescriptionOp("Edit MCP integration " + item.Name).Add(rowContext.Ops)
-	background, border, borderWidth := chrome.Colors.SurfaceContainerLow, chrome.Colors.OutlineVariant, 1
+	background := color.NRGBA{}
+	border := color.NRGBA{}
+	borderWidth := 0
 	if selected {
-		background, border, borderWidth = chrome.Colors.SurfaceContainerHigh, chrome.Colors.Primary, 2
+		background = uikit.InterpolateColor(chrome.Colors.SurfaceContainerHigh, chrome.Colors.SurfaceContainerHighest, 0.78)
+		border = uikit.WithAlpha(chrome.Colors.Primary, 0.34)
+		borderWidth = 1
 	} else if enabled && button.Hovered() {
-		background = chrome.Colors.SurfaceContainerHighest
+		background = uikit.InterpolateColor(chrome.Colors.SurfaceContainerHigh, chrome.Colors.SurfaceContainerHighest, 0.38)
 	}
 	command := strings.TrimSpace(item.Command)
 	if len(item.Args) > 0 {
@@ -67,8 +72,8 @@ func (c *Component) LayoutMCPIntegrationRow(gtx layout.Context, item MCPIntegrat
 		command = "No command configured"
 	}
 	return button.Layout(rowContext, func(gtx layout.Context) layout.Dimensions {
-		return chrome.BorderSurface(gtx, uikit.ShapeLarge, background, border, borderWidth, func(gtx layout.Context) layout.Dimensions {
-			return uikit.Inset{Top: 10, Bottom: 10, Left: 12, Right: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		content := func(gtx layout.Context) layout.Dimensions {
+			return uikit.Inset{Top: 9, Bottom: 9, Left: 11, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
@@ -76,12 +81,12 @@ func (c *Component) LayoutMCPIntegrationRow(gtx layout.Context, item MCPIntegrat
 								return chrome.Label(gtx, item.Name, uikit.TextLabelLarge, font.SemiBold, chrome.Colors.OnSurface, 1)
 							}),
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return layoutSettingsBadge(gtx, chrome, "stdio", chrome.Colors.SurfaceContainerHigh, chrome.Colors.OnSurfaceVariant)
+								return layoutSettingsBadge(gtx, chrome, "stdio", uikit.InterpolateColor(chrome.Colors.SurfaceContainerHigh, chrome.Colors.SurfaceContainerHighest, 0.35), chrome.Colors.OnSurfaceVariant)
 							}),
 						)
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return uikit.Inset{Top: 5}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return uikit.Inset{Top: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 								layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 									return chrome.Label(gtx, command, uikit.TextLabelSmall, font.Normal, chrome.Colors.OnSurfaceVariant, 1)
@@ -108,6 +113,18 @@ func (c *Component) LayoutMCPIntegrationRow(gtx layout.Context, item MCPIntegrat
 					}),
 				)
 			})
-		})
+		}
+		var dims layout.Dimensions
+		if borderWidth > 0 {
+			dims = chrome.BorderSurface(gtx, uikit.ShapeMedium, background, border, borderWidth, content)
+		} else {
+			dims = chrome.RoundedSurface(gtx, uikit.ShapeMedium, background, content)
+		}
+		if enabled && gtx.Focused(button) {
+			widget.Border{Color: uikit.WithAlpha(chrome.Colors.Primary, 0.75), CornerRadius: uikit.ShapeMedium, Width: 1}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Dimensions{Size: dims.Size}
+			})
+		}
+		return dims
 	})
 }

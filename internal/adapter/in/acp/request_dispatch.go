@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"strconv"
 	"strings"
@@ -146,6 +147,17 @@ func (d *requestDispatcher) admit(id json.RawMessage, sessionID string, prompt b
 		lane[entry] = struct{}{}
 	}
 	return entry, reqCtx, nil
+}
+
+func (d *requestDispatcher) hasInFlight(id json.RawMessage) bool {
+	key := canonicalRequestID(id)
+	if key == "" {
+		return false
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	_, exists := d.inflight[key]
+	return exists
 }
 
 func (d *requestDispatcher) release(entry *inflightRequest) {
@@ -346,7 +358,44 @@ func (s *Server) cancelOutboundRequest(id uint64) {
 func (d *requestDispatcher) wait() { d.wg.Wait() }
 
 // invalidRequestError carries a JSON-RPC invalid-request failure through
-// writeResponse's error mapping.
+// writeResponse's error mapping (-32600).
 type invalidRequestError struct{ error }
 
 func (e invalidRequestError) Unwrap() error { return e.error }
+
+// invalidParamsError carries an invalid-params failure through
+// writeResponse's error mapping (-32602).
+type invalidParamsError struct{ error }
+
+func (e invalidParamsError) Unwrap() error { return e.error }
+
+// invalidParams wraps decode/parameter-validation errors so they map to the
+// JSON-RPC Invalid params code instead of an internal error.
+func invalidParams(err error) error {
+	if err == nil {
+		return nil
+	}
+	return invalidParamsError{err}
+}
+
+func invalidParamsf(format string, args ...any) error {
+	return invalidParamsError{fmt.Errorf(format, args...)}
+}
+
+// errSessionNotFound marks a lookup miss for a request sessionId so it maps to
+// the ACP Resource not found error code (-32002).
+var errSessionNotFound = errors.New("session not found")
+
+type sessionNotFoundError struct {
+	sessionID string
+}
+
+func (e *sessionNotFoundError) Error() string {
+	return fmt.Sprintf("%s: unknown session %q", errSessionNotFound, e.sessionID)
+}
+
+func (e *sessionNotFoundError) Unwrap() error { return errSessionNotFound }
+
+func unknownSessionError(sessionID string) error {
+	return &sessionNotFoundError{sessionID: strings.TrimSpace(sessionID)}
+}

@@ -546,6 +546,7 @@ func TestFinishSessionHistoryAppliesStagedEvents(t *testing.T) {
 	controller.contextRefresh = &sessionRefreshTracker{inFlight: map[string]bool{"session-1": true}}
 	controller.memoryRefresh = &sessionRefreshTracker{inFlight: map[string]bool{"session-1": true}}
 	controller.runtimeRefresh = &sessionRefreshTracker{inFlight: map[string]bool{"session-1": true}}
+	controller.skillsRefresh = &sessionRefreshTracker{inFlight: map[string]bool{"session-1": true}}
 	client := controller.client
 	controller.histories["session-1"] = HistoryStateLoading
 	controller.historyStaging["session-1"] = []desktopstate.Event{{
@@ -577,6 +578,7 @@ func TestHistoryReplayChunksBecomeSeparateTimelineItems(t *testing.T) {
 	controller.contextRefresh = &sessionRefreshTracker{inFlight: map[string]bool{"session-1": true}}
 	controller.memoryRefresh = &sessionRefreshTracker{inFlight: map[string]bool{"session-1": true}}
 	controller.runtimeRefresh = &sessionRefreshTracker{inFlight: map[string]bool{"session-1": true}}
+	controller.skillsRefresh = &sessionRefreshTracker{inFlight: map[string]bool{"session-1": true}}
 	controller.histories["session-1"] = HistoryStateLoading
 
 	// Replay sends one whole stored message per notification; consecutive
@@ -608,6 +610,7 @@ func TestFinishSessionHistoryTrimsOverflowedStagingToRecentEvents(t *testing.T) 
 	controller.contextRefresh = &sessionRefreshTracker{inFlight: map[string]bool{"session-1": true}}
 	controller.memoryRefresh = &sessionRefreshTracker{inFlight: map[string]bool{"session-1": true}}
 	controller.runtimeRefresh = &sessionRefreshTracker{inFlight: map[string]bool{"session-1": true}}
+	controller.skillsRefresh = &sessionRefreshTracker{inFlight: map[string]bool{"session-1": true}}
 	controller.histories["session-1"] = HistoryStateLoading
 	controller.stageHistoryEventLocked("session-1", desktopstate.Event{
 		Kind: desktopstate.EventTimelineAppended, SessionID: "session-1",
@@ -1228,5 +1231,19 @@ func TestFindWorkspaceForSession(t *testing.T) {
 	sessWithOtherKey := desktopstate.SessionState{ID: "s3", WorkspaceKey: "0123456789abcdef"}
 	if got := findWorkspaceForSession(state, sessWithOtherKey); got != "" {
 		t.Fatalf("got %q, want empty string for mismatching workspace key", got)
+	}
+}
+
+// Inspector refreshes must not compete with an in-flight session/load in the
+// per-session ACP request lane; history completion triggers them afterward.
+func TestInspectorRefreshSkipsWhileSessionHistoryLoads(t *testing.T) {
+	controller := newTestController()
+	controller.state.ActiveSessionID = "session-1"
+	controller.histories["session-1"] = HistoryStateLoading
+
+	controller.RefreshActiveSession(true)
+
+	if controller.contextRefresh != nil || controller.memoryRefresh != nil || controller.runtimeRefresh != nil || controller.skillsRefresh != nil {
+		t.Fatal("inspector refresh trackers were started while session history was still loading")
 	}
 }

@@ -16,36 +16,39 @@ import (
 type subagentAction string
 
 const (
-	subagentActionSpawn  = subagentAction(tool.ActionSpawn)
-	subagentActionWait   = subagentAction(tool.ActionWait)
-	subagentActionGet    = subagentAction(tool.ActionGet)
-	subagentActionList   = subagentAction(tool.ActionList)
-	subagentActionCancel = subagentAction(tool.ActionCancel)
-	subagentActionResume = subagentAction(tool.ActionResume)
+	subagentActionSpawn   = subagentAction(tool.ActionSpawn)
+	subagentActionWait    = subagentAction(tool.ActionWait)
+	subagentActionGet     = subagentAction(tool.ActionGet)
+	subagentActionList    = subagentAction(tool.ActionList)
+	subagentActionCancel  = subagentAction(tool.ActionCancel)
+	subagentActionResume  = subagentAction(tool.ActionResume)
+	subagentActionMessage = subagentAction(tool.ActionMessage)
 )
 
-type subagentHandler struct {
-	spawn  tool.Handler
-	wait   tool.Handler
-	get    tool.Handler
-	list   tool.Handler
-	cancel tool.Handler
-	resume tool.Handler
+type legacySubagentHandler struct {
+	spawn   tool.Handler
+	wait    tool.Handler
+	get     tool.Handler
+	list    tool.Handler
+	cancel  tool.Handler
+	resume  tool.Handler
+	message tool.Handler
 }
 
 // NewSubagent exposes subagent orchestration as one capability with an action discriminator.
-func NewSubagent(coordinator *agent.Coordinator, parentIDs ...string) tool.Handler {
-	return subagentHandler{
-		spawn:  NewDelegateTask(coordinator, parentIDs...),
-		wait:   NewWaitAgent(coordinator),
-		get:    NewGetAgent(coordinator),
-		list:   NewListAgents(coordinator),
-		cancel: NewCancelAgent(coordinator),
-		resume: NewResumeAgent(coordinator),
+func NewLegacySubagent(coordinator *agent.Coordinator, parentIDs ...string) tool.Handler {
+	return legacySubagentHandler{
+		spawn:   NewDelegateTask(coordinator, parentIDs...),
+		wait:    NewWaitAgent(coordinator),
+		get:     NewGetAgent(coordinator),
+		list:    NewListAgents(coordinator),
+		cancel:  NewCancelAgent(coordinator),
+		resume:  NewResumeAgent(coordinator),
+		message: NewMessageAgent(coordinator),
 	}
 }
 
-func (h subagentHandler) Definition() tool.Definition {
+func (h legacySubagentHandler) Definition() tool.Definition {
 	return tool.Definition{
 		Name:                   tool.NameSubagent,
 		Description:            "Subagent capability for specialized concurrent work. Use action=spawn to delegate; completed results are delivered automatically to the owning turn. wait/get/list are diagnostic lifecycle inspection, while cancel/resume explicitly control existing work.",
@@ -63,6 +66,7 @@ func (h subagentHandler) Definition() tool.Definition {
 				withActionSchema(subagentActionList, agentLifecycleOutputSchema(subagentActionList)),
 				withActionSchema(subagentActionCancel, agentLifecycleOutputSchema(subagentActionCancel)),
 				withActionSchema(subagentActionResume, agentLifecycleOutputSchema(subagentActionResume)),
+				withActionSchema(subagentActionMessage, agentLifecycleOutputSchema(subagentActionMessage)),
 			},
 		},
 	}
@@ -72,7 +76,7 @@ func subagentInputSchema() map[string]any {
 	return map[string]any{
 		"type": "object",
 		"properties": map[string]any{
-			"action":         map[string]any{"type": "string", "enum": []string{tool.ActionSpawn, tool.ActionWait, tool.ActionGet, tool.ActionList, tool.ActionCancel, tool.ActionResume}, "description": "Operation: spawn delegates work with automatic result delivery; wait/get/list are diagnostic inspection; cancel/resume explicitly control existing work"},
+			"action":         map[string]any{"type": "string", "enum": []string{tool.ActionSpawn, tool.ActionWait, tool.ActionGet, tool.ActionList, tool.ActionCancel, tool.ActionResume, tool.ActionMessage}, "description": "Operation: spawn delegates work with automatic result delivery; wait/get/list are diagnostic inspection; message sends a follow-up; cancel/resume explicitly control existing work"},
 			"task":           map[string]any{"type": "string", "description": "Task for action=spawn"},
 			"profile":        map[string]any{"type": "string", "enum": agentprofile.SubagentProfileNames(), "description": agentprofile.SubagentProfileSchemaDescription()},
 			"context":        map[string]any{"type": "string", "description": "Optional background context for action=spawn"},
@@ -80,7 +84,8 @@ func subagentInputSchema() map[string]any {
 			"dependsOn":      map[string]any{"type": "array", "maxItems": agent.MaxAgentDependencies, "items": map[string]any{"type": "string"}, "description": "For action=spawn only: already-spawned same-turn agent IDs that must complete successfully first"},
 			"optional":       map[string]any{"type": "boolean", "description": "For action=spawn only: speculative work that may be integrated if ready but does not block parent completion"},
 			"timeoutSeconds": map[string]any{"type": "integer", "minimum": 0, "maximum": 86400, "description": "Optional child runtime timeout for spawn or bounded diagnostic timeout for wait"},
-			"agentId":        map[string]any{"type": "string", "description": "Target agent for get, cancel, or resume"},
+			"agentId":        map[string]any{"type": "string", "description": "Target agent for get, cancel, resume, or message"},
+			"message":        map[string]any{"type": "string", "description": "Follow-up message for action=message"},
 		},
 		"required":             []string{"action"},
 		"additionalProperties": false,
@@ -115,7 +120,7 @@ func withActionSchema(action subagentAction, schema map[string]any) map[string]a
 	return clone
 }
 
-func (h subagentHandler) child(action string) (tool.Handler, bool) {
+func (h legacySubagentHandler) child(action string) (tool.Handler, bool) {
 	switch strings.ToLower(strings.TrimSpace(action)) {
 	case tool.ActionSpawn:
 		return h.spawn, true
@@ -129,12 +134,14 @@ func (h subagentHandler) child(action string) (tool.Handler, bool) {
 		return h.cancel, true
 	case tool.ActionResume:
 		return h.resume, true
+	case tool.ActionMessage:
+		return h.message, true
 	default:
 		return nil, false
 	}
 }
 
-func (h subagentHandler) callSemantics(arguments json.RawMessage) tool.CallSemantics {
+func (h legacySubagentHandler) callSemantics(arguments json.RawMessage) tool.CallSemantics {
 	fallback := tool.CallSemantics{Mutability: tool.MutabilityMutating, Safety: tool.SafetyContract{MutationDomain: tool.MutationDomainAgentState, MutationSafety: tool.MutationSafetyNone, CheckpointPolicy: tool.CheckpointPolicyNone, Boundary: tool.BoundaryPolicyNone}}
 	var input struct {
 		Action string `json:"action"`
@@ -149,7 +156,7 @@ func (h subagentHandler) callSemantics(arguments json.RawMessage) tool.CallSeman
 	return tool.StaticCallSemantics(child.Definition())
 }
 
-func (h subagentHandler) PermissionDetail(arguments json.RawMessage) string {
+func (h legacySubagentHandler) PermissionDetail(arguments json.RawMessage) string {
 	action, childArgs, child, err := h.resolve(arguments)
 	if err != nil {
 		return ""
@@ -162,7 +169,7 @@ func (h subagentHandler) PermissionDetail(arguments json.RawMessage) string {
 	return action
 }
 
-func (h subagentHandler) Execute(ctx context.Context, call tool.Call) (tool.Result, error) {
+func (h legacySubagentHandler) Execute(ctx context.Context, call tool.Call) (tool.Result, error) {
 	action, childArgs, child, err := h.resolve(call.Arguments)
 	if err != nil {
 		return tool.Result{}, err
@@ -183,7 +190,7 @@ func (h subagentHandler) Execute(ctx context.Context, call tool.Call) (tool.Resu
 	return result, err
 }
 
-func (h subagentHandler) resolve(arguments json.RawMessage) (string, json.RawMessage, tool.Handler, error) {
+func (h legacySubagentHandler) resolve(arguments json.RawMessage) (string, json.RawMessage, tool.Handler, error) {
 	var object map[string]json.RawMessage
 	if err := json.Unmarshal(arguments, &object); err != nil {
 		return "", nil, nil, tool.WrapToolError(tool.ErrorCodeInvalidArguments, "decode subagent arguments", err)

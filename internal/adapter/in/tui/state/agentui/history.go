@@ -43,6 +43,9 @@ func (t *Tracker) TouchOperation(name string, call tool.Call, state *history.His
 		return
 	}
 	action := extractStringArg(call.Arguments, "action")
+	if action == "" {
+		action = tool.ActionSpawn
+	}
 	if t.pendingActions == nil {
 		t.pendingActions = make(map[string]string)
 	}
@@ -50,7 +53,10 @@ func (t *Tracker) TouchOperation(name string, call tool.Call, state *history.His
 	if action == tool.ActionWait {
 		return
 	}
-	id := extractStringArg(call.Arguments, "agent_id")
+	id := extractStringArg(call.Arguments, "sessionID")
+	if id == "" {
+		id = extractStringArg(call.Arguments, "agent_id")
+	}
 	if t.pendingOps == nil {
 		t.pendingOps = make(map[string]string)
 	}

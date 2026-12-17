@@ -41,7 +41,11 @@ func (r asyncLifecycleRunner) Run(ctx context.Context, _ []model.Message, _ turn
 
 func agentLifecycleService(t *testing.T, coord *agent.Coordinator) *toolcall.Service {
 	t.Helper()
-	registry, err := builtin.NewRegistry(agenttool.NewSubagent(coord))
+	registry, err := builtin.NewRegistry(
+		agenttool.NewSubagent(coord),
+		agenttool.NewWaitTool(coord),
+		agenttool.NewCancelTool(coord),
+	)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,6 +79,21 @@ func callAgentToolContext(t *testing.T, ctx context.Context, service *toolcall.S
 	return result
 }
 
+func spawnResultSessionID(t *testing.T, result tool.Result) string {
+	t.Helper()
+	var payload struct {
+		SessionID string `json:"sessionID"`
+		Status    string `json:"status"`
+	}
+	if err := json.Unmarshal(result.StructuredOutput, &payload); err != nil {
+		t.Fatalf("spawn structured=%s err=%v", result.StructuredOutput, err)
+	}
+	if payload.SessionID == "" || payload.Status != "running" {
+		t.Fatalf("spawn payload=%+v output=%s", payload, result.Output)
+	}
+	return payload.SessionID
+}
+
 func TestE2EAsyncSubagentWaitDoesNotCancel(t *testing.T) {
 	release := make(chan struct{})
 	coord := agent.NewCoordinator(nil, nil, nil, nil,
@@ -86,38 +105,32 @@ func TestE2EAsyncSubagentWaitDoesNotCancel(t *testing.T) {
 	)
 	defer coord.Close()
 	service := agentLifecycleService(t, coord)
+	ctx := agent.WithTurnRef(context.Background(), agent.TurnRef{SessionID: "session-async", TurnID: "turn-async"})
 
-	spawn := callAgentTool(t, service, "spawn", "subagent", map[string]any{"action": "spawn", "profile": "agility", "task": "inspect asynchronously"})
-	var handle struct {
-		AgentID string `json:"agent_id"`
-	}
-	if err := json.Unmarshal(spawn.StructuredOutput, &handle); err != nil || handle.AgentID == "" {
-		t.Fatalf("spawn=%s err=%v", spawn.Output, err)
-	}
+	spawn := callAgentToolContext(t, ctx, service, "spawn", "subagent", map[string]any{
+		"agent": "explore", "description": "Inspect asynchronously", "prompt": "inspect asynchronously",
+	})
+	agentID := spawnResultSessionID(t, spawn)
 
-	wait := callAgentTool(t, service, "wait-1", "subagent", map[string]any{"action": "wait"})
+	wait := callAgentToolContext(t, ctx, service, "wait-1", "wait", map[string]any{})
 	if !strings.Contains(string(wait.StructuredOutput), `"timed_out":true`) {
 		t.Fatalf("first wait=%s structured=%s", wait.Output, wait.StructuredOutput)
 	}
-	if _, ok := coord.Get(handle.AgentID); !ok {
-		t.Fatal("wait timeout removed child")
+	if status, ok := coord.Get(agentID); !ok || status.State.Terminal() {
+		t.Fatalf("wait timeout canceled child: %+v found=%v", status, ok)
 	}
 
 	close(release)
-	wait = callAgentTool(t, service, "wait-2", "subagent", map[string]any{"action": "wait", "timeoutSeconds": 10})
-	if !strings.Contains(string(wait.StructuredOutput), `"timed_out":false`) || !strings.Contains(string(wait.StructuredOutput), handle.AgentID) {
+	wait = callAgentToolContext(t, ctx, service, "wait-2", "wait", map[string]any{})
+	if !strings.Contains(string(wait.StructuredOutput), `"timed_out":false`) || !strings.Contains(string(wait.Output), agentID) {
 		t.Fatalf("completed wait=%s structured=%s", wait.Output, wait.StructuredOutput)
 	}
-	if strings.Contains(string(wait.StructuredOutput), "persistent result") {
-		t.Fatalf("lifecycle wait leaked retained child result: %s", wait.StructuredOutput)
+	if !strings.Contains(wait.Output, "<background-result") || !strings.Contains(wait.Output, "persistent result") {
+		t.Fatalf("wait did not return inline result: %s", wait.Output)
 	}
-	get := callAgentTool(t, service, "get", "subagent", map[string]any{"action": "get", "agentId": handle.AgentID})
-	if !strings.Contains(string(get.StructuredOutput), `"state":"completed"`) || !strings.Contains(string(get.StructuredOutput), "persistent result") {
-		t.Fatalf("get=%s", get.Output)
-	}
-	list := callAgentTool(t, service, "list", "subagent", map[string]any{"action": "list"})
-	if !strings.Contains(string(list.StructuredOutput), handle.AgentID) || !strings.Contains(string(list.StructuredOutput), `"state":"completed"`) {
-		t.Fatalf("list=%s", list.Output)
+	status, result, ok := coord.Lookup(agentID)
+	if !ok || status.State != agent.StateCompleted || result == nil || !strings.Contains(result.Conclusion, "persistent result") {
+		t.Fatalf("child status=%+v result=%+v ok=%v", status, result, ok)
 	}
 }
 
@@ -129,19 +142,32 @@ func TestE2EAsyncSubagentExplicitCancel(t *testing.T) {
 	)
 	defer coord.Close()
 	service := agentLifecycleService(t, coord)
-	spawn := callAgentTool(t, service, "spawn", "subagent", map[string]any{"action": "spawn", "profile": "agility", "task": "cancel me"})
-	var handle struct {
-		AgentID string `json:"agent_id"`
+	ctx := agent.WithTurnRef(context.Background(), agent.TurnRef{SessionID: "session-cancel", TurnID: "turn-cancel"})
+	spawn := callAgentToolContext(t, ctx, service, "spawn", "subagent", map[string]any{
+		"agent": "general", "description": "Cancel me", "prompt": "cancel me",
+	})
+	agentID := spawnResultSessionID(t, spawn)
+	cancel := callAgentToolContext(t, ctx, service, "cancel", "cancel", map[string]any{"ids": []string{agentID}})
+	if !strings.Contains(cancel.Output, "Cancelled") || !strings.Contains(string(cancel.StructuredOutput), `"cancelled":["`+agentID+`"]`) {
+		t.Fatalf("cancel=%s structured=%s", cancel.Output, cancel.StructuredOutput)
 	}
-	_ = json.Unmarshal(spawn.StructuredOutput, &handle)
-	callAgentTool(t, service, "cancel", "subagent", map[string]any{"action": "cancel", "agentId": handle.AgentID})
-	wait := callAgentTool(t, service, "wait", "subagent", map[string]any{"action": "wait", "timeoutSeconds": 10})
-	if !strings.Contains(string(wait.StructuredOutput), `"agent_failed"`) || !strings.Contains(string(wait.StructuredOutput), handle.AgentID) {
-		t.Fatalf("wait after cancel=%s structured=%s", wait.Output, wait.StructuredOutput)
+	if _, err := coord.Wait(context.Background(), agentID, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if status, ok := coord.Get(agentID); !ok || status.State != agent.StateCanceled {
+		t.Fatalf("status after cancel = %+v ok=%v", status, ok)
+	}
+	synthesis := agent.NewSynthesisCoordinator(coord)
+	batch, err := synthesis.DrainReady(agent.TurnRef{SessionID: "session-cancel"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(batch.Results) != 0 {
+		t.Fatalf("cancelled child was delivered as background result: %+v", batch.Results)
 	}
 }
 
-func TestE2EAgentWaitIsScopedToParentTurn(t *testing.T) {
+func TestE2EAgentWaitIsScopedToSession(t *testing.T) {
 	releaseA := make(chan struct{})
 	releaseB := make(chan struct{})
 	coord := agent.NewCoordinator(nil, nil, nil, nil,
@@ -150,11 +176,11 @@ func TestE2EAgentWaitIsScopedToParentTurn(t *testing.T) {
 		agent.WithRunnerFactory(func(agent.Profile, *toolcall.Service) (turn.Runner, error) {
 			return &functionLifecycleRunner{run: func(ctx context.Context, messages []model.Message, _ turn.Sink) (turn.Result, error) {
 				release := releaseB
-				content := "parent B done"
+				content := "session B done"
 				for _, message := range messages {
-					if strings.Contains(message.Content, "parent A") {
+					if strings.Contains(message.Content, "session A") {
 						release = releaseA
-						content = "parent A done"
+						content = "session A done"
 						break
 					}
 				}
@@ -169,43 +195,57 @@ func TestE2EAgentWaitIsScopedToParentTurn(t *testing.T) {
 	)
 	defer coord.Close()
 	service := agentLifecycleService(t, coord)
-	ctxA := agent.WithTurnRef(context.Background(), agent.TurnRef{TurnID: "turn-a"})
-	ctxB := agent.WithTurnRef(context.Background(), agent.TurnRef{TurnID: "turn-b"})
+	ctxA := agent.WithTurnRef(context.Background(), agent.TurnRef{SessionID: "session-a", TurnID: "turn-a"})
+	ctxB := agent.WithTurnRef(context.Background(), agent.TurnRef{SessionID: "session-b", TurnID: "turn-b"})
 
-	spawnA := callAgentToolContext(t, ctxA, service, "spawn-a", "subagent", map[string]any{"action": "spawn", "profile": "agility", "task": "parent A"})
-	spawnB := callAgentToolContext(t, ctxB, service, "spawn-b", "subagent", map[string]any{"action": "spawn", "profile": "agility", "task": "parent B"})
-	if !strings.Contains(string(spawnA.StructuredOutput), `"agent_id"`) || !strings.Contains(string(spawnB.StructuredOutput), `"agent_id"`) {
-		t.Fatalf("spawn outputs missing agent ids: A=%s B=%s", spawnA.StructuredOutput, spawnB.StructuredOutput)
-	}
+	spawnA := callAgentToolContext(t, ctxA, service, "spawn-a", "subagent", map[string]any{
+		"agent": "explore", "description": "Parent A", "prompt": "session A task",
+	})
+	spawnB := callAgentToolContext(t, ctxB, service, "spawn-b", "subagent", map[string]any{
+		"agent": "explore", "description": "Parent B", "prompt": "session B task",
+	})
+	childA := spawnResultSessionID(t, spawnA)
+	childB := spawnResultSessionID(t, spawnB)
 
 	close(releaseB)
-	var childBID string
-	for _, status := range coord.List() {
-		if status.ParentID == "turn-b" {
-			childBID = status.ID
-			break
-		}
+	if _, err := coord.Wait(context.Background(), childB, time.Second); err != nil {
+		t.Fatalf("wait for session B child: %v", err)
 	}
-	if childBID == "" {
-		t.Fatal("parent B child was not retained after spawn")
-	}
-	if _, err := coord.Wait(ctxB, childBID, time.Second); err != nil {
-		t.Fatalf("wait for parent B child completion: %v", err)
+	waitA := callAgentToolContext(t, ctxA, service, "wait-a-1", "wait", map[string]any{})
+	waitPayload := string(waitA.StructuredOutput)
+	if !strings.Contains(waitPayload, `"timed_out":true`) || strings.Contains(waitPayload, childB) {
+		t.Fatalf("unrelated session woke session A: %s", waitA.StructuredOutput)
 	}
 
-	waitA := callAgentToolContext(t, ctxA, service, "wait-a-1", "subagent", map[string]any{"action": "wait"})
-	waitPayload := string(waitA.StructuredOutput)
-	if !strings.Contains(waitPayload, `"timed_out":true`) || strings.Contains(waitPayload, `"parent_id":"turn-b"`) {
-		t.Fatalf("unrelated child woke parent A: %s", waitA.StructuredOutput)
+	// Cross-session follow-up and cancellation must be rejected.
+	foreignArgs, _ := json.Marshal(map[string]any{
+		"agent": "explore", "description": "Parent B", "prompt": "hijack", "sessionID": childB,
+	})
+	foreignCall, _ := tool.NewCall("follow-b", tool.NameSubagent, foreignArgs)
+	foreign, foreignErr := service.Call(ctxA, foreignCall)
+	if foreignErr == nil && foreign.Failure == nil {
+		t.Fatalf("cross-session follow-up unexpectedly succeeded: %s", foreign.Output)
+	}
+	foreignText := foreign.Output
+	if foreignErr != nil {
+		foreignText = foreignErr.Error()
+	} else if foreign.Failure != nil {
+		foreignText = foreign.Failure.Message
+	}
+	if !strings.Contains(foreignText, "not a child") {
+		t.Fatalf("cross-session follow-up error = %q", foreignText)
+	}
+	cancelForeign := callAgentToolContext(t, ctxA, service, "cancel-b", "cancel", map[string]any{"ids": []string{childB}})
+	if !strings.Contains(string(cancelForeign.StructuredOutput), `"missing":["`+childB+`"]`) {
+		t.Fatalf("cross-session cancel = %s", cancelForeign.StructuredOutput)
 	}
 
 	close(releaseA)
-	waitA = callAgentToolContext(t, ctxA, service, "wait-a-2", "subagent", map[string]any{"action": "wait"})
-	waitPayload = string(waitA.StructuredOutput)
-	if !strings.Contains(waitPayload, `"timed_out":false`) || !strings.Contains(waitPayload, `"parent_id":"turn-a"`) || strings.Contains(waitPayload, `"parent_id":"turn-b"`) {
-		t.Fatalf("parent A completion wait=%s", waitA.StructuredOutput)
+	waitA = callAgentToolContext(t, ctxA, service, "wait-a-2", "wait", map[string]any{})
+	if !strings.Contains(string(waitA.StructuredOutput), `"timed_out":false`) || !strings.Contains(waitA.Output, childA) {
+		t.Fatalf("session A completion wait=%s structured=%s", waitA.Output, waitA.StructuredOutput)
 	}
-	if strings.Contains(waitPayload, "parent A done") || strings.Contains(waitPayload, "parent B done") {
-		t.Fatalf("wait leaked child result text: %s", waitPayload)
+	if !strings.Contains(waitA.Output, "session A done") || strings.Contains(waitA.Output, "session B done") {
+		t.Fatalf("session A wait leaked unrelated result: %s", waitA.Output)
 	}
 }

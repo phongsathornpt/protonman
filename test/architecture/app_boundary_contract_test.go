@@ -23,6 +23,7 @@ func appAllowedInternalImports() map[string]bool {
 	}
 	return allow(
 		// core contracts are always allowed: they are the inward direction.
+		"core/agentcatalog",
 		"core/agentprofile",
 		"core/memory",
 		"core/modelcatalog",
