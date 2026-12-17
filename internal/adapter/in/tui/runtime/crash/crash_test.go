@@ -7,6 +7,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/textview"
 )
 
 func TestCrashViewFitsTinyTerminals(t *testing.T) {
@@ -23,6 +24,39 @@ func TestCrashViewFitsTinyTerminals(t *testing.T) {
 				t.Fatalf("line width=%d exceeds terminal width %d at %dx%d: %q", got, size[0], size[0], size[1], line)
 			}
 		}
+	}
+}
+
+func TestCrashViewFitsThaiAndWideTextUnderActiveWidthMethod(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		method ansi.Method
+	}{
+		{"wcwidth", ansi.WcWidth},
+		{"grapheme", ansi.GraphemeWidth},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			previous := textview.ActiveWidthMethod()
+			textview.SetWidthMethod(tc.method)
+			t.Cleanup(func() { textview.SetWidthMethod(previous) })
+
+			message := "น้ำใจ 👨‍💻 你好 " + strings.Repeat("น้ำใจ ", 8)
+			stack := strings.Repeat("น้ำใจ stack trace "+strings.Repeat("น้ำใจ ", 12)+"\n", 8)
+			model := NewCrashModel(message, []byte(stack))
+			for _, size := range [][2]int{{80, 24}, {24, 10}, {12, 8}} {
+				updated, _ := model.Update(tea.WindowSizeMsg{Width: size[0], Height: size[1]})
+				model = updated.(*CrashModel)
+				view := model.View().Content
+				if got := lipgloss.Height(view); got > size[1] {
+					t.Fatalf("height=%d exceeds terminal height %d at %dx%d", got, size[1], size[0], size[1])
+				}
+				for _, line := range strings.Split(view, "\n") {
+					if got := textview.Width(line); got > size[0] {
+						t.Fatalf("line width=%d exceeds terminal width %d at %dx%d: %q", got, size[0], size[0], size[1], ansi.Strip(line))
+					}
+				}
+			}
+		})
 	}
 }
 

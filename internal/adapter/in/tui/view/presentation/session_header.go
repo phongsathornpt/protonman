@@ -3,8 +3,8 @@ package presentation
 import (
 	"strings"
 
-	"github.com/charmbracelet/x/ansi"
 	tuistyle "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/style"
+	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/textview"
 )
 
 const (
@@ -48,17 +48,17 @@ func RenderSessionHeader(model SessionHeaderModel) string {
 	lines := make([]string, len(logo))
 	for i, mark := range logo {
 		lines[i] = tuistyle.BrandMarkStyle.Render(mark)
-		gap := max(0, sessionHeaderTextColumn-ansi.StringWidth(mark))
+		gap := max(0, sessionHeaderTextColumn-textview.Width(mark))
 		available := max(1, width-sessionHeaderTextColumn)
 
 		var text string
 		switch i {
 		case 0:
-			text = tuistyle.BrandStyle.Render(ansi.Truncate(tuistyle.ProductName, available, ""))
+			text = tuistyle.BrandStyle.Render(textview.Truncate(tuistyle.ProductName, available))
 		case 1:
 			text = renderSessionHeaderMeta(model, available)
 		case 3:
-			text = tuistyle.MutedStyle.Render(ansi.Truncate(context, available, "…"))
+			text = tuistyle.MutedStyle.Render(textview.TruncateEllipsis(context, available))
 		}
 		if text != "" {
 			lines[i] += strings.Repeat(" ", gap) + text
@@ -103,7 +103,7 @@ func renderSessionHeaderMeta(model SessionHeaderModel, width int) string {
 		return ""
 	}
 	separator := tuistyle.MutedStyle.Render(tuistyle.GlyphSep)
-	return ansi.Truncate(strings.Join(parts, separator), width, "…")
+	return textview.TruncateEllipsis(strings.Join(parts, separator), width)
 }
 
 func sessionHeaderMeta(model SessionHeaderModel) string {

@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/charmbracelet/x/ansi"
 	tuistyle "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/style"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/textview"
 )
@@ -109,7 +108,7 @@ func FormatPath(target string) string {
 	if strings.Contains(target, " in ") {
 		parts := strings.SplitN(target, " in ", 2)
 		pattern := strings.Trim(parts[0], `"`)
-		if ansi.StringWidth(pattern) > maxTargetPatternWidth+2 {
+		if textview.Width(pattern) > maxTargetPatternWidth+2 {
 			pattern = textview.TruncateEllipsis(pattern, maxTargetPatternWidth)
 		}
 		return tuistyle.ToolTargetStyle.Render(fmt.Sprintf("%q", pattern)) + tuistyle.MutedStyle.Render(" in ") + FormatPath(parts[1])
@@ -117,7 +116,7 @@ func FormatPath(target string) string {
 	// For quoted strings (e.g. web search query or grep pattern):
 	if strings.HasPrefix(target, `"`) && strings.HasSuffix(target, `"`) {
 		inner := strings.Trim(target, `"`)
-		if ansi.StringWidth(inner) > maxTargetQueryWidth+2 {
+		if textview.Width(inner) > maxTargetQueryWidth+2 {
 			inner = textview.TruncateEllipsis(inner, maxTargetQueryWidth)
 			return tuistyle.ToolTargetStyle.Render(fmt.Sprintf("%q", inner))
 		}
@@ -125,7 +124,7 @@ func FormatPath(target string) string {
 	}
 	// Check if URL:
 	if strings.HasPrefix(target, "http://") || strings.HasPrefix(target, "https://") {
-		if ansi.StringWidth(target) > maxTargetURLWidth+2 {
+		if textview.Width(target) > maxTargetURLWidth+2 {
 			target = textview.TruncateEllipsis(target, maxTargetURLWidth)
 		}
 		return tuistyle.ToolTargetStyle.Render(target)
@@ -150,7 +149,7 @@ func FormatPathWidth(target string, width int) string {
 	if target == "" || width <= 0 {
 		return ""
 	}
-	if ansi.StringWidth(target) <= width {
+	if textview.Width(target) <= width {
 		return FormatPath(target)
 	}
 	if strings.HasPrefix(target, "http://") || strings.HasPrefix(target, "https://") ||
@@ -165,7 +164,7 @@ func FormatPathWidth(target string, width int) string {
 	if base == "" {
 		return tuistyle.ToolDirStyle.Render(textview.TruncateLeftEllipsis(target, width))
 	}
-	if ansi.StringWidth(base) >= width-2 {
+	if textview.Width(base) >= width-2 {
 		return tuistyle.ToolTargetStyle.Render(textview.TruncateLeftEllipsis(base, width))
 	}
 	return tuistyle.ToolDirStyle.Render("…/") + tuistyle.ToolTargetStyle.Render(base)

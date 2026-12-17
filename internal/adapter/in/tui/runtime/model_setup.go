@@ -19,6 +19,7 @@ import (
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/reasoningpolicy"
 	panecommon "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/pane/common"
 	tuistyle "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/style"
+	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/textview"
 	"github.com/phongsathornpt/protonman/internal/adapter/out/config"
 	"github.com/phongsathornpt/protonman/internal/adapter/out/model"
 	"github.com/phongsathornpt/protonman/internal/app"
@@ -209,8 +210,8 @@ func (modelSetupDelegate) Render(w io.Writer, m list.Model, index int, item list
 	label := truncateWithEllipsis(entry.Title(), width)
 	if entry.current {
 		const marker = "(current)"
-		markerWidth := len(marker)
-		labelWidth := len([]rune(label))
+		markerWidth := textview.Width(marker)
+		labelWidth := textview.Width(label)
 		if gap := width - labelWidth - markerWidth; gap >= 2 {
 			label += strings.Repeat(" ", gap) + mutedStyle.Render(marker)
 		} else {
@@ -537,17 +538,13 @@ func renderModelRow(entry modelListItem, selected bool, width int) string {
 	if entry.current {
 		current = "(current)"
 	}
-	gap := nameWidth - len([]rune(name)) + nameMetaGap
+	gap := nameWidth - textview.Width(name) + nameMetaGap
 	metadata := strings.TrimRight(padRight(free, freeWidth)+strings.Repeat(" ", metadataGap)+padRight(current, currentWidth), " ")
 	return row + strings.Repeat(" ", gap) + mutedStyle.Render(metadata)
 }
 
 func padRight(value string, width int) string {
-	valueWidth := len([]rune(value))
-	if valueWidth >= width {
-		return value
-	}
-	return value + strings.Repeat(" ", width-valueWidth)
+	return textview.PadRight(value, width)
 }
 
 func modelSetupHelp(width int, adjustableEffort bool) string {
@@ -570,7 +567,7 @@ func (v *modelSetupPaneView) effortLayout() (string, string) {
 	slotWidth := 5
 	for i, effort := range choices {
 		labels[i] = reasoningpolicy.EffortLabel(effort)
-		if width := len([]rune(labels[i])) + 2; width > slotWidth {
+		if width := textview.Width(labels[i]) + 2; width > slotWidth {
 			slotWidth = width
 		}
 	}
@@ -586,8 +583,9 @@ func (v *modelSetupPaneView) effortLayout() (string, string) {
 		}
 		dots[i] = strings.Repeat(" ", left) + dot + strings.Repeat(" ", right)
 
-		labelLeft := (slotWidth - len([]rune(label))) / 2
-		labelRight := slotWidth - labelLeft - len([]rune(label))
+		labelWidth := textview.Width(label)
+		labelLeft := (slotWidth - labelWidth) / 2
+		labelRight := slotWidth - labelLeft - labelWidth
 		styled := mutedStyle.Render(label)
 		if i == v.reasoningIndex {
 			styled = brandStyle.Render(label)
@@ -600,7 +598,7 @@ func (v *modelSetupPaneView) effortLayout() (string, string) {
 	labelRow := strings.Join(styledLabels, "  ")
 	const effortPrefix = "Effort    "
 	controlPrefix := effortPrefix + userStyle.Render("◀") + " "
-	labelPrefix := strings.Repeat(" ", len([]rune(effortPrefix))+2)
+	labelPrefix := strings.Repeat(" ", textview.Width(effortPrefix)+2)
 	return controlPrefix + track + " " + userStyle.Render("▶"), labelPrefix + labelRow
 }
 

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	tuistyle "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/style"
+	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/textview"
 )
 
 const (
@@ -133,16 +134,19 @@ func CompactRows(rows []string) []string {
 
 func RenderModal(width, height int, border color.Color, rows []string) string {
 	mode := ModeForSize(width, height)
-	style := tuistyle.ModalStyle.BorderForeground(border).MaxWidth(max(1, width-4))
+	maxWidth := max(1, width-4)
+	style := tuistyle.ModalStyle.BorderForeground(border)
 	if mode == LayoutTiny {
 		// Every cell matters on tiny terminals. Remove decorative horizontal
 		// padding, use the full width, and reserve enough rows for the composer so
 		// a bottom pane can never push the full frame beyond the terminal height.
-		style = style.Padding(0).
-			MaxWidth(max(1, width)).
-			MaxHeight(max(1, height-tinyComposerReserve))
+		maxWidth = max(1, width)
+		style = style.Padding(0).MaxHeight(max(1, height-tinyComposerReserve))
 	} else if mode == LayoutCompact {
 		style = style.Padding(0, 1)
 	}
-	return style.Render(strings.Join(rows, "\n"))
+	// Lipgloss truncates MaxWidth with grapheme-cell helpers. Clip with the
+	// active renderer width method instead so Thai clusters and ZWJ emoji
+	// measure exactly as Bubble Tea draws them.
+	return textview.TruncateLines(style.Render(strings.Join(rows, "\n")), maxWidth)
 }

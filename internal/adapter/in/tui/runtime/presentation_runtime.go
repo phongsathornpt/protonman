@@ -7,7 +7,6 @@ import (
 
 	"charm.land/bubbles/v2/key"
 	"charm.land/lipgloss/v2"
-	"github.com/charmbracelet/x/ansi"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/permissionpolicy"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/reasoningpolicy"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/transcriptutil"
@@ -17,6 +16,7 @@ import (
 	agentpane "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/pane/agent"
 	panecommon "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/pane/common"
 	tuistyle "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/style"
+	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/textview"
 	"github.com/phongsathornpt/protonman/internal/adapter/out/model"
 	"github.com/phongsathornpt/protonman/internal/core/agentprofile"
 	"github.com/phongsathornpt/protonman/internal/core/modelprofile"
@@ -51,7 +51,12 @@ func (m *bubbleModel) promptView() string {
 	}
 	profile := m.layoutProfile()
 	if profile.Mode == panecommon.LayoutTiny || m.layout.width < 24 {
-		return m.panes.bottom.prompt().View()
+		width := composerUsableWidth(m.layout.width)
+		lines := normalizePromptLines(m.panes.bottom.prompt().View(), width)
+		for index, line := range lines {
+			lines[index] = textview.FitLines(line, width)
+		}
+		return strings.Join(lines, "\n")
 	}
 	return m.renderComposerCard()
 }
@@ -130,9 +135,10 @@ func (m *bubbleModel) renderComposerCard() string {
 		}
 	}
 
-	// Textarea lines
-	promptView := prompt.View()
-	promptLines := strings.Split(promptView, "\n")
+	// Textarea lines. Bubbles computes its wrap width and row padding with
+	// grapheme-width helpers, so trim that padding and re-wrap with the same
+	// wcwidth accounting as the Bubble Tea renderer.
+	promptLines := normalizePromptLines(prompt.View(), innerUsableWidth)
 	for _, line := range promptLines {
 		rows = append(rows, m.formatComposerCardRow(line, innerUsableWidth, borderStyle, icons))
 	}
@@ -141,12 +147,24 @@ func (m *bubbleModel) renderComposerCard() string {
 	return strings.Join(rows, "\n")
 }
 
+func normalizePromptLines(view string, width int) []string {
+	lines := make([]string, 0, strings.Count(view, "\n")+1)
+	for _, raw := range strings.Split(view, "\n") {
+		// Bubbles pads each rendered row with plain trailing spaces. Styled
+		// spaces (cursor blocks, selection) close with an escape sequence and
+		// are therefore preserved by trimming only raw ASCII spaces.
+		raw = strings.TrimRight(raw, " ")
+		lines = append(lines, textview.HardWrapLines(raw, width)...)
+	}
+	return lines
+}
+
 func (m *bubbleModel) formatComposerCardRow(content string, innerWidth int, borderStyle lipgloss.Style, icons tuistyle.IconSet) string {
-	contentWidth := ansi.StringWidth(content)
+	contentWidth := textview.Width(content)
 	if contentWidth < innerWidth {
 		content += strings.Repeat(" ", innerWidth-contentWidth)
 	} else if contentWidth > innerWidth {
-		content = ansi.Truncate(content, innerWidth, "")
+		content = textview.Truncate(content, innerWidth)
 	}
 	left := borderStyle.Render(icons.CardVertical) + " "
 	right := " " + borderStyle.Render(icons.CardVertical)
@@ -187,8 +205,8 @@ func (m *bubbleModel) buildComposerTopRail(totalWidth int, borderStyle lipgloss.
 		rightBadge = " " + tuistyle.ComposerBadgeStyle.Render(modelName) + " " + borderStyle.Render(icons.CardHorizontal)
 	}
 
-	leftW := ansi.StringWidth(leftBadge)
-	rightW := ansi.StringWidth(rightBadge)
+	leftW := textview.Width(leftBadge)
+	rightW := textview.Width(rightBadge)
 	fillWidth := avail - leftW - rightW
 
 	if fillWidth < 1 && rightBadge != "" {
@@ -235,7 +253,7 @@ func (m *bubbleModel) buildComposerBottomRail(totalWidth int, borderStyle lipglo
 	if strings.TrimSpace(rightText) != "" {
 		rightPart = " " + rightBadge + " " + borderStyle.Render(icons.CardHorizontal)
 	}
-	rightW := ansi.StringWidth(rightPart)
+	rightW := textview.Width(rightPart)
 
 	submitKey := m.keys.Submit.Help().Key
 	newlineKey := m.keys.Newline.Help().Key
@@ -258,7 +276,7 @@ func (m *bubbleModel) buildComposerBottomRail(totalWidth int, borderStyle lipglo
 			leftW = 0
 		} else {
 			leftPart = borderStyle.Render(icons.CardHorizontal) + " " + tuistyle.ComposerKeyHintStyle.Render(cand) + " "
-			leftW = ansi.StringWidth(leftPart)
+			leftW = textview.Width(leftPart)
 		}
 		if avail-leftW-rightW >= 1 {
 			break
@@ -319,33 +337,43 @@ func (m *bubbleModel) shortcutHint() string {
 	if view := m.permissionView(); view != nil {
 		return m.infoView()
 	}
+	contentWidth := m.layoutProfile().ContentWidth(m.layout.width)
+	// bubbles/help measures items with lipgloss (grapheme width). Clamp the
+	// rendered line with the active renderer width method so a help row never
+	// exceeds the content width under wcwidth accounting.
+	clamp := func(rendered string) string {
+		if textview.Width(rendered) > contentWidth {
+			return textview.Truncate(rendered, contentWidth)
+		}
+		return rendered
+	}
 	helpView := m.help
 	helpView.ShowAll = false
-	helpView.SetWidth(m.layoutProfile().ContentWidth(m.layout.width))
+	helpView.SetWidth(contentWidth)
 	if m.slashOpen() {
-		return helpView.View(contextualHelp{
+		return clamp(helpView.View(contextualHelp{
 			key.NewBinding(key.WithKeys("tab"), key.WithHelp("tab", "accept")),
 			key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "run")),
 			key.NewBinding(key.WithKeys("up", "down"), key.WithHelp("↑↓", "move")),
 			key.NewBinding(key.WithKeys("esc"), key.WithHelp("esc", "close")),
-		})
+		}))
 	}
 	if m.panes.bottom != nil && m.panes.bottom.has(todoInspectViewID) {
-		return helpView.View(contextualHelp{
+		return clamp(helpView.View(contextualHelp{
 			key.NewBinding(key.WithKeys("up", "down"), key.WithHelp("↑↓", "move")),
 			key.NewBinding(key.WithKeys("enter", "esc"), key.WithHelp("enter/esc", "close")),
-		})
+		}))
 	}
 	if !m.conversationViewport.following() {
-		return helpView.View(contextualHelp{
+		return clamp(helpView.View(contextualHelp{
 			m.keys.Submit,
 			m.keys.PageDown,
-		})
+		}))
 	}
-	return helpView.View(contextualHelp{
+	return clamp(helpView.View(contextualHelp{
 		m.keys.Submit,
 		m.keys.Newline,
-	})
+	}))
 }
 
 func (m *bubbleModel) cyclePermission() {
@@ -446,7 +474,7 @@ func (m *bubbleModel) statusView() string {
 		indicator = spin
 	}
 	prefix := indicator + " "
-	prefixWidth := ansi.StringWidth(prefix)
+	prefixWidth := textview.Width(prefix)
 
 	activityText := state.Activity
 	if (state.Phase == runtimeui.PhaseDelegating || state.Phase == runtimeui.PhaseCanceling) && len(state.Meta) > 0 {
@@ -467,7 +495,7 @@ func (m *bubbleModel) statusView() string {
 			suffix = " · " + meta
 		}
 	}
-	contentWidth := max(1, maxWidth-prefixWidth-ansi.StringWidth(suffix))
+	contentWidth := max(1, maxWidth-prefixWidth-textview.Width(suffix))
 	activity := truncateWithEllipsis(activityText, contentWidth)
 	return prefix + systemStyle.Render(activity) + mutedStyle.Render(suffix)
 }

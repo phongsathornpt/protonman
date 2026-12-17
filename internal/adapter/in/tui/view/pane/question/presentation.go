@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/charmbracelet/x/ansi"
 	panecommon "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/pane/common"
 	tuistyle "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/style"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/textview"
@@ -65,10 +64,10 @@ func QuestionView(snapshot QuestionSnapshot) QuestionRender {
 	card := make([]string, 0, len(rows)+2)
 	card = append(card, top)
 	for _, row := range rows {
-		if ansi.StringWidth(row) > innerWidth {
-			row = ansi.Truncate(row, innerWidth, "")
+		if textview.Width(row) > innerWidth {
+			row = textview.Truncate(row, innerWidth)
 		}
-		if pad := innerWidth - ansi.StringWidth(row); pad > 0 {
+		if pad := innerWidth - textview.Width(row); pad > 0 {
 			row += strings.Repeat(" ", pad)
 		}
 		card = append(card, borderStyle.Render("│")+" "+row+" "+borderStyle.Render("│"))
@@ -129,7 +128,9 @@ func renderQuestionRows(snapshot QuestionSnapshot, width int, tiny bool, mode pa
 			cursor = tuistyle.SelectionStyle.Render(tuistyle.GlyphPrompt)
 		}
 		prefixPlain := plainPromptMarker(marker) + shortcut
-		avail := max(1, width-ansi.StringWidth(prefixPlain)-2)
+		// The cursor shares the prompt-marker width accounted for by
+		// prefixPlain; reserve one more cell for the trailing input caret.
+		avail := max(1, width-textview.Width(prefixPlain)-textview.Width(label)-1)
 		text = textview.TruncateEllipsis(text, avail)
 		labelStyle := tuistyle.BodyStyle
 		if mutedLabel {
@@ -140,7 +141,7 @@ func renderQuestionRows(snapshot QuestionSnapshot, width int, tiny bool, mode pa
 		} else if marker {
 			labelStyle = tuistyle.SelectionStyle
 		}
-		return cursor + tuistyle.MutedStyle.Render(shortcut) + labelStyle.Render(label+text) + tuistyle.SelectionStyle.Render("_")
+		return textview.Truncate(cursor+tuistyle.MutedStyle.Render(shortcut)+labelStyle.Render(label+text)+tuistyle.SelectionStyle.Render("_"), width)
 	}
 
 	if snapshot.WriteInMode || !hasOptions {
@@ -206,7 +207,7 @@ func renderQuestionOption(width, number int, label string, selected, multiple, r
 	if recommended && !strings.Contains(labelPlain, "(Recommended)") {
 		labelPlain = "(Recommended) " + labelPlain
 	}
-	labelWidth := max(1, width-ansi.StringWidth(prefixPlain))
+	labelWidth := max(1, width-textview.Width(prefixPlain))
 	labelPlain = textview.TruncateEllipsis(labelPlain, labelWidth)
 	if label == "Other (write your answer)" && !cursor {
 		// Match the reference's muted Other row when not focused.
@@ -270,23 +271,23 @@ func alignQuestionLine(left, right string, width int) string {
 		return ""
 	}
 	if right == "" {
-		if ansi.StringWidth(left) > width {
-			return ansi.Truncate(left, width, "")
+		if textview.Width(left) > width {
+			return textview.Truncate(left, width)
 		}
 		return left
 	}
-	rw := ansi.StringWidth(right)
+	rw := textview.Width(right)
 	if rw >= width {
-		return ansi.Truncate(right, width, "")
+		return textview.Truncate(right, width)
 	}
-	lw := ansi.StringWidth(left)
+	lw := textview.Width(left)
 	if lw+rw+1 > width {
 		limit := max(0, width-rw-1)
 		if limit == 0 {
 			return strings.Repeat(" ", max(0, width-rw)) + right
 		}
-		left = ansi.Truncate(left, limit, "")
-		lw = ansi.StringWidth(left)
+		left = textview.Truncate(left, limit)
+		lw = textview.Width(left)
 	}
 	gap := max(1, width-lw-rw)
 	return left + strings.Repeat(" ", gap) + right

@@ -16,11 +16,12 @@ func WrapWords(text string, width int) string {
 // implementation truncated a single long path/URL/command, which is unsafe in
 // permission prompts and made tool output impossible to inspect completely.
 func WrapLines(text string, width int) []string {
+	method := ActiveWidthMethod()
 	if width <= 0 {
 		return []string{text}
 	}
 	if strings.ContainsRune(text, '\x1b') {
-		wrapped := ansi.Wrap(strings.ReplaceAll(text, "\r\n", "\n"), width, " \t")
+		wrapped := method.Wrap(strings.ReplaceAll(text, "\r\n", "\n"), width, " \t")
 		return strings.Split(wrapped, "\n")
 	}
 	if isSingleLinePrintableASCII(text) {
@@ -42,15 +43,15 @@ func WrapLines(text string, width int) []string {
 				}
 			}
 			firstChunk = false
-			if ansi.StringWidth(remaining) <= width {
+			if widthWith(method, remaining) <= width {
 				lines = append(lines, remaining)
 				break
 			}
-			cut := ansi.Cut(remaining, 0, width)
+			cut := cutWith(method, remaining, 0, width)
 			if cut == "" {
 				// A zero-width escape sequence or grapheme should never make the
 				// loop spin forever.
-				cut = firstGrapheme(remaining)
+				cut = firstGrapheme(method, remaining)
 			}
 			breakAt := strings.LastIndexAny(cut, " \t")
 			if breakAt > 0 {
@@ -87,8 +88,8 @@ func SafeWrappedLines(text string, width int) []string {
 	return lines
 }
 
-func firstGrapheme(text string) string {
-	cluster, _ := ansi.FirstGraphemeCluster(text, ansi.WcWidth)
+func firstGrapheme(method ansi.Method, text string) string {
+	cluster, _ := ansi.FirstGraphemeCluster(text, method)
 	if cluster != "" {
 		return cluster
 	}
@@ -197,4 +198,17 @@ func Sanitize(text string) string {
 		builder.WriteRune(value)
 	}
 	return builder.String()
+}
+
+// HardWrapLines hard-wraps text at width terminal cells using the active
+// renderer width accounting. Unlike WrapLines it does not prefer word
+// boundaries, so prompt rows fill each row to the cell limit without splitting
+// grapheme clusters or ANSI escape sequences.
+func HardWrapLines(text string, width int) []string {
+	if width <= 0 {
+		return []string{text}
+	}
+	text = strings.ReplaceAll(text, "\r\n", "\n")
+	wrapped := ActiveWidthMethod().Hardwrap(text, width, true)
+	return strings.Split(wrapped, "\n")
 }

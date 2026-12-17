@@ -59,6 +59,7 @@ func PermissionView(snapshot PermissionSnapshot) PermissionRender {
 		if len(snapshot.Options) > 0 {
 			selected = snapshot.Options[index]
 		}
+		selected = textview.TruncateEllipsis(selected, max(1, snapshot.Width-textview.Width(tuistyle.GlyphPrompt)))
 		return PermissionRender{Rows: []string{
 			titleStyle.Render(textview.TruncateEllipsis(snapshot.Title, contentWidth)),
 			tuistyle.MutedStyle.Render(textview.TruncateEllipsis(snapshot.ToolName+" · "+snapshot.Detail, contentWidth)),
@@ -67,8 +68,8 @@ func PermissionView(snapshot PermissionSnapshot) PermissionRender {
 	}
 	maxWidth := max(1, snapshot.Width-8)
 	rows := make([]string, 0, 8)
-	rows = append(rows, titleStyle.Render(snapshot.Title))
-	rows = append(rows, fmt.Sprintf("%s (%s)", snapshot.ToolName, snapshot.ToolKind))
+	rows = append(rows, titleStyle.Render(textview.TruncateEllipsis(snapshot.Title, maxWidth)))
+	rows = append(rows, textview.TruncateEllipsis(fmt.Sprintf("%s (%s)", snapshot.ToolName, snapshot.ToolKind), maxWidth))
 	detailLines := textview.WrapLines("Target: "+snapshot.Detail, max(1, maxWidth-6))
 	for _, extra := range snapshot.DetailExtras {
 		detailLines = append(detailLines, textview.WrapLines(extra, max(1, maxWidth-6))...)
@@ -102,16 +103,18 @@ func PermissionView(snapshot PermissionSnapshot) PermissionRender {
 			rows = append(rows, "  "+clamped)
 		}
 		if omitted > 0 {
-			rows = append(rows, tuistyle.ToolFoldStyle.Render(fmt.Sprintf("  … (%d more diff lines truncated)", omitted)))
+			fold := fmt.Sprintf("  … (%d more diff lines truncated)", omitted)
+			rows = append(rows, tuistyle.ToolFoldStyle.Render(textview.TruncateEllipsis(fold, maxWidth)))
 		}
 	}
 	for i, option := range snapshot.Options {
 		marker := "  "
 		if i == index {
-			marker = tuistyle.GlyphPrompt
-			rows = append(rows, tuistyle.SelectionStyle.Render(marker+option))
+			option = textview.TruncateEllipsis(option, max(1, maxWidth-textview.Width(tuistyle.GlyphPrompt)))
+			rows = append(rows, tuistyle.SelectionStyle.Render(tuistyle.GlyphPrompt+option))
 			continue
 		}
+		option = textview.TruncateEllipsis(option, max(1, maxWidth-textview.Width(marker)))
 		rows = append(rows, tuistyle.MutedStyle.Render(marker+option))
 	}
 	if mode == panecommon.LayoutCompact {

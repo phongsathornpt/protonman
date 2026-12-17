@@ -12,7 +12,6 @@ import (
 	"charm.land/bubbles/v2/key"
 	"charm.land/bubbles/v2/list"
 	tea "charm.land/bubbletea/v2"
-	"github.com/charmbracelet/x/ansi"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/paneutil"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/mentionview"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/slashview"
@@ -54,7 +53,7 @@ func (slashCommandDelegate) Render(w io.Writer, m list.Model, index int, item li
 	name := entry.Title()
 	description := entry.Description()
 	available := max(1, m.Width()-2)
-	nameWidth := len([]rune(name))
+	nameWidth := textview.Width(name)
 	if description == "" || available-nameWidth < 8 {
 		_, _ = fmt.Fprint(w, prefix+nameStyle.Render(truncateWithEllipsis(name, available)))
 		return
@@ -116,7 +115,7 @@ func (v *slashPaneView) Render(ctx paneRenderContext) string {
 	if layoutModeForHeight(ctx.height) != layoutTiny {
 		width := dropdownRowWidth(ctx.width)
 		statusText := v.selectionStatusText()
-		helpWidth := max(1, width-ansi.StringWidth(statusText)-1)
+		helpWidth := max(1, width-textview.Width(statusText)-1)
 		rows = append(rows, paneHelpStatusLine(width, slashPickerHelp(helpWidth), statusText))
 	} else if status := v.selectionStatus(ctx.width); status != "" {
 		rows = append(rows, status)
@@ -138,7 +137,7 @@ func (v *slashPaneView) commandRows(ctx paneRenderContext) []string {
 		if !ok {
 			continue
 		}
-		nameColumnWidth = max(nameColumnWidth, len([]rune(entry.Title())))
+		nameColumnWidth = max(nameColumnWidth, textview.Width(entry.Title()))
 	}
 	for i := start; i < end; i++ {
 		entry, ok := items[i].(slashListItem)
@@ -155,7 +154,7 @@ func (v *slashPaneView) commandRows(ctx paneRenderContext) []string {
 		}
 		name := entry.Title()
 		description := entry.Description()
-		nameWidth := len([]rune(name))
+		nameWidth := textview.Width(name)
 		if description == "" || available-nameColumnWidth < 8 {
 			rows = append(rows, prefix+nameStyle.Render(truncateWithEllipsis(name, available)))
 			continue
@@ -380,7 +379,7 @@ func dropdownStatusRow(width int, text string) string {
 	}
 	total := dropdownRowWidth(width)
 	text = truncateWithEllipsis(text, total)
-	return strings.Repeat(" ", max(0, total-ansi.StringWidth(text))) + mutedStyle.Render(text)
+	return strings.Repeat(" ", max(0, total-textview.Width(text))) + mutedStyle.Render(text)
 }
 
 const maxMentionRows = 6
@@ -441,7 +440,7 @@ func (mentionItemDelegate) Render(w io.Writer, m list.Model, index int, item lis
 	name := entry.Title()
 	description := entry.Description()
 	available := max(1, m.Width()-2)
-	nameWidth := len([]rune(name))
+	nameWidth := textview.Width(name)
 	if description == "" || available-nameWidth < 8 {
 		_, _ = fmt.Fprint(w, prefix+nameStyle.Render(truncateWithEllipsis(name, available)))
 		return
@@ -498,7 +497,7 @@ func (v *mentionPaneView) Render(ctx paneRenderContext) string {
 	if layoutModeForHeight(ctx.height) != layoutTiny {
 		width := dropdownRowWidth(ctx.width)
 		statusText := v.selectionStatusText()
-		helpWidth := max(1, width-ansi.StringWidth(statusText)-1)
+		helpWidth := max(1, width-textview.Width(statusText)-1)
 		rows = append(rows, paneHelpStatusLine(width, mentionPickerHelp(helpWidth), statusText))
 	} else if status := v.selectionStatus(ctx.width); status != "" {
 		rows = append(rows, status)
@@ -520,7 +519,7 @@ func (v *mentionPaneView) itemRows(ctx paneRenderContext) []string {
 		if !ok {
 			continue
 		}
-		nameColumnWidth = max(nameColumnWidth, len([]rune(entry.Title())))
+		nameColumnWidth = max(nameColumnWidth, textview.Width(entry.Title()))
 	}
 	for i := start; i < end; i++ {
 		entry, ok := items[i].(mentionListItem)
@@ -537,7 +536,7 @@ func (v *mentionPaneView) itemRows(ctx paneRenderContext) []string {
 		}
 		name := entry.Title()
 		description := entry.Description()
-		nameWidth := len([]rune(name))
+		nameWidth := textview.Width(name)
 		if description == "" || available-nameColumnWidth < 8 {
 			rows = append(rows, prefix+nameStyle.Render(truncateWithEllipsis(name, available)))
 			continue

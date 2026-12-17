@@ -92,9 +92,9 @@ func (c AgentRunCell) RenderWidth(width int) []string {
 	if c.IsExpanded() {
 		foldIcon = icons.FoldExpanded
 	}
-	reserved := len([]rune(indicator)) + len([]rune(foldIcon)) + 1
+	reserved := textview.Width(indicator) + textview.Width(foldIcon) + 1
 	if durationText != "" {
-		reserved += len([]rune(durationText))
+		reserved += textview.Width(durationText)
 	}
 	label := textview.TruncateEllipsis(c.title(), max(1, width-reserved))
 	header := style.Render(indicator + foldIcon + label)

@@ -54,6 +54,7 @@ func AgentRows(snapshot AgentsSnapshot) []string {
 	if now.IsZero() {
 		now = time.Now()
 	}
+	contentWidth := panecommon.PaneContentWidth(snapshot.Width)
 	for _, st := range visible {
 		activityLabel := agentuistate.ActivityForState(st.Profile, st.State).String()
 		currentActivity := strings.TrimSpace(snapshot.Activity[st.ID])
@@ -65,23 +66,23 @@ func AgentRows(snapshot AgentsSnapshot) []string {
 			activityLabel = string(st.State)
 		}
 		header := AgentDisplayProfile(st) + "  " + textview.PadRight(activityLabel, 10) + " " + FormatElapsed(AgentDisplayDuration(st, now))
-		rows = append(rows, agentStateStyle(st.State).Render(strings.TrimSpace(header)))
+		rows = append(rows, agentStateStyle(st.State).Render(textview.TruncateEllipsis(strings.TrimSpace(header), contentWidth)))
 		if task := strings.TrimSpace(st.Task); task != "" {
-			rows = append(rows, "  "+textview.TruncateEllipsis(task, panecommon.PaneContentWidth(snapshot.Width)))
+			rows = append(rows, textview.TruncateEllipsis("  "+task, contentWidth))
 		}
 		if len(st.DependsOn) > 0 {
 			deps := "deps · " + strings.Join(st.DependsOn, ", ")
-			rows = append(rows, tuistyle.MutedStyle.Render("  "+textview.TruncateEllipsis(deps, panecommon.PaneContentWidth(snapshot.Width))))
+			rows = append(rows, tuistyle.MutedStyle.Render(textview.TruncateEllipsis("  "+deps, contentWidth)))
 		}
 		if label := AgentModelLabel(st); label != "" {
-			rows = append(rows, tuistyle.MutedStyle.Render("  "+textview.TruncateEllipsis(label, panecommon.PaneContentWidth(snapshot.Width))))
+			rows = append(rows, tuistyle.MutedStyle.Render(textview.TruncateEllipsis("  "+label, contentWidth)))
 		}
 		if activity := currentActivity; activity != "" && showCurrentActivity {
-			rows = append(rows, tuistyle.MutedStyle.Render("  "+textview.TruncateEllipsis(activity, panecommon.PaneContentWidth(snapshot.Width))))
+			rows = append(rows, tuistyle.MutedStyle.Render(textview.TruncateEllipsis("  "+activity, contentWidth)))
 		} else if reason := strings.TrimSpace(st.Reason); reason != "" {
-			rows = append(rows, tuistyle.ErrorStyle.Render("  "+textview.TruncateEllipsis(reason, panecommon.PaneContentWidth(snapshot.Width))))
+			rows = append(rows, tuistyle.ErrorStyle.Render(textview.TruncateEllipsis("  "+reason, contentWidth)))
 		}
-		rows = append(rows, tuistyle.MutedStyle.Render(textview.TruncateEllipsis("  id: "+st.ID, panecommon.PaneContentWidth(snapshot.Width))))
+		rows = append(rows, tuistyle.MutedStyle.Render(textview.TruncateEllipsis("  id: "+st.ID, contentWidth)))
 	}
 	if hidden := len(retained) - len(visible); hidden > 0 {
 		rows = append(rows, tuistyle.MutedStyle.Render(fmt.Sprintf("… %d more retained", hidden)))

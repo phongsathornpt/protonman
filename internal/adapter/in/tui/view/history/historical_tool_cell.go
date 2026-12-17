@@ -91,8 +91,9 @@ func (c *HistoricalToolCell) RenderWidth(width int) []string {
 	if !c.CanExpand() {
 		return append(out, wrapStyledLines(tuistyle.ToolSummaryStyle.Render(indent+"no output"), width)...)
 	}
+	indentWidth := textview.Width(indent)
 	if !c.Expanded {
-		preview := textview.TruncateEllipsis(sanitizeBubbleText(historicalToolPreview(c.Text)), max(1, width-len(indent)))
+		preview := textview.TruncateEllipsis(sanitizeBubbleText(historicalToolPreview(c.Text)), max(1, width-indentWidth))
 		if preview != "" {
 			out = append(out, tuistyle.ToolSummaryStyle.Render(indent+preview))
 		}
@@ -101,7 +102,7 @@ func (c *HistoricalToolCell) RenderWidth(width int) []string {
 	text := strings.TrimRight(c.Text, "\n")
 	for _, line := range strings.Split(text, "\n") {
 		line = expandHistoricalTabs(line, 8)
-		for _, wrapped := range safeWrappedLines(line, max(1, width-len(indent))) {
+		for _, wrapped := range safeWrappedLines(line, max(1, width-indentWidth)) {
 			out = append(out, tuistyle.BodyStyle.Render(indent+wrapped))
 		}
 	}

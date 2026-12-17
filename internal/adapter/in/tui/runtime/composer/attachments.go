@@ -13,7 +13,6 @@ import (
 	"strings"
 
 	"charm.land/bubbles/v2/textarea"
-	"github.com/charmbracelet/x/ansi"
 
 	tuiconv "github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/conversation"
 	tuistyle "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/style"
@@ -193,7 +192,7 @@ func (s *State) RenderChips(width int, icons tuistyle.IconSet) string {
 		chips = append(chips, tuistyle.ComposerAttachmentPill.Render(pillText)+" "+tuistyle.ComposerAttachmentRemove.Render("✕"))
 	}
 	joined := strings.Join(chips, "  ")
-	if width > 0 && ansi.StringWidth(joined) > width {
+	if width > 0 && textview.Width(joined) > width {
 		joined = textview.TruncateEllipsis(joined, width)
 	}
 	return joined

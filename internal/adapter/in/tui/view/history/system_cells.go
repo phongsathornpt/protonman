@@ -6,6 +6,7 @@ import (
 
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/diagnostic"
 	tuistyle "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/style"
+	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/textview"
 	"github.com/phongsathornpt/protonman/internal/core/tool"
 )
 
@@ -119,7 +120,9 @@ func (c ErrorCell) renderCompactToolFailure(width int) []string {
 }
 
 func indentedMutedLines(text string, width int, firstPrefix, continuationPrefix string) []string {
-	contentWidth := width - len([]rune(firstPrefix))
+	// Reserve the wider prefix so every continuation row also fits within the
+	// requested cell width, including when prefixes contain wide clusters.
+	contentWidth := width - max(textview.Width(firstPrefix), textview.Width(continuationPrefix))
 	if contentWidth < 1 {
 		contentWidth = 1
 	}

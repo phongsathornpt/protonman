@@ -10,6 +10,7 @@ import (
 	"charm.land/lipgloss/v2"
 	panecommon "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/pane/common"
 	tuistyle "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/style"
+	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/textview"
 )
 
 func (m *bubbleModel) openTranscriptOverlay() {
@@ -93,9 +94,20 @@ func (m *bubbleModel) transcriptOverlayView() string {
 	}
 	header := tuistyle.PaneTitleStyle.Render("Transcript") + mutedStyle.Render(" · "+mode)
 	footer := mutedStyle.Render("esc/ctrl+t close · r raw/rich · pgup/pgdn scroll")
-	body := lipgloss.JoinVertical(lipgloss.Left, header, m.panes.transcript.View(), footer)
 	width := max(1, m.layout.width-6)
-	return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(panecommon.ToneColor(panecommon.ToneAssistant)).Padding(0, 1).Width(width).Render(body)
+	innerWidth := max(1, width-4)
+	body := strings.Join([]string{header, m.panes.transcript.View(), footer}, "\n")
+	body = textview.FitLines(body, innerWidth)
+	borderStyle := lipgloss.NewStyle().Foreground(panecommon.ToneColor(panecommon.ToneAssistant))
+	border := borderStyle.Render("│")
+	rows := strings.Split(body, "\n")
+	lines := make([]string, 0, len(rows)+2)
+	lines = append(lines, borderStyle.Render("╭"+strings.Repeat("─", max(0, width-2))+"╮"))
+	for _, row := range rows {
+		lines = append(lines, border+" "+row+" "+border)
+	}
+	lines = append(lines, borderStyle.Render("╰"+strings.Repeat("─", max(0, width-2))+"╯"))
+	return strings.Join(lines, "\n")
 }
 
 var transcriptRawToggleKey = key.NewBinding(key.WithKeys("r"))

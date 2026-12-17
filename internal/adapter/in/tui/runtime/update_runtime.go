@@ -9,11 +9,13 @@ import (
 	"charm.land/bubbles/v2/spinner"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/clipboardimage"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/composer"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/questionbridge"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/transientnotice"
 	turnmsg "github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/turn"
+	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/textview"
 )
 
 type clipboardImageLoadedMsg struct {
@@ -112,6 +114,9 @@ func (m *bubbleModel) updateTerminalEvent(msg tea.Msg) (tea.Cmd, bool) {
 		m.updateKeyboardCapability(message)
 		m.requestRelayout()
 		return nil, true
+	case tea.ModeReportMsg:
+		m.updateWidthMethodReport(message)
+		return nil, true
 	case tea.WindowSizeMsg:
 		m.resize(message.Width, message.Height)
 		return nil, true
@@ -166,6 +171,24 @@ func (m *bubbleModel) updateTerminalEvent(msg tea.Msg) (tea.Cmd, bool) {
 	default:
 		return nil, false
 	}
+}
+
+// updateWidthMethodReport mirrors Bubble Tea's renderer switch to grapheme
+// width when the terminal negotiates DEC mode 2027 (Unicode core). Layout,
+// wrapping, and truncation must use the same accounting or rows can overflow.
+func (m *bubbleModel) updateWidthMethodReport(message tea.ModeReportMsg) {
+	if message.Mode != ansi.ModeUnicodeCore {
+		return
+	}
+	switch message.Value {
+	case ansi.ModeReset, ansi.ModeSet, ansi.ModePermanentlySet:
+	default:
+		return
+	}
+	if !textview.SetWidthMethod(ansi.GraphemeWidth) {
+		return
+	}
+	m.invalidateWidthDependentCaches()
 }
 
 func (m *bubbleModel) updateMouseEvent(message tea.MouseMsg) tea.Cmd {

@@ -10,11 +10,11 @@ import (
 	"charm.land/bubbles/v2/key"
 	"charm.land/bubbles/v2/list"
 	tea "charm.land/bubbletea/v2"
-	"github.com/charmbracelet/x/ansi"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/paneutil"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/state/agentui"
 	panecommon "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/pane/common"
 	tuistyle "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/style"
+	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/textview"
 	"github.com/phongsathornpt/protonman/internal/adapter/out/model"
 	"github.com/phongsathornpt/protonman/internal/app"
 	"github.com/phongsathornpt/protonman/internal/core/permission"
@@ -312,7 +312,8 @@ func (skillSetupDelegate) Render(w io.Writer, m list.Model, index int, item list
 		prefix = tuistyle.SelectionStyle.Render(glyphPrompt)
 		style = tuistyle.SelectionStyle
 	}
-	_, _ = fmt.Fprint(w, prefix+style.Render(truncateWithEllipsis(entry.Title(), max(1, m.Width()-2))))
+	prefixWidth := max(2, textview.Width(glyphPrompt))
+	_, _ = fmt.Fprint(w, prefix+style.Render(truncateWithEllipsis(entry.Title(), max(1, m.Width()-prefixWidth))))
 }
 
 type skillsPaneView struct {
@@ -418,7 +419,8 @@ func (v *skillsPaneView) Render(ctx paneRenderContext) string {
 			prefix = tuistyle.SelectionStyle.Render(glyphPrompt)
 			style = tuistyle.SelectionStyle
 		}
-		listRows = append(listRows, prefix+style.Render(truncateWithEllipsis(item.Title(), panecommon.PaneContentWidth(ctx.width))))
+		titleBudget := max(1, panecommon.PaneContentWidth(ctx.width)-max(2, textview.Width(glyphPrompt)))
+		listRows = append(listRows, prefix+style.Render(truncateWithEllipsis(item.Title(), titleBudget)))
 	}
 	status := fmt.Sprintf("%d/%d active", active, len(ctx.skillItems))
 	if len(items) > end-start {
@@ -647,20 +649,21 @@ func (v *sessionResumePaneView) Render(ctx paneRenderContext) string {
 			currentTagPlain = " [current]"
 			currentTag = " " + successStyle.Render("[current]")
 		}
+		prefixWidth := max(2, textview.Width(glyphPrompt))
 		meta := sessionListMeta(item, now)
 		metaBudget := max(10, contentWidth/2)
 		meta = truncateWithEllipsis(meta, metaBudget)
-		metaWidth := ansi.StringWidth(meta)
-		currentTagWidth := ansi.StringWidth(currentTagPlain)
-		titleBudget := contentWidth - 2 - currentTagWidth - metaWidth - 1
+		metaWidth := textview.Width(meta)
+		currentTagWidth := textview.Width(currentTagPlain)
+		titleBudget := contentWidth - prefixWidth - currentTagWidth - metaWidth - 1
 		if titleBudget < 8 {
-			titleBudget = max(4, contentWidth-currentTagWidth-2)
+			titleBudget = max(4, contentWidth-currentTagWidth-prefixWidth)
 			meta = ""
 			metaWidth = 0
 		}
 		primary := truncateWithEllipsis(sessionListItemPrimary(item), titleBudget)
-		primaryWidth := ansi.StringWidth(primary)
-		gap := max(1, contentWidth-2-primaryWidth-currentTagWidth-metaWidth)
+		primaryWidth := textview.Width(primary)
+		gap := max(1, contentWidth-prefixWidth-primaryWidth-currentTagWidth-metaWidth)
 		var line strings.Builder
 		line.WriteString(prefix)
 		line.WriteString(style.Render(primary))

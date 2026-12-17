@@ -5,10 +5,10 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
-	"github.com/charmbracelet/x/ansi"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/reasoningpolicy"
 	tuihistory "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/history"
 	panecommon "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/pane/common"
+	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/textview"
 )
 
 func (m *bubbleModel) View() tea.View {
@@ -33,7 +33,7 @@ func (m *bubbleModel) renderedViewport() string {
 		return ""
 	}
 	if !m.viewportViewCacheFresh() {
-		return m.viewport.View()
+		return textview.FitLines(m.viewport.View(), m.viewport.Width())
 	}
 	return m.viewportViewCache.content
 }
@@ -107,7 +107,7 @@ func (m *bubbleModel) primeViewCaches() {
 	}
 	if !m.viewportViewCacheFresh() {
 		cache := &m.viewportViewCache
-		cache.content = m.viewport.View()
+		cache.content = textview.FitLines(m.viewport.View(), m.viewport.Width())
 		cache.width = m.viewport.Width()
 		cache.height = m.viewport.Height()
 		cache.yOffset = m.viewport.YOffset()
@@ -192,18 +192,18 @@ func (m *bubbleModel) idleContextFooter() string {
 	}
 	for _, left := range leftCandidates {
 		for _, right := range rightCandidates {
-			available := width - ansi.StringWidth(left)
+			available := width - textview.Width(left)
 			if left != "" {
 				available--
 			}
-			if available <= 0 || ansi.StringWidth(right) > available {
+			if available <= 0 || textview.Width(right) > available {
 				continue
 			}
 			if left == "" {
 				footerResult = inset + mutedStyle.Render(right)
 				return footerResult
 			}
-			spaces := strings.Repeat(" ", max(1, width-ansi.StringWidth(left)-ansi.StringWidth(right)))
+			spaces := strings.Repeat(" ", max(1, width-textview.Width(left)-textview.Width(right)))
 			footerResult = inset + renderIdleFooter(left, spaces, right, submitHint, newlineHint)
 			return footerResult
 		}
@@ -398,6 +398,24 @@ type viewportScrollSnapshot struct {
 
 func (m *bubbleModel) requestRelayout() {
 	m.layout.dirty = true
+}
+
+// invalidateWidthDependentCaches drops memoized rows and transcript renders
+// that were measured with the previous terminal width method.
+func (m *bubbleModel) invalidateWidthDependentCaches() {
+	if m == nil {
+		return
+	}
+	if m.historyState != nil {
+		m.historyState.InvalidateTextMetrics()
+	}
+	m.sessionHeaderCache.renderedValid = false
+	m.composerTopValid = false
+	m.composerBottomValid = false
+	m.idleFooterValid = false
+	m.layout.dividerValid = false
+	m.invalidateViewportView()
+	m.requestRelayout()
 }
 
 // requestPaneRefresh marks only the top pane slot dirty. Content-only pane

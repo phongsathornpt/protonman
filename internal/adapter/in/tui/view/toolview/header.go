@@ -3,7 +3,6 @@ package toolview
 import (
 	"strings"
 
-	"github.com/charmbracelet/x/ansi"
 	tuistyle "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/style"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/textview"
 	"github.com/phongsathornpt/protonman/internal/core/tool"
@@ -154,7 +153,7 @@ func RenderHeader(header Header, width int) string {
 
 	target := ""
 	if strings.TrimSpace(header.Target) != "" {
-		reserved := ansi.StringWidth(header.Glyph) + ansi.StringWidth(label) + ansi.StringWidth(metaText) + 1
+		reserved := textview.Width(header.Glyph) + textview.Width(label) + textview.Width(metaText) + 1
 		target = " " + FormatPathWidth(header.Target, max(6, width-reserved))
 	}
 

@@ -5,8 +5,8 @@ import (
 	"strings"
 
 	"charm.land/lipgloss/v2"
-	"github.com/charmbracelet/x/ansi"
 	tuistyle "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/style"
+	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/textview"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/toolview"
 	"github.com/phongsathornpt/protonman/internal/core/tool"
 )
@@ -161,7 +161,7 @@ func (c PatchCell) RenderWidth(width int) []string {
 	// 3. Format responsive target if singlePath
 	targetFormatted := ""
 	if rawTarget != "" {
-		reserved := ansi.StringWidth(glyph) + ansi.StringWidth(title) + ansi.StringWidth(metaText) + ansi.StringWidth(statBadge) + 2
+		reserved := textview.Width(glyph) + textview.Width(title) + textview.Width(metaText) + textview.Width(statBadge) + 2
 		targetFormatted = " " + toolview.FormatPathWidth(rawTarget, max(6, width-reserved))
 	}
 

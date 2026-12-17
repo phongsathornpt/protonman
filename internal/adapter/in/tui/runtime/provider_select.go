@@ -12,6 +12,7 @@ import (
 	providerdomain "github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/provider"
 	panecommon "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/pane/common"
 	tuistyle "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/style"
+	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/textview"
 	"github.com/phongsathornpt/protonman/internal/adapter/out/config"
 	"github.com/phongsathornpt/protonman/internal/app"
 )
@@ -137,9 +138,9 @@ func renderProviderSelectRow(row string, marker string, selected bool, lineWidth
 		case "(current)":
 			markerStyle = brandStyle
 		}
-		markerWidth := len([]rune(marker))
+		markerWidth := textview.Width(marker)
 		row = truncateWithEllipsis(row, max(1, width-markerWidth-2))
-		gap := max(2, width-len([]rune(row))-markerWidth)
+		gap := max(2, width-textview.Width(row)-markerWidth)
 		return prefix + textStyle.Render(row) + strings.Repeat(" ", gap) + markerStyle.Render(marker)
 	}
 	return prefix + textStyle.Render(truncateWithEllipsis(row, width))
