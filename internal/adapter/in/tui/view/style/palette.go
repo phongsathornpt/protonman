@@ -25,21 +25,23 @@ type Palette struct {
 	BorderSubtle  color.Color
 }
 
-// DefaultDarkPalette is the canonical Protonman terminal palette.
-// The near-black canvas is informational: terminals own the actual background,
-// so components should avoid painting full-screen backgrounds.
+// DefaultDarkPalette is the canonical Protonman terminal palette, aligned with
+// the desktop app's Catppuccin Mocha theme (mauve primary accent, blue info,
+// green/yellow/red state colors, and the deeper Antigravity-style surface).
+// The canvas is informational: terminals own the actual background, so
+// components should avoid painting full-screen backgrounds.
 var DefaultDarkPalette = Palette{
-	Canvas:        lipgloss.Color("#0d0d0d"),
-	TextPrimary:   lipgloss.Color("#f5f5f6"),
-	TextSecondary: lipgloss.Color("#bcc1cb"),
-	TextMuted:     lipgloss.Color("#8b929f"),
-	Brand:         lipgloss.Color("#f0983c"),
-	BrandHover:    lipgloss.Color("#ffab5c"),
-	BrandStrong:   lipgloss.Color("#ea580c"),
-	Success:       lipgloss.Color("#22c55e"),
-	Warning:       lipgloss.Color("#eab308"),
-	Danger:        lipgloss.Color("#f87171"),
-	Info:          lipgloss.Color("#60a5fa"),
-	Border:        lipgloss.Color("#2a2a2f"),
-	BorderSubtle:  lipgloss.Color("#1d1d21"),
+	Canvas:        lipgloss.Color("#141420"), // desktop dark Surface
+	TextPrimary:   lipgloss.Color("#cdd6f4"), // Catppuccin Mocha text
+	TextSecondary: lipgloss.Color("#bac2de"), // Catppuccin Mocha subtext1
+	TextMuted:     lipgloss.Color("#a6adc8"), // Catppuccin Mocha subtext0
+	Brand:         lipgloss.Color("#cba6f7"), // Catppuccin Mocha mauve (Primary)
+	BrandHover:    lipgloss.Color("#d7bbfa"), // lightened mauve hover
+	BrandStrong:   lipgloss.Color("#b48ef0"), // deeper mauve
+	Success:       lipgloss.Color("#a6e3a1"), // Catppuccin Mocha green
+	Warning:       lipgloss.Color("#f9e2af"), // Catppuccin Mocha yellow
+	Danger:        lipgloss.Color("#f38ba8"), // Catppuccin Mocha red
+	Info:          lipgloss.Color("#89b4fa"), // Catppuccin Mocha blue
+	Border:        lipgloss.Color("#2b2b3c"), // desktop OutlineVariant
+	BorderSubtle:  lipgloss.Color("#1a1a27"), // desktop SurfaceContainerLow
 }

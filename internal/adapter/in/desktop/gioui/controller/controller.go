@@ -22,6 +22,7 @@ import (
 	"github.com/phongsathornpt/protonman/internal/adapter/out/acpclient"
 	"github.com/phongsathornpt/protonman/internal/app"
 	"github.com/phongsathornpt/protonman/internal/base/buildinfo"
+	"github.com/phongsathornpt/protonman/internal/base/failure"
 	desktopstate "github.com/phongsathornpt/protonman/internal/feature/desktop"
 )
 
@@ -1796,6 +1797,36 @@ func compactError(err error) string {
 		return message
 	}
 	return string(runes[:117]) + "…"
+}
+
+// promptFailurePresentation is the user-facing copy for a failed prompt. When
+// empty, Title preserves the compact legacy status-card layout.
+type promptFailurePresentation struct {
+	Title      string
+	Text       string
+	Status     string
+	StatusLine string
+}
+
+// describePromptFailure maps provider/ACP failures onto clean timeline copy.
+// Rate-limit and usage-limit errors otherwise arrive wrapped in ACP transport
+// text and raw provider payloads, which are too noisy for the conversation card.
+func describePromptFailure(err error) promptFailurePresentation {
+	if err == nil {
+		return promptFailurePresentation{Text: "Prompt failed: unknown error", StatusLine: "Prompt failed · unknown error"}
+	}
+	if notice, ok := failure.ClassifyRateLimit(err.Error()); ok {
+		return promptFailurePresentation{
+			Title:      notice.Title,
+			Text:       notice.Message,
+			Status:     "failed",
+			StatusLine: "Prompt failed · " + notice.Title,
+		}
+	}
+	return promptFailurePresentation{
+		Text:       "Prompt failed: " + promptFailureDetail(err),
+		StatusLine: "Prompt failed · " + compactError(err) + promptFailureHint(err),
+	}
 }
 
 // promptFailureDetail keeps the full ACP error (including code and server

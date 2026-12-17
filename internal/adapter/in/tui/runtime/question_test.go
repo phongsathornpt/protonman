@@ -482,3 +482,68 @@ func TestBubbleModelQuestionModalBacktrack(t *testing.T) {
 		t.Fatal("timed out waiting for response")
 	}
 }
+
+func TestBubbleModelQuestionModalRecommendedFirstAndOtherNumber(t *testing.T) {
+	m := newTestQuestionModel(t)
+	defer m.questionBridge.Close()
+
+	responseCh := make(chan questionbridge.Response, 1)
+	req := questionbridge.Request{
+		Request: questiontool.Request{
+			Question:    "Pick one",
+			Options:     []string{"Beta", "Alpha"},
+			Recommended: "Alpha",
+		},
+		Response: responseCh,
+	}
+	m.openQuestion(req)
+	view := m.questionView()
+	if view == nil {
+		t.Fatal("question view not open")
+	}
+	if view.index != 0 {
+		t.Fatalf("recommended option should be first in display order, index = %d", view.index)
+	}
+	// Option 1 is now the recommended option (Alpha), not the original first (Beta).
+	updated, _ := m.Update(testText("1"))
+	m = updated.(*bubbleModel)
+	select {
+	case res := <-responseCh:
+		if res.Response.Answer != "Alpha" {
+			t.Fatalf("answer = %q, want Alpha", res.Response.Answer)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for response")
+	}
+
+	// The numbered Other row (number 3 for two options) enters write-in mode.
+	responseCh2 := make(chan questionbridge.Response, 1)
+	req2 := questionbridge.Request{
+		Request: questiontool.Request{
+			Question: "Pick or write",
+			Options:  []string{"One", "Two"},
+		},
+		Response: responseCh2,
+	}
+	m.openQuestion(req2)
+	updated, _ = m.Update(testText("3"))
+	m = updated.(*bubbleModel)
+	view = m.questionView()
+	if view == nil || !view.writeInMode {
+		t.Fatal("number shortcut for Other row did not enter write-in mode")
+	}
+	for _, ch := range "custom" {
+		updated, _ = m.Update(testText(string(ch)))
+		m = updated.(*bubbleModel)
+	}
+	updated, _ = m.Update(testKey(tea.KeyEnter))
+	m = updated.(*bubbleModel)
+	select {
+	case res := <-responseCh2:
+		if res.Response.Answer != "custom" {
+			t.Fatalf("write-in answer = %q, want custom", res.Response.Answer)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for Other response")
+	}
+}

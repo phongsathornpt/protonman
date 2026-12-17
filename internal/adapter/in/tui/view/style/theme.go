@@ -102,6 +102,21 @@ var (
 	ComposerAttachmentRemove   = lipgloss.NewStyle().Foreground(ColorTextMuted).Bold(true)
 	ComposerKeyHintStyle       = lipgloss.NewStyle().Foreground(ColorTextMuted)
 	ComposerContextMetricStyle = lipgloss.NewStyle().Foreground(ColorTextSecondary)
+
+	// Question card styles (Antigravity-inspired flat numbered list card).
+	QuestionBorderStyle   = lipgloss.NewStyle().Foreground(ColorBorder)
+	QuestionHeaderStyle   = lipgloss.NewStyle().Bold(true).Foreground(AccentInfo)
+	QuestionPromptStyle   = lipgloss.NewStyle().Bold(true).Foreground(ColorTextPrimary)
+	QuestionSubtitleStyle = lipgloss.NewStyle().Foreground(ColorTextMuted)
+	QuestionActionStyle   = lipgloss.NewStyle().Bold(true).Foreground(ColorFocus)
+
+	// Shared settings card chrome (provider/model settings panes).
+	SettingsBorderStyle     = lipgloss.NewStyle().Foreground(ColorBorder)
+	SettingsHeaderStyle     = lipgloss.NewStyle().Bold(true).Foreground(ColorPrimary)
+	SettingsSubtitleStyle   = lipgloss.NewStyle().Foreground(ColorTextMuted)
+	SettingsLabelStyle      = lipgloss.NewStyle().Foreground(ColorTextSecondary)
+	SettingsLabelFocusStyle = lipgloss.NewStyle().Bold(true).Foreground(ColorFocus)
+	SettingsActionStyle     = lipgloss.NewStyle().Bold(true).Foreground(ColorFocus)
 )
 
 // Heading scale. Type size is fixed by the terminal, so hierarchy comes from

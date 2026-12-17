@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"charm.land/lipgloss/v2"
 	panecommon "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/pane/common"
 	tuistyle "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/style"
 )
@@ -33,6 +34,7 @@ type ProviderEditorSnapshot struct {
 	ProviderType   string
 	ProtocolLabel  string
 	RequiresAPIKey bool
+	FocusField     int
 	NameInput      string
 	EndpointInput  string
 	APIKeyInput    string
@@ -76,54 +78,68 @@ func ProviderEditorRows(snapshot ProviderEditorSnapshot) ([]string, panecommon.T
 }
 
 func providerInputRows(snapshot ProviderEditorSnapshot) []string {
-	rows := []string{tuistyle.PaneTitleStyle.Render(providerInputTitle(snapshot, true))}
-	return append(rows, providerInputFields(snapshot, true)...)
+	compact := panecommon.ModeForSize(snapshot.Width, snapshot.Height) != panecommon.LayoutNormal
+	rows := []string{tuistyle.SettingsHeaderStyle.Render(providerInputTitle(snapshot, compact))}
+	if !compact {
+		rows = append(rows, tuistyle.SettingsSubtitleStyle.Render(
+			"Protocol: "+snapshot.ProtocolLabel+" · Step 1 of 2 · Connection",
+		))
+	}
+	return append(rows, providerInputFields(snapshot, compact)...)
 }
 
 func providerInputTitle(snapshot ProviderEditorSnapshot, compact bool) string {
 	if snapshot.IsEditing {
-		if compact {
-			return fmt.Sprintf("Edit provider · %s", snapshot.Name)
-		}
-		return fmt.Sprintf("✓ Edit Provider: %s [Step 1/2: Connection]", snapshot.Name)
+		return fmt.Sprintf("Edit provider · %s", snapshot.Name)
 	}
-	if compact {
-		return "Add provider"
-	}
-	return "+ Add Model Provider [Step 1/2: Connection]"
+	_ = compact
+	return "Add provider"
 }
 
 func providerInputFields(snapshot ProviderEditorSnapshot, compact bool) []string {
 	if compact {
 		return []string{
-			providerInlineField("N:", snapshot.NameInput, snapshot.FieldErrors[0]),
-			providerInlineField("URL:", snapshot.EndpointInput, snapshot.FieldErrors[1]),
-			providerInlineField("K:", snapshot.APIKeyInput, snapshot.FieldErrors[2]),
+			providerInlineField("N:", snapshot.NameInput, snapshot.FieldErrors[0], snapshot.FocusField == 0),
+			providerInlineField("URL:", snapshot.EndpointInput, snapshot.FieldErrors[1], snapshot.FocusField == 1),
+			providerInlineField("K:", snapshot.APIKeyInput, snapshot.FieldErrors[2], snapshot.FocusField == 2),
 		}
 	}
-	keyLabel := "API Key:"
+	keyLabel := "API key"
 	if !snapshot.RequiresAPIKey {
-		keyLabel = "API Key (optional):"
+		keyLabel = "API key (optional)"
 	}
 	return []string{
-		tuistyle.MutedStyle.Render("Protocol: ") + snapshot.ProtocolLabel, "",
-		providerFieldLabel("Provider Name:", snapshot.FieldErrors[0]), snapshot.NameInput, "",
-		providerFieldLabel("Endpoint (Base URL):", snapshot.FieldErrors[1]), snapshot.EndpointInput, "",
-		providerFieldLabel(keyLabel, snapshot.FieldErrors[2]), snapshot.APIKeyInput,
+		providerFieldLabel("Provider name", snapshot.FieldErrors[0], snapshot.FocusField == 0), snapshot.NameInput, "",
+		providerFieldLabel("Endpoint (base URL)", snapshot.FieldErrors[1], snapshot.FocusField == 1), snapshot.EndpointInput, "",
+		providerFieldLabel(keyLabel, snapshot.FieldErrors[2], snapshot.FocusField == 2), snapshot.APIKeyInput,
 	}
 }
 
-func providerInlineField(label, input, fieldError string) string {
-	row := label + " " + input
+func providerFieldStyle(focused bool) lipgloss.Style {
+	if focused {
+		return tuistyle.SettingsLabelFocusStyle
+	}
+	return tuistyle.SettingsLabelStyle
+}
+
+func providerInlineField(label, input, fieldError string, focused bool) string {
+	labelText := label
+	if focused {
+		labelText = providerFieldStyle(true).Render(labelText)
+	} else {
+		labelText = providerFieldStyle(false).Render(labelText)
+	}
+	row := labelText + " " + input
 	if fieldError != "" {
 		row += " " + tuistyle.ErrorStyle.Render("("+fieldError+")")
 	}
 	return row
 }
 
-func providerFieldLabel(label, fieldError string) string {
+func providerFieldLabel(label, fieldError string, focused bool) string {
+	styled := providerFieldStyle(focused).Render(label)
 	if fieldError == "" {
-		return tuistyle.MutedStyle.Render(label)
+		return styled
 	}
-	return tuistyle.MutedStyle.Render(label+" ") + tuistyle.ErrorStyle.Render("("+fieldError+")")
+	return styled + " " + tuistyle.ErrorStyle.Render("("+fieldError+")")
 }
