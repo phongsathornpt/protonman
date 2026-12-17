@@ -26,13 +26,17 @@ func (s *HistoryState) TouchAgentRun(agentID string) bool {
 		return false
 	}
 	if active, ok := s.active.(*AgentRunCell); ok && active == cell {
-		s.touchActive()
-	} else {
-		s.touchCommitted()
+		s.TouchActive()
+		return true
 	}
-	s.cacheValid = false
-	s.invalidateAlternateRenderCache()
-	s.renderTextValid = false
-	s.rawTextValid = false
+	s.touchCommitted()
+	for i := len(s.committed) - 1; i >= 0; i-- {
+		if committed, ok := s.committed[i].(*AgentRunCell); ok && committed == cell {
+			s.ensureCounts()
+			s.committedCounts[i] = -1
+			s.markCacheDirtyFrom(i)
+			break
+		}
+	}
 	return true
 }

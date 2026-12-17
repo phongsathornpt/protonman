@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"github.com/phongsathornpt/protonman/internal/adapter/out/config"
-	"github.com/phongsathornpt/protonman/internal/adapter/out/model"
 )
 
 type Field int
@@ -80,33 +79,4 @@ func HasNameConflict(providers map[string]config.ProviderConfig, name, original 
 		}
 	}
 	return false
-}
-
-func CurrentModels(models []model.RemoteModel, freeOnly bool) []model.RemoteModel {
-	if !freeOnly {
-		return models
-	}
-	filtered := make([]model.RemoteModel, 0, len(models))
-	for _, candidate := range models {
-		if model.IsFreeModel(candidate.ID) {
-			filtered = append(filtered, candidate)
-		}
-	}
-	return filtered
-}
-
-func SortFetchedModels(models []model.RemoteModel, openCode bool) ([]model.RemoteModel, bool) {
-	if !openCode {
-		return models, false
-	}
-	freeList := make([]model.RemoteModel, 0, len(models))
-	paidList := make([]model.RemoteModel, 0, len(models))
-	for _, candidate := range models {
-		if model.IsFreeModel(candidate.ID) {
-			freeList = append(freeList, candidate)
-		} else {
-			paidList = append(paidList, candidate)
-		}
-	}
-	return append(freeList, paidList...), len(freeList) > 0
 }

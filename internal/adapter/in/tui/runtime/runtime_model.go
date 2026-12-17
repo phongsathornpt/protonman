@@ -73,6 +73,10 @@ type agentModelState struct {
 	agents                         app.Agents
 	agentEvents                    <-chan agent.Event
 	agentSnapshot                  []agent.AgentStatus
+	agentSnapshotGen               uint64
+	filteredSnapshot               []agent.AgentStatus
+	filteredSnapshotOwner          string
+	filteredSnapshotGen            uint64
 	agentActivity                  map[string]AgentActivity
 	agentHistory                   agentui.Tracker
 	agentProfile                   string
@@ -94,6 +98,7 @@ type turnModelState struct {
 	activity           string
 	pendingActivity    string
 	busyStarted        time.Time
+	lastStreamRefresh  time.Time
 	turnCancel         context.CancelFunc
 	turnEvents         <-chan tea.Msg
 }
@@ -145,27 +150,64 @@ type executionPolicyState struct {
 }
 
 type presentationModelState struct {
-	viewport           viewport.Model
-	spinner            spinner.Model
-	help               help.Model
-	keys               bubbleKeyMap
-	planMode           bool
-	reducedMotion      bool
-	icons              tuistyle.IconSet
-	panes              paneState
-	mentionCache       workspaceFileCache
-	nextID             uint64
-	layout             layoutState
-	viewportViewCache  viewportViewCache
-	liveViewCache      string
-	liveViewCacheValid bool
-	sessionHeaderCache sessionHeaderCache
-	keyboardCapability keyboardCapability
-	transientNotice    string
-	transientNoticeID  uint64
-	memoryActivities   chan corememory.Activity
-	navMode            bool
-	focusedCellIndex   int
+	viewport            viewport.Model
+	spinner             spinner.Model
+	help                help.Model
+	keys                bubbleKeyMap
+	planMode            bool
+	reducedMotion       bool
+	icons               tuistyle.IconSet
+	panes               paneState
+	mentionCache        workspaceFileCache
+	nextID              uint64
+	layout              layoutState
+	viewportViewCache   viewportViewCache
+	liveViewCache       string
+	liveViewCacheValid  bool
+	sessionHeaderCache  sessionHeaderCache
+	composerTopKey      composerRailCacheKey
+	composerTopVal      string
+	composerTopValid    bool
+	composerBottomKey   composerRailCacheKey
+	composerBottomVal   string
+	composerBottomValid bool
+	idleFooterKey       idleFooterCacheKey
+	idleFooterVal       string
+	idleFooterValid     bool
+	keyboardCapability  keyboardCapability
+	transientNotice     string
+	transientNoticeID   uint64
+	memoryActivities    chan corememory.Activity
+	navMode             bool
+	focusedCellIndex    int
+}
+
+// composerRailCacheKey captures every input the composer top/bottom rail
+// builders read, plus the resolved border variant, so steady-state frames
+// reuse the rendered rails instead of re-running lipgloss per badge.
+type composerRailCacheKey struct {
+	width      int
+	borderID   int
+	bashMode   bool
+	planMode   bool
+	showHeader bool
+	profile    string
+	model      string
+	reasoning  string
+	permission string
+	submitKey  string
+	newlineKey string
+	icons      tuistyle.IconSet
+}
+
+type idleFooterCacheKey struct {
+	width      int
+	permission string
+	reasoning  string
+	model      string
+	showHeader bool
+	submitKey  string
+	newlineKey string
 }
 
 type viewportViewCache struct {
@@ -381,6 +423,7 @@ func (m *bubbleModel) nextAgentEvent() tea.Cmd {
 }
 
 func (m *bubbleModel) syncAgentSnapshot() {
+	m.agentSnapshotGen++
 	if !m.agents.Available() {
 		m.agentSnapshot = nil
 		clear(m.agentActivity)

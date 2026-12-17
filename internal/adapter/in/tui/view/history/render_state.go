@@ -30,17 +30,49 @@ func releaseCommittedCellRenderCache(cell HistoryCell) {
 	if assistant, ok := cell.(*AssistantCell); ok {
 		assistant.releaseRenderCache()
 	}
+	if reasoning, ok := cell.(*ReasoningCell); ok {
+		reasoning.releaseRenderCache()
+	}
 }
 
 func (s *HistoryState) buildCommittedCache() {
 	if s.cacheValid && s.cachedWidth == s.renderWidth {
 		return
 	}
-	render := make([]string, 0, len(s.committed)*4)
-	anchors := make([]ScrollAnchor, 0, len(s.committed)*4)
-	cells := make([]renderedCellIndex, 0, len(s.committed))
+	s.ensureCounts()
+	start := s.incrementalStart()
+	var render []string
+	var anchors []ScrollAnchor
+	var cells []renderedCellIndex
 	committedLines := 0
-	for index := 0; index < len(s.committed); {
+	if start > 0 {
+		// Reuse the rendered prefix; truncate at the rebuild unit's blank
+		// separator so the loop below re-emits it exactly once.
+		truncLine := len(s.cachedRender)
+		if start < len(s.cachedCells) {
+			truncLine = s.cachedCells[start].startLine - 1
+		}
+		if truncLine < 0 || truncLine > len(s.cachedRender) {
+			start = 0
+		} else {
+			render = s.cachedRender[:truncLine]
+			anchors = s.cachedAnchors[:truncLine]
+			cells = s.cachedCells[:start]
+			// committedLines excludes blank separators (historical
+			// semantics): the prefix total is the sum of its per-cell
+			// effective counts, all of which the previous build filled.
+			for i := 0; i < start; i++ {
+				committedLines += s.committedCounts[i]
+			}
+		}
+	}
+	if start == 0 {
+		render = make([]string, 0, len(s.committed)*4)
+		anchors = make([]ScrollAnchor, 0, len(s.committed)*4)
+		cells = make([]renderedCellIndex, 0, len(s.committed))
+	}
+	lastUnitStart, lastUnitKey := start, ""
+	for index := start; index < len(s.committed); {
 		cell := s.committed[index]
 		key := routineToolAggregationKey(cell)
 		groupEnd := index + 1
@@ -54,6 +86,7 @@ func (s *HistoryState) buildCommittedCache() {
 			anchors = append(anchors, ScrollAnchor{cell: cell, cellIndex: index, line: 0, valid: true})
 		}
 		startLine := len(render)
+		lastUnitStart, lastUnitKey = index, key
 		if groupEnd-index >= 2 {
 			groupLines := renderRoutineToolAggregate(key, groupEnd-index, s.renderWidth)
 			committedLines += len(groupLines)
@@ -65,7 +98,9 @@ func (s *HistoryState) buildCommittedCache() {
 				memberCell := s.committed[member]
 				releaseCommittedCellRenderCache(memberCell)
 				cells = append(cells, renderedCellIndex{cell: memberCell, startLine: startLine, lineCount: len(groupLines)})
+				s.committedCounts[member] = 0
 			}
+			s.committedCounts[index] = len(groupLines)
 			index = groupEnd
 			continue
 		}
@@ -77,6 +112,7 @@ func (s *HistoryState) buildCommittedCache() {
 		render = append(render, cellLines...)
 		releaseCommittedCellRenderCache(cell)
 		cells = append(cells, renderedCellIndex{cell: cell, startLine: startLine, lineCount: len(cellLines)})
+		s.committedCounts[index] = len(cellLines)
 		index++
 	}
 	s.committedLines = committedLines
@@ -88,7 +124,46 @@ func (s *HistoryState) buildCommittedCache() {
 	s.cachedRawText = ""
 	s.rawTextValid = false
 	s.cachedWidth = s.renderWidth
+	s.cachePrefixCells = len(s.committed)
+	if lastUnitKey != "" {
+		// A trailing routine-tool unit may absorb following cells of the
+		// same key, so the next incremental build must restart there.
+		s.cacheSafeCells = lastUnitStart
+	} else {
+		s.cacheSafeCells = len(s.committed)
+	}
+	s.cacheDirtyFrom = -1
 	s.cacheValid = true
+}
+
+// incrementalStart returns the first cell index that must be re-rendered,
+// or 0 for a full rebuild. A non-zero start reuses the cached prefix.
+func (s *HistoryState) incrementalStart() int {
+	if s.cachedWidth != s.renderWidth || s.cachePrefixCells == 0 {
+		return 0
+	}
+	if s.cachePrefixCells > len(s.committed) || len(s.cachedCells) < s.cachePrefixCells {
+		return 0
+	}
+	start := s.cacheSafeCells
+	if s.cacheDirtyFrom >= 0 && s.cacheDirtyFrom < start {
+		start = s.cacheDirtyFrom
+	}
+	if start < 0 || start > s.cachePrefixCells {
+		return 0
+	}
+	if start == s.cachePrefixCells {
+		return start
+	}
+	if start >= len(s.cachedCells) || !sameHistoryCell(s.cachedCells[start].cell, s.committed[start]) {
+		return 0
+	}
+	for i := 0; i < start; i++ {
+		if s.committedCounts[i] < 0 {
+			return 0
+		}
+	}
+	return start
 }
 
 func (s *HistoryState) RenderLines() []string {
@@ -143,6 +218,33 @@ func (s *HistoryState) RenderContent() string {
 	return out.String()
 }
 
+// RenderContentLines returns the committed render lines plus any active
+// tail lines without joining them into a single string (callers such as the
+// bubbles viewport avoid a join/split round trip; the rendered line strings
+// themselves are shared). The returned slice is owned by the caller: the
+// internal cache backing may be extended in place by incremental rebuilds.
+func (s *HistoryState) RenderContentLines() []string {
+	if s == nil {
+		return nil
+	}
+	s.buildCommittedCache()
+	var activeLines []string
+	if s.active != nil {
+		activeLines = renderHistoryCell(s.active, s.renderWidth)
+	}
+	if len(activeLines) == 0 {
+		out := make([]string, len(s.cachedRender))
+		copy(out, s.cachedRender)
+		return out
+	}
+	out := make([]string, len(s.cachedRender), len(s.cachedRender)+len(activeLines)+1)
+	copy(out, s.cachedRender)
+	if len(out) > 0 {
+		out = append(out, "")
+	}
+	return append(out, activeLines...)
+}
+
 func (s *HistoryState) committedRenderText() string {
 	if s.renderTextValid {
 		return s.cachedRenderText
@@ -190,11 +292,20 @@ func (s *HistoryState) RenderTailContentAt(width, maxLines int) (string, bool) {
 		committed = s.altRender
 	}
 	var activeLines []string
+	activeTotal := 0
 	if s.active != nil {
-		activeLines = renderHistoryCell(s.active, width)
+		if maxLines > 0 {
+			if tail, ok := s.active.(tailRenderableCell); ok {
+				activeLines, activeTotal = tail.renderTailWidth(width, maxLines)
+			}
+		}
+		if activeLines == nil {
+			activeLines = renderHistoryCell(s.active, width)
+			activeTotal = len(activeLines)
+		}
 	}
-	separator := len(committed) > 0 && len(activeLines) > 0
-	totalLines := len(committed) + len(activeLines)
+	separator := len(committed) > 0 && activeTotal > 0
+	totalLines := len(committed) + activeTotal
 	if separator {
 		totalLines++
 	}
@@ -324,6 +435,9 @@ func (s *HistoryState) buildAlternateRenderCache(width int) {
 	s.altRender = render
 	s.altRenderWidth = width
 	s.altRenderValid = true
+	// Raw and alternate-width renders are mutually exclusive retained
+	// copies of the same transcript; keep at most one alive.
+	s.ReleaseRawTextCache()
 }
 
 func (s *HistoryState) Raw() string {
@@ -418,5 +532,6 @@ func (s *HistoryState) committedRawText() string {
 	}
 	s.cachedRawText = out.String()
 	s.rawTextValid = true
+	s.invalidateAlternateRenderCache()
 	return s.cachedRawText
 }

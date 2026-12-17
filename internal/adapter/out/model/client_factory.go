@@ -118,15 +118,8 @@ func NewProviderLanguageModel(
 	transport := openCodeTransportChat
 	if protocol == ProviderProtocolOpenAI {
 		transport = resolveOpenCodeTransport(providerName, baseURL, modelID)
-		switch transport {
-		case openCodeTransportMessages:
+		if transport == openCodeTransportMessages {
 			protocol = ProviderProtocolAnthropic
-		case openCodeTransportUnsupported:
-			return &unsupportedOpenCodeModel{
-				provider: strings.ToLower(strings.TrimSpace(providerName)),
-				modelID:  strings.TrimSpace(modelID),
-				endpoint: baseURL,
-			}
 		}
 	}
 	builtinProfile := modelprofile.ResolveBuiltin(providerName, modelID, modelprofile.CatalogMetadata{})
