@@ -5,8 +5,10 @@ usage() {
 	cat <<'USAGE'
 Usage: scripts/package_macos_dmg.sh <version> <desktop-binary> <cli-runtime> <output-dmg>
 
-Builds Protonman.app with the bundled CLI/ACP runtime and wraps it in a
-compressed, verified macOS disk image (UDZO) containing an Applications link.
+Builds Protonman.app with the bundled CLI/ACP runtime, applies an ad-hoc code
+signature to the nested binaries and app bundle, and wraps it in a compressed,
+verified macOS disk image (UDZO) containing an Applications link. Ad-hoc signing
+does not notarize the app; Gatekeeper may still require first-launch approval.
 USAGE
 }
 
@@ -34,6 +36,7 @@ printf '%s\n' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z][0-9A-Z
 [ -x "$cli_runtime" ] || die "CLI runtime not executable: $cli_runtime"
 [ -f "$icon_path" ] || die "app icon not found: $icon_path"
 command -v hdiutil >/dev/null 2>&1 || die "hdiutil is required (run on macOS)"
+command -v codesign >/dev/null 2>&1 || die "codesign is required (run on macOS)"
 
 build_number=${BUILD_NUMBER:-}
 if [ -z "$build_number" ]; then
@@ -98,6 +101,18 @@ if command -v plutil >/dev/null 2>&1; then
 	plutil -lint "$app/Contents/Info.plist" >/dev/null || die "generated Info.plist is invalid"
 fi
 
+# Ad-hoc sign nested executables before sealing the app bundle. This protects
+# bundle integrity and keeps Apple Silicon happy, but Gatekeeper still treats
+# the app as not Developer ID signed / not notarized.
+codesign --force --sign - --timestamp=none "$app/Contents/MacOS/libexec/protonman" >/dev/null ||
+	die "ad-hoc codesign failed for bundled Protonman runtime"
+codesign --force --sign - --timestamp=none "$app/Contents/MacOS/protonman-desktop-gio" >/dev/null ||
+	die "ad-hoc codesign failed for desktop binary"
+codesign --force --sign - --timestamp=none "$app" >/dev/null ||
+	die "ad-hoc codesign failed for Protonman.app"
+codesign --verify --deep --strict "$app" >/dev/null 2>&1 ||
+	die "ad-hoc signature verification failed for Protonman.app"
+
 # The app executable resolves its ACP runtime as a sibling libexec/protonman,
 # keeping the GUI and bundled CLI on the exact same release tag.
 dmg_root="$work/dmg-root"
@@ -125,6 +140,12 @@ mounted="$mount_dir"
 [ -d "$mount_dir/Protonman.app" ] || die "DMG missing Protonman.app"
 [ -L "$mount_dir/Applications" ] || die "DMG missing Applications shortcut"
 [ -f "$mount_dir/Protonman.app/Contents/Resources/AppIcon.icns" ] || die "DMG app missing AppIcon.icns"
+codesign --verify --deep --strict "$mount_dir/Protonman.app" >/dev/null 2>&1 ||
+	die "DMG app ad-hoc signature failed verification"
+signature_info=$(codesign -dv --verbose=4 "$mount_dir/Protonman.app" 2>&1) ||
+	die "could not inspect DMG app signature"
+printf '%s\n' "$signature_info" | grep -q 'Signature=adhoc' ||
+	die "DMG app is not ad-hoc signed"
 actual_desktop=$("$mount_dir/Protonman.app/Contents/MacOS/protonman-desktop-gio" --version 2>/dev/null) ||
 	die "DMG app binary failed version verification"
 [ "$actual_desktop" = "Protonman Desktop $version" ] ||

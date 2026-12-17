@@ -242,11 +242,14 @@ Install the desktop app through the release installer with
 `install.sh --desktop`, which creates the `protonman-desktop` launcher against
 the bundled runtime. On Linux this also installs the GNOME/XDG application
 entry and icon. On macOS you can instead open the DMG and drag `Protonman.app`
-onto `Applications`. `scripts/package_macos_dmg.sh` builds and verifies the app
-bundle and DMG; `protonman-desktop-gio --version` reports `Protonman Desktop
-<version>` from both the raw binary and the app bundle. For local development,
-`make install-desktop` installs the same desktop launcher and Linux GNOME
-integration.
+onto `Applications`. `scripts/package_macos_dmg.sh` builds and ad-hoc signs the
+nested executables and `Protonman.app`, verifies the signature and DMG, and
+`protonman-desktop-gio --version` reports `Protonman Desktop <version>` from
+both the raw binary and the app bundle. Ad-hoc signing protects bundle
+integrity but does not provide Developer ID trust or notarization, so Gatekeeper
+may still require first-launch approval in System Settings → Privacy &
+Security. For local development, `make install-desktop` installs the same
+desktop launcher and Linux GNOME integration.
 
 Sessions are also retained in Desktop's local session index. Newly created
 sessions appear immediately and are resumed through the Protonman ACP process

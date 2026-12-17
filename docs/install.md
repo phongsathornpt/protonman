@@ -34,7 +34,11 @@ Verify the installed app version:
 
 The DMG contains `Protonman.app` with the Gio desktop executable and its bundled `libexec/protonman` ACP runtime inside the app bundle. The DMG is compressed and verified during release packaging.
 
-> macOS desktop builds are currently not code-signed or notarized. Gatekeeper may warn about or block the first launch; allow it from System Settings → Privacy & Security if you trust the download.
+> macOS desktop builds are **ad-hoc signed** (`codesign --sign -`) for bundle integrity, but are not Developer ID signed or notarized. Gatekeeper may still warn about or block the first launch; approve it from **System Settings → Privacy & Security**, or remove quarantine with:
+>
+> ```sh
+> xattr -dr com.apple.quarantine /Applications/Protonman.app
+> ```
 
 ### Linux GNOME / XDG desktop install
 
