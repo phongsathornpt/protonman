@@ -31,6 +31,7 @@ func TestDesktopACPHelperProcess(t *testing.T) {
 	defer record.Close()
 	scanner := bufio.NewScanner(os.Stdin)
 	scanner.Buffer(make([]byte, 0, 64*1024), 4<<20)
+	authState := "unauthenticated"
 	for scanner.Scan() {
 		line := scanner.Bytes()
 		_, _ = record.Write(append(append([]byte(nil), line...), '\n'))
@@ -50,7 +51,36 @@ func TestDesktopACPHelperProcess(t *testing.T) {
 		case "session/set_title":
 			result = json.RawMessage(`{"title":"Normalized Title"}`)
 		case "auth/status":
-			result = json.RawMessage(`{"state":"unauthenticated","accounts":[{"label":"Work","active":true}]}`)
+			payload := map[string]any{"state": authState}
+			if authState == "authenticated" {
+				payload["accounts"] = []map[string]any{{"label": "Test Account", "description": "Test credential", "active": true}}
+			}
+			encoded, _ := json.Marshal(payload)
+			result = encoded
+		case "_test/set_auth_state":
+			var params struct {
+				State string `json:"state"`
+			}
+			if json.Unmarshal(request.Params, &params) == nil && params.State != "" {
+				authState = params.State
+			}
+		case "authenticate":
+			var params struct {
+				MethodID string `json:"methodId"`
+			}
+			_ = json.Unmarshal(request.Params, &params)
+			if params.MethodID == "broken" {
+				response, _ := json.Marshal(map[string]any{
+					"jsonrpc": "2.0",
+					"id":      request.ID,
+					"error":   map[string]any{"code": -32000, "message": "authentication failed"},
+				})
+				fmt.Fprintln(os.Stdout, string(response))
+				continue
+			}
+			authState = "authenticated"
+		case "logout":
+			authState = "unauthenticated"
 		case "session/options":
 			result = json.RawMessage(`{"configOptions":[{"id":"model","name":"Model","type":"select","currentValue":"gpt-options","options":[{"value":"gpt-options","name":"GPT Options"}]},{"id":"autoApprove","name":"Auto approve","type":"boolean","currentValue":false}]}`)
 		case "session/set_config_option":
@@ -252,5 +282,147 @@ func TestDesktopACPSessionOptionsPreflightForNewSession(t *testing.T) {
 	}
 	if !strings.Contains(record, `"configOptions":[{"configId":"model","type":"select","value":"gpt-options"}]`) {
 		t.Fatalf("session/new missing initial model configOptions: %s", record)
+	}
+}
+
+func waitForControllerSnapshot(t *testing.T, ctrl *controller, ready func(Snapshot) bool) Snapshot {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		snapshot := ctrl.Snapshot()
+		if ready(snapshot) {
+			return snapshot
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("controller snapshot did not reach expected state: %+v", snapshot)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestDesktopACPAuthenticationFlow(t *testing.T) {
+	client, recordPath := startDesktopProtocolHelper(t)
+	ctrl := newTestController()
+	ctrl.client = client
+	ctrl.connection = ConnectionConnected
+	ctrl.features = acpAgentFeatures{
+		SupportsAuthStatus: true,
+		SupportsLogout:     true,
+		AuthMethods: []ACPAuthMethod{
+			{ID: "login", Name: "Sign in with Test", Type: "agent", Description: "Test sign in"},
+			{ID: "terminal-login", Name: "Terminal sign in", Type: "terminal", Args: []string{"auth"}, Env: map[string]string{"TERM_AUTH": "1"}},
+			{ID: "broken", Name: "Broken sign in"},
+		},
+	}
+
+	ctrl.RefreshAuthStatus()
+	snapshot := waitForControllerSnapshot(t, ctrl, func(snapshot Snapshot) bool {
+		return snapshot.AuthState == "unauthenticated" && !snapshot.AuthBusy
+	})
+	if !snapshot.AuthStatusSupported || !snapshot.LogoutSupported || len(snapshot.AuthMethods) != 3 {
+		t.Fatalf("auth snapshot capabilities = %+v", snapshot)
+	}
+	if snapshot.AuthMethods[1].normalizedType() != "terminal" || len(snapshot.AuthMethods[1].Args) != 1 || snapshot.AuthMethods[1].Env["TERM_AUTH"] != "1" {
+		t.Fatalf("terminal auth method = %+v", snapshot.AuthMethods[1])
+	}
+
+	ctrl.Authenticate("login")
+	record := waitForRecordedMethod(t, recordPath, "authenticate")
+	if !strings.Contains(record, `"methodId":"login"`) {
+		t.Fatalf("authenticate params missing methodId: %s", record)
+	}
+	snapshot = waitForControllerSnapshot(t, ctrl, func(snapshot Snapshot) bool {
+		return snapshot.AuthState == "authenticated" && !snapshot.AuthBusy
+	})
+	if snapshot.Status != "Signed in" || snapshot.AuthProgress != "" || snapshot.AuthError != "" {
+		t.Fatalf("auth success snapshot = %+v", snapshot)
+	}
+	if len(snapshot.AuthAccounts) != 1 || snapshot.AuthAccounts[0].Label != "Test Account" ||
+		snapshot.AuthAccounts[0].Active == nil || !*snapshot.AuthAccounts[0].Active {
+		t.Fatalf("auth accounts = %+v", snapshot.AuthAccounts)
+	}
+
+	ctrl.Logout()
+	waitForRecordedMethod(t, recordPath, "logout")
+	snapshot = waitForControllerSnapshot(t, ctrl, func(snapshot Snapshot) bool {
+		return snapshot.AuthState == "unauthenticated" && !snapshot.AuthBusy && snapshot.Status == "Logged out"
+	})
+	if snapshot.AuthError != "" || len(snapshot.AuthAccounts) != 0 {
+		t.Fatalf("logout snapshot = %+v", snapshot)
+	}
+
+	ctrl.Authenticate("broken")
+	snapshot = waitForControllerSnapshot(t, ctrl, func(snapshot Snapshot) bool {
+		return !snapshot.AuthBusy && strings.Contains(snapshot.AuthError, "Sign in failed")
+	})
+	if !strings.Contains(snapshot.Status, "Sign in failed") || snapshot.AuthState != "unauthenticated" {
+		t.Fatalf("failed auth snapshot = %+v", snapshot)
+	}
+
+	ctrl.Authenticate("missing")
+	snapshot = waitForControllerSnapshot(t, ctrl, func(snapshot Snapshot) bool {
+		return strings.Contains(snapshot.AuthError, "unknown authentication method")
+	})
+	if snapshot.AuthBusy {
+		t.Fatalf("unknown method left auth busy: %+v", snapshot)
+	}
+}
+
+func TestDesktopACPTerminalAuthenticationFlow(t *testing.T) {
+	client, recordPath := startDesktopProtocolHelper(t)
+	ctrl := newTestController()
+	ctrl.client = client
+	ctrl.connection = ConnectionConnected
+	ctrl.profile.Args = []string{"--acp", "--custom"}
+	ctrl.profile.Env = []string{"PROFILE_ENV=profile"}
+	ctrl.features = acpAgentFeatures{
+		SupportsAuthStatus: true,
+		AuthMethods: []ACPAuthMethod{{
+			ID: "terminal-login", Name: "Terminal sign in", Type: "terminal",
+			Args: []string{"auth", "login"}, Env: map[string]string{"AUTH_ENV": "override"},
+		}},
+	}
+
+	var gotProfile ACPAgentProfile
+	var gotMethod ACPAuthMethod
+	launches := 0
+	ctrl.terminalAuthLauncher = func(ctx context.Context, profile ACPAgentProfile, method ACPAuthMethod) (int, error) {
+		launches++
+		gotProfile = profile
+		gotMethod = method
+		var ignored struct{}
+		// Simulate the interactive terminal updating external credentials.
+		return 0, client.Call(ctx, "_test/set_auth_state", map[string]string{"state": "authenticated"}, &ignored)
+	}
+
+	ctrl.Authenticate("terminal-login")
+	snapshot := waitForControllerSnapshot(t, ctrl, func(snapshot Snapshot) bool {
+		return snapshot.AuthState == "authenticated" && !snapshot.AuthBusy && snapshot.Status == "Signed in"
+	})
+	if launches != 1 || gotMethod.ID != "terminal-login" ||
+		len(gotMethod.Args) != 2 || gotMethod.Env["AUTH_ENV"] != "override" ||
+		len(gotProfile.Args) != 2 || gotProfile.Args[1] != "--custom" {
+		t.Fatalf("terminal launcher args: launches=%d profile=%+v method=%+v", launches, gotProfile, gotMethod)
+	}
+	record, err := os.ReadFile(recordPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(record), `"method":"authenticate"`) {
+		t.Fatalf("terminal auth must not call authenticate:\n%s", record)
+	}
+	if snapshot.AuthError != "" || len(snapshot.AuthAccounts) != 1 {
+		t.Fatalf("terminal auth snapshot = %+v", snapshot)
+	}
+
+	ctrl.terminalAuthLauncher = func(context.Context, ACPAgentProfile, ACPAuthMethod) (int, error) {
+		return 7, nil
+	}
+	ctrl.Authenticate("terminal-login")
+	snapshot = waitForControllerSnapshot(t, ctrl, func(snapshot Snapshot) bool {
+		return !snapshot.AuthBusy && strings.Contains(snapshot.AuthError, "exited with status 7")
+	})
+	if !strings.Contains(snapshot.Status, "Sign in failed") {
+		t.Fatalf("terminal failure snapshot = %+v", snapshot)
 	}
 }

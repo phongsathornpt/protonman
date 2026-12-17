@@ -75,6 +75,7 @@ type Shell struct {
 	inspectorComponent           *inspectorcomponent.Component
 	inspectorToggle              widget.Clickable
 	settingsActionButton         widget.Clickable
+	authSignInButton             widget.Clickable
 	communityActionButton        widget.Clickable
 	composerError                string
 	composerErrorDismiss         widget.Clickable
