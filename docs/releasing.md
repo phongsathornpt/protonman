@@ -48,7 +48,7 @@ only pushes an already-created local tag to `origin`.
 - injects the exact Git tag into every binary
 - smoke-tests CLI and desktop binaries with `--version` before packaging
 - packages `protonman_<version>_<os>_<arch>` CLI/TUI archives and `protonman-desktop_<version>_<os>_<arch>` desktop bundles (Linux bundles include the `dev.protonman.desktop` launcher and SVG icon)
-- wraps the macOS desktop bundle as `Protonman.app` inside a compressed DMG with an `Applications` shortcut
+- wraps the macOS desktop bundle as `Protonman.app` inside a compressed DMG with an `Applications` shortcut and applies an ad-hoc code signature to nested binaries and the bundle (not Developer ID signed/notarized)
 - generates SHA-256 checksums for every archive
 - creates the GitHub Release with generated release notes
 - installs the published CLI/TUI release through `install.sh --version` on Linux and macOS and verifies its embedded version
@@ -79,8 +79,11 @@ runtime, so Desktop and its ACP server always come from the same release tag.
 The macOS DMG contains `Protonman.app` (with the desktop executable at
 `Contents/MacOS/protonman-desktop-gio` and the bundled runtime at
 `Contents/MacOS/libexec/protonman`) plus an `Applications` symlink. The build
-script verifies the DMG checksum, mount, app shortcut, and both embedded
-versions before the asset is uploaded.
+script ad-hoc signs the nested binaries and bundle, and verifies the signature,
+DMG checksum, mount, app shortcut, and both embedded versions before the asset
+is uploaded. Ad-hoc signing protects bundle integrity but does not provide
+Developer ID trust or notarization; users may need to approve the first launch
+in System Settings → Privacy & Security.
 
 GitHub's latest-release API is intentionally not used to determine the current
 binary version. It may be used separately for update checks, because the latest
