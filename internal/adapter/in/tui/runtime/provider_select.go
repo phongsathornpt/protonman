@@ -55,6 +55,12 @@ type providerSelectItem struct {
 	isActive     bool
 	isFree       bool
 	needsKey     bool
+
+	filterValue string
+	titleText   string
+	descText    string
+	rowLabel    string
+	markerText  string
 }
 
 func (i providerSelectItem) selectionEntry() providerdomain.SelectionEntry {
@@ -65,12 +71,49 @@ func (i providerSelectItem) selectionEntry() providerdomain.SelectionEntry {
 	}
 }
 
+func newProviderSelectItem(entry providerdomain.SelectionEntry) providerSelectItem {
+	return providerSelectItem{
+		kind: providerItemKind(entry.Kind), name: entry.Name, displayName: entry.DisplayName,
+		baseURL: entry.BaseURL, apiKey: entry.APIKey, description: entry.Description,
+		presetID: entry.PresetID, isConfigured: entry.IsConfigured,
+		isActive: entry.IsActive, isFree: entry.IsFree, needsKey: entry.NeedsKey,
+		filterValue: providerdomain.FilterValue(entry),
+		titleText:   providerdomain.Title(entry),
+		descText:    providerdomain.Description(entry),
+		rowLabel:    providerdomain.RowLabel(entry),
+		markerText:  providerdomain.Marker(entry),
+	}
+}
+
 func (i providerSelectItem) FilterValue() string {
+	if i.filterValue != "" {
+		return i.filterValue
+	}
 	return providerdomain.FilterValue(i.selectionEntry())
 }
-func (i providerSelectItem) Title() string { return providerdomain.Title(i.selectionEntry()) }
+func (i providerSelectItem) Title() string {
+	if i.titleText != "" {
+		return i.titleText
+	}
+	return providerdomain.Title(i.selectionEntry())
+}
 func (i providerSelectItem) Description() string {
+	if i.descText != "" {
+		return i.descText
+	}
 	return providerdomain.Description(i.selectionEntry())
+}
+func (i providerSelectItem) rowLabelText() string {
+	if i.rowLabel != "" {
+		return i.rowLabel
+	}
+	return providerdomain.RowLabel(i.selectionEntry())
+}
+func (i providerSelectItem) markerLabel() string {
+	if i.markerText != "" {
+		return i.markerText
+	}
+	return providerdomain.Marker(i.selectionEntry())
 }
 
 type providerSelectDelegate struct{}
@@ -101,8 +144,8 @@ func (providerSelectDelegate) Render(w io.Writer, m list.Model, index int, item 
 		return
 	}
 	_, _ = fmt.Fprint(w, renderProviderSelectRow(
-		providerdomain.RowLabel(entry.selectionEntry()),
-		providerdomain.Marker(entry.selectionEntry()),
+		entry.rowLabelText(),
+		entry.markerLabel(),
 		index == m.Index(),
 		max(1, m.Width()-2),
 	))
@@ -153,12 +196,7 @@ func newProviderSelectPaneView(m *bubbleModel) *providerSelectPaneView {
 	entries := providerdomain.BuildSelectionEntries(providers, activeProvider)
 	items := make([]providerSelectItem, 0, len(entries))
 	for _, entry := range entries {
-		items = append(items, providerSelectItem{
-			kind: providerItemKind(entry.Kind), name: entry.Name, displayName: entry.DisplayName,
-			baseURL: entry.BaseURL, apiKey: entry.APIKey, description: entry.Description,
-			presetID: entry.PresetID, isConfigured: entry.IsConfigured,
-			isActive: entry.IsActive, isFree: entry.IsFree, needsKey: entry.NeedsKey,
-		})
+		items = append(items, newProviderSelectItem(entry))
 	}
 	view := &providerSelectPaneView{items: items}
 	view.initPicker()
@@ -209,7 +247,7 @@ func (v *providerSelectPaneView) Render(ctx paneRenderContext) string {
 	}
 	status := ""
 	if item, ok := v.selectedItem(); ok {
-		status = providerdomain.RowLabel(item.selectionEntry())
+		status = item.rowLabelText()
 		if item.isActive {
 			status += " · current"
 			if m_active_model := ctx.activeModel; m_active_model != "" {
@@ -243,8 +281,8 @@ func (v *providerSelectPaneView) Render(ctx paneRenderContext) string {
 			continue
 		}
 		listRows = append(listRows, renderProviderSelectRow(
-			providerdomain.RowLabel(item.selectionEntry()),
-			providerdomain.Marker(item.selectionEntry()),
+			item.rowLabelText(),
+			item.markerLabel(),
 			index == v.picker.Index(),
 			max(1, providerModalContentWidth(ctx)-2),
 		))

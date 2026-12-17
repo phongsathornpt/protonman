@@ -22,6 +22,8 @@ func (s *HistoryState) StartToolCell(cell HistoryCell) {
 }
 
 // UpdateActiveSpinner updates the spinner indicator on any in-flight running cell.
+// The active cell is not part of the committed cache, so this only touches
+// the active revision — it must not invalidate committed rendering.
 func (s *HistoryState) UpdateActiveSpinner(spinner string) {
 	if s == nil || s.active == nil {
 		return
@@ -30,33 +32,45 @@ func (s *HistoryState) UpdateActiveSpinner(spinner string) {
 	case *ExecCell:
 		if cell.Running && cell.Spinner != spinner {
 			cell.Spinner = spinner
-			s.touchActive()
-			s.cacheValid = false
+			s.TouchActive()
 		}
 	case *PatchCell:
 		if cell.Running && cell.Spinner != spinner {
 			cell.Spinner = spinner
-			s.touchActive()
-			s.cacheValid = false
+			s.TouchActive()
 		}
 	case *ToolCell:
 		if cell.Running && cell.Spinner != spinner {
 			cell.Spinner = spinner
-			s.touchActive()
-			s.cacheValid = false
+			s.TouchActive()
 		}
 	case *AgentToolCell:
 		if cell.Running && cell.Spinner != spinner {
 			cell.Spinner = spinner
-			s.touchActive()
-			s.cacheValid = false
+			s.TouchActive()
 		}
 	case *ReasoningCell:
 		if cell.Streaming && cell.Spinner != spinner {
 			cell.Spinner = spinner
-			s.touchActive()
-			s.cacheValid = false
+			s.TouchActive()
 		}
+	}
+}
+
+// deleteCommittedAt removes committed[i] and its cached count, adjusting
+// the line total from the cached count (no re-render).
+func (s *HistoryState) deleteCommittedAt(i int) {
+	oldCount := s.ensureCount(i)
+	s.committedLines -= oldCount
+	copy(s.committed[i:], s.committed[i+1:])
+	last := len(s.committed) - 1
+	s.committed[last] = nil
+	s.committed = s.committed[:last]
+	copy(s.committedCounts[i:], s.committedCounts[i+1:])
+	s.committedCounts[last] = -1
+	s.committedCounts = s.committedCounts[:last]
+	if s.committedLines < 0 {
+		s.committedLines = 0
 	}
 }
 
@@ -71,25 +85,16 @@ func (s *HistoryState) DiscardToolCall(callID string, name string) bool {
 	}
 	if runningToolMatches(s.active, callID, name) {
 		s.active = nil
-		s.touchActive()
-		s.cacheValid = false
-		s.invalidateAlternateRenderCache()
+		s.TouchActive()
 		return true
 	}
 	for i := len(s.committed) - 1; i >= 0; i-- {
 		if !runningToolMatches(s.committed[i], callID, name) {
 			continue
 		}
-		s.committedLines -= historyCellLineCount(s.committed[i], s.renderWidth)
-		copy(s.committed[i:], s.committed[i+1:])
-		last := len(s.committed) - 1
-		s.committed[last] = nil
-		s.committed = s.committed[:last]
+		s.deleteCommittedAt(i)
 		s.touchCommitted()
-		s.cacheValid = false
-		s.invalidateAlternateRenderCache()
-		s.renderTextValid = false
-		s.rawTextValid = false
+		s.markCacheDirtyFrom(i)
 		return true
 	}
 	return false
@@ -108,12 +113,17 @@ func (s *HistoryState) CompleteToolCall(callID string, name string, completed Hi
 		if !runningToolMatches(s.committed[i], callID, name) {
 			continue
 		}
-		s.committedLines -= historyCellLineCount(s.committed[i], s.renderWidth)
+		s.ensureCounts()
+		oldCount := s.ensureCount(i)
 		s.committed[i] = completed
-		s.committedLines += historyCellLineCount(completed, s.renderWidth)
+		newCount := s.effectiveCount(completed)
+		s.committedCounts[i] = newCount
+		s.committedLines += newCount - oldCount
+		if s.committedLines < 0 {
+			s.committedLines = 0
+		}
 		s.touchCommitted()
-		s.cacheValid = false
-		s.invalidateAlternateRenderCache()
+		s.markCacheDirtyFrom(i)
 		s.trim()
 		return
 	}
@@ -247,7 +257,7 @@ func (s *HistoryState) RetryPatchCell(callID string, name string, paths []string
 		patch.FailureCode = ""
 		patch.LastError = ""
 		patch.Body = ""
-		s.touchActive()
+		s.TouchActive()
 		return patch, true
 	}
 
@@ -262,16 +272,13 @@ func (s *HistoryState) RetryPatchCell(callID string, name string, paths []string
 			targetPath := paths[0]
 			for j := len(s.committed) - 1; j > i; j-- {
 				if tc, ok := s.committed[j].(*ToolCell); ok && tc.Target == targetPath && (tc.ToolKind == tool.KindRead || tc.Name == "read") {
-					s.committedLines -= historyCellLineCount(s.committed[j], s.renderWidth)
-					copy(s.committed[j:], s.committed[j+1:])
-					last := len(s.committed) - 1
-					s.committed[last] = nil
-					s.committed = s.committed[:last]
+					s.deleteCommittedAt(j)
 				}
 			}
 		}
 
-		oldLines := historyCellLineCount(patch, s.renderWidth)
+		s.ensureCounts()
+		oldLines := s.ensureCount(i)
 		if patch.Attempts < 1 {
 			patch.Attempts = 1
 		}
@@ -281,14 +288,14 @@ func (s *HistoryState) RetryPatchCell(callID string, name string, paths []string
 		patch.FailureCode = ""
 		patch.LastError = ""
 		patch.Body = ""
-		newLines := historyCellLineCount(patch, s.renderWidth)
+		newLines := s.effectiveCount(patch)
+		s.committedCounts[i] = newLines
 		s.committedLines += (newLines - oldLines)
 		if s.committedLines < 0 {
 			s.committedLines = 0
 		}
 		s.touchCommitted()
-		s.cacheValid = false
-		s.invalidateAlternateRenderCache()
+		s.markCacheDirtyFrom(i)
 		return patch, true
 	}
 
@@ -301,28 +308,35 @@ func (s *HistoryState) FinalizeRetryingTools() {
 		return
 	}
 	changed := false
+	firstChanged := -1
 	if patch, ok := s.active.(*PatchCell); ok && patch.Retrying {
 		patch.Retrying = false
 		patch.Running = false
+		s.TouchActive()
 		changed = true
 	}
-	for _, cell := range s.committed {
+	s.ensureCounts()
+	for i, cell := range s.committed {
 		patch, ok := cell.(*PatchCell)
 		if !ok || !patch.Retrying {
 			continue
 		}
-		oldLines := historyCellLineCount(patch, s.renderWidth)
+		oldLines := s.ensureCount(i)
 		patch.Retrying = false
 		patch.Running = false
 		changed = true
-		newLines := historyCellLineCount(patch, s.renderWidth)
+		if firstChanged < 0 {
+			firstChanged = i
+		}
+		newLines := s.effectiveCount(patch)
+		s.committedCounts[i] = newLines
 		s.committedLines += (newLines - oldLines)
 	}
 	if s.committedLines < 0 {
 		s.committedLines = 0
 	}
-	if changed {
-		s.cacheValid = false
-		s.invalidateAlternateRenderCache()
+	if changed && firstChanged >= 0 {
+		s.touchCommitted()
+		s.markCacheDirtyFrom(firstChanged)
 	}
 }

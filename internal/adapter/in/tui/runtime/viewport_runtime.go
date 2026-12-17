@@ -55,9 +55,12 @@ func (m *bubbleModel) refreshViewportWithScroll(scroll viewportScrollSnapshot) {
 		content, tailOnly = m.historyState.RenderTailContent(max(1, m.viewport.Height()))
 	}
 	if !tailOnly {
-		content = m.fullViewportContent()
+		// Full renders go through SetContentLines with the cached line
+		// slice, avoiding a join-to-string + viewport split round trip.
+		m.setViewportContentLines(m.historyState.RenderContentLines(), true)
+	} else {
+		m.setViewportContent(content, false)
 	}
-	m.setViewportContent(content, !tailOnly)
 	m.conversationViewport.tailOnly = tailOnly
 	m.restoreViewportScroll(scroll)
 	if m.panes.showTranscript {
@@ -67,6 +70,15 @@ func (m *bubbleModel) refreshViewportWithScroll(scroll viewportScrollSnapshot) {
 
 func (m *bubbleModel) setViewportContent(content string, fullHistory bool) {
 	m.viewport.SetContent(content)
+	m.finishSetViewportContent(fullHistory)
+}
+
+func (m *bubbleModel) setViewportContentLines(lines []string, fullHistory bool) {
+	m.viewport.SetContentLines(lines)
+	m.finishSetViewportContent(fullHistory)
+}
+
+func (m *bubbleModel) finishSetViewportContent(fullHistory bool) {
 	m.invalidateViewportView()
 	m.conversationViewport.staleTail = false
 	m.conversationViewport.lineAnchors = nil
@@ -80,8 +92,6 @@ func (m *bubbleModel) setViewportContent(content string, fullHistory bool) {
 	if len(historyAnchors) == 0 {
 		return
 	}
-	// ScrollAnchors returns an owned snapshot; copying it again here doubles
-	// linearly-sized allocation and memory traffic on every full refresh.
 	m.conversationViewport.lineAnchors = historyAnchors
 }
 
@@ -123,19 +133,12 @@ func (m *bubbleModel) restoreViewportScroll(scroll viewportScrollSnapshot) {
 	}
 }
 
-func (m *bubbleModel) fullViewportContent() string {
-	if m == nil || m.historyState == nil {
-		return ""
-	}
-	return m.historyState.RenderContent()
-}
-
 func (m *bubbleModel) hydrateViewportForScroll() {
 	if !m.conversationViewport.tailOnly && !m.conversationViewport.staleTail {
 		return
 	}
 	scroll := m.captureViewportScroll()
-	m.setViewportContent(m.fullViewportContent(), true)
+	m.setViewportContentLines(m.historyState.RenderContentLines(), true)
 	m.conversationViewport.tailOnly = false
 	m.restoreViewportScroll(scroll)
 }

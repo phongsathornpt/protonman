@@ -784,28 +784,25 @@ func TestProviderViewFreeBadgeAndFiltering(t *testing.T) {
 	if view.state != providerStateSelectModel {
 		t.Fatalf("expected providerStateSelectModel, got %v", view.state)
 	}
-	if !view.filterFreeOnly {
-		t.Fatal("expected filterFreeOnly true by default for opencode")
-	}
 	rendered := bModel.View().Content
 	if !strings.Contains(strings.ToLower(rendered), "free") {
 		t.Fatalf("expected free model annotation in view, got:\n%s", rendered)
 	}
+	if len(view.models) != len(sampleModels) {
+		t.Fatalf("provider editor models = %d, want all %d live models", len(view.models), len(sampleModels))
+	}
 	if !strings.Contains(rendered, "nemotron-3.5-lightning-free") || !strings.Contains(rendered, "big-pickle") {
 		t.Fatalf("expected free models in view, got:\n%s", rendered)
-	}
-	if strings.Contains(rendered, "claude-sonnet-5") {
-		t.Fatalf("expected paid models filtered out when filterFreeOnly is true, got:\n%s", rendered)
 	}
 	updated, _ = bModel.Update(testText("f"))
 	bModel = updated.(*bubbleModel)
 	view = bModel.panes.bottom.find(providerViewID).(*providerPaneView)
-	if !view.filterFreeOnly {
-		t.Fatal("empty OpenCode key must keep free-only filtering enabled")
+	if len(view.models) != len(sampleModels) {
+		t.Fatalf("provider editor models after 'f' = %d, want all %d live models", len(view.models), len(sampleModels))
 	}
 	renderedAfterToggle := bModel.View().Content
-	if strings.Contains(renderedAfterToggle, "claude-sonnet-5") || strings.Contains(renderedAfterToggle, "gpt-5.5") {
-		t.Fatalf("paid models became visible without OpenCode key:\n%s", renderedAfterToggle)
+	if !strings.Contains(renderedAfterToggle, "claude-sonnet-5") || !strings.Contains(renderedAfterToggle, "gpt-5.5") {
+		t.Fatalf("expected all live models visible without key:\n%s", renderedAfterToggle)
 	}
 }
 

@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/modelcatalog"
 	"github.com/phongsathornpt/protonman/internal/adapter/out/config"
 	"github.com/phongsathornpt/protonman/internal/adapter/out/model"
 )
@@ -43,9 +42,6 @@ func (m *bubbleModel) updateModelsFetched(message modelsFetchedMsg) tea.Cmd {
 			if message.err == nil {
 				m.modelCatalogs.Set(message.providerName, message.models)
 				models := m.modelCatalogs.Models(message.providerName)
-				if cfg, configured := m.providers[modelcatalog.NormalizeProviderKey(message.providerName)]; configured {
-					models = modelcatalog.VisibleForAccess(message.providerName, cfg.BaseURL, cfg.APIKey, models)
-				}
 				mv.setModels(models, m.activeProvider, m.activeModel)
 				mv.syncReasoningForSelection(mv.reasoningPreference)
 			}

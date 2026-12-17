@@ -1,7 +1,11 @@
 package history
 
 const (
-	defaultHistoryWidth    = 80
+	defaultHistoryWidth = 80
+	// defaultHistoryMaxLines is the fallback scrollback bound for direct
+	// constructors (tests). The TUI runtime passes the authoritative
+	// runtimepolicy.TUITranscriptMaxLines value into NewHistoryState; this
+	// presentation package must not import runtime policy.
 	defaultHistoryMaxLines = 1000
 )
 
@@ -54,6 +58,14 @@ type HistoryCell interface {
 	LineCount() int
 }
 
+// tailRenderableCell can render only the newest maxLines rendered lines
+// plus the cell's total rendered line count, avoiding a full render of a
+// long streaming cell when only the viewport tail is visible. The returned
+// lines must be a suffix of the full RenderWidth output.
+type tailRenderableCell interface {
+	renderTailWidth(width int, maxLines int) (lines []string, total int)
+}
+
 // CollapsibleCell is a HistoryCell that can be expanded or collapsed inline.
 type CollapsibleCell interface {
 	HistoryCell
@@ -65,8 +77,4 @@ type CollapsibleCell interface {
 
 func renderHistoryCell(cell HistoryCell, width int) []string {
 	return cell.RenderWidth(width)
-}
-
-func historyCellLineCount(cell HistoryCell, width int) int {
-	return len(renderHistoryCell(cell, width))
 }

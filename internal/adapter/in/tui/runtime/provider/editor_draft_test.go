@@ -21,7 +21,7 @@ func TestNewEditorDraftFromPreset(t *testing.T) {
 
 func TestNewEditorDraftFreeAlias(t *testing.T) {
 	draft := NewEditorDraft("free")
-	if draft.PresetID != model.DefaultOpenCodeName || !draft.FilterFreeOnly {
+	if draft.PresetID != model.DefaultOpenCodeName || draft.Name != model.DefaultOpenCodeName {
 		t.Fatalf("free draft = %#v", draft)
 	}
 }

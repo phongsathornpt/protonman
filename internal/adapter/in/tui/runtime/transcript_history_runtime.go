@@ -7,10 +7,11 @@ import (
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/transcriptutil"
 	tuihistory "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/history"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/toolview"
+	"github.com/phongsathornpt/protonman/internal/base/runtimepolicy"
 	"github.com/phongsathornpt/protonman/internal/core/tool"
 )
 
-const maxBubbleScrollback = 1000
+const maxBubbleScrollback = runtimepolicy.TUITranscriptMaxLines
 
 func (m *bubbleModel) ensureHistoryState() *tuihistory.HistoryState {
 	if m.historyState == nil {

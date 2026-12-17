@@ -13,7 +13,6 @@ type EditorDraft struct {
 	KeyPlaceholder string
 	ProviderType   string
 	RequiresAPIKey bool
-	FilterFreeOnly bool
 	FocusField     Field
 }
 
@@ -31,12 +30,10 @@ func NewEditorDraft(preset string) EditorDraft {
 		draft.KeyPlaceholder = KeyPlaceholder(*p)
 		draft.ProviderType = string(p.Protocol)
 		draft.RequiresAPIKey = p.RequiresKey
-		draft.FilterFreeOnly = p.ID == model.DefaultOpenCodeName
 	} else if preset == "opencode-free" || preset == "free" {
 		draft.PresetID = model.DefaultOpenCodeName
 		draft.Name = model.DefaultOpenCodeName
 		draft.Endpoint = model.DefaultOpenCodeEndpoint
-		draft.FilterFreeOnly = true
 	} else if preset != "" {
 		draft.Name = preset
 	}
