@@ -15,6 +15,7 @@ concurrency:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
         with:
@@ -31,10 +32,28 @@ jobs:
             echo "invalid release tag: $GITHUB_REF_NAME" >&2
             exit 1
           fi
+      - name: Lint
+        run: make lint
       - name: Test
-        run: go test ./...
+        run: make test
       - name: Test installer
         run: ./test/install/install_test.sh
+
+  verify-desktop:
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Test Desktop
+        run: make test-desktop
+      - name: Architecture (desktop packages visible)
+        run: make test-architecture-desktop
 
   build-cli:
     needs: verify
@@ -88,8 +107,117 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  build-desktop:
+    needs:
+      - verify
+      - verify-desktop
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: protonman-desktop-linux-amd64
+            # Build on the older supported Ubuntu image so the CGO/GLIBC
+            # desktop binary runs on a wider range of Linux distributions.
+            runner: ubuntu-22.04
+            goos: linux
+            goarch: amd64
+            artifact_paths: |
+              dist/*.tar.gz
+          - target: protonman-desktop-darwin-arm64
+            runner: macos-latest
+            goos: darwin
+            goarch: arm64
+            artifact_paths: |
+              dist/*.tar.gz
+              dist/*.dmg
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Install Linux desktop dependencies
+        if: matrix.goos == 'linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gcc pkg-config libffi-dev \
+            libegl1-mesa-dev libgl1-mesa-dev libgles2-mesa-dev \
+            libvulkan-dev libwayland-dev \
+            libx11-dev libx11-xcb-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev \
+            libxcursor-dev libxrandr-dev libxinerama-dev libxi-dev libxxf86vm-dev \
+            wayland-protocols xorg-dev
+      - name: Build desktop artifact
+        shell: bash
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+        run: |
+          set -euo pipefail
+          version="$GITHUB_REF_NAME"
+          plain_version="${version#v}"
+          package="protonman-desktop_${plain_version}_${GOOS}_${GOARCH}"
+
+          mkdir -p "dist/$package/libexec"
+
+          CGO_ENABLED=0 GOOS="$GOOS" GOARCH="$GOARCH" go build \
+            -trimpath \
+            -ldflags "-s -w -X github.com/phongsathornpt/protonman/internal/base/buildinfo.version=$version" \
+            -o "dist/$package/libexec/protonman" \
+            ./cmd/protonman
+
+          CGO_ENABLED=1 GOOS="$GOOS" GOARCH="$GOARCH" go build \
+            -tags desktop \
+            -trimpath \
+            -ldflags "-s -w -X github.com/phongsathornpt/protonman/internal/base/buildinfo.version=$version -X gioui.org/app.ID=dev.protonman.desktop" \
+            -o "dist/$package/protonman-desktop-gio" \
+            ./cmd/protonman-desktop-gio
+
+          cat > "dist/$package/run.sh" <<'RUNNER'
+          #!/bin/sh
+          set -eu
+          root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+          export PROTONMAN_BINARY="${PROTONMAN_BINARY:-$root/libexec/protonman}"
+          exec "$root/protonman-desktop-gio" "$@"
+          RUNNER
+          chmod +x "dist/$package/run.sh"
+
+          test "$("dist/$package/libexec/protonman" --version)" = "Protonman $plain_version"
+          test "$("dist/$package/protonman-desktop-gio" --version)" = "Protonman Desktop $plain_version"
+          if [[ "$GOOS" == "linux" ]]; then
+            cp packaging/linux/dev.protonman.desktop "dist/$package/"
+            cp packaging/linux/dev.protonman.desktop.svg "dist/$package/"
+            (cd "dist/$package" && tar -czf "../${package}.tar.gz" \
+              protonman-desktop-gio libexec run.sh \
+              dev.protonman.desktop dev.protonman.desktop.svg)
+          else
+            (cd "dist/$package" && tar -czf "../${package}.tar.gz" protonman-desktop-gio libexec run.sh)
+            BUILD_NUMBER="$(git rev-list --count HEAD)" \
+              scripts/package_macos_dmg.sh \
+              "$plain_version" \
+              "dist/$package/protonman-desktop-gio" \
+              "dist/$package/libexec/protonman" \
+              "dist/${package}.dmg"
+          fi
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: ${{ matrix.target }}
+          path: ${{ matrix.artifact_paths }}
+          if-no-files-found: error
+          retention-days: 7
+
   release:
-    needs: build-cli
+    needs:
+      - build-cli
+      - build-desktop
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -107,6 +235,9 @@ jobs:
           expected=(
             "protonman_${plain_version}_linux_amd64.tar.gz"
             "protonman_${plain_version}_darwin_arm64.tar.gz"
+            "protonman-desktop_${plain_version}_linux_amd64.tar.gz"
+            "protonman-desktop_${plain_version}_darwin_arm64.tar.gz"
+            "protonman-desktop_${plain_version}_darwin_arm64.dmg"
           )
           for asset in "${expected[@]}"; do
             if [[ ! -f "$asset" ]]; then
@@ -131,6 +262,9 @@ jobs:
           assets=(
             "dist/protonman_${plain_version}_linux_amd64.tar.gz"
             "dist/protonman_${plain_version}_darwin_arm64.tar.gz"
+            "dist/protonman-desktop_${plain_version}_linux_amd64.tar.gz"
+            "dist/protonman-desktop_${plain_version}_darwin_arm64.tar.gz"
+            "dist/protonman-desktop_${plain_version}_darwin_arm64.dmg"
             "dist/checksums.txt"
             "dist/install.sh"
           )
@@ -162,10 +296,16 @@ jobs:
 
   install-smoke:
     needs: release
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        runner:
+          - ubuntu-latest
+          - macos-latest
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v6
-      - name: Install published release asset
+      - name: Install published CLI/TUI release asset
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -202,3 +342,138 @@ jobs:
             >/tmp/protonman-install.sh
           test -s /tmp/protonman-install.sh
           grep -q 'Install Protonman from GitHub Releases.' /tmp/protonman-install.sh
+
+  install-smoke-desktop:
+    needs: release
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            goos: linux
+            goarch: amd64
+          - runner: macos-latest
+            goos: darwin
+            goarch: arm64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install Linux desktop runtime dependencies
+        if: matrix.goos == 'linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libegl1 libgl1 libxkbcommon0 libxkbcommon-x11-0 \
+            libwayland-client0 libwayland-cursor0 libwayland-egl1 \
+            libx11-6 libx11-xcb1 libxcursor1 libxfixes3 libxrandr2 libxinerama1 libxi6 libxxf86vm1
+      - name: Install published desktop release asset
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          plain_version="${GITHUB_REF_NAME#v}"
+          archive="protonman-desktop_${plain_version}_${{ matrix.goos }}_${{ matrix.goarch }}.tar.gz"
+          release_repository='phongsathornpt/protonman'
+          for attempt in {1..12}; do
+            assets=$(gh release view "$GITHUB_REF_NAME" --repo "$release_repository" \
+              --json assets --jq '.assets[].name' 2>/dev/null || true)
+            if grep -Fxq "$archive" <<<"$assets" && grep -Fxq checksums.txt <<<"$assets"; then
+              break
+            fi
+            if [[ "$attempt" == 12 ]]; then
+              echo "published desktop release asset not found: $archive" >&2
+              printf 'published assets:\n%s\n' "$assets" >&2
+              exit 1
+            fi
+            sleep 5
+          done
+
+          work="$RUNNER_TEMP/protonman-desktop-smoke"
+          rm -rf "$work"
+          mkdir -p "$work/extracted"
+          base_url="https://github.com/$release_repository/releases/download/$GITHUB_REF_NAME"
+          curl -fsSL --retry 6 --retry-all-errors --retry-delay 2 "$base_url/$archive" -o "$work/$archive"
+          curl -fsSL --retry 6 --retry-all-errors --retry-delay 2 "$base_url/checksums.txt" -o "$work/checksums.txt"
+          expected=$(awk -v name="$archive" '$2 == name {print $1; exit}' "$work/checksums.txt")
+          test -n "$expected"
+          if command -v sha256sum >/dev/null 2>&1; then
+            actual=$(sha256sum "$work/$archive" | awk '{print $1}')
+          else
+            actual=$(shasum -a 256 "$work/$archive" | awk '{print $1}')
+          fi
+          test "$actual" = "$expected"
+          tar -xzf "$work/$archive" -C "$work/extracted"
+          test "$("$work/extracted/libexec/protonman" --version)" = "Protonman $plain_version"
+          test "$("$work/extracted/run.sh" --version)" = "Protonman Desktop $plain_version"
+
+      - name: Install published Linux desktop through installer
+        if: matrix.goos == 'linux'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          plain_version="${GITHUB_REF_NAME#v}"
+          release_repository='phongsathornpt/protonman'
+          work="$RUNNER_TEMP/protonman-gnome-smoke"
+          install_dir="$work/bin"
+          data_home="$work/data"
+          rm -rf "$work"
+          mkdir -p "$data_home"
+          curl -fsSL --retry 6 --retry-all-errors --retry-delay 2 \
+            "https://github.com/$release_repository/releases/download/$GITHUB_REF_NAME/install.sh" \
+            | XDG_DATA_HOME="$data_home" sh -s -- --desktop --version "$GITHUB_REF_NAME" --bin-dir "$install_dir"
+          test "$("$install_dir/protonman-desktop" --version)" = "Protonman Desktop $plain_version"
+          test "$("$install_dir/libexec/protonman" --version)" = "Protonman $plain_version"
+          entry="$data_home/applications/dev.protonman.desktop"
+          icon="$data_home/icons/hicolor/scalable/apps/dev.protonman.desktop.svg"
+          test -f "$entry"
+          test -f "$icon"
+          grep -Fq "Exec=\"$install_dir/protonman-desktop\"" "$entry"
+          grep -Fq 'StartupWMClass=dev.protonman.desktop' "$entry"
+
+      - name: Verify published macOS DMG
+        if: matrix.goos == 'darwin'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          plain_version="${GITHUB_REF_NAME#v}"
+          archive="protonman-desktop_${plain_version}_darwin_arm64.dmg"
+          release_repository='phongsathornpt/protonman'
+          for attempt in {1..12}; do
+            assets=$(gh release view "$GITHUB_REF_NAME" --repo "$release_repository" \
+              --json assets --jq '.assets[].name' 2>/dev/null || true)
+            if grep -Fxq "$archive" <<<"$assets" && grep -Fxq checksums.txt <<<"$assets"; then
+              break
+            fi
+            if [[ "$attempt" == 12 ]]; then
+              echo "published macOS DMG release asset not found: $archive" >&2
+              printf 'published assets:\n%s\n' "$assets" >&2
+              exit 1
+            fi
+            sleep 5
+          done
+
+          work="$RUNNER_TEMP/protonman-dmg-smoke"
+          rm -rf "$work"
+          mkdir -p "$work/mount"
+          base_url="https://github.com/$release_repository/releases/download/$GITHUB_REF_NAME"
+          curl -fsSL --retry 6 --retry-all-errors --retry-delay 2 "$base_url/$archive" -o "$work/$archive"
+          curl -fsSL --retry 6 --retry-all-errors --retry-delay 2 "$base_url/checksums.txt" -o "$work/checksums.txt"
+          expected=$(awk -v name="$archive" '$2 == name {print $1; exit}' "$work/checksums.txt")
+          test -n "$expected"
+          actual=$(shasum -a 256 "$work/$archive" | awk '{print $1}')
+          test "$actual" = "$expected"
+
+          hdiutil attach -nobrowse -readonly -mountpoint "$work/mount" "$work/$archive" >/dev/null
+          trap 'hdiutil detach "$work/mount" >/dev/null 2>&1 || true' EXIT
+          test -d "$work/mount/Protonman.app"
+          test -L "$work/mount/Applications"
+          test "$("$work/mount/Protonman.app/Contents/MacOS/protonman-desktop-gio" --version)" = "Protonman Desktop $plain_version"
+          test "$("$work/mount/Protonman.app/Contents/MacOS/libexec/protonman" --version)" = "Protonman $plain_version"
+          hdiutil detach "$work/mount" >/dev/null

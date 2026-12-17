@@ -43,16 +43,16 @@ only pushes an already-created local tag to `origin`.
 `.github/workflows/release.yml` then:
 
 - validates the version tag
-- runs `go test ./...` and the offline installer integration tests
-- builds CLI releases for Linux amd64 and macOS arm64
+- runs `make lint`, `make test`, the offline installer integration tests, and `make test-desktop` plus `make test-architecture-desktop` on macOS
+- builds CLI/TUI releases and Gio desktop bundles for Linux amd64 and macOS arm64
 - injects the exact Git tag into every binary
-- smoke-tests the native Linux amd64 binary with `--version`
-- packages `protonman_<version>_<os>_<arch>` archives
-- generates SHA-256 checksums
+- smoke-tests CLI and desktop binaries with `--version` before packaging
+- packages `protonman_<version>_<os>_<arch>` CLI/TUI archives and `protonman-desktop_<version>_<os>_<arch>` desktop bundles (Linux bundles include the `dev.protonman.desktop` launcher and SVG icon)
+- wraps the macOS desktop bundle as `Protonman.app` inside a compressed DMG with an `Applications` shortcut
+- generates SHA-256 checksums for every archive
 - creates the GitHub Release with generated release notes
-- installs the published release through `install.sh` and verifies its embedded version
-
-Desktop binaries are temporarily omitted from release artifacts.
+- installs the published CLI/TUI release through `install.sh --version` on Linux and macOS and verifies its embedded version
+- downloads and verifies each published desktop bundle, smoke-tests its bundled runtime and launcher on Linux and macOS, installs the Linux desktop through `install.sh --desktop` to verify its GNOME/XDG entry and icon, and mounts the published macOS DMG to verify `Protonman.app` and its bundled runtime
 
 Prerelease tags such as `v1.2.3-rc.1` create a GitHub prerelease. Re-running
 the workflow is safe: existing release assets are uploaded with `--clobber`.
@@ -62,11 +62,25 @@ Release assets use these names:
 ```text
 protonman_1.2.3_linux_amd64.tar.gz
 protonman_1.2.3_darwin_arm64.tar.gz
+protonman-desktop_1.2.3_linux_amd64.tar.gz
+protonman-desktop_1.2.3_darwin_arm64.tar.gz
+protonman-desktop_1.2.3_darwin_arm64.dmg
 checksums.txt
 install.sh
 ```
 
-The executable inside each archive is `protonman`.
+The CLI/TUI archive contains `protonman`. The desktop tar archive contains
+`protonman-desktop-gio`, `run.sh`, and the bundled `libexec/protonman` runtime;
+Linux archives also contain `dev.protonman.desktop` and
+`dev.protonman.desktop.svg` for GNOME/XDG integration.
+`run.sh` uses `PROTONMAN_BINARY` when set and otherwise defaults to that bundled
+runtime, so Desktop and its ACP server always come from the same release tag.
+
+The macOS DMG contains `Protonman.app` (with the desktop executable at
+`Contents/MacOS/protonman-desktop-gio` and the bundled runtime at
+`Contents/MacOS/libexec/protonman`) plus an `Applications` symlink. The build
+script verifies the DMG checksum, mount, app shortcut, and both embedded
+versions before the asset is uploaded.
 
 GitHub's latest-release API is intentionally not used to determine the current
 binary version. It may be used separately for update checks, because the latest

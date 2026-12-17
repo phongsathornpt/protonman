@@ -11,6 +11,7 @@ goarch=${GOARCH:-$(go env GOARCH)}
 include_desktop=${SIZE_INCLUDE_DESKTOP:-0}
 version=${VERSION:-size-report}
 ldflags="-s -w -X github.com/phongsathornpt/protonman/internal/base/buildinfo.version=$version"
+desktop_ldflags="$ldflags -X gioui.org/app.ID=dev.protonman.desktop"
 
 build_cli() {
 	CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" go build \
@@ -42,7 +43,7 @@ print_size cli "$report_dir/protonman"
 
 if [ "$include_desktop" = 1 ]; then
 	CGO_ENABLED=1 GOOS="$goos" GOARCH="$goarch" go build \
-		-tags desktop -trimpath -ldflags "$ldflags" \
+		-tags desktop -trimpath -ldflags "$desktop_ldflags" \
 		-o "$report_dir/protonman-desktop-gio" ./cmd/protonman-desktop-gio
 	print_size desktop-gio "$report_dir/protonman-desktop-gio"
 	mkdir "$report_dir/package"

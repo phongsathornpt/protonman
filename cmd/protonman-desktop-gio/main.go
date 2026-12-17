@@ -4,6 +4,8 @@ package main
 
 import (
 	"context"
+	"fmt"
+	"io"
 	"log"
 	"net/http"
 	_ "net/http/pprof"
@@ -14,6 +16,7 @@ import (
 	desktopgio "github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui"
 	"github.com/phongsathornpt/protonman/internal/adapter/out/config"
 	"github.com/phongsathornpt/protonman/internal/app"
+	"github.com/phongsathornpt/protonman/internal/base/buildinfo"
 )
 
 // maybeStartPProf serves a loopback heap profile endpoint when
@@ -36,7 +39,30 @@ func maybeStartPProf() {
 	}()
 }
 
+const desktopCLIUsage = "usage: protonman-desktop-gio [--version] [--help]"
+
+// handleDesktopCLI serves release smoke checks without initializing Gio or
+// requiring a display. It reports whether the process should exit.
+func handleDesktopCLI(args []string, stdout io.Writer) bool {
+	if len(args) == 0 {
+		return false
+	}
+	switch args[0] {
+	case "--version", "-version":
+		fmt.Fprintf(stdout, "%s Desktop %s\n", buildinfo.Name, buildinfo.Version())
+		return true
+	case "-h", "--help":
+		fmt.Fprintln(stdout, desktopCLIUsage)
+		return true
+	default:
+		return false
+	}
+}
+
 func main() {
+	if handleDesktopCLI(os.Args[1:], os.Stdout) {
+		return
+	}
 	// Soft heap limit: live heap at idle is ~44MB (static font faces, no
 	// variable-font gvar parse), but transient startup churn (session list
 	// parse, snapshot clones) inflated peak footprint past 500MB under the
