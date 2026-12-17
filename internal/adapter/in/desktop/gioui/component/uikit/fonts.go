@@ -51,7 +51,10 @@ func loadEmbeddedCollection() []text.FontFace {
 		if err != nil {
 			continue
 		}
-		faces = append(faces, text.FontFace{Face: face})
+		// Preserve the parsed family, weight, and style metadata so the
+		// font map selects the right static face per weight before falling
+		// back for scripts IBM Plex Sans does not cover (such as Thai).
+		faces = append(faces, text.FontFace{Face: face, Font: face.Font()})
 	}
 	return faces
 }

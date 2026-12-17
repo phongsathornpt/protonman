@@ -21,83 +21,101 @@ import (
 
 // The unified workspace header spans the conversation and inspector panes.
 func (s *Shell) layoutTopBar(gtx layout.Context, snapshot controller.Snapshot, windowWidth unit.Dp) layout.Dimensions {
-	const barHeight = unit.Dp(48)
-	compact := windowWidth < unit.Dp(900)
-	gtx.Constraints.Min.Y = gtx.Dp(barHeight)
+	const barHeight = unit.Dp(44)
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			paint.FillShape(gtx.Ops, s.theme.Colors.Surface, clip.Rect{Max: image.Pt(gtx.Constraints.Max.X, gtx.Dp(barHeight))}.Op())
-			return uikit.Inset{Top: 5, Bottom: 5, Left: 10, Right: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return uikit.Inset{Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							tip := "Show sidebar"
-							if s.sidebarData.Visible() {
-								tip = "Hide sidebar"
-							}
-							return s.layoutIconActionButton(gtx, s.sidebarData.ToggleButton(), uikit.KindSidebar, tip, func() {
-								s.sidebarData.ToggleVisible()
+			height := gtx.Dp(barHeight)
+			gtx.Constraints.Min.Y = height
+			gtx.Constraints.Max.Y = height
+			paint.FillShape(gtx.Ops, s.theme.Colors.Surface, clip.Rect{Max: image.Pt(gtx.Constraints.Max.X, height)}.Op())
+			return uikit.Inset{Top: 4, Bottom: 4, Left: 8, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				// The bar child has an exact 44dp height, so the inset leaves a
+				// tight 36dp minimum Y constraint. Stack drops the minimum for
+				// the row; otherwise Flex passes 36dp down to every rigid
+				// child, forcing labels to that height and drawing their ink
+				// at the top instead of centering it with dots and icons.
+				return layout.Stack{Alignment: layout.W}.Layout(gtx, layout.Stacked(func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return uikit.Inset{Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								tip := "Show sidebar"
+								if s.sidebarData.Visible() {
+									tip = "Hide sidebar"
+								}
+								return s.layoutIconActionButton(gtx, s.sidebarData.ToggleButton(), uikit.KindSidebar, tip, func() {
+									s.sidebarData.ToggleVisible()
+								})
 							})
-						})
-					}),
-					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						session, ok := selectedSession(snapshot.State)
-						title, workspace := "New conversation", "Choose a workspace to get started"
-						if ok {
-							title = strings.TrimSpace(session.Title)
-							if title == "" {
-								title = "Untitled conversation"
+						}),
+						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+							session, ok := selectedSession(snapshot.State)
+							title, workspace := "New conversation", "Choose a workspace to get started"
+							if ok {
+								title = strings.TrimSpace(session.Title)
+								if title == "" {
+									title = "Untitled conversation"
+								}
+								workspace = strings.TrimSpace(session.WorkspaceName)
+								if workspace == "" {
+									workspace = strings.TrimSpace(session.Workspace)
+								}
+								if project := projectDisplayName(snapshot.State, session.ProjectID); project != "" {
+									workspace = project
+								}
+								if workspace == "" {
+									workspace = "Workspace"
+								}
 							}
-							workspace = strings.TrimSpace(session.WorkspaceName)
-							if workspace == "" {
-								workspace = strings.TrimSpace(session.Workspace)
+							titleRows := []layout.FlexChild{
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									return s.layoutFixedLineLabel(gtx, title, textLabelLarge, unit.Sp(18), font.SemiBold, s.theme.Colors.OnSurface, 1)
+								}),
 							}
-							if project := projectDisplayName(snapshot.State, session.ProjectID); project != "" {
-								workspace = project
+							if workspace != "" && !strings.EqualFold(strings.TrimSpace(workspace), strings.TrimSpace(title)) {
+								titleRows = append(titleRows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									return s.layoutFixedLineLabel(gtx, workspace, textLabelSmall, unit.Sp(15), font.Normal, s.theme.Colors.OnSurfaceVariant, 1)
+								}))
 							}
-							if workspace == "" {
-								workspace = "Workspace"
-							}
-						}
-						return layout.Flex{Axis: layout.Vertical, Alignment: layout.Start}.Layout(gtx,
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return s.layoutLabel(gtx, compactInspectorText(title, 68), textLabelLarge, font.SemiBold, s.theme.Colors.OnSurface, 1)
-							}),
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return s.layoutLabel(gtx, compactInspectorText(workspace, 56), textLabelSmall, font.Normal, s.theme.Colors.OnSurfaceVariant, 1)
-							}),
-						)
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						agentName := compactInspectorText(activeAgentDisplayName(snapshot), 16)
-						children := make([]layout.FlexChild, 0, 6)
-						if !compact {
-							children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return uikit.Inset{Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-									return s.layoutLabel(gtx, agentName, textLabelSmall, font.Medium, s.theme.Colors.OnSurfaceVariant, 1)
-								})
+							// Center the title block vertically as a group. Without the
+							// stack, a session with no workspace subtitle sits at the
+							// top edge of the flexed column instead of aligning with
+							// the connection status and header icons.
+							return layout.Stack{Alignment: layout.W}.Layout(gtx, layout.Stacked(func(gtx layout.Context) layout.Dimensions {
+								return layout.Flex{Axis: layout.Vertical, Alignment: layout.Start}.Layout(gtx, titleRows...)
 							}))
-						}
-						children = append(children,
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return uikit.Inset{Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-									return s.layoutConnectionPill(gtx, snapshot)
-								})
-							}),
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return s.layoutIconActionButton(gtx, &s.settingsActionButton, uikit.KindSettings, "Open Settings (⌘,)", s.openSettingsModal)
-							}),
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return uikit.Inset{Left: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-									return s.layoutIconActionButton(gtx, &s.inspectorToggle, uikit.KindInspector, "Toggle inspector", func() {
-										s.inspectorComponent.ToggleForWidth(windowWidth, s.sidebarData.Visible())
+						}),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							children := make([]layout.FlexChild, 0, 5)
+							children = append(children,
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									agentName := compactInspectorText(activeAgentDisplayName(snapshot), 16)
+									if strings.EqualFold(agentName, "Protonman") {
+										return layout.Dimensions{}
+									}
+									return uikit.Inset{Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+										return s.layoutLabel(gtx, agentName, textLabelSmall, font.Normal, s.theme.Colors.OnSurfaceVariant, 1)
 									})
-								})
-							}),
-						)
-						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
-					}),
-				)
+								}),
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									return uikit.Inset{Right: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+										return s.layoutConnectionPill(gtx, snapshot)
+									})
+								}),
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									return s.layoutIconActionButton(gtx, &s.settingsActionButton, uikit.KindSettings, "Open Settings (⌘,)", s.openSettingsModal)
+								}),
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									return uikit.Inset{Left: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+										return s.layoutIconActionButton(gtx, &s.inspectorToggle, uikit.KindInspector, "Toggle inspector", func() {
+											s.inspectorComponent.ToggleForWidth(windowWidth, s.sidebarData.Visible())
+										})
+									})
+								}),
+							)
+							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
+						}),
+					)
+				}))
 			})
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -126,51 +144,49 @@ func (s *Shell) layoutGoalStrip(gtx layout.Context, snapshot controller.Snapshot
 	semantic.DescriptionOp("Active goal: " + goal).Add(gtx.Ops)
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return s.roundedSurface(gtx, shapeNone, s.theme.Colors.SurfaceContainerLow, func(gtx layout.Context) layout.Dimensions {
-				return uikit.Inset{Top: 6, Bottom: 6, Left: 16, Right: 16}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return uikit.LayoutActionIcon(gtx, uikit.KindStar, 12, s.theme.Colors.Primary)
-						}),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return uikit.Inset{Left: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								return s.layoutLabel(gtx, "Goal: "+compactInspectorText(goal, 140), textLabelSmall, font.Medium, s.theme.Colors.OnSurface, 1)
-							})
-						}),
-						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return layout.Spacer{}.Layout(gtx) }),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							if total == 0 {
-								return layout.Dimensions{}
-							}
-							width := gtx.Dp(48)
-							track := s.theme.Colors.SurfaceContainerHighest
-							fill := s.theme.Colors.Primary
-							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									gtx.Constraints.Min = image.Pt(width, gtx.Dp(4))
-									gtx.Constraints.Max = image.Pt(width, gtx.Dp(4))
-									dims := s.roundedSurface(gtx, shapeFull, track, func(gtx layout.Context) layout.Dimensions {
-										return layout.Dimensions{Size: image.Pt(width, gtx.Dp(4))}
+			return uikit.Inset{Top: 4, Bottom: 4, Left: 14, Right: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return uikit.LayoutActionIcon(gtx, uikit.KindStar, 11, s.theme.Colors.Primary)
+					}),
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						return uikit.Inset{Left: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return s.layoutFixedLineLabel(gtx, "Goal: "+goal, textLabelSmall, unit.Sp(15), font.Normal, s.theme.Colors.OnSurfaceVariant, 1)
+						})
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						if total == 0 {
+							return layout.Dimensions{}
+						}
+						width := gtx.Dp(44)
+						height := gtx.Dp(3)
+						track := s.theme.Colors.SurfaceContainerHigh
+						fill := s.theme.Colors.Secondary
+						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								gtx.Constraints.Min = image.Pt(width, height)
+								gtx.Constraints.Max = image.Pt(width, height)
+								dims := s.roundedSurface(gtx, shapeFull, track, func(gtx layout.Context) layout.Dimensions {
+									return layout.Dimensions{Size: image.Pt(width, height)}
+								})
+								fillWidth := width * completed / total
+								if fillWidth > 0 {
+									gtx.Constraints.Min = image.Pt(fillWidth, height)
+									gtx.Constraints.Max = image.Pt(fillWidth, height)
+									s.roundedSurface(gtx, shapeFull, fill, func(gtx layout.Context) layout.Dimensions {
+										return layout.Dimensions{Size: image.Pt(fillWidth, height)}
 									})
-									fillWidth := width * completed / total
-									if fillWidth > 0 {
-										gtx.Constraints.Min = image.Pt(fillWidth, gtx.Dp(4))
-										gtx.Constraints.Max = image.Pt(fillWidth, gtx.Dp(4))
-										s.roundedSurface(gtx, shapeFull, fill, func(gtx layout.Context) layout.Dimensions {
-											return layout.Dimensions{Size: image.Pt(fillWidth, gtx.Dp(4))}
-										})
-									}
-									return dims
-								}),
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return uikit.Inset{Left: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-										return s.layoutLabel(gtx, fmt.Sprintf("%d/%d", completed, total), textLabelSmall, font.Normal, s.theme.Colors.OnSurfaceVariant, 1)
-									})
-								}),
-							)
-						}),
-					)
-				})
+								}
+								return dims
+							}),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return uikit.Inset{Left: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+									return s.layoutLabel(gtx, fmt.Sprintf("%d/%d", completed, total), textLabelSmall, font.Normal, s.theme.Colors.OnSurfaceVariant, 1)
+								})
+							}),
+						)
+					}),
+				)
 			})
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return s.layoutHorizontalDivider(gtx) }),
@@ -187,17 +203,16 @@ func projectDisplayName(state desktopstate.State, projectID string) string {
 }
 
 func (s *Shell) layoutConnectionPill(gtx layout.Context, snapshot controller.Snapshot) layout.Dimensions {
-	background := s.theme.Colors.SuccessContainer
-	foreground := s.theme.Colors.OnSuccessContainer
+	dotColor := s.theme.Colors.OnSuccessContainer
+	textColor := s.theme.Colors.OnSurfaceVariant
 	connected := snapshot.Connection == controller.ConnectionConnected
 	if !connected {
-		background = s.theme.Colors.WarningContainer
-		foreground = s.theme.Colors.OnWarningContainer
+		dotColor = s.theme.Colors.OnWarningContainer
 	}
 	status := strings.ToLower(snapshot.Status)
 	// Soft failures keep the last transcript/runtime state visible but must
-	// never paint the pill red while the ACP connection itself is healthy.
-	// Only true transport drops (connection/start/disconnected) go red.
+	// never paint red while the ACP connection itself is healthy. Only true
+	// transport drops (connection/start/disconnected) go red.
 	softFailure := strings.Contains(status, "permission") ||
 		strings.Contains(status, "prompt failed") ||
 		strings.Contains(status, "prompt not sent") ||
@@ -215,29 +230,35 @@ func (s *Shell) layoutConnectionPill(gtx layout.Context, snapshot controller.Sna
 		strings.Contains(status, "start failed") ||
 		strings.Contains(status, "disconnected")
 	if softFailure {
-		background = s.theme.Colors.WarningContainer
-		foreground = s.theme.Colors.OnWarningContainer
+		dotColor = s.theme.Colors.OnWarningContainer
 	} else if transportFailure {
-		background = s.theme.Colors.ErrorContainer
-		foreground = s.theme.Colors.OnErrorContainer
+		dotColor = s.theme.Colors.OnErrorContainer
+		textColor = s.theme.Colors.OnErrorContainer
 	} else if !connected {
 		if strings.Contains(status, "failed") || (strings.Contains(status, "unavailable") && !strings.Contains(status, "session list unavailable")) {
-			background = s.theme.Colors.ErrorContainer
-			foreground = s.theme.Colors.OnErrorContainer
+			dotColor = s.theme.Colors.OnErrorContainer
+			textColor = s.theme.Colors.OnErrorContainer
 		}
 	} else if strings.Contains(status, "failed") || (strings.Contains(status, "unavailable") && !strings.Contains(status, "session list unavailable")) {
-		// Connected with any other failure text (e.g. future runtime
-		// messages): warn, do not misreport as a connection drop.
-		background = s.theme.Colors.WarningContainer
-		foreground = s.theme.Colors.OnWarningContainer
+		dotColor = s.theme.Colors.OnWarningContainer
 	}
-	gtx.Constraints.Min.Y = gtx.Dp(28)
-	return s.roundedSurface(gtx, shapeSmall, background, func(gtx layout.Context) layout.Dimensions {
-		return uikit.Inset{Top: 4, Bottom: 4, Left: 10, Right: 10}.Layout(gtx,
-			func(gtx layout.Context) layout.Dimensions {
-				semantic.DescriptionOp(strings.TrimSpace(snapshot.Status)).Add(gtx.Ops)
-				return s.layoutLabel(gtx, connectionStatusLabel(snapshot.Status), textLabelMedium, font.SemiBold, foreground, 1)
-			},
+	label := connectionStatusLabel(snapshot.Status)
+	semantic.DescriptionOp(strings.TrimSpace(snapshot.Status)).Add(gtx.Ops)
+	return uikit.Inset{Left: 2, Right: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				size := gtx.Dp(6)
+				gtx.Constraints.Min = image.Pt(size, size)
+				gtx.Constraints.Max = image.Pt(size, size)
+				return s.roundedSurface(gtx, shapeFull, dotColor, func(gtx layout.Context) layout.Dimensions {
+					return layout.Dimensions{Size: image.Pt(size, size)}
+				})
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return uikit.Inset{Left: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return s.layoutLabel(gtx, label, textLabelSmall, font.Medium, textColor, 1)
+				})
+			}),
 		)
 	})
 }

@@ -27,9 +27,9 @@ type TranscriptInput struct {
 }
 
 type TranscriptChrome struct {
-	SecondaryContainer, OnSecondaryContainer color.NRGBA
-	Label                                    func(layout.Context, string, unit.Sp, font.Weight, color.NRGBA, int) layout.Dimensions
-	RoundedSurface                           func(layout.Context, unit.Dp, color.NRGBA, layout.Widget) layout.Dimensions
+	SurfaceContainerLow, OnSurfaceVariant color.NRGBA
+	Label                                 func(layout.Context, string, unit.Sp, font.Weight, color.NRGBA, int) layout.Dimensions
+	RoundedSurface                        func(layout.Context, unit.Dp, color.NRGBA, layout.Widget) layout.Dimensions
 }
 
 // LayoutTranscript owns the transcript viewport, scroll-follow policy, history
@@ -114,14 +114,14 @@ func (c *Component) LayoutTranscript(gtx layout.Context, input TranscriptInput) 
 }
 
 func (c *Component) LayoutHistoryBanner(gtx layout.Context, truncated bool, chrome TranscriptChrome) layout.Dimensions {
-	gtx.Constraints.Min.Y = gtx.Dp(40)
-	return chrome.RoundedSurface(gtx, unit.Dp(8), chrome.SecondaryContainer, func(gtx layout.Context) layout.Dimensions {
-		return layout.Inset{Top: 10, Bottom: 10, Left: 20, Right: 20}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	gtx.Constraints.Min.Y = gtx.Dp(32)
+	return chrome.RoundedSurface(gtx, unit.Dp(8), chrome.SurfaceContainerLow, func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Top: 7, Bottom: 7, Left: 12, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			message := "Loading session history…"
 			if truncated {
 				message = "Showing recent history; older entries were trimmed to keep the session responsive."
 			}
-			return chrome.Label(gtx, message, unit.Sp(14), font.Medium, chrome.OnSecondaryContainer, 2)
+			return chrome.Label(gtx, message, unit.Sp(12), font.Normal, chrome.OnSurfaceVariant, 2)
 		})
 	})
 }

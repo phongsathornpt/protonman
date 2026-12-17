@@ -77,6 +77,13 @@ and docked inspector. The sidebar owns the Protonman brand, project identity,
 and conversation tree; the header owns the active conversation title/workspace,
 agent and connection state, settings, and the inspector toggle.
 
+The vertical dividers beside the sidebar and docked inspector are draggable
+splitter handles with a horizontal-resize cursor. Users can widen or narrow the
+left and right panes (sidebar 180–360dp, inspector 280–520dp); the conversation
+column takes the remaining space and always keeps at least 420dp. Effective
+widths are clamped per window size, while the user's preferred widths are
+remembered for the running desktop session.
+
 When the active session has a Goal, a slim goal strip appears below the
 workspace header with the goal text and TODO completion progress. The Goal is
 no longer repeated inside the composer.
@@ -101,7 +108,7 @@ Images can be attached with the toolbar picker or by pasting a clipboard image (
 
 Settings opens as a centered modal with sidebar navigation for General, Model Providers, MCP Integrations, and About. The modal is fluid up to 920x660 and collapses its master-detail editors into list-to-editor drill-in navigation below 820dp.
 
-General exposes the Catppuccin theme swatches. Provider and MCP editors keep explicit Save/Cancel actions. Leaving a dirty editor, switching tabs, closing the modal, or pressing Escape surfaces an inline Stay/Discard unsaved-changes bar first. MCP arguments and environment variable names are edited as readable line-based text and converted back to the stored string lists; environment values are still read from the Protonman process environment and never persisted. Reconnect ACP remains in a sticky footer on the MCP page.
+General exposes the Catppuccin theme swatches. Provider and MCP editors keep explicit Save/Cancel actions. Saving a provider keeps its editor open, shows Saving… while the write is in flight and Saved after success, and leaves failures inline so Save can be pressed again; the API key field clears after a successful save. Leaving a dirty editor, switching tabs, closing the modal, or pressing Escape surfaces an inline Stay/Discard unsaved-changes bar first. MCP arguments and environment variable names are edited as readable line-based text and converted back to the stored string lists; environment values are still read from the Protonman process environment and never persisted. Reconnect ACP remains in a sticky footer on the MCP page.
 
 ## Permissions
 
@@ -131,9 +138,11 @@ Desktop reads durable session context through typed Protonman ACP extensions:
 - `protonman/session/memory` for workspace memory and global preferences
 - `protonman/session/memory/forget` to permanently remove wrong or harmful memory
 
-The inspector shows a persistent session summary header with goal/TODO progress,
-active model/reasoning, permission mode, and agent/connection status above its
-Plan, Memory, and Skills tabs. The Plan tab shows the Goal and Task Plan only;
+The inspector is hidden by default and can be opened from the shared workspace
+header or Cmd/Ctrl+I; when visible it docks beside the conversation if space
+allows and otherwise takes over the pane. It shows a persistent session summary
+header with goal/TODO progress, active model/reasoning, permission mode, and
+agent/connection status above its Plan, Memory, and Skills tabs. The Plan tab shows the Goal and Task Plan only;
 model/reasoning/mode controls live in the composer, so the inspector does not
 duplicate a runtime editor. Memory inspection is read-only. Opening the
 inspector does not record memory usage or trigger extraction.

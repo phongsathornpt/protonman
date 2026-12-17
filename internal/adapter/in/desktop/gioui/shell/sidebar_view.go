@@ -11,6 +11,7 @@ import (
 
 	"gioui.org/font"
 	"gioui.org/layout"
+	"gioui.org/unit"
 	"gioui.org/widget"
 
 	sidebarcomponent "github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/component/sidebar"
@@ -46,11 +47,11 @@ const (
 	sidebarPinnedHeaderRow = sidebarcomponent.PinnedHeaderRow
 )
 
-func (s *Shell) layoutSidebar(gtx layout.Context, snapshot controller.Snapshot) layout.Dimensions {
-	return s.sidebarData.Layout(gtx, s.sidebarViewInput(snapshot))
+func (s *Shell) layoutSidebar(gtx layout.Context, snapshot controller.Snapshot, width unit.Dp) layout.Dimensions {
+	return s.sidebarData.Layout(gtx, s.sidebarViewInput(snapshot, width))
 }
 
-func (s *Shell) sidebarViewInput(snapshot controller.Snapshot) sidebarcomponent.ViewInput {
+func (s *Shell) sidebarViewInput(snapshot controller.Snapshot, width unit.Dp) sidebarcomponent.ViewInput {
 	return sidebarcomponent.ViewInput{
 		Snapshot: sidebarcomponent.Snapshot{
 			State:          snapshot.State,
@@ -69,6 +70,7 @@ func (s *Shell) sidebarViewInput(snapshot controller.Snapshot) sidebarcomponent.
 			SetFilterMode: s.bind.SetFilterMode,
 		},
 		Chrome: s.sidebarChrome(),
+		Width:  width,
 	}
 }
 
