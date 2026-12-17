@@ -30,7 +30,7 @@ var iconSheetKinds = []IconKind{
 	KindCompose, KindFolder, KindArchive,
 	KindDiscord, KindBrandLogo, KindTerminal,
 	KindCheck, KindCopy, KindTrash, KindFilter,
-	KindImage, KindEdit, KindInfo, KindBolt, KindWarning,
+	KindImage, KindEdit, KindInfo, KindQuestion, KindBolt, KindWarning,
 	KindChevronLeft, KindEye, KindEyeOff,
 }
 

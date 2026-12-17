@@ -249,3 +249,105 @@ func TestElicitationRequestRoundTrip(t *testing.T) {
 		t.Fatalf("unexpected content: %v", respMap["content"])
 	}
 }
+
+func TestQuestionRequestMultiAnswerAuditSummary(t *testing.T) {
+	controller := newTestController()
+	controller.state.Sessions = []desktopstate.SessionState{{ID: "session-multi", Status: desktopstate.TaskRunning}}
+	controller.state.ActiveSessionID = "session-multi"
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	params := questionParams{
+		SessionID: "session-multi",
+		Questions: []desktopstate.QuestionItemState{
+			{Question: "First?", Options: []string{"A", "B"}},
+			{Question: "Second?", Options: []string{"X", "Y"}},
+		},
+	}
+	encoded, _ := json.Marshal(params)
+	request := acpclient.Request{
+		ID:     json.RawMessage(`"question-multi"`),
+		Method: requestQuestionMethod,
+		Params: encoded,
+	}
+	result := make(chan any, 1)
+	errs := make(chan error, 1)
+	go func() {
+		value, err := controller.handleQuestionRequestFrom(nil, ctx, request)
+		result <- value
+		errs <- err
+	}()
+
+	deadline := time.Now().Add(time.Second)
+	for {
+		controller.mu.RLock()
+		ready := len(controller.state.QuestionInbox) == 1
+		controller.mu.RUnlock()
+		if ready {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("multi question request was not projected into inbox")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	controller.mu.RLock()
+	reqID := controller.state.QuestionInbox[0].RequestID
+	controller.mu.RUnlock()
+
+	controller.ResolveQuestion(reqID, desktopstate.QuestionResponse{
+		Status: "answered",
+		Answers: []desktopstate.QuestionAnswerItem{
+			{Question: "First?", Answer: "A", SelectedOptions: []string{"A"}},
+			{Question: "Second?", Answer: "Y", SelectedOptions: []string{"Y"}},
+		},
+	})
+	select {
+	case err := <-errs:
+		if err != nil {
+			t.Fatalf("multi question handler error: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("multi question handler did not return")
+	}
+	value := <-result
+	resp, ok := value.(desktopstate.QuestionResponse)
+	if !ok || resp.Status != "answered" || len(resp.Answers) != 2 {
+		t.Fatalf("unexpected multi response: %#v", value)
+	}
+	controller.mu.RLock()
+	timeline := append([]desktopstate.TimelineItem(nil), controller.state.Sessions[0].Timeline...)
+	controller.mu.RUnlock()
+	if len(timeline) == 0 || timeline[0].Title != "Answered 2 questions" {
+		t.Fatalf("multi question audit timeline = %+v", timeline)
+	}
+}
+
+func TestCancelPendingQuestionForNewMessage(t *testing.T) {
+	controller := newTestController()
+	controller.state.Sessions = []desktopstate.SessionState{{
+		ID: "session-1", AgentID: ProtonmanAgentID, Status: desktopstate.TaskWaitingUser,
+	}}
+	controller.state.ActiveSessionID = "session-1"
+	controller.state.ActiveAgentID = ProtonmanAgentID
+	waiter := make(chan desktopstate.QuestionResponse, 1)
+	controller.questionWait = map[string]chan desktopstate.QuestionResponse{"question-key": waiter}
+	controller.state.QuestionInbox = []desktopstate.QuestionRequest{{
+		RequestID: "question-key", SessionID: "session-1", AgentID: ProtonmanAgentID,
+	}}
+
+	controller.mu.Lock()
+	cancelled := controller.cancelPendingQuestionsForNewMessageLocked("session-1", ProtonmanAgentID, "User sent a new message")
+	controller.mu.Unlock()
+	if !cancelled {
+		t.Fatal("pending question was not cancelled by the new message")
+	}
+	select {
+	case response := <-waiter:
+		if response.Status != "declined" || response.Answer != "User sent a new message" {
+			t.Fatalf("cancelled question response = %+v", response)
+		}
+	default:
+		t.Fatal("pending question waiter did not receive the decline")
+	}
+}

@@ -35,6 +35,7 @@ const (
 	KindTrash
 	KindEdit
 	KindInfo
+	KindQuestion
 	KindBolt
 	KindWarning
 	KindEye
@@ -79,6 +80,7 @@ var iconKindByName = map[Icon]IconKind{
 	IconPlus:         KindAdd,
 	IconEdit:         KindEdit,
 	IconInfo:         KindInfo,
+	IconQuestion:     KindQuestion,
 	IconBolt:         KindBolt,
 	IconWarning:      KindWarning,
 	IconEye:          KindEye,

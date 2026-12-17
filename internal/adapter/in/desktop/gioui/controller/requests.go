@@ -16,14 +16,17 @@ import (
 
 const acpErrorAuthRequired = -32000
 
-type acpAuthMethod struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
-	Type string `json:"type"`
+type ACPAuthMethod struct {
+	ID          string            `json:"id"`
+	Name        string            `json:"name"`
+	Type        string            `json:"type,omitempty"`
+	Description string            `json:"description,omitempty"`
+	Args        []string          `json:"args,omitempty"`
+	Env         map[string]string `json:"env,omitempty"`
 }
 
 type acpAgentFeatures struct {
-	AuthMethods                   []acpAuthMethod
+	AuthMethods                   []ACPAuthMethod
 	SupportsLoadSession           bool
 	SupportsAdditionalDirectories bool
 	SupportsSessionList           bool
@@ -70,12 +73,12 @@ type initializeACPResponse struct {
 			Logout json.RawMessage `json:"logout"`
 		} `json:"auth"`
 	} `json:"agentCapabilities"`
-	AuthMethods []acpAuthMethod `json:"authMethods"`
+	AuthMethods []ACPAuthMethod `json:"authMethods"`
 }
 
 func (r initializeACPResponse) features() acpAgentFeatures {
 	return acpAgentFeatures{
-		AuthMethods:                   slices.Clone(r.AuthMethods),
+		AuthMethods:                   cloneACPAuthMethods(r.AuthMethods),
 		SupportsLoadSession:           r.AgentCapabilities.LoadSession,
 		SupportsAdditionalDirectories: acpCapabilityObjectAdvertised(r.AgentCapabilities.SessionCapabilities.AdditionalDirectories),
 		SupportsSessionList:           acpCapabilityObjectAdvertised(r.AgentCapabilities.SessionCapabilities.List),
@@ -181,15 +184,11 @@ func acpConfigStringValue(value any) string {
 	return strings.TrimSpace(result)
 }
 
-func preferredACPAuthMethod(_ ACPAgentProfile, methods []acpAuthMethod) (acpAuthMethod, bool) {
-	isAgentMethod := func(method acpAuthMethod) bool {
-		methodType := strings.TrimSpace(method.Type)
-		return methodType == "" || methodType == "agent"
-	}
-	if len(methods) == 1 && strings.TrimSpace(methods[0].ID) != "" && isAgentMethod(methods[0]) {
+func preferredACPAuthMethod(_ ACPAgentProfile, methods []ACPAuthMethod) (ACPAuthMethod, bool) {
+	if len(methods) == 1 && strings.TrimSpace(methods[0].ID) != "" && methods[0].normalizedType() == "agent" {
 		return methods[0], true
 	}
-	return acpAuthMethod{}, false
+	return ACPAuthMethod{}, false
 }
 
 type acpRPCClient interface {
@@ -200,7 +199,7 @@ func createACPSession(
 	ctx context.Context,
 	client acpRPCClient,
 	profile ACPAgentProfile,
-	authMethods []acpAuthMethod,
+	authMethods []ACPAuthMethod,
 	params any,
 	result any,
 	onAuthenticating func(string),
@@ -233,7 +232,7 @@ func promptACPWithReauthentication(
 	ctx context.Context,
 	client acpRPCClient,
 	profile ACPAgentProfile,
-	authMethods []acpAuthMethod,
+	authMethods []ACPAuthMethod,
 	params any,
 	result any,
 	onAuthenticating func(string),
@@ -253,7 +252,7 @@ func promptACPWithReauthentication(
 	return client.Call(ctx, "session/prompt", params, result)
 }
 
-func authenticateACPMethod(ctx context.Context, client acpRPCClient, method acpAuthMethod, onAuthenticating func(string)) error {
+func authenticateACPMethod(ctx context.Context, client acpRPCClient, method ACPAuthMethod, onAuthenticating func(string)) error {
 	if onAuthenticating != nil {
 		onAuthenticating(method.Name)
 	}
