@@ -49,6 +49,10 @@ type TimelineItem struct {
 	// historical tool result. Historical outputs are shown expanded so the
 	// replayed data remains immediately inspectable.
 	Historical bool
+	// StartedAt/FinishedAt are runtime timestamps used to present tool
+	// durations. They are zero for historical/replayed items without timing.
+	StartedAt  time.Time
+	FinishedAt time.Time
 }
 
 // SubagentState is the desktop projection of a delegated agent participant.

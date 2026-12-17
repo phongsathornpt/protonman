@@ -14,6 +14,7 @@ import (
 	"gioui.org/unit"
 
 	inspectorcomponent "github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/component/inspector"
+	rightbarcomponent "github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/component/rightbar"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/component/uikit"
 )
 
@@ -75,7 +76,7 @@ func resolvePaneLayout(windowWidth unit.Dp, sidebarVisible, showInspector, inspe
 	sidebar = clampPaneWidth(sidebar, uikit.SidebarMinWidth, uikit.SidebarMaxWidth)
 	inspector := preferredInspector
 	if inspector <= 0 {
-		inspector = inspectorcomponent.PanelWidth
+		inspector = rightbarcomponent.PanelWidth
 	}
 	inspector = clampPaneWidth(inspector, uikit.InspectorMinWidth, uikit.InspectorMaxWidth)
 	if !sidebarVisible {
@@ -124,8 +125,8 @@ func resolvePaneLayout(windowWidth unit.Dp, sidebarVisible, showInspector, inspe
 
 func (s *Shell) resolvePanes(windowWidth unit.Dp) paneLayoutState {
 	sidebarVisible := s.sidebarData.Visible()
-	showInspector := s.inspectorComponent.ShouldShowForWidth(windowWidth, sidebarVisible)
-	docked := showInspector && inspectorcomponent.Docked(windowWidth, sidebarVisible)
+	showInspector := s.rightBarComponent.Open() || s.inspectorComponent.ShouldShowForWidth(windowWidth, sidebarVisible)
+	docked := showInspector && !s.rightBarComponent.Expanded() && inspectorcomponent.Docked(windowWidth, sidebarVisible)
 	panes := resolvePaneLayout(windowWidth, sidebarVisible, showInspector, docked, s.sidebarWidth, s.inspectorWidth)
 	return panes
 }
@@ -219,6 +220,7 @@ func (s *Shell) layoutPaneResizers(gtx layout.Context, panes paneLayoutState, wi
 			target = clampPaneWidth(target, uikit.InspectorMinWidth, maxWidth)
 			if target != s.inspectorWidth {
 				s.inspectorWidth = target
+				s.queueRightBarWidth()
 				gtx.Execute(op.InvalidateCmd{})
 			}
 		})

@@ -149,3 +149,58 @@ func TestDesktopPreferencesConcurrentWrites(t *testing.T) {
 		t.Fatalf("expected repo to have %d custom titles, got %d", goroutines, len(repoSnap.CustomTitles))
 	}
 }
+
+func TestDesktopPreferencesRightBarStatePersistsAndPrunes(t *testing.T) {
+	ctx := context.Background()
+	repo := &memoryPreferencesRepo{}
+	prefs := app.NewDesktopPreferences(repo)
+	if _, err := prefs.Load(ctx); err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	state := app.DesktopRightBarState{
+		Open:             true,
+		WidthDp:          412,
+		ViewMode:         "Tools",
+		ToolsFilter:      "Failed",
+		InspectorTab:     9,
+		ActiveTerminalID: "term-2",
+		ExpandedToolIDs:  []string{"t1", "t1", "", "t2", "too-long-" + string(make([]byte, 200))},
+		UserClosed:       true,
+	}
+	if err := prefs.SetRightBarState(ctx, "session-1", state); err != nil {
+		t.Fatalf("SetRightBarState: %v", err)
+	}
+	if err := prefs.SetRightBarState(ctx, "session-2", app.DesktopRightBarState{Open: false, UserClosed: true, ToolsCollapsed: true}); err != nil {
+		t.Fatalf("SetRightBarState session2: %v", err)
+	}
+	got := prefs.Snapshot().RightBar["session-1"]
+	if !got.Open || got.WidthDp != 412 || got.ViewMode != "tools" || got.ToolsFilter != "failed" || got.InspectorTab != 2 {
+		t.Fatalf("normalized state = %+v", got)
+	}
+	if got.UserClosed {
+		t.Fatal("open state must clear UserClosed")
+	}
+	if len(got.ExpandedToolIDs) != 2 || got.ExpandedToolIDs[0] != "t1" || got.ExpandedToolIDs[1] != "t2" {
+		t.Fatalf("expanded ids = %#v, want deduplicated bounded ids", got.ExpandedToolIDs)
+	}
+	snap := prefs.Snapshot()
+	snap.RightBar["session-1"].ExpandedToolIDs[0] = "mutated"
+	if prefs.Snapshot().RightBar["session-1"].ExpandedToolIDs[0] != "t1" {
+		t.Fatal("Snapshot leaked mutable right-bar slice")
+	}
+	if err := prefs.RemoveSession(ctx, "session-1"); err != nil {
+		t.Fatalf("RemoveSession: %v", err)
+	}
+	if _, ok := prefs.Snapshot().RightBar["session-1"]; ok {
+		t.Fatal("RemoveSession kept right-bar state")
+	}
+
+	// Bounded map: overflowing sessions drop deterministic old keys.
+	for i := 0; i < 140; i++ {
+		key := fmt.Sprintf("bulk-%03d", i)
+		_ = prefs.SetRightBarState(ctx, key, app.DesktopRightBarState{Open: true})
+	}
+	if count := len(prefs.Snapshot().RightBar); count > 128 {
+		t.Fatalf("right bar map len = %d, want <= 128", count)
+	}
+}

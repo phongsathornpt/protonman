@@ -1149,6 +1149,25 @@ func (c *controller) eventsForSessionUpdateLocked(payload sessionUpdatePayload, 
 		if !ok {
 			return desktopstate.Event{}, false
 		}
+		now := time.Now().UTC()
+		status := strings.ToLower(strings.TrimSpace(event.Item.Status))
+		if sess := desktopstateSessionPointer(&c.state, update.SessionID, update.AgentID); sess != nil {
+			for i := len(sess.Timeline) - 1; i >= 0; i-- {
+				previous := sess.Timeline[i]
+				if previous.ID != event.Item.ID || previous.Kind != desktopstate.TimelineTool {
+					continue
+				}
+				event.Item.StartedAt = previous.StartedAt
+				event.Item.FinishedAt = previous.FinishedAt
+				break
+			}
+		}
+		if event.Item.StartedAt.IsZero() && (update.Kind == "tool_call" && status != "failed" && status != "error" && status != "completed" || status == "running" || status == "in_progress") {
+			event.Item.StartedAt = now
+		}
+		if terminalToolStatus(status) && event.Item.FinishedAt.IsZero() && !event.Item.StartedAt.IsZero() {
+			event.Item.FinishedAt = now
+		}
 		return event, true
 	default:
 		return desktopstate.Event{}, false

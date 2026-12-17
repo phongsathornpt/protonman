@@ -7,15 +7,94 @@ import (
 	"sync"
 )
 
+// DesktopRightBarState is the per-session layout persistence for the right
+// activity bar. Zero values mean a fresh, closed bar with expanded sections;
+// UserClosed distinguishes an explicit close from a session that never opened.
+type DesktopRightBarState struct {
+	Open               bool     `json:"open,omitempty"`
+	WidthDp            float32  `json:"widthDp,omitempty"`
+	ViewMode           string   `json:"viewMode,omitempty"`
+	ToolsFilter        string   `json:"toolsFilter,omitempty"`
+	InspectorTab       int      `json:"inspectorTab,omitempty"`
+	ToolsCollapsed     bool     `json:"toolsCollapsed,omitempty"`
+	TerminalCollapsed  bool     `json:"terminalCollapsed,omitempty"`
+	InspectorCollapsed bool     `json:"inspectorCollapsed,omitempty"`
+	ToolsHidden        bool     `json:"toolsHidden,omitempty"`
+	TerminalHidden     bool     `json:"terminalHidden,omitempty"`
+	InspectorHidden    bool     `json:"inspectorHidden,omitempty"`
+	ActiveTerminalID   string   `json:"activeTerminalId,omitempty"`
+	ExpandedToolIDs    []string `json:"expandedToolIds,omitempty"`
+	ToolActivitySeen   bool     `json:"toolActivitySeen,omitempty"`
+	UserClosed         bool     `json:"userClosed,omitempty"`
+}
+
+// RightBar persistence bounds keep the desktop preference document small even
+// across long-lived workspaces with many sessions and expanded tool rows.
+const (
+	maxPersistedRightBarSessions = 128
+	maxPersistedExpandedTools    = 64
+	maxPersistedIDBytes          = 128
+)
+
+// NormalizeDesktopRightBarState bounds, validates, and clones a right bar state
+// before it is persisted or returned to a caller.
+func NormalizeDesktopRightBarState(state DesktopRightBarState) DesktopRightBarState {
+	switch strings.ToLower(strings.TrimSpace(state.ViewMode)) {
+	case "tools", "terminal", "inspector":
+		state.ViewMode = strings.ToLower(strings.TrimSpace(state.ViewMode))
+	default:
+		state.ViewMode = "overview"
+	}
+	switch strings.ToLower(strings.TrimSpace(state.ToolsFilter)) {
+	case "running", "failed":
+		state.ToolsFilter = strings.ToLower(strings.TrimSpace(state.ToolsFilter))
+	default:
+		state.ToolsFilter = "all"
+	}
+	state.InspectorTab = max(0, min(state.InspectorTab, 2))
+	if state.WidthDp < 0 || state.WidthDp != state.WidthDp {
+		state.WidthDp = 0
+	}
+	if state.WidthDp > 800 {
+		state.WidthDp = 800
+	}
+	state.ActiveTerminalID = strings.TrimSpace(state.ActiveTerminalID)
+	if len(state.ActiveTerminalID) > maxPersistedIDBytes {
+		state.ActiveTerminalID = state.ActiveTerminalID[:maxPersistedIDBytes]
+	}
+	expanded := make([]string, 0, min(len(state.ExpandedToolIDs), maxPersistedExpandedTools))
+	seen := make(map[string]struct{}, cap(expanded))
+	for _, id := range state.ExpandedToolIDs {
+		id = strings.TrimSpace(id)
+		if id == "" || len(id) > maxPersistedIDBytes {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		expanded = append(expanded, id)
+		if len(expanded) == maxPersistedExpandedTools {
+			break
+		}
+	}
+	state.ExpandedToolIDs = expanded
+	if state.Open {
+		state.UserClosed = false
+	}
+	return state
+}
+
 // DesktopPreferencesState holds desktop UI preferences such as pinned sessions,
 // custom session titles, and active sidebar filter mode.
 type DesktopPreferencesState struct {
-	PinnedSessions       []string            `json:"pinnedSessions,omitempty"`
-	CustomTitles         map[string]string   `json:"customTitles,omitempty"`
-	FilterMode           string              `json:"filterMode,omitempty"`
-	Theme                string              `json:"theme,omitempty"`
-	AgentDefaultModels   map[string]string   `json:"agentDefaultModels,omitempty"`
-	AgentAvailableModels map[string][]string `json:"agentAvailableModels,omitempty"`
+	PinnedSessions       []string                        `json:"pinnedSessions,omitempty"`
+	CustomTitles         map[string]string               `json:"customTitles,omitempty"`
+	FilterMode           string                          `json:"filterMode,omitempty"`
+	Theme                string                          `json:"theme,omitempty"`
+	AgentDefaultModels   map[string]string               `json:"agentDefaultModels,omitempty"`
+	AgentAvailableModels map[string][]string             `json:"agentAvailableModels,omitempty"`
+	RightBar             map[string]DesktopRightBarState `json:"rightBar,omitempty"`
 }
 
 // DesktopPreferencesRepository is the outbound port for persisting desktop preferences.
@@ -44,6 +123,7 @@ func NewDesktopPreferences(repository DesktopPreferencesRepository) *DesktopPref
 			Theme:                "system",
 			AgentDefaultModels:   make(map[string]string),
 			AgentAvailableModels: make(map[string][]string),
+			RightBar:             make(map[string]DesktopRightBarState),
 		},
 	}
 }
@@ -76,6 +156,27 @@ func (p *DesktopPreferences) Load(ctx context.Context) (DesktopPreferencesState,
 	}
 	if state.FilterMode == "" {
 		state.FilterMode = "all"
+	}
+	if state.RightBar == nil {
+		state.RightBar = make(map[string]DesktopRightBarState)
+	} else {
+		normalized := make(map[string]DesktopRightBarState, min(len(state.RightBar), maxPersistedRightBarSessions))
+		keys := make([]string, 0, len(state.RightBar))
+		for key := range state.RightBar {
+			keys = append(keys, key)
+		}
+		slices.Sort(keys)
+		if len(keys) > maxPersistedRightBarSessions {
+			keys = keys[len(keys)-maxPersistedRightBarSessions:]
+		}
+		for _, key := range keys {
+			key = strings.TrimSpace(key)
+			if key == "" || len(key) > 256 {
+				continue
+			}
+			normalized[key] = NormalizeDesktopRightBarState(state.RightBar[key])
+		}
+		state.RightBar = normalized
 	}
 	p.state = state
 	p.loaded = true
@@ -182,6 +283,42 @@ func (p *DesktopPreferences) SetTheme(ctx context.Context, theme string) error {
 	return p.save(ctx)
 }
 
+// SetRightBarState persists the layout state for one session. The map is
+// bounded and validated so malformed or stale entries cannot grow forever.
+func (p *DesktopPreferences) SetRightBarState(ctx context.Context, sessionKey string, state DesktopRightBarState) error {
+	if p == nil {
+		return nil
+	}
+	sessionKey = strings.TrimSpace(sessionKey)
+	if sessionKey == "" {
+		return nil
+	}
+	if len(sessionKey) > 256 {
+		sessionKey = sessionKey[:256]
+	}
+	state = NormalizeDesktopRightBarState(state)
+
+	p.mu.Lock()
+	if p.state.RightBar == nil {
+		p.state.RightBar = make(map[string]DesktopRightBarState)
+	}
+	if _, exists := p.state.RightBar[sessionKey]; !exists && len(p.state.RightBar) >= maxPersistedRightBarSessions {
+		keys := make([]string, 0, len(p.state.RightBar))
+		for key := range p.state.RightBar {
+			keys = append(keys, key)
+		}
+		slices.Sort(keys)
+		for len(p.state.RightBar) >= maxPersistedRightBarSessions && len(keys) > 0 {
+			delete(p.state.RightBar, keys[0])
+			keys = keys[1:]
+		}
+	}
+	p.state.RightBar[sessionKey] = state
+	p.mu.Unlock()
+
+	return p.save(ctx)
+}
+
 // RemoveSession cleans up any pinned state or custom title when a session is deleted.
 func (p *DesktopPreferences) RemoveSession(ctx context.Context, sessionID string) error {
 	if p == nil {
@@ -201,6 +338,12 @@ func (p *DesktopPreferences) RemoveSession(ctx context.Context, sessionID string
 	if p.state.CustomTitles != nil {
 		if _, exists := p.state.CustomTitles[sessionID]; exists {
 			delete(p.state.CustomTitles, sessionID)
+			changed = true
+		}
+	}
+	if p.state.RightBar != nil {
+		if _, exists := p.state.RightBar[sessionID]; exists {
+			delete(p.state.RightBar, sessionID)
 			changed = true
 		}
 	}
@@ -261,6 +404,7 @@ func (p *DesktopPreferences) cloneStateLocked() DesktopPreferencesState {
 		Theme:                p.state.Theme,
 		AgentDefaultModels:   make(map[string]string, len(p.state.AgentDefaultModels)),
 		AgentAvailableModels: make(map[string][]string, len(p.state.AgentAvailableModels)),
+		RightBar:             make(map[string]DesktopRightBarState, len(p.state.RightBar)),
 	}
 	for k, v := range p.state.CustomTitles {
 		cloned.CustomTitles[k] = v
@@ -270,6 +414,9 @@ func (p *DesktopPreferences) cloneStateLocked() DesktopPreferencesState {
 	}
 	for k, v := range p.state.AgentAvailableModels {
 		cloned.AgentAvailableModels[k] = slices.Clone(v)
+	}
+	for k, v := range p.state.RightBar {
+		cloned.RightBar[k] = NormalizeDesktopRightBarState(v)
 	}
 	if cloned.FilterMode == "" {
 		cloned.FilterMode = "all"

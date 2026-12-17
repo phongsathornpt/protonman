@@ -8,6 +8,7 @@ func TestIconVocabularyResolves(t *testing.T) {
 	icons := []Icon{
 		IconSidebar, IconInspector, IconSearch, IconFilter, IconImage, IconClose,
 		IconChevronDown, IconChevronLeft, IconChevronRight, IconChevronUp,
+		IconMaximize, IconRestore,
 		IconKebab, IconStar, IconSettings, IconCompose, IconEdit,
 		IconFolder, IconArchive, IconDiscord, IconTerminal,
 		IconInfo, IconQuestion, IconBolt, IconWarning, IconEye, IconEyeOff,

@@ -90,6 +90,12 @@ func MergeTimelineItem(previous, next TimelineItem) TimelineItem {
 	if previous.Historical {
 		next.Historical = true
 	}
+	if next.StartedAt.IsZero() {
+		next.StartedAt = previous.StartedAt
+	}
+	if next.FinishedAt.IsZero() {
+		next.FinishedAt = previous.FinishedAt
+	}
 	if next.Title == "" {
 		next.Title = previous.Title
 	}

@@ -26,7 +26,7 @@ import (
 // rate-limited matters more than reacting instantly.
 const themePollInterval = 10 * time.Second
 
-func Run(ctx context.Context, mcpIntegrations application.MCPIntegrations, preferences *application.DesktopPreferences) error {
+func Run(ctx context.Context, mcpIntegrations application.MCPIntegrations, preferences *application.DesktopPreferences, terminalServices ...*application.Terminals) error {
 	windowContext, cancel := context.WithCancel(ctx)
 	defer cancel()
 
@@ -44,7 +44,7 @@ func Run(ctx context.Context, mcpIntegrations application.MCPIntegrations, prefe
 		window.Perform(system.ActionClose)
 	}()
 
-	ctrl := controller.New(windowContext, window.Invalidate, mcpIntegrations, preferences)
+	ctrl := controller.New(windowContext, window.Invalidate, mcpIntegrations, preferences, terminalServices...)
 	defer ctrl.Close()
 
 	configuredTheme := uikit.NormalizeThemeMode(os.Getenv("PROTONMAN_GIO_THEME"))
@@ -113,6 +113,13 @@ func Run(ctx context.Context, mcpIntegrations application.MCPIntegrations, prefe
 		Authenticate:             ctrl.Authenticate,
 		Logout:                   ctrl.Logout,
 		RefreshAuthStatus:        ctrl.RefreshAuthStatus,
+		SaveRightBarState:        ctrl.SetRightBarState,
+		StartTerminal:            ctrl.StartTerminal,
+		WriteTerminal:            ctrl.WriteTerminal,
+		ResizeTerminal:           ctrl.ResizeTerminal,
+		KillTerminal:             ctrl.KillTerminal,
+		ClearTerminal:            ctrl.ClearTerminal,
+		CloseTerminal:            ctrl.CloseTerminal,
 	})
 
 	view.SetSystemDark(systemDark)

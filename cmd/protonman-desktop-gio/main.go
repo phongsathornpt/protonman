@@ -15,8 +15,10 @@ import (
 
 	desktopgio "github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui"
 	"github.com/phongsathornpt/protonman/internal/adapter/out/config"
+	terminaladapter "github.com/phongsathornpt/protonman/internal/adapter/out/terminal"
 	"github.com/phongsathornpt/protonman/internal/app"
 	"github.com/phongsathornpt/protonman/internal/base/buildinfo"
+	"github.com/phongsathornpt/protonman/internal/base/runtimepolicy"
 )
 
 // maybeStartPProf serves a loopback heap profile endpoint when
@@ -78,8 +80,19 @@ func main() {
 	maybeStartPProf()
 	integrations := app.NewMCPIntegrations(config.NewUserMCPIntegrationsStore(""))
 	preferences := app.NewDesktopPreferences(config.NewUserDesktopPreferencesStore(""))
+	terminals := app.NewTerminals(terminaladapter.NewPTYFactory(), app.TerminalPolicy{
+		MaxInstances:    runtimepolicy.TerminalMaxInstances,
+		DefaultCols:     runtimepolicy.TerminalDefaultCols,
+		DefaultRows:     runtimepolicy.TerminalDefaultRows,
+		MinCols:         runtimepolicy.TerminalMinCols,
+		MinRows:         runtimepolicy.TerminalMinRows,
+		MaxCols:         runtimepolicy.TerminalMaxCols,
+		MaxRows:         runtimepolicy.TerminalMaxRows,
+		ScrollbackLines: runtimepolicy.TerminalScrollbackLines,
+		ReadBufferBytes: runtimepolicy.TerminalReadBufferBytes,
+	})
 	go func() {
-		if err := desktopgio.Run(context.Background(), integrations, preferences); err != nil {
+		if err := desktopgio.Run(context.Background(), integrations, preferences, terminals); err != nil {
 			log.Fatal(err)
 		}
 		os.Exit(0)

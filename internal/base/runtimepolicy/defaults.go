@@ -43,6 +43,19 @@ const (
 	CheckpointMaxRetained                 = 128
 	CheckpointMaxBytes              int64 = 512 * 1024 * 1024
 	CheckpointMaxAge                      = 7 * 24 * time.Hour
+	// Desktop activity-bar terminal bounds. Interactive terminals live only
+	// for the app process and never retain unbounded output or scrollback.
+	TerminalMaxInstances    = 8
+	TerminalDefaultCols     = 80
+	TerminalDefaultRows     = 24
+	TerminalMinCols         = 20
+	TerminalMinRows         = 4
+	TerminalMaxCols         = 400
+	TerminalMaxRows         = 160
+	TerminalScrollbackLines = 200
+	TerminalReadBufferBytes = 32 * 1024
+	TerminalPasteMaxBytes   = 64 * 1024
+	TerminalMaxTitleBytes   = 64
 )
 
 const (
@@ -52,6 +65,7 @@ const (
 	AgentLifecycleEmitTimeout = 5 * time.Second
 	SandboxCommandWaitDelay   = 2 * time.Second
 	TerminalEmitTimeout       = 5 * time.Second
+	TerminalKillGrace         = 400 * time.Millisecond
 	ProtectionObserverTimeout = time.Second
 	ModelRetryMaxRetries      = 4
 	ModelRetryBackoffStep     = 5 * time.Second
