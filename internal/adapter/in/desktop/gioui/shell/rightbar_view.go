@@ -88,6 +88,7 @@ func (s *Shell) syncRightBar(snapshot controller.Snapshot) {
 	toolCount := countSessionTools(session)
 	if storageKey != s.rightBarSessionKey {
 		s.flushRightBarWidth()
+		s.pruneRightBarToolCounts(snapshot.State)
 		saved := snapshot.RightBarStates[storageKey]
 		state := rightBarStateFromApp(saved)
 		s.rightBarComponent.LoadState(storageKey, state)
@@ -123,6 +124,23 @@ func countSessionTools(session desktopstate.SessionState) int {
 		}
 	}
 	return count
+}
+
+// pruneRightBarToolCounts keeps the per-session activity counters bounded by
+// the live session set when the user switches away from deleted sessions.
+func (s *Shell) pruneRightBarToolCounts(state desktopstate.State) {
+	if len(s.rightBarToolCount) == 0 {
+		return
+	}
+	live := make(map[string]struct{}, len(state.Sessions))
+	for _, session := range state.Sessions {
+		live[controller.SessionStorageKey(state, session.Ref())] = struct{}{}
+	}
+	for key := range s.rightBarToolCount {
+		if _, ok := live[key]; !ok {
+			delete(s.rightBarToolCount, key)
+		}
+	}
 }
 
 func (s *Shell) handleRightBarStateChange(state rightbarcomponent.State) {

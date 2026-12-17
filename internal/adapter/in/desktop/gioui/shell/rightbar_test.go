@@ -85,6 +85,25 @@ func TestRightBarLoadsPersistedStateAndAutoOpensOnBusyToolActivity(t *testing.T)
 	}
 }
 
+func TestRightBarPrunesToolCountsForRemovedSessions(t *testing.T) {
+	view, _ := rightBarTestShell(nil)
+	sessionA := desktopstate.SessionState{ID: "session-a", AgentID: controller.ProtonmanAgentID, ProjectID: "project"}
+	sessionB := desktopstate.SessionState{ID: "session-b", AgentID: controller.ProtonmanAgentID, ProjectID: "project"}
+	view.syncRightBar(rightBarTestSnapshot(nil, sessionA, sessionB))
+	keyA := controller.SessionStorageKey(rightBarTestSnapshot(nil, sessionA).State, sessionA.Ref())
+	view.rightBarToolCount[keyA] = 3
+	view.rightBarToolCount["deleted-session"] = 9
+	// Switching to the remaining session prunes entries that no longer belong
+	// to any live session.
+	view.syncRightBar(rightBarTestSnapshot(nil, sessionB))
+	if _, ok := view.rightBarToolCount["deleted-session"]; ok {
+		t.Fatal("stale session counter was not pruned")
+	}
+	if _, ok := view.rightBarToolCount[keyA]; ok {
+		t.Fatal("removed session counter was not pruned")
+	}
+}
+
 func TestRightBarToggleAndPersistenceCallback(t *testing.T) {
 	view, savedCalls := rightBarTestShell(nil)
 	session := desktopstate.SessionState{ID: "session-a", AgentID: controller.ProtonmanAgentID, ProjectID: "project", Workspace: "/workspace"}

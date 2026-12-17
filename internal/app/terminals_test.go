@@ -214,6 +214,54 @@ func TestTerminalsKillRetainsExitStatusAndLimit(t *testing.T) {
 	}
 }
 
+func TestTerminalsReleasesProcessResourcesOnExit(t *testing.T) {
+	factory := &fakeTerminalFactory{}
+	service := NewTerminals(factory, testTerminalPolicy())
+	snap, err := service.Start("s", "/workspace", "", 0, 0)
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	proc := factory.last()
+	proc.exit(7)
+	waitFor(t, func() bool {
+		list := service.Snapshot("s")
+		return len(list) == 1 && !list[0].Running && list[0].HasExitCode && list[0].ExitCode == 7
+	})
+	// Simulate PTY EOF after the shell exits; the read loop must close the
+	// process resources even though the retained terminal stays listed.
+	_ = proc.outW.Close()
+	waitFor(t, func() bool {
+		proc.mu.Lock()
+		defer proc.mu.Unlock()
+		return proc.closed
+	})
+	// Killing an already exited terminal must not signal a potentially reused
+	// process id.
+	if err := service.Kill(snap.ID); err != nil {
+		t.Fatalf("Kill after exit: %v", err)
+	}
+	proc.mu.Lock()
+	killed := proc.killed
+	proc.mu.Unlock()
+	if killed {
+		t.Fatal("Kill signaled a terminal whose process had already exited")
+	}
+	service.Close(snap.ID)
+}
+
+func TestTerminalsCloseAllReleasesCallback(t *testing.T) {
+	factory := &fakeTerminalFactory{}
+	service := NewTerminals(factory, testTerminalPolicy())
+	service.SetOnChange(func() {})
+	service.CloseAll()
+	service.mu.Lock()
+	callback := service.onChange
+	service.mu.Unlock()
+	if callback != nil {
+		t.Fatal("CloseAll retained the change callback")
+	}
+}
+
 func TestTerminalsClearScrollback(t *testing.T) {
 	factory := &fakeTerminalFactory{}
 	service := NewTerminals(factory, testTerminalPolicy())

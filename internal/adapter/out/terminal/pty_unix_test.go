@@ -103,6 +103,45 @@ func terminalScreenContains(snapshot app.TerminalSnapshot, needle string) bool {
 	return contains(snapshot.Screen.Scrollback) || contains(snapshot.Screen.Viewport)
 }
 
+func TestPTYProcessKillAfterExitIsNoop(t *testing.T) {
+	if _, err := os.Stat("/bin/sh"); err != nil {
+		t.Skip("/bin/sh unavailable")
+	}
+	t.Setenv("SHELL", "/bin/sh")
+	proc, err := NewPTYFactory().StartTerminal(app.TerminalStartOptions{Cwd: t.TempDir(), Cols: 80, Rows: 24})
+	if err != nil {
+		t.Fatalf("StartTerminal: %v", err)
+	}
+	ptyProc, ok := proc.(*ptyProcess)
+	if !ok {
+		t.Fatalf("process type = %T, want *ptyProcess", proc)
+	}
+	defer ptyProc.Close()
+	go func() {
+		buf := make([]byte, 4096)
+		for {
+			if _, err := ptyProc.Read(buf); err != nil {
+				return
+			}
+		}
+	}()
+	if _, err := ptyProc.Write([]byte("exit\n")); err != nil {
+		t.Fatalf("Write: %v", err)
+	}
+	if _, err := ptyProc.Wait(); err != nil {
+		t.Fatalf("Wait: %v", err)
+	}
+	if err := ptyProc.Kill(); err != nil {
+		t.Fatalf("Kill after exit: %v", err)
+	}
+	ptyProc.mu.Lock()
+	killed, timer := ptyProc.killed, ptyProc.killTimer
+	ptyProc.mu.Unlock()
+	if killed || timer != nil {
+		t.Fatalf("Kill after exit mutated state: killed=%v timer=%v", killed, timer != nil)
+	}
+}
+
 func TestPTYTerminalServiceStreamsScreenOutput(t *testing.T) {
 	if _, err := os.Stat("/bin/sh"); err != nil {
 		t.Skip("/bin/sh unavailable")
