@@ -4,6 +4,7 @@ package shell
 
 import (
 	"github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/controller"
+	"github.com/phongsathornpt/protonman/internal/app"
 	desktopstate "github.com/phongsathornpt/protonman/internal/feature/desktop"
 )
 
@@ -42,6 +43,13 @@ type Bindings struct {
 	Authenticate             func(string)
 	Logout                   func()
 	RefreshAuthStatus        func()
+	SaveRightBarState        func(agentID, sessionID string, state app.DesktopRightBarState)
+	StartTerminal            func()
+	WriteTerminal            func(id string, data []byte)
+	ResizeTerminal           func(id string, cols, rows int)
+	KillTerminal             func(id string)
+	ClearTerminal            func(id string)
+	CloseTerminal            func(id string)
 }
 
 // withDefaults returns a copy of the bindings with every unset action replaced
@@ -134,6 +142,27 @@ func (b Bindings) withDefaults() Bindings {
 	}
 	if b.RefreshAuthStatus == nil {
 		b.RefreshAuthStatus = func() {}
+	}
+	if b.SaveRightBarState == nil {
+		b.SaveRightBarState = func(string, string, app.DesktopRightBarState) {}
+	}
+	if b.StartTerminal == nil {
+		b.StartTerminal = func() {}
+	}
+	if b.WriteTerminal == nil {
+		b.WriteTerminal = func(string, []byte) {}
+	}
+	if b.ResizeTerminal == nil {
+		b.ResizeTerminal = func(string, int, int) {}
+	}
+	if b.KillTerminal == nil {
+		b.KillTerminal = func(string) {}
+	}
+	if b.ClearTerminal == nil {
+		b.ClearTerminal = func(string) {}
+	}
+	if b.CloseTerminal == nil {
+		b.CloseTerminal = func(string) {}
 	}
 	return b
 }

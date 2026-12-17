@@ -19,6 +19,7 @@ import (
 
 	conversationcomponent "github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/component/conversation"
 	inspectorcomponent "github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/component/inspector"
+	rightbarcomponent "github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/component/rightbar"
 	runtimecomponent "github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/component/runtime"
 	settingscomponent "github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/component/settings"
 	sidebarcomponent "github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/component/sidebar"
@@ -74,6 +75,13 @@ type Shell struct {
 	toolDiffCache                uikit.BoundedCache[string, toolDiffCacheEntry]
 	numberedTextCache            uikit.BoundedCache[conversationCacheKey, toolTextCacheEntry]
 	inspectorComponent           *inspectorcomponent.Component
+	rightBarComponent            *rightbarcomponent.Component
+	rightBarSessionKey           string
+	rightBarAgentID              string
+	rightBarSessionID            string
+	rightBarToolCount            map[string]int
+	rightBarWidthDirty           bool
+	rightBarWidthDirtyAt         time.Time
 	inspectorToggle              widget.Clickable
 	settingsActionButton         widget.Clickable
 	authSignInButton             widget.Clickable
@@ -169,6 +177,8 @@ func New(theme *Theme, bind Bindings) *Shell {
 		conversationUI:               conversationcomponent.New(maxComposerDrafts),
 		sessionScrollPositions:       uikit.NewBoundedCache[desktopstate.SessionRef, layout.Position](maxComposerDrafts),
 		inspectorComponent:           inspectorcomponent.New(),
+		rightBarComponent:            rightbarcomponent.New(),
+		rightBarToolCount:            make(map[string]int),
 		settingsComponent:            settingscomponent.New(),
 		runtimeComponent:             runtimecomponent.New(),
 		conversationMarkdown:         newMarkdownRenderer(theme),
@@ -202,6 +212,7 @@ func New(theme *Theme, bind Bindings) *Shell {
 		codeCopyButtons:              make(map[string]*widget.Clickable),
 		codeCopiedAt:                 make(map[string]time.Time),
 	}
+	shell.rightBarComponent.SetChangeHandler(shell.handleRightBarStateChange)
 	shell.onSetThemeNow = func(next *Theme) {
 		shell.conversationMarkdown.Config.DefaultFont = next.TextFont(font.Normal)
 		shell.conversationMarkdown.Config.DefaultColor = next.Colors.OnSurface
@@ -228,6 +239,9 @@ func newMarkdownRenderer(theme *Theme) *markdown.Renderer {
 }
 
 func (s *Shell) handleGlobalShortcuts(gtx layout.Context, snapshot controller.Snapshot) {
+	if s.rightBarComponent != nil && s.rightBarComponent.TerminalFocused() {
+		return
+	}
 	for {
 		event, ok := gtx.Event(
 			key.Filter{Name: "B", Required: key.ModShortcut},
@@ -256,7 +270,7 @@ func (s *Shell) handleGlobalShortcuts(gtx layout.Context, snapshot controller.Sn
 			case "B":
 				s.sidebarData.ToggleVisible()
 			case "I":
-				s.inspectorComponent.ToggleForWidth(windowWidthDp(gtx), s.sidebarData.Visible())
+				s.toggleRightBar(windowWidthDp(gtx))
 			case "N":
 				if snapshot.Connection == controller.ConnectionConnected && !snapshot.CreatingSession {
 					s.bind.NewSession()
@@ -379,6 +393,7 @@ func (s *Shell) Layout(gtx layout.Context, snapshot controller.Snapshot) layout.
 	s.syncRevision = snapshot.Revision
 	s.syncSessionButtons(snapshot)
 	s.syncConversation(snapshot.State)
+	s.syncRightBar(snapshot)
 	s.syncRuntimeEditors(snapshot.State)
 	s.syncMCPIntegrationEditors(snapshot.State)
 	if s.focusComposerPending && !s.settingsComponent.IsOpen() {
@@ -421,6 +436,7 @@ func (s *Shell) Layout(gtx layout.Context, snapshot controller.Snapshot) layout.
 	if !s.settingsComponent.IsOpen() && !s.sidebarData.HasDeleteTarget() {
 		s.layoutPaneResizers(gtx, panes, windowWidth, dims.Size.Y)
 	}
+	s.maybePersistRightBarWidth(gtx)
 	if s.sidebarData.HasDeleteTarget() {
 		s.sidebarData.LayoutDeleteModal(gtx, s.sidebarViewInput(snapshot, panes.sidebarWidth))
 	}
@@ -469,15 +485,15 @@ func (s *Shell) layoutMainWithPanes(gtx layout.Context, snapshot controller.Snap
 			return s.layoutMainEmptyState(gtx, snapshot)
 		})
 	}
-	if panes.showInspector && !panes.inspectorDocked {
-		return s.layoutInspector(gtx, session, snapshot, true)
+	if panes.showInspector && (s.rightBarComponent.Expanded() || !panes.inspectorDocked) {
+		return s.layoutRightBar(gtx, session, snapshot, true)
 	}
 	if !panes.showInspector {
 		return s.layoutConversationPane(gtx, session, snapshot)
 	}
-	inspectorWidth := panes.inspectorWidth
-	if inspectorWidth <= 0 {
-		inspectorWidth = inspectorcomponent.PanelWidth
+	rightBarWidth := panes.inspectorWidth
+	if rightBarWidth <= 0 {
+		rightBarWidth = rightbarcomponent.PanelWidth
 	}
 	return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
@@ -487,7 +503,7 @@ func (s *Shell) layoutMainWithPanes(gtx layout.Context, snapshot controller.Snap
 			return s.layoutVerticalDivider(gtx)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return s.layoutInspectorFixed(gtx, session, snapshot, inspectorWidth, false)
+			return s.layoutRightBarFixed(gtx, session, snapshot, rightBarWidth, false)
 		}),
 	)
 }

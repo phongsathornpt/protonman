@@ -46,4 +46,18 @@ func TestUserDesktopPreferencesStore(t *testing.T) {
 	if loaded.FilterMode != "pinned" {
 		t.Fatalf("unexpected filterMode: %s", loaded.FilterMode)
 	}
+	loaded.RightBar = map[string]app.DesktopRightBarState{
+		"sess-abc": {Open: true, WidthDp: 420, ViewMode: "tools", ToolsFilter: "failed", InspectorTab: 1, ExpandedToolIDs: []string{"tool-1"}},
+	}
+	if err := store.Save(ctx, loaded); err != nil {
+		t.Fatalf("Save with right bar: %v", err)
+	}
+	reloaded, err := store.Load(ctx)
+	if err != nil {
+		t.Fatalf("Load with right bar: %v", err)
+	}
+	rb := reloaded.RightBar["sess-abc"]
+	if !rb.Open || rb.WidthDp != 420 || rb.ViewMode != "tools" || len(rb.ExpandedToolIDs) != 1 {
+		t.Fatalf("right bar preference did not round-trip: %+v", rb)
+	}
 }

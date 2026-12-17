@@ -49,7 +49,7 @@ func (s *Shell) baseChrome() uikit.Chrome {
 		SettingsIcon: func(gtx layout.Context, tint color.NRGBA) layout.Dimensions {
 			return uikit.LayoutActionIcon(gtx, uikit.KindSettings, 18, tint)
 		},
-		MonoFont: s.theme.TextFont,
+		MonoFont: s.theme.MonoFont,
 	}
 	s.chromeCache = chrome
 	s.chromeCacheTheme = s.theme

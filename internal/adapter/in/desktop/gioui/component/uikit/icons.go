@@ -25,6 +25,8 @@ const (
 	IconChevronLeft  Icon = "chevron-left"
 	IconChevronRight Icon = "chevron-right"
 	IconChevronUp    Icon = "chevron-up"
+	IconMaximize     Icon = "maximize"
+	IconRestore      Icon = "restore"
 	IconKebab        Icon = "kebab"
 	IconStar         Icon = "star"
 	IconSettings     Icon = "settings"

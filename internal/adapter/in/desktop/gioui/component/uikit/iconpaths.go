@@ -197,6 +197,30 @@ func desktopIconPath(ops *op.Ops, kind IconKind, size float32) clip.PathSpec {
 		g.move(6, 15)
 		g.lineTo(12, 9)
 		g.lineTo(18, 15)
+	case KindMaximize:
+		// Diagonal arrows expanding toward the top-right and bottom-left corners.
+		g.move(13.5, 10.5)
+		g.lineTo(20, 4)
+		g.move(15, 4.5)
+		g.lineTo(20, 4.5)
+		g.lineTo(20, 9.5)
+		g.move(10.5, 13.5)
+		g.lineTo(4, 20)
+		g.move(9, 19.5)
+		g.lineTo(4, 19.5)
+		g.lineTo(4, 14.5)
+	case KindRestore:
+		// Diagonal arrows collapsing back toward the panel center.
+		g.move(4.5, 19.5)
+		g.lineTo(9.5, 14.5)
+		g.move(4.5, 14.5)
+		g.lineTo(9.5, 14.5)
+		g.lineTo(9.5, 19.5)
+		g.move(19.5, 4.5)
+		g.lineTo(14.5, 9.5)
+		g.move(19.5, 9.5)
+		g.lineTo(14.5, 9.5)
+		g.lineTo(14.5, 4.5)
 	case KindKebab:
 		g.circle(12, 6.5, 1.6)
 		g.circle(12, 12, 1.6)

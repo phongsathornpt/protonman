@@ -132,10 +132,11 @@ The desktop application is structured as a native macOS 3-column split-view work
    - Non-diff tool executions rendered as compact step pills.
    - Dota-style attribute cards for delegated subagents (STR, AGI, INT) with 3dp left accent stripes.
    - Floating composer card: elevated container with 16dp corner radius (`shapeExtraLarge`) floating above the bottom, circular Apple-style action button (`↑` send / `■` stop), capsule context chips (Goal, Model), and multiline editor.
-4. **Right Inspector Drawer (336dp, collapsible)**:
-   - Recessed capsule segmented control tab bar (macOS `NSSegmentedControl` style) in `surfaceContainerLow` with an elevated active tab pill (`surface`).
-   - Docked tabs: `[Plan]`, `[Memory]`, and `[Skills]`. General application settings open separately from the sidebar.
-   - Grouped cards: 8dp rounded containers (`shapeMedium`) in `surfaceContainer` for Goal, session tasks (TODO checklist), Memory facts, and runtime settings.
+4. **Right Activity Bar (336dp default, 280–520dp draggable, collapsible, single-row focused views)**:
+   - Flat panel flush against the window edge (separated from the conversation by the 1px rail divider). Overview header: `Overview` title with a three-dot `Customize Sections` checkmark menu, plus maximize/close controls. No panel-wide search field and no persistent tab strip.
+   - Overview page: flat monochrome quick actions (`Review` with diff line stats, `Terminal` that starts a shell, `Plugins` with chevron), followed by recent tool rows with no separate Tools heading, then collapsible muted-title sections with count pills. Empty/hidden sections are omitted, expanded sections show up to four items plus `See all` only when overflowing, and the `Inspector` section previews goal, task plan, and memory/skills.
+   - Focused views each own a single compact header row starting with an `Overview` back button and ending with maximize/restore/close controls: `Review` (`Tools` title shown only here, filter dropdown with counts, session tool list with durations, inline output/diff details, copy, Show in transcript), `Terminal` (instance selector dropdown, `+ New`, kebab menu with Restart/Clear/Kill/Close terminal; full interactive local PTY shell with VT screen/colors/cursor, bounded scrollback, keyboard input and copy/paste), and `Inspector` (Plan/Memory/Skills dropdown embedding the existing panels). Below 304dp the back and `+ New` controls collapse to icon-only targets to preserve selector width.
+   - Per-session layout state persists in desktop preferences (including section collapse/visibility and active view); terminal processes and screen buffers are runtime-only and scoped to the session workspace. General application settings open separately from the sidebar.
 5. **Hairline Dividers**: 1px subtle dividers (`outlineVariant`) separate columns cleanly.
 
 ## Global Keyboard Shortcuts
@@ -143,7 +144,7 @@ The desktop application is structured as a native macOS 3-column split-view work
 | Shortcut | Action |
 | --- | --- |
 | `Ctrl/Cmd+B` | Toggle left sidebar visibility |
-| `Ctrl/Cmd+I` | Toggle right inspector drawer visibility |
+| `Ctrl/Cmd+I` | Toggle right activity bar visibility |
 | `Ctrl/Cmd+N` | Create a new session in the active workspace |
 | `Ctrl/Cmd+K` | Focus sidebar session search across all projects |
 | `F2` | Rename the active session |

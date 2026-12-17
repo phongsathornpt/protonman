@@ -87,6 +87,10 @@ type Snapshot struct {
 	ProviderModelsLoading map[string]bool
 	ProviderUpdating      bool
 	ProviderError         string
+	RightBarStates        map[string]app.DesktopRightBarState
+	Terminals             []app.TerminalSnapshot
+	TerminalActiveID      string
+	TerminalError         string
 }
 
 type SnapshotCache struct {
@@ -116,6 +120,10 @@ type controller struct {
 	status       string
 
 	preferences           *app.DesktopPreferences
+	rightBarStates        map[string]app.DesktopRightBarState
+	userTerminals         *app.Terminals
+	terminalActive        map[string]string
+	terminalError         string
 	pinnedSessions        []string
 	customTitles          map[string]string
 	agentDefaultModels    map[string]string
@@ -190,7 +198,7 @@ type controller struct {
 	bgTasks     sync.WaitGroup
 }
 
-func New(parent context.Context, onChange func(), integrations app.MCPIntegrations, preferences *app.DesktopPreferences) *controller {
+func New(parent context.Context, onChange func(), integrations app.MCPIntegrations, preferences *app.DesktopPreferences, terminalServices ...*app.Terminals) *controller {
 	ctx, cancel := context.WithCancel(parent)
 	profile := DefaultACPAgentProfile()
 	instance := &controller{
@@ -216,6 +224,8 @@ func New(parent context.Context, onChange func(), integrations app.MCPIntegratio
 		skillsRefresh:           newSessionRefreshTracker(skillsRefreshInterval),
 		mcpIntegrations:         integrations,
 		preferences:             preferences,
+		rightBarStates:          make(map[string]app.DesktopRightBarState),
+		terminalActive:          make(map[string]string),
 		pinnedSessions:          make([]string, 0),
 		customTitles:            make(map[string]string),
 		agentDefaultModels:      make(map[string]string),
@@ -225,6 +235,10 @@ func New(parent context.Context, onChange func(), integrations app.MCPIntegratio
 		filterMode:              "all",
 		sessionsLoading:         true,
 		theme:                   "system",
+	}
+	if len(terminalServices) > 0 && terminalServices[0] != nil {
+		instance.userTerminals = terminalServices[0]
+		instance.userTerminals.SetOnChange(instance.handleTerminalChange)
 	}
 	if integrations.Available() {
 		instance.loadMCPIntegrations()
@@ -343,6 +357,14 @@ func (c *controller) loadPreferences() {
 	if state.Theme != "" {
 		c.theme = state.Theme
 	}
+	if len(state.RightBar) > 0 {
+		if c.rightBarStates == nil {
+			c.rightBarStates = make(map[string]app.DesktopRightBarState, len(state.RightBar))
+		}
+		for key, value := range state.RightBar {
+			c.rightBarStates[key] = app.NormalizeDesktopRightBarState(value)
+		}
+	}
 	c.revision++
 }
 
@@ -371,6 +393,153 @@ func cloneCustomTitles(m map[string]string) map[string]string {
 	return out
 }
 
+func cloneRightBarStates(src map[string]app.DesktopRightBarState) map[string]app.DesktopRightBarState {
+	if len(src) == 0 {
+		return nil
+	}
+	out := make(map[string]app.DesktopRightBarState, len(src))
+	for key, value := range src {
+		out[key] = app.NormalizeDesktopRightBarState(value)
+	}
+	return out
+}
+
+// SetRightBarState updates and persists the activity-bar layout for a session.
+func (c *controller) SetRightBarState(agentID, sessionID string, state app.DesktopRightBarState) {
+	if c == nil {
+		return
+	}
+	state = app.NormalizeDesktopRightBarState(state)
+	c.mu.Lock()
+	session, ok := SessionByID(c.state, sessionID, agentID)
+	if !ok {
+		c.mu.Unlock()
+		return
+	}
+	storageKey := desktopSessionStorageKey(c.state, session.Ref())
+	if c.rightBarStates == nil {
+		c.rightBarStates = make(map[string]app.DesktopRightBarState)
+	}
+	c.rightBarStates[storageKey] = state
+	c.revision++
+	prefs := c.preferences
+	c.mu.Unlock()
+	if prefs != nil {
+		c.persistPreference(func(ctx context.Context) error {
+			return prefs.SetRightBarState(ctx, storageKey, state)
+		})
+	}
+}
+
+func (c *controller) handleTerminalChange() {
+	if c == nil {
+		return
+	}
+	c.lifecycleMu.Lock()
+	closed := c.closed
+	c.lifecycleMu.Unlock()
+	if closed {
+		return
+	}
+	c.mu.Lock()
+	c.revision++
+	c.mu.Unlock()
+	c.notify()
+}
+
+// StartTerminal starts a local interactive shell in the active session workspace.
+func (c *controller) StartTerminal() {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	session, ok := SessionByID(c.state, c.state.ActiveSessionID, c.state.ActiveAgentID)
+	service := c.userTerminals
+	storageKey := desktopSessionStorageKey(c.state, session.Ref())
+	c.mu.Unlock()
+	if service == nil {
+		c.setTerminalError("Terminal support is not available in this build")
+		return
+	}
+	if !ok || strings.TrimSpace(session.Workspace) == "" {
+		c.setTerminalError("Select a session with an authorized workspace to open a terminal")
+		return
+	}
+	started, err := service.Start(storageKey, strings.TrimSpace(session.Workspace), "", 0, 0)
+	if err != nil {
+		c.setTerminalError(compactError(err))
+		return
+	}
+	c.mu.Lock()
+	c.terminalError = ""
+	if c.terminalActive == nil {
+		c.terminalActive = make(map[string]string)
+	}
+	c.terminalActive[storageKey] = started.ID
+	c.revision++
+	c.mu.Unlock()
+	c.notify()
+}
+
+func (c *controller) setTerminalError(message string) {
+	c.mu.Lock()
+	c.terminalError = strings.TrimSpace(message)
+	c.revision++
+	c.mu.Unlock()
+	c.notify()
+}
+
+func (c *controller) WriteTerminal(id string, data []byte) {
+	if c == nil || c.userTerminals == nil || len(data) == 0 {
+		return
+	}
+	_ = c.userTerminals.Write(id, data)
+}
+
+func (c *controller) ResizeTerminal(id string, cols, rows int) {
+	if c == nil || c.userTerminals == nil {
+		return
+	}
+	_ = c.userTerminals.Resize(id, cols, rows)
+}
+
+func (c *controller) KillTerminal(id string) {
+	if c == nil || c.userTerminals == nil {
+		return
+	}
+	if err := c.userTerminals.Kill(id); err != nil {
+		c.setTerminalError(compactError(err))
+	}
+}
+
+func (c *controller) ClearTerminal(id string) {
+	if c == nil || c.userTerminals == nil {
+		return
+	}
+	if err := c.userTerminals.ClearScrollback(id); err != nil {
+		c.setTerminalError(compactError(err))
+	}
+}
+
+func (c *controller) CloseTerminal(id string) {
+	if c == nil || c.userTerminals == nil {
+		return
+	}
+	if err := c.userTerminals.Close(id); err != nil && err != app.ErrTerminalNotFound {
+		c.setTerminalError(compactError(err))
+		return
+	}
+	c.mu.Lock()
+	for key, active := range c.terminalActive {
+		if active == id {
+			delete(c.terminalActive, key)
+		}
+	}
+	c.revision++
+	c.mu.Unlock()
+	c.notify()
+}
+
 func (c *controller) Close() {
 	c.lifecycleMu.Lock()
 	if c.closed {
@@ -379,6 +548,9 @@ func (c *controller) Close() {
 	}
 	c.closed = true
 	c.lifecycleMu.Unlock()
+	if c.userTerminals != nil {
+		c.userTerminals.CloseAll()
+	}
 
 	c.mu.Lock()
 	client := c.client
@@ -435,6 +607,7 @@ func (c *controller) Snapshot() Snapshot {
 		return c.snapshotCache.value
 	}
 	c.snapshotCache = SnapshotCache{}
+	activeStorageKey := desktopSessionStorageKey(c.state, desktopstate.SessionRef{AgentID: c.state.ActiveAgentID, SessionID: c.state.ActiveSessionID})
 	snapshot := Snapshot{
 		State:                 desktopstate.ClonePresentationState(c.state),
 		Connection:            c.connection,
@@ -469,6 +642,9 @@ func (c *controller) Snapshot() Snapshot {
 		ProviderModelsLoading: cloneBoolMap(c.providerModelsLoading),
 		ProviderUpdating:      c.providerUpdating,
 		ProviderError:         c.providerError,
+		RightBarStates:        cloneRightBarStates(c.rightBarStates),
+		TerminalError:         c.terminalError,
+		TerminalActiveID:      c.terminalActive[activeStorageKey],
 	}
 	for agentID, model := range c.agentDefaultModels {
 		snapshot.AgentDefaultModels[agentID] = model
@@ -479,6 +655,9 @@ func (c *controller) Snapshot() Snapshot {
 	activeKey := desktopSessionStorageKey(snapshot.State, desktopstate.SessionRef{AgentID: snapshot.State.ActiveAgentID, SessionID: snapshot.State.ActiveSessionID})
 	if state, ok := c.histories[activeKey]; ok {
 		snapshot.HistoryState = state
+	}
+	if c.userTerminals != nil && snapshot.State.ActiveSessionID != "" {
+		snapshot.Terminals = c.userTerminals.Snapshot(activeKey)
 	}
 	c.snapshotCache.valid = true
 	c.snapshotCache.revision = c.revision
@@ -579,6 +758,9 @@ func (c *controller) SelectSessionForAgent(agentID, sessionID string) {
 		desktopstate.SessionRef{AgentID: c.state.ActiveAgentID, SessionID: c.state.ActiveSessionID},
 		desktopstate.SessionRef{AgentID: previousAgentID, SessionID: previousSessionID},
 	)
+	if previousSessionID != c.state.ActiveSessionID {
+		c.terminalError = ""
+	}
 	c.revision++
 	c.snapshotCache = SnapshotCache{}
 	activeSessionID := c.state.ActiveSessionID
@@ -697,6 +879,9 @@ func (c *controller) DeleteSession(sessionID string, agentIDs ...string) {
 		cancel()
 	}
 	c.closeSessionTerminals(sessionID)
+	if c.userTerminals != nil {
+		c.userTerminals.CloseSession(storageKey)
+	}
 
 	if c.preferences != nil {
 		_ = c.preferences.RemoveSession(c.ctx, storageKey)
@@ -729,6 +914,8 @@ func (c *controller) DeleteSession(sessionID string, agentIDs ...string) {
 	delete(c.historyStagingBytes, storageKey)
 	delete(c.historyStagingTruncated, storageKey)
 	delete(c.timelineBytes, storageKey)
+	delete(c.rightBarStates, storageKey)
+	delete(c.terminalActive, storageKey)
 
 	if c.preferences != nil {
 		snap := c.preferences.Snapshot()

@@ -73,16 +73,61 @@ Theme choices are applied immediately from settings and saved to preferences.
 ## Workspace shell
 
 The main pane uses a compact unified workspace header spanning the conversation
-and docked inspector. The sidebar owns the Protonman brand, project identity,
-and conversation tree; the header owns the active conversation title/workspace,
-agent and connection state, settings, and the inspector toggle.
+and the right activity bar. The sidebar owns the Protonman brand, project
+identity, and conversation tree; the header owns the active conversation
+title/workspace, agent and connection state, settings, and the activity-bar
+toggle (`Cmd/Ctrl+I`).
 
-The vertical dividers beside the sidebar and docked inspector are draggable
+The vertical dividers beside the sidebar and docked right bar are draggable
 splitter handles with a horizontal-resize cursor. Users can widen or narrow the
-left and right panes (sidebar 180–360dp, inspector 280–520dp); the conversation
-column takes the remaining space and always keeps at least 420dp. Effective
-widths are clamped per window size, while the user's preferred widths are
-remembered for the running desktop session.
+left and right panes (sidebar 180–360dp, right bar 280–520dp); the conversation
+column takes the remaining space and always keeps at least 420dp.
+
+### Right activity bar
+
+The right bar is a flat side panel flush with the window edge. Its Overview
+header shows the `Overview` title, a three-dot menu that opens `Customize
+Sections` with checkmarks to show or hide the `Tools`, `Terminal`, and
+`Inspector` sections, and maximize/close controls. There is no panel-wide
+search field.
+
+The Overview page presents `Review` (with aggregate diff line stats when
+available), `Terminal` (starts a new session terminal), and `Plugins` quick
+actions. Recent tool rows follow directly beneath the quick actions with no
+separate `Tools` heading; the `Tools` title lives once on the Review view
+header row. Terminal and Inspector stay collapsible sections with muted title
+pills; empty or hidden sections are omitted; expanded sections show up to four
+recent items and a `See all` action only when more items exist. The `Inspector`
+section previews the active goal, task plan progress, and memory and skill
+counts, linking into the matching Inspector tab.
+
+Every focused view replaces the overview with its own single compact header row
+rather than stacking a tab strip above the content. Headers use dedicated
+maximize/restore icons, and below 304dp the `Overview` back button and terminal
+`+ New` action collapse to icon-only controls so the selector keeps usable
+width:
+
+- `Review` (`tools`): `Overview` back button, the `Tools` title, an
+  All/Running/Failed filter dropdown with counts, maximize/close; lists session
+  tool calls with duration, inline output/diff detail, copy, and Show in
+  transcript.
+- `Terminal`: `Overview` back button, a terminal selector dropdown (status dot
+  and title), `+ New`, a kebab action menu (Restart, Clear, Kill, Close
+  terminal; Kill is disabled for exited shells), maximize/close; the PTY
+  viewport starts directly below with VT rendering, keyboard input,
+  copy/paste, bounded scrollback, and resize.
+- `Inspector`: `Overview` back button, a Plan/Memory/Skills dropdown,
+  maximize/close; embeds the existing Plan (Goal + Task Plan), Memory, and
+  Skills panels.
+
+Layout state is persisted per session in desktop preferences (open state,
+width, active view, tool filter, section collapse and visibility state, active
+terminal, inspector tab, expanded tools). New sessions start closed; the first
+live tool activity during a busy turn auto-opens the overview unless the user
+explicitly closed the bar. Terminal processes and scrollback are runtime-only
+and never persisted; session deletion and app shutdown terminate their process
+trees. The local terminal is separate from ACP reverse-request terminal
+handlers used by the agent.
 
 When the active session has a Goal, a slim goal strip appears below the
 workspace header with the goal text and TODO completion progress. The Goal is

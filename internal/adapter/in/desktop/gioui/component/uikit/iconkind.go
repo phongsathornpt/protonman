@@ -21,6 +21,8 @@ const (
 	KindChevronLeft
 	KindChevronRight
 	KindChevronUp
+	KindMaximize
+	KindRestore
 	KindKebab
 	KindStar
 	KindSettings
@@ -66,6 +68,8 @@ var iconKindByName = map[Icon]IconKind{
 	IconChevronLeft:  KindChevronLeft,
 	IconChevronRight: KindChevronRight,
 	IconChevronUp:    KindChevronUp,
+	IconMaximize:     KindMaximize,
+	IconRestore:      KindRestore,
 	IconKebab:        KindKebab,
 	IconStar:         KindStar,
 	IconSettings:     KindSettings,
