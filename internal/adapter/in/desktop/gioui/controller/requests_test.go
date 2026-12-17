@@ -51,7 +51,7 @@ func decodeACPResult(value any, result any) error {
 func TestCreateACPSessionAuthenticatesAndRetries(t *testing.T) {
 	client := &scriptedACPClient{}
 	profile := DefaultACPAgentProfile()
-	methods := []acpAuthMethod{
+	methods := []ACPAuthMethod{
 		{ID: "proton-auth", Name: "Sign in with Proton"},
 	}
 	var gotSession struct {
@@ -93,7 +93,7 @@ func TestCreateACPSessionAuthenticatesAndRetries(t *testing.T) {
 func TestPromptACPPassesThroughDirectly(t *testing.T) {
 	client := &scriptedACPClient{}
 	profile := DefaultACPAgentProfile()
-	methods := []acpAuthMethod{}
+	methods := []ACPAuthMethod{}
 	var result struct {
 		SessionID string `json:"sessionId"`
 	}
@@ -114,7 +114,7 @@ func TestPromptACPPassesThroughDirectly(t *testing.T) {
 func TestPromptACPReauthenticatesAndRetries(t *testing.T) {
 	client := &reauthScriptClient{}
 	profile := DefaultACPAgentProfile()
-	methods := []acpAuthMethod{{ID: "proton-auth", Name: "Sign in with Proton"}}
+	methods := []ACPAuthMethod{{ID: "proton-auth", Name: "Sign in with Proton"}}
 	var result struct {
 		StopReason string `json:"stopReason"`
 	}
@@ -197,7 +197,7 @@ func TestIsACPReauthenticationRequired(t *testing.T) {
 
 func TestPreferredACPAuthMethodDoesNotAuthenticateTerminalMethods(t *testing.T) {
 	profile := DefaultACPAgentProfile()
-	methods := []acpAuthMethod{{ID: "proton-auth", Name: "Sign in with Proton", Type: "terminal"}}
+	methods := []ACPAuthMethod{{ID: "proton-auth", Name: "Sign in with Proton", Type: "terminal"}}
 	if method, ok := preferredACPAuthMethod(profile, methods); ok {
 		t.Fatalf("selected terminal auth method %#v; Desktop cannot perform terminal auth", method)
 	}

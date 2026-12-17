@@ -13,6 +13,28 @@ import (
 	desktopstate "github.com/phongsathornpt/protonman/internal/feature/desktop"
 )
 
+func TestInitializeACPParamsAdvertisesTerminalAuthCapability(t *testing.T) {
+	params := initializeACPParams()
+	if params["protocolVersion"] != 1 {
+		t.Fatalf("protocolVersion = %#v, want 1", params["protocolVersion"])
+	}
+	capabilities, ok := params["clientCapabilities"].(map[string]any)
+	if !ok {
+		t.Fatalf("clientCapabilities = %#v", params["clientCapabilities"])
+	}
+	auth, ok := capabilities["auth"].(map[string]any)
+	if !ok {
+		t.Fatalf("auth capabilities = %#v", capabilities["auth"])
+	}
+	terminal, ok := auth["terminal"].(bool)
+	if !ok || terminal != supportsTerminalAuthentication() {
+		t.Fatalf("auth.terminal = %#v, want %t", auth["terminal"], supportsTerminalAuthentication())
+	}
+	if _, ok := capabilities["subagents"].(map[string]any); !ok {
+		t.Fatalf("subagents capability missing: %#v", capabilities)
+	}
+}
+
 func TestInitializeFeaturesParsesAllCapabilities(t *testing.T) {
 	var response initializeACPResponse
 	raw := `{
@@ -317,7 +339,7 @@ func TestAuthStatusNotificationAndNormalization(t *testing.T) {
 	active := true
 	payload, err := json.Marshal(acpAuthStatus{
 		State: "authenticated",
-		Accounts: []acpAuthAccount{{
+		Accounts: []ACPAuthAccount{{
 			Label: "Work", Description: "API key", Active: &active, Email: "dev@example.com",
 		}},
 	})

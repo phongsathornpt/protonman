@@ -29,6 +29,7 @@ import (
 
 const (
 	GeneralTab = iota
+	AuthenticationTab
 	ProvidersTab
 	MCPTab
 	AboutTab
@@ -42,7 +43,7 @@ const (
 	modalCompactWidthDp   = 820
 )
 
-var tabLabels = [...]string{"General", "Model Providers", "MCP Integrations", "About"}
+var tabLabels = [...]string{"General", "Authentication", "Model Providers", "MCP Integrations", "About"}
 
 // Chrome is the shared uikit surface; settings needs no extra primitives.
 type Chrome = uikit.Chrome
@@ -69,6 +70,9 @@ type Component struct {
 	themeButtons       map[string]*widget.Clickable
 	mcp                MCPWidgets
 	provider           ProviderWidgets
+	authMethodButtons  map[string]*widget.Clickable
+	authRefreshButton  widget.Clickable
+	authLogoutButton   widget.Clickable
 
 	aboutCopyButton widget.Clickable
 	aboutRepoButton widget.Clickable
@@ -156,11 +160,31 @@ func New() *Component {
 			ArgsEditor: widget.Editor{MaxLen: 4096}, EnvEditor: widget.Editor{MaxLen: 4096},
 			IntegrationButtons: make(map[string]*widget.Clickable),
 		},
+		authMethodButtons: make(map[string]*widget.Clickable),
 	}
 }
 
 func (c *Component) MCPWidgets() *MCPWidgets           { return &c.mcp }
 func (c *Component) ProviderWidgets() *ProviderWidgets { return &c.provider }
+
+// AuthMethodButton returns the clickable owned by the authentication method id.
+func (c *Component) AuthMethodButton(id string) *widget.Clickable {
+	button, ok := c.authMethodButtons[id]
+	if !ok {
+		button = new(widget.Clickable)
+		if c.authMethodButtons == nil {
+			c.authMethodButtons = make(map[string]*widget.Clickable)
+		}
+		c.authMethodButtons[id] = button
+	}
+	return button
+}
+
+// AuthRefreshButton returns the manual auth/status refresh action.
+func (c *Component) AuthRefreshButton() *widget.Clickable { return &c.authRefreshButton }
+
+// AuthLogoutButton returns the authentication sign-out action.
+func (c *Component) AuthLogoutButton() *widget.Clickable { return &c.authLogoutButton }
 
 func (c *Component) Show() { c.open = true }
 
@@ -453,7 +477,7 @@ func (c *Component) layoutContentPane(gtx layout.Context, input ViewInput, compa
 			if input.Content == nil {
 				return layout.Dimensions{}
 			}
-			if c.activeTab == GeneralTab || c.activeTab == AboutTab {
+			if c.activeTab == GeneralTab || c.activeTab == AuthenticationTab || c.activeTab == AboutTab {
 				scrollGtx := fillSettingsConstraints(gtx)
 				c.list.Axis = layout.Vertical
 				return c.list.Layout(scrollGtx, 1, func(gtx layout.Context, _ int) layout.Dimensions {
@@ -478,6 +502,8 @@ func (c *Component) layoutContentPane(gtx layout.Context, input ViewInput, compa
 
 func pageHeader(tab int) (string, string) {
 	switch tab {
+	case AuthenticationTab:
+		return "Authentication", "Review sign-in status, accounts, and available sign-in methods."
 	case ProvidersTab:
 		return "Model Providers", "Configure API keys, endpoints, and default models for LLM providers."
 	case MCPTab:

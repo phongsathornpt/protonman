@@ -10,10 +10,12 @@ import (
 	"gioui.org/font"
 	"gioui.org/io/semantic"
 	"gioui.org/layout"
+	"gioui.org/op"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 	"gioui.org/unit"
 
+	settingscomponent "github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/component/settings"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/component/uikit"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/controller"
 	desktopstate "github.com/phongsathornpt/protonman/internal/feature/desktop"
@@ -99,6 +101,14 @@ func (s *Shell) layoutTopBar(gtx layout.Context, snapshot controller.Snapshot, w
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 									return uikit.Inset{Right: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 										return s.layoutConnectionPill(gtx, snapshot)
+									})
+								}),
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									if snapshot.AuthState != "unauthenticated" {
+										return layout.Dimensions{}
+									}
+									return uikit.Inset{Right: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+										return s.layoutTopBarSignIn(gtx)
 									})
 								}),
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -323,4 +333,37 @@ func connectionStatusLabel(status string) string {
 		return "Action failed"
 	}
 	return compactInspectorText(status, 26)
+}
+
+func (s *Shell) layoutTopBarSignIn(gtx layout.Context) layout.Dimensions {
+	if s.authSignInButton.Clicked(gtx) {
+		s.openSettingsModalAt(settingscomponent.AuthenticationTab)
+		gtx.Execute(op.InvalidateCmd{})
+	}
+	semantic.Button.Add(gtx.Ops)
+	semantic.DescriptionOp("Sign in required · open Authentication settings").Add(gtx.Ops)
+	height := gtx.Dp(28)
+	gtx.Constraints.Min.Y = height
+	return s.authSignInButton.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		gtx.Constraints.Min.Y = height
+		background := s.theme.Colors.WarningContainer
+		foreground := s.theme.Colors.OnWarningContainer
+		if s.authSignInButton.Hovered() {
+			background = uikit.Darken(background, 0.08)
+		}
+		return s.roundedSurface(gtx, shapeFull, background, func(gtx layout.Context) layout.Dimensions {
+			return uikit.Inset{Top: 5, Bottom: 5, Left: 10, Right: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return uikit.LayoutActionIcon(gtx, uikit.KindWarning, 13, foreground)
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return uikit.Inset{Left: 5}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return s.layoutLabel(gtx, "Sign in", textLabelSmall, font.SemiBold, foreground, 1)
+						})
+					}),
+				)
+			})
+		})
+	})
 }

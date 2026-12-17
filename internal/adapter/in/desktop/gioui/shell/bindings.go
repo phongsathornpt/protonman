@@ -38,6 +38,9 @@ type Bindings struct {
 	DeleteProvider           func(string, func(error))
 	FetchProviderModels      func(string, string, string, string, func([]string, error))
 	RefreshProviders         func()
+	Authenticate             func(string)
+	Logout                   func()
+	RefreshAuthStatus        func()
 }
 
 // withDefaults returns a copy of the bindings with every unset action replaced
@@ -118,6 +121,15 @@ func (b Bindings) withDefaults() Bindings {
 	}
 	if b.RefreshProviders == nil {
 		b.RefreshProviders = func() {}
+	}
+	if b.Authenticate == nil {
+		b.Authenticate = func(string) {}
+	}
+	if b.Logout == nil {
+		b.Logout = func() {}
+	}
+	if b.RefreshAuthStatus == nil {
+		b.RefreshAuthStatus = func() {}
 	}
 	return b
 }

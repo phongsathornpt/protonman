@@ -109,6 +109,9 @@ func Run(ctx context.Context, mcpIntegrations application.MCPIntegrations, prefe
 		DeleteProvider:           ctrl.DeleteProvider,
 		FetchProviderModels:      ctrl.FetchProviderModels,
 		RefreshProviders:         ctrl.RefreshProvidersAsync,
+		Authenticate:             ctrl.Authenticate,
+		Logout:                   ctrl.Logout,
+		RefreshAuthStatus:        ctrl.RefreshAuthStatus,
 	})
 
 	view.SetSystemDark(systemDark)
