@@ -376,10 +376,17 @@ func (c *controller) finishQuestion(requestID, sessionID string, waiter chan des
 	})
 
 	var answerSummary string
-	if resp.Status == "answered" && strings.TrimSpace(resp.Answer) != "" {
-		answerSummary = "Answered: " + resp.Answer
-	} else {
+	switch {
+	case resp.Status != "answered":
 		answerSummary = "Declined question"
+	case strings.TrimSpace(resp.Answer) != "":
+		answerSummary = "Answered: " + resp.Answer
+	case len(resp.Answers) == 1:
+		answerSummary = "Answered: " + resp.Answers[0].Answer
+	case len(resp.Answers) > 1:
+		answerSummary = fmt.Sprintf("Answered %d questions", len(resp.Answers))
+	default:
+		answerSummary = "Answered"
 	}
 	qTitle := "Question"
 	if len(question.Questions) > 0 && question.Questions[0].Question != "" {

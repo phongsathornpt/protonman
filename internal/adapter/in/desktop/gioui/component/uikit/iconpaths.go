@@ -5,6 +5,7 @@ package uikit
 import (
 	"image"
 	"image/color"
+	"math"
 
 	"gioui.org/f32"
 	"gioui.org/layout"
@@ -111,6 +112,14 @@ func (g iconPainter) circle(cx, cy, radius float32) {
 	g.path.MoveTo(g.pt(cx+radius, cy))
 	g.path.ArcTo(center, center, 6.283185)
 	g.close()
+}
+
+func (g iconPainter) arc(cx, cy, radius, startAngle, sweep float32) {
+	startX := cx + radius*float32(math.Cos(float64(startAngle)))
+	startY := cy + radius*float32(math.Sin(float64(startAngle)))
+	g.path.MoveTo(g.pt(startX, startY))
+	center := g.pt(cx, cy)
+	g.path.ArcTo(center, center, sweep)
 }
 
 func (g iconPainter) roundedRect(x1, y1, x2, y2, radius float32) {
@@ -307,6 +316,17 @@ func desktopIconPath(ops *op.Ops, kind IconKind, size float32) clip.PathSpec {
 		g.circle(12, 12, 8.5)
 		g.circle(12, 7.5, 0.9)
 		g.line(12, 11, 12, 16.5)
+	case KindQuestion:
+		// Broken circular agent prompt ring with a question mark, matching the
+		// Antigravity question card glyph (the host overlays the accent dot).
+		g.arc(12, 12, 8.4, -0.75, 5.6)
+		g.move(9.5, 9.6)
+		g.quadTo(9.8, 7.2, 12.0, 7.2)
+		g.quadTo(14.6, 7.2, 14.6, 9.4)
+		g.quadTo(14.6, 10.8, 13.2, 11.8)
+		g.quadTo(12.1, 12.5, 12.1, 14.1)
+		g.lineTo(12.1, 14.7)
+		g.circle(12.1, 17.2, 0.85)
 	case KindBolt:
 		g.move(13.5, 3)
 		g.lineTo(5.5, 13.5)

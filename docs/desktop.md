@@ -114,12 +114,19 @@ General exposes the Catppuccin theme swatches. Authentication shows the ACP auth
 
 ACP reverse requests are rendered inline and added to a cross-session permission inbox. Permission decisions are returned using the original JSON-RPC request ID and ACP permission option ID.
 
-Permission and question requests share unified structured request cards: a header
-with icon, title, and risk badge; a monospace command block with copy; full-width
-option rows with keyboard hints; and primary/secondary actions. Question cards
-use real radio/checkbox indicators, a Recommended badge, custom answer input,
-and Decline/Submit actions. Permission modes are Ask (default), Plan
-(read-only), and Always Approve.
+Permission and question requests share unified structured request cards with
+monospace command blocks, copy actions, and clear primary/secondary actions.
+Question cards follow the Antigravity interaction model: the current question
+renders above the composer as a flat numbered list, with the recommended answer
+listed first and labeled `(Recommended)`, an inline `Other (write your answer)`
+row as the last option, and right-aligned Skip / Submit (or Next/Back for
+multi-question interviews) controls. The header carries collapse and close
+actions; collapsing leaves just the question line, while close cancels the
+questionnaire. The composer stays editable while a question is open and sending
+a new message automatically declines and supersedes the open question. Digit
+keys select options (or focus the Other field), arrow keys move between bundled
+questions, Enter advances or submits, and Escape skips/declines. Permission
+modes are Ask (default), Plan (read-only), and Always Approve.
 
 ## Tool and subagent activity
 

@@ -125,6 +125,7 @@ type Shell struct {
 	permissionRawClickable       map[string]*widget.Clickable
 	permissionCopyButtons        map[string]*widget.Clickable
 	questionStates               map[string]*questionInteractionState
+	activeQuestionRequestID      string
 	activeSessionID              string
 	activeSessionAgentID         string
 	syncRevision                 uint64
@@ -484,14 +485,21 @@ func (s *Shell) layoutConversationPane(gtx layout.Context, session desktopstate.
 		}))
 	}
 
-	if question := activeQuestion(snapshot.State, session.ID, session.AgentID); question != nil {
+	question := activeQuestion(snapshot.State, session.ID, session.AgentID)
+	if question == nil {
+		if s.activeQuestionRequestID != "" {
+			delete(s.questionStates, s.activeQuestionRequestID)
+			s.activeQuestionRequestID = ""
+		}
+	} else {
+		s.activeQuestionRequestID = question.RequestID
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			if gtx.Constraints.Max.X > 0 {
 				gtx.Constraints.Min.X = gtx.Constraints.Max.X
 			}
 			return layout.Stack{Alignment: layout.Center}.Layout(gtx, layout.Stacked(func(gtx layout.Context) layout.Dimensions {
 				gtx.Constraints.Min = image.Point{}
-				gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(uikit.ConversationContentMaxWidth))
+				gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(uikit.ComposerMaxWidth))
 				return uikit.Inset{Top: 4, Bottom: 4, Left: 16, Right: 16}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					return s.layoutQuestionPanel(gtx, snapshot.State, *question)
 				})
