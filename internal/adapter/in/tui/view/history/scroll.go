@@ -152,6 +152,9 @@ func sameHistoryCell(left, right HistoryCell) bool {
 	case *ExecCell:
 		r, ok := right.(*ExecCell)
 		return ok && l == r
+	case *HistoricalToolCell:
+		r, ok := right.(*HistoricalToolCell)
+		return ok && l == r
 	case *AgentRunCell:
 		r, ok := right.(*AgentRunCell)
 		return ok && l == r

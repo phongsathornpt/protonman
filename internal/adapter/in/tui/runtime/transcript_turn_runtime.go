@@ -11,6 +11,7 @@ import (
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/toolview"
 	"github.com/phongsathornpt/protonman/internal/adapter/out/model"
 	"github.com/phongsathornpt/protonman/internal/app"
+	coreconv "github.com/phongsathornpt/protonman/internal/core/conversation"
 	corememory "github.com/phongsathornpt/protonman/internal/core/memory"
 	"github.com/phongsathornpt/protonman/internal/core/tool"
 	"github.com/phongsathornpt/protonman/pkg/proton-sdk/domain"
@@ -226,7 +227,11 @@ func (m *bubbleModel) loadInitialMessages(messages []model.Message) {
 			}
 		case model.RoleAssistant:
 			if text != "" {
-				state.Append(&tuihistory.AssistantCell{Text: message.Content})
+				if historical, ok := coreconv.ParseHistoricalToolResult(message.Content); ok {
+					state.Append(&tuihistory.HistoricalToolCell{Name: historical.Name, Text: historical.Text, Status: historical.Status, Icons: m.icons})
+				} else {
+					state.Append(&tuihistory.AssistantCell{Text: message.Content})
+				}
 			}
 		case model.RoleTool:
 			if text != "" || message.ToolName != "" {

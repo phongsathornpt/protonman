@@ -133,9 +133,13 @@ modes are Ask (default), Plan (read-only), and Always Approve.
 Tool calls are normalized into reducer-owned timeline items keyed by `toolCallId`
 rather than appended as raw log text. Consecutive tool calls and delegated-agent
 updates are grouped into collapsible Activity cards in the transcript, with a
-step/tool summary and running/failed status. Delegated agents are rendered as
-STRENGTH, AGILITY, and INTELLIGENCE participants from structured Protonman ACP
-updates.
+step/tool summary and running/failed status. Legacy persisted
+`Historical tool <name> result:` messages replayed during `session/load` are
+recognized as historical tool items: they render as standalone compact
+disclosure rows with a one-line monospace preview, expanding inline to
+tab-aligned output instead of raw assistant prose.
+Delegated agents are rendered as STRENGTH, AGILITY, and INTELLIGENCE
+participants from structured Protonman ACP updates.
 
 ## Goal, TODO, and memory
 

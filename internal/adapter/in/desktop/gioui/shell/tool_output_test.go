@@ -66,6 +66,80 @@ func TestDiffToolItemKeepsExplicitExpansion(t *testing.T) {
 	}
 }
 
+func TestHistoricalToolsRenderAsStandaloneRows(t *testing.T) {
+	session := desktopstate.SessionState{
+		ID: "s1",
+		Timeline: []desktopstate.TimelineItem{
+			{ID: "u1", Kind: desktopstate.TimelineUser, Text: "smell disk space"},
+			{ID: "h1", Kind: desktopstate.TimelineTool, Title: "bash", Status: "completed", Text: "Filesystem Size Used\n/dev/disk3s1 228Gi", Historical: true},
+			{ID: "h2", Kind: desktopstate.TimelineTool, Title: "bash", Status: "completed", Text: "129G\t/Users/gg", Historical: true},
+		},
+	}
+
+	rows := buildTranscriptRows(session)
+	if len(rows) != 3 {
+		t.Fatalf("rows = %d, want user + 2 standalone historical tools: %#v", len(rows), rows)
+	}
+	for index := 1; index < len(rows); index++ {
+		if rows[index].kind != transcriptRowTool || rows[index].index != index {
+			t.Fatalf("row %d = %#v, want standalone tool row", index, rows[index])
+		}
+	}
+}
+
+func TestHistoricalToolCompactDisclosureTogglesInlineOutput(t *testing.T) {
+	sh := New(NewTheme("dark"), Bindings{})
+	gtx, _, _ := layoutTestContext(800, 600)
+	gtx.Constraints = layout.Constraints{Max: image.Pt(800, 600)}
+
+	item := desktopstate.TimelineItem{
+		Kind:       desktopstate.TimelineTool,
+		ID:         "tool-historical",
+		Title:      "bash",
+		Status:     "completed",
+		Text:       "Filesystem Size Used\n/dev/disk3s1 228Gi 203Gi",
+		Historical: true,
+	}
+	collapsed := sh.layoutToolItem(gtx, "session-1", 0, item, sh.theme.Colors.OnSurface)
+	sh.toolExpandButtons["tool-historical"].Click()
+	expanded := sh.layoutToolItem(gtx, "session-1", 0, item, sh.theme.Colors.OnSurface)
+	if expanded.Size.Y <= collapsed.Size.Y {
+		t.Fatalf("expanded historical tool height = %d, collapsed = %d; click should reveal output", expanded.Size.Y, collapsed.Size.Y)
+	}
+}
+
+func TestHistoricalToolPreviewUsesFirstLine(t *testing.T) {
+	if got := historicalToolPreview("129G\t/Users/gg\n 36G\t/Users/gg/Library\n"); got != "129G /Users/gg" {
+		t.Fatalf("preview = %q, want first tab-aligned line", got)
+	}
+	if got := historicalToolPreview(" \n\t\n"); got != "No output" {
+		t.Fatalf("empty preview = %q, want No output", got)
+	}
+}
+
+func TestHistoricalDiffDefaultsExpanded(t *testing.T) {
+	sh := New(NewTheme("dark"), Bindings{})
+	gtx, _, _ := layoutTestContext(800, 600)
+	gtx.Constraints = layout.Constraints{Max: image.Pt(800, 600)}
+
+	item := desktopstate.TimelineItem{
+		Kind:       desktopstate.TimelineTool,
+		ID:         "tool-historical-diff",
+		Title:      "edit",
+		Status:     "completed",
+		Text:       "diff --git a/main.go b/main.go\n@@ -1,1 +1,1 @@\n-old\n+new",
+		Historical: true,
+	}
+	collapsed := item
+	collapsed.Historical = false
+
+	got := sh.layoutToolItem(gtx, "session-1", 0, item, sh.theme.Colors.OnSurface)
+	baseline := sh.layoutToolItem(gtx, "session-1", 0, collapsed, sh.theme.Colors.OnSurface)
+	if got.Size.Y <= baseline.Size.Y {
+		t.Fatalf("historical diff height = %d, collapsed = %d; historical diff should default expanded", got.Size.Y, baseline.Size.Y)
+	}
+}
+
 func TestToolOutputWindowPagesClampAndAdvance(t *testing.T) {
 	text := strings.Repeat("x", int(messagePageBytes)*2+16)
 
