@@ -15,6 +15,7 @@ import (
 
 	"gioui.org/layout"
 	"gioui.org/op"
+	"gioui.org/unit"
 	"gioui.org/widget"
 
 	"github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/component/uikit"
@@ -175,6 +176,9 @@ type ViewInput struct {
 	Snapshot Snapshot
 	Actions  Actions
 	Chrome   Chrome
+	// Width optionally pins the sidebar allocation in dp. Zero keeps the
+	// responsive default width.
+	Width unit.Dp
 }
 
 // Component owns sidebar projection caches, Gio widgets, interaction state,

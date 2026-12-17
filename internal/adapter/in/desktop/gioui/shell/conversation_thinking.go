@@ -4,6 +4,7 @@ package shell
 
 import (
 	"fmt"
+	"image/color"
 	"strings"
 
 	"gioui.org/font"
@@ -96,53 +97,43 @@ func (s *Shell) layoutThinkingBlock(gtx layout.Context, key conversationCacheKey
 		chevron = uikit.KindChevronDown
 	}
 
-	headerBg := s.theme.Colors.SurfaceContainerLow
-	headerBorder := s.theme.Colors.OutlineVariant
-	if btn.Hovered() {
-		headerBg = s.theme.Colors.SurfaceContainerHigh
-		headerBorder = s.theme.Colors.Tertiary
-	}
-
-	return uikit.Inset{Bottom: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return btn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return s.roundedBorderSurface(gtx, shapeMedium, headerBg, headerBorder, 1, func(gtx layout.Context) layout.Dimensions {
-						return uikit.Inset{Top: 6, Bottom: 6, Left: 10, Right: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return uikit.LayoutActionIcon(gtx, uikit.KindStar, 14, s.theme.Colors.Tertiary)
-								}),
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return uikit.Inset{Left: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-										return s.layoutLabel(gtx, statusLabel, textLabelMedium, font.Medium, s.theme.Colors.Tertiary, 1)
-									})
-								}),
-								layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-									return layout.Spacer{}.Layout(gtx)
-								}),
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return uikit.LayoutActionIcon(gtx, chevron, 12, s.theme.Colors.OnSurfaceVariant)
-								}),
-							)
-						})
-					})
-				})
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				if !expanded || strings.TrimSpace(parsed.thinkingText) == "" {
-					return layout.Dimensions{}
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return btn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				hoverBg := color.NRGBA{}
+				if btn.Hovered() {
+					hoverBg = s.theme.Colors.SurfaceContainerLow
 				}
-				return uikit.Inset{Top: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return s.roundedBorderSurface(gtx, shapeSmall, s.theme.Colors.SurfaceContainerLowest, s.theme.Colors.OutlineVariant, 1, func(gtx layout.Context) layout.Dimensions {
-						return uikit.Inset{Top: 8, Bottom: 8, Left: 12, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return s.layoutLabel(gtx, thinkingText, textBodySmall, font.Normal, s.theme.Colors.OnSurfaceVariant, 0)
-						})
+				return s.roundedSurface(gtx, uikit.ShapeSmall, hoverBg, func(gtx layout.Context) layout.Dimensions {
+					return uikit.Inset{Top: 4, Bottom: 4, Left: 6, Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return uikit.LayoutActionIcon(gtx, uikit.KindStar, 12, s.theme.Colors.OnSurfaceVariant)
+							}),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return uikit.Inset{Left: 7}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+									return s.layoutLabel(gtx, statusLabel, textLabelSmall, font.Normal, s.theme.Colors.OnSurfaceVariant, 1)
+								})
+							}),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return uikit.Inset{Left: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+									return uikit.LayoutActionIcon(gtx, chevron, 11, s.theme.Colors.OnSurfaceVariant)
+								})
+							}),
+						)
 					})
 				})
-			}),
-		)
-	})
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if !expanded || strings.TrimSpace(parsed.thinkingText) == "" {
+				return layout.Dimensions{}
+			}
+			return uikit.Inset{Top: 2, Bottom: 4, Left: 19, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return s.layoutLabel(gtx, thinkingText, textBodySmall, font.Normal, s.theme.Colors.OnSurfaceVariant, 0)
+			})
+		}),
+	)
 }
 
 func (s *Shell) layoutActiveThinkingIndicator(gtx layout.Context, session desktopstate.SessionState) layout.Dimensions {
@@ -151,20 +142,16 @@ func (s *Shell) layoutActiveThinkingIndicator(gtx layout.Context, session deskto
 		label = "Thinking and working (reasoning: " + session.Runtime.Reasoning + ")…"
 	}
 
-	return uikit.Inset{Top: 6, Bottom: 10, Left: 16, Right: 16}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return s.roundedSurface(gtx, shapeFull, s.theme.Colors.PrimaryContainer, func(gtx layout.Context) layout.Dimensions {
-			return uikit.Inset{Top: 6, Bottom: 6, Left: 14, Right: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return uikit.LayoutActionIcon(gtx, uikit.KindStar, 14, s.theme.Colors.OnPrimaryContainer)
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return uikit.Inset{Left: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return s.layoutLabel(gtx, label, textLabelMedium, font.Medium, s.theme.Colors.OnPrimaryContainer, 1)
-						})
-					}),
-				)
-			})
-		})
+	return uikit.Inset{Top: 6, Bottom: 8, Left: 16, Right: 16}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return uikit.LayoutActionIcon(gtx, uikit.KindStar, 12, s.theme.Colors.Secondary)
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return uikit.Inset{Left: 7}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return s.layoutLabel(gtx, label, textLabelSmall, font.Normal, s.theme.Colors.OnSurfaceVariant, 1)
+				})
+			}),
+		)
 	})
 }

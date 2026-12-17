@@ -6,16 +6,16 @@ import "testing"
 
 func TestVisibilityOverrideAndSessionReset(t *testing.T) {
 	component := New()
-	if !component.ShouldShowForWidth(1180, true) || component.ShouldShowForWidth(900, true) {
-		t.Fatal("default visibility should follow the whole-window dock decision, not a single-pane query")
+	if component.ShouldShowForWidth(1180, true) || component.ShouldShowForWidth(900, true) {
+		t.Fatal("inspector should be hidden by default at every window width")
 	}
 	component.ToggleForWidth(1180, true)
-	if component.ShouldShowForWidth(1180, true) {
-		t.Fatal("toggle should hide an inspector shown by the dock default")
+	if !component.ShouldShowForWidth(1180, true) {
+		t.Fatal("toggle should show an inspector hidden by default")
 	}
 	component.ResetVisibility()
-	if !component.ShouldShowForWidth(1180, true) || component.ShouldShowForWidth(900, true) {
-		t.Fatal("reset should clear the override and restore responsive visibility")
+	if component.ShouldShowForWidth(1180, true) || component.ShouldShowForWidth(900, true) {
+		t.Fatal("reset should hide the inspector again")
 	}
 }
 
@@ -66,25 +66,29 @@ func TestDockedRequiresWholeWindowToFit(t *testing.T) {
 	}
 }
 
-func TestShouldShowForWidthMatchesDockedByDefault(t *testing.T) {
+func TestShouldShowForWidthHiddenByDefault(t *testing.T) {
 	component := New()
-	if !component.ShouldShowForWidth(1180, true) {
-		t.Fatal("ShouldShowForWidth(1180, sidebar) = false, want true")
+	if component.ShouldShowForWidth(1180, true) {
+		t.Fatal("ShouldShowForWidth(1180, sidebar) = true, want false by default")
 	}
 	if component.ShouldShowForWidth(900, true) {
-		t.Fatal("ShouldShowForWidth(900, sidebar) = true, want false without an explicit override")
+		t.Fatal("ShouldShowForWidth(900, sidebar) = true, want false by default")
+	}
+	component.SetVisible(true)
+	if !component.ShouldShowForWidth(1180, true) || !component.ShouldShowForWidth(900, true) {
+		t.Fatal("SetVisible(true) should show the inspector at any width")
 	}
 }
 
-func TestToggleForWidthAgreesWithDefault(t *testing.T) {
+func TestToggleForWidthFlipsVisibility(t *testing.T) {
 	component := New()
 	component.ToggleForWidth(1180, true)
-	if component.ShouldShowForWidth(1180, true) {
-		t.Fatal("ToggleForWidth on a docked window should hide the inspector")
+	if !component.ShouldShowForWidth(1180, true) {
+		t.Fatal("first toggle should show the inspector")
 	}
 	component.ToggleForWidth(900, true)
-	if !component.ShouldShowForWidth(900, true) {
-		t.Fatal("ToggleForWidth on a narrow window should show the inspector as takeover")
+	if component.ShouldShowForWidth(900, true) {
+		t.Fatal("second toggle should hide the inspector")
 	}
 }
 

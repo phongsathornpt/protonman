@@ -4,7 +4,9 @@ package shell
 
 import (
 	"strings"
+	"unicode/utf8"
 
+	"gioui.org/io/key"
 	"gioui.org/layout"
 
 	conversationcomponent "github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/component/conversation"
@@ -79,6 +81,11 @@ func (s *Shell) refreshMentionState(workDir string) {
 
 func (s *Shell) setComposerText(text string) {
 	s.conversationUI.Editor().SetText(text)
+	// Editor.SetText resets the caret to the start; drafts and programmatic
+	// fills should resume editing at the end of the text.
+	if count := utf8.RuneCountInString(text); count > 0 {
+		s.conversationUI.Editor().SetCaret(count, count)
+	}
 	s.invalidateComposerText()
 	s.mentionStateDirty = true
 }
@@ -129,7 +136,10 @@ func (s *Shell) layoutMentionPopup(gtx layout.Context) layout.Dimensions {
 	if !s.mentionActive {
 		return layout.Dimensions{}
 	}
-	return s.conversationUI.LayoutMentions(gtx, s.mentionItems, s.mentionSelectedIndex, s.mentionChrome(), s.insertMention)
+	return s.conversationUI.LayoutMentions(gtx, s.mentionItems, s.mentionSelectedIndex, s.mentionChrome(), func(item conversationcomponent.MentionItem) {
+		s.insertMention(item)
+		gtx.Execute(key.FocusCmd{Tag: s.conversationUI.Editor()})
+	})
 }
 
 func (s *Shell) mentionChrome() conversationcomponent.MentionChrome {

@@ -20,15 +20,19 @@ import (
 // Assignment rule:
 //   - ShapeSmall: inline badges, compact row/icon actions
 //   - ShapeMedium: inputs, buttons, sidebar rows, popover panels
-//   - ShapeExtraLarge: cards, modals, and the composer surface
+//   - ShapeExtraLarge: cards and modals
+//   - ShapeComposer: the composer outer chrome
+//   - ShapeComposerInner: the composer inner surface (concentric with the outer ring)
 //   - ShapeFull: interactive chips/pills and circular elements
 const (
-	ShapeNone       unit.Dp = 0
-	ShapeSmall      unit.Dp = 6
-	ShapeMedium     unit.Dp = 8
-	ShapeLarge      unit.Dp = 12
-	ShapeExtraLarge unit.Dp = 16
-	ShapeFull       unit.Dp = 9999
+	ShapeNone          unit.Dp = 0
+	ShapeSmall         unit.Dp = 6
+	ShapeMedium        unit.Dp = 8
+	ShapeLarge         unit.Dp = 12
+	ShapeExtraLarge    unit.Dp = 16
+	ShapeComposer      unit.Dp = 20
+	ShapeComposerInner unit.Dp = 17
+	ShapeFull          unit.Dp = 9999
 )
 
 // Layout tokens. Widths that more than one desktop package constrains against
@@ -37,6 +41,10 @@ const (
 const (
 	// SidebarWidth is the default sidebar allocation.
 	SidebarWidth unit.Dp = 260
+	// SidebarMinWidth is the narrowest interactive sidebar allocation.
+	SidebarMinWidth unit.Dp = 180
+	// SidebarMaxWidth is the widest sidebar allocation a user can drag to.
+	SidebarMaxWidth unit.Dp = 360
 	// SidebarWidthCompact is the sidebar allocation on narrow windows.
 	SidebarWidthCompact unit.Dp = 220
 	// SidebarCompactBreakpoint is the window width below which the sidebar
@@ -50,12 +58,22 @@ const (
 	ConversationMinWidth unit.Dp = 420
 	// InspectorMinWidth is the minimum inspector allocation when docked.
 	InspectorMinWidth unit.Dp = 280
+	// InspectorMaxWidth is the widest docked inspector allocation the user
+	// can drag to.
+	InspectorMaxWidth unit.Dp = 520
+	// PaneResizerHitWidth is the invisible drag target centered on a pane
+	// divider.
+	PaneResizerHitWidth unit.Dp = 10
 	// InspectorDividerWidth is the 1dp divider between the conversation pane
 	// and the docked inspector. Docked is the divider between the sidebar and
 	// the main pane.
 	InspectorDividerWidth unit.Dp = 1
 	// TimelineTextMaxWidth caps centered transcript text.
-	TimelineTextMaxWidth unit.Dp = 840
+	TimelineTextMaxWidth unit.Dp = 720
+	// ComposerMaxWidth caps the centered chatbox just beyond the transcript
+	// column, matching Antigravity's aligned chat column rather than spanning
+	// the entire conversation pane on wide windows.
+	ComposerMaxWidth unit.Dp = 760
 	// CenteredCardMaxWidth caps the empty-session centered card.
 	CenteredCardMaxWidth unit.Dp = 680
 	// EmptyStateMaxWidth caps the starter empty-state column.
@@ -76,10 +94,13 @@ const (
 	TextTitleSmall    unit.Sp = 14
 	TextBodyLarge     unit.Sp = 16
 	TextBodyMedium    unit.Sp = 14
-	TextBodySmall     unit.Sp = 12
-	TextLabelLarge    unit.Sp = 14
-	TextLabelMedium   unit.Sp = 13
-	TextLabelSmall    unit.Sp = 12
+	// TextChatBody is the transcript response size, slightly larger than the
+	// dense desktop chrome labels to match Antigravity's chat hierarchy.
+	TextChatBody    unit.Sp = 15
+	TextBodySmall   unit.Sp = 12
+	TextLabelLarge  unit.Sp = 14
+	TextLabelMedium unit.Sp = 13
+	TextLabelSmall  unit.Sp = 12
 )
 
 // Inset applies padding and relaxes the minimum constraints so padded content

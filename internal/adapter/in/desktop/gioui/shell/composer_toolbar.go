@@ -38,13 +38,13 @@ func selectComposerToolbarStyle(budget unit.Dp) composerToolbarStyle {
 		return composerToolbarStyle{
 			modelLimit: 24, modelPrefix: true,
 			reasoningLabel: "Reasoning: ", modeLabel: "Mode: ",
-			padding: 8, gap: 6, iconSize: 10, iconInset: 4,
+			padding: 8, gap: 8, iconSize: 11, iconInset: 5,
 		}
 	case budget >= 420:
 		return composerToolbarStyle{
 			modelLimit: 16, modelPrefix: true,
 			reasoningLabel: "Effort: ", modeLabel: "Mode: ",
-			padding: 7, gap: 5, iconSize: 10, iconInset: 4,
+			padding: 7, gap: 7, iconSize: 11, iconInset: 5,
 		}
 	case budget >= 320:
 		return composerToolbarStyle{
@@ -62,21 +62,26 @@ func selectComposerToolbarStyle(budget unit.Dp) composerToolbarStyle {
 		return composerToolbarStyle{
 			modelLimit: 6, modelPrefix: false,
 			reasoningLabel: "", modeLabel: "", skillsMinimal: true,
-			padding: 4, gap: 2, iconSize: 8, iconInset: 2,
+			padding: 3, gap: 2, iconSize: 8, iconInset: 2,
 		}
 	}
 }
 
 type composerOptionChip struct {
-	button     *widget.Clickable
-	label      string
-	tooltip    string
-	background color.NRGBA
-	foreground color.NRGBA
-	active     bool
-	enabled    bool
-	style      composerToolbarStyle
-	onClick    func(layout.Context)
+	button       *widget.Clickable
+	prefix       string
+	label        string
+	tooltip      string
+	background   color.NRGBA
+	foreground   color.NRGBA
+	leadingIcon  uikit.IconKind
+	leadingColor color.NRGBA
+	hasLeading   bool
+	ghost        bool
+	active       bool
+	enabled      bool
+	style        composerToolbarStyle
+	onClick      func(layout.Context)
 }
 
 func (s *Shell) layoutComposerOptionChip(gtx layout.Context, cfg composerOptionChip) layout.Dimensions {
@@ -85,19 +90,36 @@ func (s *Shell) layoutComposerOptionChip(gtx layout.Context, cfg composerOptionC
 	}
 	bg := cfg.background
 	fg := cfg.foreground
+	if cfg.ghost {
+		bg = color.NRGBA{}
+		switch {
+		case cfg.active:
+			bg = s.theme.Colors.SurfaceContainerHigh
+			fg = s.theme.Colors.OnSurface
+		case !cfg.enabled:
+			fg = s.theme.Colors.OutlineVariant
+		case cfg.button.Pressed():
+			bg = s.theme.Colors.SurfaceContainerHighest
+		case cfg.button.Hovered():
+			bg = s.theme.Colors.SurfaceContainerHigh
+		}
+	} else {
+		switch {
+		case cfg.active:
+			bg = s.theme.Colors.PrimaryContainer
+			fg = s.theme.Colors.OnPrimaryContainer
+		case !cfg.enabled:
+			fg = s.theme.Colors.OutlineVariant
+		case cfg.button.Pressed():
+			bg = uikit.Darken(bg, 0.12)
+		case cfg.button.Hovered():
+			bg = s.theme.Colors.SurfaceContainerHighest
+			fg = s.theme.Colors.OnSurface
+		}
+	}
 	chevron := uikit.KindChevronDown
-	switch {
-	case cfg.active:
-		bg = s.theme.Colors.PrimaryContainer
-		fg = s.theme.Colors.OnPrimaryContainer
+	if cfg.active {
 		chevron = uikit.KindChevronUp
-	case !cfg.enabled:
-		fg = s.theme.Colors.OutlineVariant
-	case cfg.button.Pressed():
-		bg = uikit.Darken(bg, 0.12)
-	case cfg.button.Hovered():
-		bg = s.theme.Colors.SurfaceContainerHighest
-		fg = s.theme.Colors.OnSurface
 	}
 	chipGtx := gtx
 	if !cfg.enabled {
@@ -124,21 +146,55 @@ func (s *Shell) layoutComposerOptionChip(gtx layout.Context, cfg composerOptionC
 			semantic.Button.Add(gtx.Ops)
 			semantic.EnabledOp(cfg.enabled).Add(gtx.Ops)
 			semantic.DescriptionOp(cfg.tooltip).Add(gtx.Ops)
-			dims := s.roundedSurface(gtx, shapeFull, bg, func(gtx layout.Context) layout.Dimensions {
-				return uikit.Inset{Top: 2, Bottom: 2, Left: padding, Right: padding}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return s.layoutLabel(gtx, cfg.label, textLabelSmall, font.Medium, fg, 1)
-						}),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return uikit.Inset{Left: iconInset}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								return uikit.LayoutActionIcon(gtx, chevron, iconSize, fg)
+			prefixFG := fg
+			if cfg.enabled && !cfg.active && bg.A > 0 {
+				prefixFG = uikit.InterpolateColor(fg, bg, 0.34)
+			}
+			content := func(gtx layout.Context) layout.Dimensions {
+				return uikit.Inset{Top: 3, Bottom: 3, Left: padding, Right: padding}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					children := make([]layout.FlexChild, 0, 4)
+					if cfg.hasLeading {
+						leadingColor := cfg.leadingColor
+						if leadingColor.A == 0 {
+							leadingColor = fg
+						}
+						children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return uikit.Inset{Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return uikit.LayoutActionIcon(gtx, cfg.leadingIcon, 15, leadingColor)
 							})
-						}),
-					)
+						}))
+					}
+					if cfg.prefix != "" {
+						children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return s.layoutLabel(gtx, cfg.prefix, textLabelMedium, font.Normal, prefixFG, 1)
+						}))
+						if cfg.label != "" {
+							children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return uikit.Inset{Left: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+									return s.layoutLabel(gtx, cfg.label, textLabelMedium, font.Medium, fg, 1)
+								})
+							}))
+						}
+					} else {
+						children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return s.layoutLabel(gtx, cfg.label, textLabelMedium, font.Medium, fg, 1)
+						}))
+					}
+					children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return uikit.Inset{Left: iconInset}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return uikit.LayoutActionIcon(gtx, chevron, iconSize, fg)
+						})
+					}))
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
 				})
-			})
-			if cfg.active {
+			}
+			var dims layout.Dimensions
+			if bg.A > 0 {
+				dims = s.roundedSurface(gtx, shapeFull, bg, content)
+			} else {
+				dims = content(gtx)
+			}
+			if cfg.active && !cfg.ghost {
 				widget.Border{Color: s.theme.Colors.Primary, CornerRadius: shapeFull, Width: 1}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					return layout.Dimensions{Size: dims.Size}
 				})
@@ -192,17 +248,11 @@ func (s *Shell) layoutComposerContextChips(gtx layout.Context, session desktopst
 	}
 
 	modelLabel := compactInspectorText(model, style.modelLimit)
-	if style.modelPrefix {
-		modelLabel = "Model: " + modelLabel
-	}
-	modeBG := s.theme.Colors.SurfaceContainerHigh
 	modeFG := s.theme.Colors.OnSurface
 	switch mode {
 	case "plan", "deny":
-		modeBG = s.theme.Colors.SecondaryContainer
-		modeFG = s.theme.Colors.OnSecondaryContainer
+		modeFG = s.theme.Colors.Secondary
 	case "always-approve", "auto":
-		modeBG = s.theme.Colors.WarningContainer
 		modeFG = s.theme.Colors.OnWarningContainer
 	}
 
@@ -213,7 +263,8 @@ func (s *Shell) layoutComposerContextChips(gtx layout.Context, session desktopst
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return s.layoutComposerOptionChip(gtx, composerOptionChip{
 				button: &widgets.ModelChipButton, label: modelLabel, tooltip: "Change model (Alt+M)",
-				background: s.theme.Colors.SurfaceContainerHigh, foreground: s.theme.Colors.OnSurfaceVariant,
+				foreground: s.theme.Colors.OnSurface, ghost: true,
+				hasLeading: true, leadingIcon: uikit.KindStar, leadingColor: s.theme.Colors.Primary,
 				active: widgets.ModelPopoverVisible, enabled: enabled, style: style,
 				onClick: func(ctx layout.Context) {
 					if widgets.ModelPopoverVisible {
@@ -228,8 +279,8 @@ func (s *Shell) layoutComposerContextChips(gtx layout.Context, session desktopst
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return s.layoutComposerOptionChip(gtx, composerOptionChip{
-				button: &widgets.ReasoningChipButton, label: style.reasoningLabel + reasoning, tooltip: "Change reasoning effort (Alt+R)",
-				background: s.theme.Colors.SurfaceContainerHigh, foreground: s.theme.Colors.OnSurfaceVariant,
+				button: &widgets.ReasoningChipButton, label: reasoning, tooltip: "Change reasoning effort (Alt+R)",
+				foreground: s.theme.Colors.OnSurface, ghost: true,
 				active: widgets.ReasoningPopoverVisible, enabled: enabled, style: style,
 				onClick: func(ctx layout.Context) {
 					if widgets.ReasoningPopoverVisible {
@@ -244,8 +295,8 @@ func (s *Shell) layoutComposerContextChips(gtx layout.Context, session desktopst
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return s.layoutComposerOptionChip(gtx, composerOptionChip{
-				button: &widgets.PermissionModeChipButton, label: style.modeLabel + displayMode, tooltip: "Change permission mode (Alt+P)",
-				background: modeBG, foreground: modeFG,
+				button: &widgets.PermissionModeChipButton, label: displayMode, tooltip: "Change permission mode (Alt+P)",
+				foreground: modeFG, ghost: true,
 				active: widgets.PermissionModePopoverVisible, enabled: enabled, style: style,
 				onClick: func(ctx layout.Context) {
 					if widgets.PermissionModePopoverVisible {
@@ -278,19 +329,20 @@ func (s *Shell) layoutComposerSkillChipWithStyle(gtx layout.Context, session des
 			activeCount++
 		}
 	}
-	label := fmt.Sprintf("Skills: %d", activeCount)
+	label := "Skills"
+	if activeCount > 0 {
+		label = fmt.Sprintf("Skills %d", activeCount)
+	}
 	if style.skillsMinimal {
 		label = "Skills"
 	}
-	bg := s.theme.Colors.SurfaceContainerHigh
 	fg := s.theme.Colors.OnSurfaceVariant
 	if activeCount > 0 {
-		bg = s.theme.Colors.SecondaryContainer
-		fg = s.theme.Colors.OnSecondaryContainer
+		fg = s.theme.Colors.OnSurface
 	}
 	return s.layoutComposerOptionChip(gtx, composerOptionChip{
 		button: &s.skillChipButton, label: label, tooltip: fmt.Sprintf("Choose skills (%d active)", activeCount),
-		background: bg, foreground: fg, active: s.skillPopoverVisible, enabled: enabled, style: style,
+		foreground: fg, ghost: true, active: s.skillPopoverVisible, enabled: enabled, style: style,
 		onClick: func(ctx layout.Context) {
 			s.toggleSkillPopover(session, enabled, ctx)
 		},

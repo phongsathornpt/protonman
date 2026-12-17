@@ -31,28 +31,24 @@ func (s *Shell) layoutPermissionAuditItem(gtx layout.Context, item desktopstate.
 	}
 
 	return uikit.Inset{Top: 4, Bottom: 4, Left: 16, Right: 16}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return s.roundedBorderSurface(gtx, shapeSmall, s.theme.Colors.SurfaceContainerLow, s.theme.Colors.OutlineVariant, 1, func(gtx layout.Context) layout.Dimensions {
-			return uikit.Inset{Top: 6, Bottom: 6, Left: 12, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return uikit.LayoutActionIcon(gtx, icon, 14, accentColor)
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return uikit.Inset{Left: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return s.layoutLabel(gtx, item.Title, textLabelMedium, font.SemiBold, s.theme.Colors.OnSurface, 1)
-						})
-					}),
-					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						if strings.TrimSpace(item.Text) == "" {
-							return layout.Dimensions{}
-						}
-						return uikit.Inset{Left: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return s.layoutLabel(gtx, item.Text, textBodySmall, font.Normal, s.theme.Colors.OnSurfaceVariant, 1)
-						})
-					}),
-				)
-			})
-		})
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return uikit.LayoutActionIcon(gtx, icon, 13, accentColor)
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return uikit.Inset{Left: 7}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return s.layoutLabel(gtx, item.Title, textLabelSmall, font.Medium, s.theme.Colors.OnSurface, 1)
+				})
+			}),
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				if strings.TrimSpace(item.Text) == "" {
+					return layout.Dimensions{}
+				}
+				return uikit.Inset{Left: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return s.layoutLabel(gtx, item.Text, textLabelSmall, font.Normal, s.theme.Colors.OnSurfaceVariant, 1)
+				})
+			}),
+		)
 	})
 }
 

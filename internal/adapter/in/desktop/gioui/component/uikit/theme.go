@@ -83,8 +83,10 @@ func NewTheme(mode string) *Theme {
 	// its glyph-variation deltas (gvar) at first shape — ~35MB of live heap
 	// plus a startup allocation peak that inflated the reserved arena
 	// high-water mark. System fonts stay enabled in the shaper purely as
-	// fallback for glyphs the embedded faces lack (CJK, emoji).
-	baseline.Face = font.Typeface("IBM Plex Sans, Helvetica Neue, sans-serif")
+	// fallback for glyphs the embedded faces lack (CJK, emoji, Thai); the
+	// explicit Thai families keep medium/semibold headings from selecting a
+	// Latin-only fallback face on macOS.
+	baseline.Face = font.Typeface("IBM Plex Sans, Sukhumvit Set, Thonburi, Noto Sans Thai, Helvetica Neue, sans-serif")
 	baseline.TextSize = 16
 	baseline.FingerSize = 44
 
@@ -125,27 +127,42 @@ func ColorsForMode(mode string) Colors {
 
 func applyCatppuccinTheme(instance *Theme, p catppuccinFlavor) {
 	c := &instance.Colors
-	c.Surface = rgba(p.base)
-	c.SurfaceDim = rgba(p.mantle)
-	c.SurfaceBright = rgba(p.base)
+	base := rgba(p.base)
+	surface0 := rgba(p.surface0)
+	surface1 := rgba(p.surface1)
 	if p.dark {
-		c.SurfaceContainerLowest = rgba(p.crust)
-		c.SurfaceContainerLow = mixColor(rgba(p.base), rgba(p.surface0), 0.35)
-		c.SurfaceContainer = mixColor(rgba(p.base), rgba(p.surface0), 0.55)
-		c.SurfaceContainerHigh = rgba(p.surface0)
-		c.SurfaceContainerHighest = rgba(p.surface1)
+		// Antigravity-inspired chrome: deeper neutral blue-charcoal canvas with
+		// quiet, low-contrast borders. Accent hues stay Catppuccin so themes keep
+		// their identity while large surfaces recede.
+		crust := rgba(p.crust)
+		c.Surface = mixColor(crust, base, 0.24)
+		c.SurfaceDim = mixColor(crust, base, 0.10)
+		c.SurfaceBright = mixColor(base, surface0, 0.22)
+		c.SurfaceContainerLowest = mixColor(crust, base, 0.05)
+		c.SurfaceContainerLow = mixColor(c.Surface, surface0, 0.20)
+		c.SurfaceContainer = mixColor(c.Surface, surface0, 0.32)
+		c.SurfaceContainerHigh = mixColor(c.Surface, surface0, 0.50)
+		c.SurfaceContainerHighest = mixColor(surface0, surface1, 0.25)
+		c.Outline = mixColor(rgba(p.overlay0), c.Surface, 0.25)
+		c.OutlineVariant = mixColor(surface0, c.Surface, 0.22)
 	} else {
-		c.SurfaceBright = mixColor(rgba(p.base), color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff}, 0.6)
-		c.SurfaceContainerLowest = mixColor(rgba(p.base), color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff}, 0.75)
-		c.SurfaceContainerLow = mixColor(rgba(p.base), color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff}, 0.35)
-		c.SurfaceContainer = rgba(p.base)
+		c.Surface = base
+		c.SurfaceDim = rgba(p.mantle)
+		c.SurfaceBright = mixColor(base, color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff}, 0.6)
+		c.SurfaceContainerLowest = mixColor(base, color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff}, 0.75)
+		c.SurfaceContainerLow = mixColor(base, color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff}, 0.35)
+		c.SurfaceContainer = base
 		c.SurfaceContainerHigh = rgba(p.mantle)
-		c.SurfaceContainerHighest = rgba(p.surface0)
+		c.SurfaceContainerHighest = surface0
+		c.Outline = rgba(p.overlay0)
+		c.OutlineVariant = mixColor(surface0, surface1, 0.45)
+	}
+	containerBase := base
+	if p.dark {
+		containerBase = c.Surface
 	}
 	c.OnSurface = ensureContrast(rgba(p.text), c.Surface, 4.8, p.dark)
 	c.OnSurfaceVariant = ensureContrast(rgba(p.subtext0), c.SurfaceContainerHigh, 4.6, p.dark)
-	c.Outline = rgba(p.overlay0)
-	c.OutlineVariant = mixColor(rgba(p.surface0), rgba(p.surface1), 0.45)
 
 	c.Primary = rgba(p.mauve)
 	if p.dark {
@@ -154,35 +171,35 @@ func applyCatppuccinTheme(instance *Theme, p catppuccinFlavor) {
 		c.OnPrimary = color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff}
 	}
 	c.OnPrimary = ensureContrast(c.OnPrimary, c.Primary, 4.6, p.dark)
-	c.PrimaryContainer = mixColor(rgba(p.base), rgba(p.mauve), ternaryFloat(p.dark, 0.28, 0.20))
+	c.PrimaryContainer = mixColor(containerBase, rgba(p.mauve), ternaryFloat(p.dark, 0.28, 0.20))
 	c.OnPrimaryContainer = ensureContrast(mixColor(rgba(p.mauve), rgba(p.text), 0.58), c.PrimaryContainer, 4.6, p.dark)
 	c.InversePrimary = rgba(p.lavender)
 
 	c.Secondary = rgba(p.blue)
 	c.OnSecondary = ensureContrast(ternaryColor(p.dark, rgba(p.base), color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff}), c.Secondary, 4.6, p.dark)
-	c.SecondaryContainer = mixColor(rgba(p.base), rgba(p.blue), ternaryFloat(p.dark, 0.24, 0.16))
+	c.SecondaryContainer = mixColor(containerBase, rgba(p.blue), ternaryFloat(p.dark, 0.24, 0.16))
 	c.OnSecondaryContainer = ensureContrast(mixColor(rgba(p.blue), rgba(p.text), 0.55), c.SecondaryContainer, 4.6, p.dark)
 
 	c.Tertiary = rgba(p.pink)
 	c.OnTertiary = ensureContrast(ternaryColor(p.dark, rgba(p.base), color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff}), c.Tertiary, 4.6, p.dark)
-	c.TertiaryContainer = mixColor(rgba(p.base), rgba(p.pink), ternaryFloat(p.dark, 0.22, 0.16))
+	c.TertiaryContainer = mixColor(containerBase, rgba(p.pink), ternaryFloat(p.dark, 0.22, 0.16))
 	c.OnTertiaryContainer = ensureContrast(mixColor(rgba(p.pink), rgba(p.text), 0.55), c.TertiaryContainer, 4.6, p.dark)
 
-	c.ErrorContainer = mixColor(rgba(p.base), rgba(p.red), ternaryFloat(p.dark, 0.24, 0.15))
+	c.ErrorContainer = mixColor(containerBase, rgba(p.red), ternaryFloat(p.dark, 0.24, 0.15))
 	c.OnErrorContainer = ensureContrast(mixColor(rgba(p.red), rgba(p.text), 0.52), c.ErrorContainer, 4.6, p.dark)
-	c.SuccessContainer = mixColor(rgba(p.base), rgba(p.green), ternaryFloat(p.dark, 0.22, 0.15))
+	c.SuccessContainer = mixColor(containerBase, rgba(p.green), ternaryFloat(p.dark, 0.22, 0.15))
 	c.OnSuccessContainer = ensureContrast(mixColor(rgba(p.green), rgba(p.text), 0.52), c.SuccessContainer, 4.6, p.dark)
-	c.WarningContainer = mixColor(rgba(p.base), rgba(p.yellow), ternaryFloat(p.dark, 0.22, 0.17))
+	c.WarningContainer = mixColor(containerBase, rgba(p.yellow), ternaryFloat(p.dark, 0.22, 0.17))
 	c.OnWarningContainer = ensureContrast(mixColor(rgba(p.yellow), rgba(p.text), 0.58), c.WarningContainer, 4.6, p.dark)
 
 	c.Strength = rgba(p.peach)
-	c.StrengthContainer = mixColor(rgba(p.base), rgba(p.peach), ternaryFloat(p.dark, 0.24, 0.16))
+	c.StrengthContainer = mixColor(containerBase, rgba(p.peach), ternaryFloat(p.dark, 0.24, 0.16))
 	c.OnStrengthContainer = ensureContrast(mixColor(rgba(p.peach), rgba(p.text), 0.55), c.StrengthContainer, 4.6, p.dark)
 	c.Agility = rgba(p.teal)
-	c.AgilityContainer = mixColor(rgba(p.base), rgba(p.teal), ternaryFloat(p.dark, 0.22, 0.16))
+	c.AgilityContainer = mixColor(containerBase, rgba(p.teal), ternaryFloat(p.dark, 0.22, 0.16))
 	c.OnAgilityContainer = ensureContrast(mixColor(rgba(p.teal), rgba(p.text), 0.55), c.AgilityContainer, 4.6, p.dark)
 	c.Intelligence = rgba(p.lavender)
-	c.IntelligenceContainer = mixColor(rgba(p.base), rgba(p.lavender), ternaryFloat(p.dark, 0.24, 0.16))
+	c.IntelligenceContainer = mixColor(containerBase, rgba(p.lavender), ternaryFloat(p.dark, 0.24, 0.16))
 	c.OnIntelligenceContainer = ensureContrast(mixColor(rgba(p.lavender), rgba(p.text), 0.55), c.IntelligenceContainer, 4.6, p.dark)
 
 	c.DiffAdded = rgba(p.green)
