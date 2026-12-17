@@ -280,8 +280,8 @@ func newPrompt(hasRunner bool, reducedMotion bool) textarea.Model {
 	prompt.EndOfBufferCharacter = ' '
 	configureComposerNewline(&prompt, nil, keyboardCapabilityUnknown)
 	styles := prompt.Styles()
-	styles.Focused.CursorLine = lipgloss.NewStyle()
-	styles.Blurred.CursorLine = lipgloss.NewStyle()
+	styles.Focused.CursorLine = promptEmptyLineStyle
+	styles.Blurred.CursorLine = promptEmptyLineStyle
 	if reducedMotion {
 		styles.Cursor.Blink = false
 	}
@@ -291,24 +291,30 @@ func newPrompt(hasRunner bool, reducedMotion bool) textarea.Model {
 	return prompt
 }
 
+var (
+	promptBashStyle      = lipgloss.NewStyle().Bold(true).Foreground(commandColor)
+	promptDefaultStyle   = lipgloss.NewStyle().Bold(true).Foreground(accentAssistant)
+	promptEmptyLineStyle = lipgloss.NewStyle()
+)
+
 func applyPromptChrome(prompt *textarea.Model, bash bool, icons tuistyle.IconSet) {
 	icons = tuistyle.OrUnicodeIcons(icons)
 	prefix := icons.Composer
-	accent := accentAssistant
+	promptStyle := promptDefaultStyle
 	if bash {
 		prefix = icons.Bash
-		accent = commandColor
+		promptStyle = promptBashStyle
 		prompt.Placeholder = "Run workspace shell command…"
 	} else {
 		prompt.Placeholder = "Ask universal to build, test, or type / for commands…"
 	}
 	prompt.Prompt = prefix
 	styles := prompt.Styles()
-	styles.Focused.Prompt = lipgloss.NewStyle().Bold(true).Foreground(accent)
+	styles.Focused.Prompt = promptStyle
 	styles.Focused.Text = bodyStyle
 	styles.Focused.Placeholder = mutedStyle
 	styles.Blurred = styles.Focused
-	styles.Blurred.CursorLine = lipgloss.NewStyle()
+	styles.Blurred.CursorLine = promptEmptyLineStyle
 	prompt.SetStyles(styles)
 }
 

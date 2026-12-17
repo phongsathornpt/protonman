@@ -7,7 +7,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/phongsathornpt/protonman/internal/adapter/out/acpclient"
@@ -15,8 +17,9 @@ import (
 )
 
 const (
-	requestQuestionMethod   = "session/request_question"
-	methodElicitationCreate = "elicitation/create"
+	requestQuestionMethod       = "_protonman/session/request_question"
+	legacyRequestQuestionMethod = "session/request_question"
+	methodElicitationCreate     = "elicitation/create"
 )
 
 type questionParams struct {
@@ -28,31 +31,42 @@ type questionParams struct {
 	Questions   []desktopstate.QuestionItemState `json:"questions,omitempty"`
 }
 
+type elicitationProperty struct {
+	Type        string   `json:"type"`
+	Title       string   `json:"title"`
+	Description string   `json:"description"`
+	Default     any      `json:"default"`
+	Enum        []string `json:"enum"`
+	Items       *struct {
+		Type string   `json:"type"`
+		Enum []string `json:"enum"`
+	} `json:"items"`
+}
+
 type elicitationParams struct {
 	Message         string `json:"message"`
 	Mode            string `json:"mode"`
 	SessionID       string `json:"sessionId"`
+	RequestID       string `json:"requestId"`
+	ElicitationID   string `json:"elicitationId"`
+	URL             string `json:"url"`
 	RequestedSchema struct {
-		Title       string `json:"title"`
-		Description string `json:"description"`
-		Properties  map[string]struct {
-			Type        string   `json:"type"`
-			Title       string   `json:"title"`
-			Description string   `json:"description"`
-			Default     any      `json:"default"`
-			Enum        []string `json:"enum"`
-			Items       *struct {
-				Type string   `json:"type"`
-				Enum []string `json:"enum"`
-			} `json:"items"`
-		} `json:"properties"`
-		Required []string `json:"required"`
+		Title       string                         `json:"title"`
+		Description string                         `json:"description"`
+		Properties  map[string]elicitationProperty `json:"properties"`
+		Required    []string                       `json:"required"`
 	} `json:"requestedSchema"`
+}
+
+type pendingElicitation struct {
+	sessionID string
+	agentID   string
+	itemID    string
 }
 
 func (c *controller) handleQuestionRequestFrom(source *acpclient.Client, ctx context.Context, request acpclient.Request) (any, error) {
 	agentID := ProtonmanAgentID
-	if request.Method != requestQuestionMethod {
+	if request.Method != requestQuestionMethod && request.Method != legacyRequestQuestionMethod {
 		return nil, fmt.Errorf("%w: %s", acpclient.ErrMethodNotHandled, request.Method)
 	}
 	var params questionParams
@@ -90,6 +104,65 @@ func (c *controller) handleElicitationRequestFrom(source *acpclient.Client, ctx 
 	if err := json.Unmarshal(request.Params, &params); err != nil {
 		return nil, fmt.Errorf("decode elicitation request: %w", err)
 	}
+	if strings.EqualFold(strings.TrimSpace(params.Mode), "url") {
+		elicitationID := strings.TrimSpace(params.ElicitationID)
+		targetURL := strings.TrimSpace(params.URL)
+		if elicitationID == "" || targetURL == "" {
+			return nil, errors.New("URL elicitation must include elicitationId and url")
+		}
+		parsed, err := url.ParseRequestURI(targetURL)
+		if err != nil || parsed.Scheme == "" {
+			return nil, errors.New("URL elicitation must include a valid URL")
+		}
+		sessionID := strings.TrimSpace(params.SessionID)
+		if sessionID != "" {
+			c.mu.Lock()
+			agentID := ProtonmanAgentID
+			if source != nil {
+				currentAgentID := protonAgentIDForClient(c.client, source)
+				if currentAgentID == "" {
+					c.mu.Unlock()
+					return nil, errors.New("ACP client changed before elicitation request")
+				}
+				agentID = currentAgentID
+			}
+			session, ok := SessionByID(c.state, sessionID, agentID)
+			if !ok {
+				c.mu.Unlock()
+				return nil, errors.New("URL elicitation references an unknown session")
+			}
+			agentID = session.AgentID
+			if agentID == "" {
+				agentID = ProtonmanAgentID
+			}
+			itemID := "elicitation-" + elicitationID
+			text := strings.TrimSpace(params.Message)
+			if text != "" {
+				text += "\n"
+			}
+			text += targetURL
+			desktopstate.Apply(&c.state, desktopstate.Event{
+				Kind:      desktopstate.EventTimelineUpserted,
+				AgentID:   agentID,
+				SessionID: sessionID,
+				Item: desktopstate.TimelineItem{
+					Kind:   desktopstate.TimelineStatus,
+					ID:     itemID,
+					Title:  "Action required",
+					Text:   text,
+					Status: "pending",
+				},
+			})
+			if c.pendingElicitations == nil {
+				c.pendingElicitations = make(map[string]pendingElicitation)
+			}
+			c.pendingElicitations[elicitationID] = pendingElicitation{sessionID: sessionID, agentID: agentID, itemID: itemID}
+			c.revision++
+			c.mu.Unlock()
+			c.notify()
+		}
+		return map[string]any{"action": "accept"}, nil
+	}
 	if strings.TrimSpace(params.SessionID) == "" {
 		return nil, errors.New("elicitation request must include a session ID")
 	}
@@ -121,8 +194,10 @@ func (c *controller) handleElicitationRequestFrom(source *acpclient.Client, ctx 
 	}
 
 	questions := make([]desktopstate.QuestionItemState, 0, len(keys))
+	properties := make([]elicitationProperty, 0, len(keys))
 	for _, key := range keys {
 		prop := params.RequestedSchema.Properties[key]
+		properties = append(properties, prop)
 		title := strings.TrimSpace(prop.Title)
 		if title == "" {
 			title = strings.TrimSpace(prop.Description)
@@ -165,20 +240,23 @@ func (c *controller) handleElicitationRequestFrom(source *acpclient.Client, ctx 
 	content := make(map[string]any, len(keys))
 	if len(keys) == 1 {
 		key := keys[0]
+		prop := properties[0]
 		if questions[0].Multiple {
-			if len(resp.SelectedOptions) > 0 {
-				content[key] = resp.SelectedOptions
-			} else if resp.Answer != "" {
-				content[key] = []string{resp.Answer}
-			} else {
-				content[key] = []string{}
+			values := resp.SelectedOptions
+			if len(values) == 0 && resp.Answer != "" {
+				values = []string{resp.Answer}
 			}
+			if values == nil {
+				values = []string{}
+			}
+			content[key] = coerceElicitationList(values, prop)
 		} else {
-			content[key] = resp.Answer
+			content[key] = coerceElicitationValue(resp.Answer, prop)
 		}
 	} else {
 		for i, key := range keys {
 			q := questions[i]
+			prop := properties[i]
 			var ans *desktopstate.QuestionAnswerItem
 			for j := range resp.Answers {
 				if resp.Answers[j].Question == q.Question || j == i {
@@ -187,19 +265,17 @@ func (c *controller) handleElicitationRequestFrom(source *acpclient.Client, ctx 
 				}
 			}
 			if q.Multiple {
+				values := []string{}
 				if ans != nil && len(ans.SelectedOptions) > 0 {
-					content[key] = ans.SelectedOptions
+					values = ans.SelectedOptions
 				} else if ans != nil && ans.Answer != "" {
-					content[key] = []string{ans.Answer}
-				} else {
-					content[key] = []string{}
+					values = []string{ans.Answer}
 				}
+				content[key] = coerceElicitationList(values, prop)
+			} else if ans != nil {
+				content[key] = coerceElicitationValue(ans.Answer, prop)
 			} else {
-				if ans != nil {
-					content[key] = ans.Answer
-				} else {
-					content[key] = ""
-				}
+				content[key] = coerceElicitationValue("", prop)
 			}
 		}
 	}
@@ -336,4 +412,89 @@ func (c *controller) finishQuestion(requestID, sessionID string, waiter chan des
 	c.revision++
 	c.mu.Unlock()
 	c.notify()
+}
+
+func coerceElicitationList(values []string, prop elicitationProperty) []any {
+	out := make([]any, 0, len(values))
+	itemProp := prop
+	if prop.Items != nil {
+		itemProp.Type = prop.Items.Type
+		itemProp.Enum = prop.Items.Enum
+	} else if prop.Type == "array" {
+		itemProp.Type = "string"
+	}
+	for _, value := range values {
+		out = append(out, coerceElicitationValue(value, itemProp))
+	}
+	return out
+}
+
+func coerceElicitationValue(value string, prop elicitationProperty) any {
+	trimmed := strings.TrimSpace(value)
+	switch strings.ToLower(strings.TrimSpace(prop.Type)) {
+	case "boolean":
+		lower := strings.ToLower(trimmed)
+		switch lower {
+		case "true", "yes", "1", "on":
+			return true
+		case "false", "no", "0", "off", "":
+			return false
+		default:
+			parsed, err := strconv.ParseBool(lower)
+			if err == nil {
+				return parsed
+			}
+			return false
+		}
+	case "integer":
+		if parsed, err := strconv.ParseInt(trimmed, 10, 64); err == nil {
+			return parsed
+		}
+		if parsed, err := strconv.ParseFloat(trimmed, 64); err == nil {
+			return int64(parsed)
+		}
+		return int64(0)
+	case "number":
+		if parsed, err := strconv.ParseFloat(trimmed, 64); err == nil {
+			return parsed
+		}
+		return float64(0)
+	default:
+		return value
+	}
+}
+
+func (c *controller) handleElicitationCompleteNotificationFrom(source *acpclient.Client, params json.RawMessage) {
+	if source != nil && !c.currentClientIs(source) {
+		return
+	}
+	var payload struct {
+		ElicitationID string `json:"elicitationId"`
+	}
+	if json.Unmarshal(params, &payload) != nil {
+		return
+	}
+	elicitationID := strings.TrimSpace(payload.ElicitationID)
+	if elicitationID == "" {
+		return
+	}
+	c.mu.Lock()
+	record, ok := c.pendingElicitations[elicitationID]
+	if ok {
+		delete(c.pendingElicitations, elicitationID)
+		if session := desktopstateSessionPointer(&c.state, record.sessionID, record.agentID); session != nil {
+			for i := range session.Timeline {
+				if session.Timeline[i].ID == record.itemID {
+					session.Timeline[i].Status = "completed"
+					session.Timeline[i].Title = "Action completed"
+					break
+				}
+			}
+			c.revision++
+		}
+	}
+	c.mu.Unlock()
+	if ok {
+		c.notify()
+	}
 }

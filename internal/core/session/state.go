@@ -32,6 +32,12 @@ type State struct {
 	WorkspaceKey string `json:"workspace_key,omitempty"`
 	// WorkspaceName is a display-only basename for session discovery.
 	WorkspaceName string `json:"workspace_name,omitempty"`
+	// WorkspacePath records the absolute session cwd for protocol listings.
+	WorkspacePath string `json:"workspace_path,omitempty"`
+	// Title is the client-provided display title; empty means derive from preview.
+	Title string `json:"title,omitempty"`
+	// ClientSystemPrompt is the client-provided append-mode system instruction text.
+	ClientSystemPrompt string `json:"client_system_prompt,omitempty"`
 	// CreatedAt records the first successful save of the session.
 	CreatedAt time.Time `json:"created_at,omitempty"`
 	// PermissionMode is the configured mode spelling, not an enum number.
@@ -180,6 +186,8 @@ type Summary struct {
 	ID                 string    `json:"id"`
 	WorkspaceKey       string    `json:"workspace_key,omitempty"`
 	WorkspaceName      string    `json:"workspace_name,omitempty"`
+	WorkspacePath      string    `json:"workspace_path,omitempty"`
+	Title              string    `json:"title,omitempty"`
 	CreatedAt          time.Time `json:"created_at,omitempty"`
 	UpdatedAt          time.Time `json:"updated_at"`
 	AgentProfile       string    `json:"agent_profile,omitempty"`

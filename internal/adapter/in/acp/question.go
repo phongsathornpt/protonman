@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math/rand/v2"
 	"strconv"
 	"strings"
 	"sync"
@@ -14,8 +13,9 @@ import (
 )
 
 const (
-	requestQuestionMethod   = "session/request_question"
-	methodElicitationCreate = "elicitation/create"
+	requestQuestionMethod       = "_protonman/session/request_question"
+	legacyRequestQuestionMethod = "session/request_question"
+	methodElicitationCreate     = "elicitation/create"
 )
 
 type questionDecision struct {
@@ -223,7 +223,7 @@ func buildElicitationRequest(sessionID string, req questiontool.Request) CreateE
 		Message:   message,
 		Mode:      "form",
 		SessionID: sessionID,
-		RequestedSchema: ElicitationSchema{
+		RequestedSchema: &ElicitationSchema{
 			Type:       "object",
 			Title:      message,
 			Properties: properties,
@@ -464,13 +464,5 @@ func (b *questionBroker) close() {
 }
 
 func (b *questionBroker) nextQuestionID() uint64 {
-	for {
-		id := rand.Uint64()
-		if id == 0 {
-			continue
-		}
-		if _, exists := b.waiters[id]; !exists {
-			return id
-		}
-	}
+	return b.server.nextServerRequestID()
 }

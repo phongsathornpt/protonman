@@ -35,6 +35,8 @@ type Session struct {
 	cwd             string
 	workspaceKey    string
 	workspaceName   string
+	title           string
+	systemPrompt    string
 	stateRevision   uint64
 	service         *toolcall.Service
 	registry        tool.Registry
@@ -46,15 +48,29 @@ type Session struct {
 	mcpServers      []MCPServerConfig
 	resource        io.Closer
 	skillRegistry   *skill.Registry
+	// Client capability flags are negotiated during initialize. Optional
+	// updates MUST NOT be sent unless the corresponding capability was
+	// advertised on the connection.
+	clientSupportsSubagents  bool
+	clientSupportsPlan       bool
+	clientSupportsNotices    bool
+	clientSupportsCompaction bool
+	planFingerprint          string
+	planSent                 bool
+	announcedSubagents       map[string]bool
+	subagentInitialMessages  map[string]bool
+	subagentResultMessages   map[string]bool
 
-	mu           sync.Mutex
-	messages     []model.Message
-	active       bool
-	cancelled    bool
-	cancel       context.CancelFunc
-	nextID       uint64
-	promptSeq    uint64
-	activeTurnID string
+	mu                sync.Mutex
+	messages          []model.Message
+	active            bool
+	cancelled         bool
+	cancel            context.CancelFunc
+	nextID            uint64
+	promptSeq         uint64
+	sessionMessageSeq uint64
+	activeTurnID      string
+	promptDone        chan struct{}
 }
 
 // NewSession creates an ACP session with its own conversation history and tools.
@@ -163,6 +179,34 @@ func (s *Session) Cwd() string {
 	return s.cwd
 }
 
+// Title returns the client-visible session title.
+func (s *Session) Title() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.title
+}
+
+// SetTitle stores a normalized client-provided title.
+func (s *Session) SetTitle(title string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.title = title
+}
+
+// SystemPrompt returns the session-scoped client append instructions.
+func (s *Session) SystemPrompt() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.systemPrompt
+}
+
+// SetSystemPrompt stores the normalized client append instructions.
+func (s *Session) SetSystemPrompt(text string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.systemPrompt = text
+}
+
 // Messages returns a copy of the current message history.
 func (s *Session) Messages() []model.Message {
 	s.mu.Lock()
@@ -197,6 +241,8 @@ func (s *Session) ExecutePrompt(
 	s.activeTurnID = turnID
 	s.cancelled = false
 	s.cancel = cancel
+	promptDone := make(chan struct{})
+	s.promptDone = promptDone
 	s.mu.Unlock()
 
 	stopSubagentNotifications := s.startSubagentNotifications(promptCtx, notifier)
@@ -206,6 +252,8 @@ func (s *Session) ExecutePrompt(
 		s.active = false
 		s.activeTurnID = ""
 		s.cancel = nil
+		s.promptDone = nil
+		close(promptDone)
 		s.mu.Unlock()
 		cancel()
 	}()
@@ -229,7 +277,15 @@ func (s *Session) ExecutePrompt(
 	s.messages = append(s.messages, userMsg)
 	s.messages = conversation.Retain(s.messages, s.retention)
 	history := model.SnapshotMessages(s.messages)
+	systemPrompt := s.systemPrompt
 	s.mu.Unlock()
+	if strings.TrimSpace(systemPrompt) != "" {
+		history = append([]model.Message{{
+			ID:      model.NewMessageID(),
+			Role:    model.RoleSystem,
+			Content: "# Client Instructions\n" + strings.TrimSpace(systemPrompt),
+		}}, history...)
+	}
 
 	var assistantText strings.Builder
 	var assistantCalls []tool.Call
@@ -248,6 +304,25 @@ func (s *Session) ExecutePrompt(
 		}
 
 		switch event.Kind {
+		case app.EventReasoningDelta:
+			if event.Text == "" {
+				return nil
+			}
+			return notifier(RPCNotification{
+				JSONRPC: "2.0",
+				Method:  "session/update",
+				Params: map[string]any{
+					"sessionId": s.id,
+					"update": map[string]any{
+						"sessionUpdate": "agent_thought_chunk",
+						"content": map[string]any{
+							"type": string(BlockTypeText),
+							"text": event.Text,
+						},
+					},
+				},
+			})
+
 		case app.EventTextDelta:
 			assistantText.WriteString(event.Text)
 			return notifier(RPCNotification{
@@ -268,16 +343,20 @@ func (s *Session) ExecutePrompt(
 		case app.EventToolCall:
 			assistantCalls = append(assistantCalls, event.Call)
 			pendingToolCalls[event.Call.ID] = event.Call
-			locations := LocationsForToolCall(event.Call)
+			locations := LocationsForToolCallInDir(event.Call, s.cwd)
 			payload := map[string]any{
 				"sessionUpdate": "tool_call",
 				"toolCallId":    event.Call.ID,
+				"name":          event.Call.Name,
 				"title":         TitleForToolCall(event.Call),
 				"kind":          string(ToolKindForCall(event.Call)),
 				"status":        string(ToolCallStatusInProgress),
 			}
 			if len(locations) > 0 {
 				payload["locations"] = locations
+			}
+			if rawInput := rawInputForCall(event.Call); rawInput != nil {
+				payload["rawInput"] = rawInput
 			}
 			return notifier(RPCNotification{
 				JSONRPC: "2.0",
@@ -293,8 +372,32 @@ func (s *Session) ExecutePrompt(
 			if callID == "" {
 				callID = event.Call.ID
 			}
+			call := pendingToolCalls[callID]
+			if call.Name == "" {
+				call = event.Call
+			}
 			delete(pendingToolCalls, callID)
-			return notifyToolCallUpdate(notifier, s.id, callID, event.Result, event.Err)
+			callRef := &call
+			if err := s.notifyToolCallUpdateForSession(notifier, callRef, event.Result, event.Err); err != nil {
+				return err
+			}
+			if call.Name == tool.NameTodo {
+				return s.emitTodoPlan(sinkCtx, notifier)
+			}
+			return nil
+
+		case app.EventRetryScheduled:
+			description := strings.TrimSpace(event.Retry.Reason)
+			if event.Retry.MaxRetries > 0 {
+				description = fmt.Sprintf("Attempt %d/%d", event.Retry.Attempt, event.Retry.MaxRetries)
+				if strings.TrimSpace(event.Retry.Reason) != "" {
+					description += " · " + strings.TrimSpace(event.Retry.Reason)
+				}
+			}
+			return s.emitNotice(notifier, "warning", "Retrying model request", description)
+
+		case app.EventCompaction:
+			return s.notifyCompaction(notifier, promptSeq, event)
 
 		case app.EventFailed:
 			ids := make([]string, 0, len(pendingToolCalls))
@@ -309,7 +412,8 @@ func (s *Session) ExecutePrompt(
 					ToolName: call.Name,
 					Failure:  tool.FailureFromError(event.Err),
 				}
-				if err := notifyToolCallUpdate(notifier, s.id, callID, result, event.Err); err != nil {
+				callRef := &call
+				if err := s.notifyToolCallUpdateForSession(notifier, callRef, result, event.Err); err != nil {
 					return err
 				}
 				delete(pendingToolCalls, callID)
@@ -435,46 +539,29 @@ func (s *Session) Cancel() {
 	}
 }
 
+// WaitPrompt waits for an active prompt goroutine to finish or ctx to end.
+func (s *Session) WaitPrompt(ctx context.Context) error {
+	s.mu.Lock()
+	done := s.promptDone
+	s.mu.Unlock()
+	if done == nil {
+		return nil
+	}
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
 // ReplayHistory streams previous conversation messages via session/update.
 func (s *Session) ReplayHistory(notifier func(RPCNotification) error) error {
-	s.mu.Lock()
-	messages := model.SnapshotMessages(s.messages)
-	s.mu.Unlock()
-
-	for _, msg := range messages {
-		var updateType string
-		switch msg.Role {
-		case model.RoleUser:
-			updateType = "user_message_chunk"
-		case model.RoleAssistant:
-			updateType = "agent_message_chunk"
-		default:
-			continue
-		}
-
-		text := msg.TextContent()
-		if text == "" {
-			continue
-		}
-
-		err := notifier(RPCNotification{
-			JSONRPC: "2.0",
-			Method:  "session/update",
-			Params: map[string]any{
-				"sessionId": s.id,
-				"update": map[string]any{
-					"sessionUpdate": updateType,
-					"messageId":     msg.ID,
-					"content": map[string]any{
-						"type": string(BlockTypeText),
-						"text": text,
-					},
-				},
-			},
-		})
-		if err != nil {
-			return err
-		}
+	if err := s.replayConversation(notifier); err != nil {
+		return err
+	}
+	if err := s.emitTodoPlan(context.Background(), notifier); err != nil {
+		return err
 	}
 	return s.replaySubagents(notifier)
 }
@@ -526,7 +613,7 @@ func (s *Session) handleSlashCommand(
 						"sessionId": s.id,
 						"update": map[string]any{
 							"sessionUpdate": "current_mode_update",
-							"modeId":        mode.String(),
+							"currentModeId": mode.String(),
 						},
 					},
 				})
@@ -556,7 +643,7 @@ func (s *Session) handleSlashCommand(
 				"sessionId": s.id,
 				"update": map[string]any{
 					"sessionUpdate": "current_mode_update",
-					"modeId":        "ask",
+					"currentModeId": "ask",
 				},
 			},
 		})
@@ -585,7 +672,7 @@ func (s *Session) handleSlashCommand(
 				"sessionId": s.id,
 				"update": map[string]any{
 					"sessionUpdate": "current_mode_update",
-					"modeId":        "plan",
+					"currentModeId": "plan",
 				},
 			},
 		})
@@ -614,7 +701,7 @@ func (s *Session) handleSlashCommand(
 				"sessionId": s.id,
 				"update": map[string]any{
 					"sessionUpdate": "current_mode_update",
-					"modeId":        "always-approve",
+					"currentModeId": "always-approve",
 				},
 			},
 		})
@@ -682,10 +769,11 @@ func (s *Session) handleSlashCommand(
 			return true, SessionPromptResult{}, err
 		}
 
-		locations := LocationsForToolCall(call)
+		locations := LocationsForToolCallInDir(call, s.cwd)
 		payload := map[string]any{
 			"sessionUpdate": "tool_call",
 			"toolCallId":    call.ID,
+			"name":          call.Name,
 			"title":         TitleForToolCall(call),
 			"kind":          string(ToolKindForCall(call)),
 			"status":        string(ToolCallStatusInProgress),
@@ -706,8 +794,13 @@ func (s *Session) handleSlashCommand(
 		}
 
 		result, callErr := s.service.Call(ctx, call)
-		if err := notifyToolCallUpdate(notifier, s.id, call.ID, result, callErr); err != nil {
+		if err := s.notifyToolCallUpdateForSession(notifier, &call, result, callErr); err != nil {
 			return true, SessionPromptResult{}, err
+		}
+		if call.Name == tool.NameTodo {
+			if err := s.emitTodoPlan(ctx, notifier); err != nil {
+				return true, SessionPromptResult{}, err
+			}
 		}
 
 		s.mu.Lock()
@@ -795,6 +888,78 @@ func notifyToolCallUpdate(
 	result tool.Result,
 	callErr error,
 ) error {
+	return notifyToolCallUpdatePayload(notifier, sessionID, callID, nil, result, callErr, "", false)
+}
+
+func (s *Session) notifyToolCallUpdateForSession(
+	notifier func(RPCNotification) error,
+	call *tool.Call,
+	result tool.Result,
+	callErr error,
+) error {
+	if call == nil {
+		return invalidParamsf("tool call update requires call identity")
+	}
+	supportsSubagents := s.supportsSubagentUpdates()
+	if supportsSubagents && call.Name == tool.NameSubagent {
+		agentID := structuredString(result.StructuredOutput, "sessionID", "sessionId", "agentId", "agent_id")
+		var args map[string]json.RawMessage
+		if json.Unmarshal(call.Arguments, &args) == nil && agentID == "" {
+			agentID = stringArgument(args, "sessionID", "sessionId", "agentId", "agent_id")
+		}
+		if agentID != "" {
+			status, found := s.subagentStatus(agentID)
+			label, task, state := "", "", "running"
+			if found {
+				label = string(status.Profile)
+				if strings.TrimSpace(status.Agent) != "" {
+					label = status.Agent
+				}
+				task = status.Task
+				if strings.TrimSpace(status.Description) != "" {
+					task = status.Description
+				}
+				state = string(status.State)
+			}
+			if err := s.ensureSubagentAnnounced(notifier, agentID, label, task, state, ""); err != nil {
+				return err
+			}
+			if err := s.ensureSubagentInitialMessage(notifier, agentID, task); err != nil {
+				return err
+			}
+			followUp := strings.TrimSpace(stringArgument(args, "sessionID", "sessionId")) != ""
+			if strings.EqualFold(strings.TrimSpace(stringArgument(args, "action")), "message") {
+				followUp = true
+			}
+			if followUp && result.Failure == nil && callErr == nil {
+				message := strings.TrimSpace(singleLineArgument(args, "prompt"))
+				if message == "" {
+					message = strings.TrimSpace(singleLineArgument(args, "message"))
+				}
+				// A completed child receives a continuation worker whose task is
+				// the follow-up message; its initial message already carries it.
+				// Existing active children need the follow-up emitted explicitly.
+				if message != "" && strings.TrimSpace(task) != message {
+					if err := s.emitInterSessionMessage(notifier, s.id, agentID, message); err != nil {
+						return err
+					}
+				}
+			}
+		}
+	}
+	return notifyToolCallUpdatePayload(notifier, s.id, call.ID, call, result, callErr, s.cwd, supportsSubagents)
+}
+
+func notifyToolCallUpdatePayload(
+	notifier func(RPCNotification) error,
+	sessionID string,
+	callID string,
+	call *tool.Call,
+	result tool.Result,
+	callErr error,
+	cwd string,
+	supportsSubagents bool,
+) error {
 	status := ToolCallStatusCompleted
 	if result.Failure != nil || result.Denied || callErr != nil {
 		status = ToolCallStatusFailed
@@ -806,26 +971,21 @@ func notifyToolCallUpdate(
 	if text == "" && callErr != nil {
 		text = callErr.Error()
 	}
+	resultForContent := result
+	resultForContent.Output = text
+	update := map[string]any{
+		"sessionUpdate": "tool_call_update",
+		"toolCallId":    callID,
+		"status":        string(status),
+		"content":       toolCallContentForResult(call, resultForContent, cwd, supportsSubagents),
+	}
+	if rawOutput := rawOutputForResult(result); rawOutput != nil {
+		update["rawOutput"] = rawOutput
+	}
 	return notifier(RPCNotification{
 		JSONRPC: "2.0",
 		Method:  "session/update",
-		Params: map[string]any{
-			"sessionId": sessionID,
-			"update": map[string]any{
-				"sessionUpdate": "tool_call_update",
-				"toolCallId":    callID,
-				"status":        string(status),
-				"content": []map[string]any{
-					{
-						"type": "content",
-						"content": map[string]any{
-							"type": string(BlockTypeText),
-							"text": text,
-						},
-					},
-				},
-			},
-		},
+		Params:  map[string]any{"sessionId": sessionID, "update": update},
 	})
 }
 
@@ -843,6 +1003,8 @@ func (s *Session) saveState(ctx context.Context) error {
 	messages := model.SnapshotMessages(s.messages)
 	reasoningEffort := s.reasoningEffort
 	stateRevision := s.stateRevision
+	title := s.title
+	systemPrompt := s.systemPrompt
 	s.mu.Unlock()
 	reasoningSetting := "auto"
 	if reasoningEffort != domain.ReasoningDefault {
@@ -859,6 +1021,9 @@ func (s *Session) saveState(ctx context.Context) error {
 		Revision:           stateRevision,
 		WorkspaceKey:       s.workspaceKey,
 		WorkspaceName:      s.workspaceName,
+		WorkspacePath:      s.cwd,
+		Title:              title,
+		ClientSystemPrompt: systemPrompt,
 		PermissionMode:     s.service.Mode().String(),
 		ActiveSkills:       activeSkills,
 		ModelProvider:      runtimeSettings.Provider,

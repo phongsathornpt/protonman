@@ -144,7 +144,7 @@ func TestStableV1CoverageMethodsExistInPinnedSchema(t *testing.T) {
 func TestAdvertisedCapabilitiesMatchManifest(t *testing.T) {
 	server := newTestServer(t, permission.ModeAsk)
 	WithSessionRegistryFactory(nil)(server)
-	result, _, err := server.dispatch(context.Background(), RPCRequest{Method: "initialize"}, &bytes.Buffer{})
+	result, _, err := server.dispatch(context.Background(), RPCRequest{Method: "initialize", Params: json.RawMessage(`{"protocolVersion":1}`)}, &bytes.Buffer{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,6 +158,7 @@ func TestAdvertisedCapabilitiesMatchManifest(t *testing.T) {
 		AgentCapabilities struct {
 			LoadSession         bool                       `json:"loadSession"`
 			SessionCapabilities map[string]json.RawMessage `json:"sessionCapabilities"`
+			Auth                map[string]json.RawMessage `json:"auth"`
 		} `json:"agentCapabilities"`
 		AuthMethods []json.RawMessage `json:"authMethods"`
 	}
@@ -166,10 +167,13 @@ func TestAdvertisedCapabilitiesMatchManifest(t *testing.T) {
 	}
 
 	capabilityFeatures := map[string]string{
-		"session/list":   "list",
-		"session/resume": "resume",
-		"session/delete": "delete",
-		"session/close":  "close",
+		"session/list":          "list",
+		"session/resume":        "resume",
+		"session/delete":        "delete",
+		"session/close":         "close",
+		"session/options":       "options",
+		"session/set_title":     "title",
+		"session/system_prompt": "systemPrompt",
 	}
 	for featureName, capability := range capabilityFeatures {
 		feature, ok := stableFeature(featureName)
@@ -184,6 +188,20 @@ func TestAdvertisedCapabilitiesMatchManifest(t *testing.T) {
 	if feature, _ := stableFeature("session/load"); feature.Advertised != wire.AgentCapabilities.LoadSession {
 		t.Errorf("loadSession on wire = %v, manifest Advertised = %v", wire.AgentCapabilities.LoadSession, feature.Advertised)
 	}
+	authFeatures := map[string]string{
+		"logout":      "logout",
+		"auth_status": "status",
+	}
+	for featureName, capability := range authFeatures {
+		feature, ok := stableFeature(featureName)
+		if !ok {
+			t.Fatalf("manifest is missing %q", featureName)
+		}
+		_, onWire := wire.AgentCapabilities.Auth[capability]
+		if feature.Advertised != onWire {
+			t.Errorf("agentCapabilities.auth.%s on wire = %v, manifest Advertised = %v", capability, onWire, feature.Advertised)
+		}
+	}
 	if feature, _ := stableFeature("authentication"); !feature.Advertised && len(wire.AuthMethods) != 0 {
 		t.Errorf("authMethods advertised while authentication is unsupported: %s", payload)
 	}
@@ -197,7 +215,7 @@ func TestSessionNewResponseMatchesPinnedSchema(t *testing.T) {
 	server := newTestServer(t, permission.ModeAsk)
 	result, notify, err := server.dispatch(context.Background(), RPCRequest{
 		Method: "session/new",
-		Params: mustJSON(t, map[string]any{"cwd": t.TempDir()}),
+		Params: mustJSON(t, map[string]any{"cwd": t.TempDir(), "mcpServers": []any{}}),
 	}, &bytes.Buffer{})
 	if err != nil {
 		t.Fatal(err)

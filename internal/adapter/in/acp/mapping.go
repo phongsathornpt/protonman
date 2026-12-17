@@ -1,9 +1,12 @@
 package acp
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/phongsathornpt/protonman/internal/adapter/out/model"
 	"github.com/phongsathornpt/protonman/internal/core/tool"
@@ -52,17 +55,81 @@ func TitleForToolCall(call tool.Call) string {
 	return call.Title()
 }
 
-// LocationsForToolCall returns file paths affected by a tool call for Zed's Follow-the-Agent.
+// LocationsForToolCall returns paths affected by a tool call without a base
+// directory. Callers serving an ACP session should use
+// LocationsForToolCallInDir so relative workspace paths are emitted as
+// absolute paths as required by the protocol.
 func LocationsForToolCall(call tool.Call) []ToolCallLocation {
+	return locationsForToolCall(call, "")
+}
+
+// LocationsForToolCallInDir resolves relative affected paths against cwd.
+func LocationsForToolCallInDir(call tool.Call, cwd string) []ToolCallLocation {
+	return locationsForToolCall(call, cwd)
+}
+
+func locationsForToolCall(call tool.Call, cwd string) []ToolCallLocation {
 	paths := call.AffectedPaths()
 	if len(paths) == 0 {
 		return nil
 	}
-	locs := make([]ToolCallLocation, len(paths))
-	for i, p := range paths {
-		locs[i] = ToolCallLocation{Path: p}
+	locs := make([]ToolCallLocation, 0, len(paths))
+	for _, p := range paths {
+		path := strings.TrimSpace(p)
+		if path == "" {
+			continue
+		}
+		if cwd != "" && !filepath.IsAbs(path) {
+			path = filepath.Join(cwd, path)
+		}
+		path = filepath.Clean(path)
+		locs = append(locs, ToolCallLocation{Path: path})
+	}
+	if len(locs) == 0 {
+		return nil
 	}
 	return locs
+}
+
+// validatePromptBlocks rejects empty prompts, unsupported content-block types,
+// and blocks missing their schema-required payload instead of silently
+// dropping them (which previously turned malformed prompts into empty model
+// turns).
+func validatePromptBlocks(blocks []ContentBlock) error {
+	if len(blocks) == 0 {
+		return invalidParamsf("prompt must contain at least one content block")
+	}
+	for i, block := range blocks {
+		switch block.Type {
+		case BlockTypeText:
+			if block.Text == "" {
+				return invalidParamsf("prompt[%d]: text is required", i)
+			}
+		case BlockTypeImage:
+			if block.Data == "" {
+				return invalidParamsf("prompt[%d]: image data is required", i)
+			}
+			if strings.TrimSpace(block.MIMEType) == "" {
+				return invalidParamsf("prompt[%d]: image mimeType is required", i)
+			}
+		case BlockTypeResource:
+			if block.Resource == nil || strings.TrimSpace(block.Resource.URI) == "" {
+				return invalidParamsf("prompt[%d]: resource.uri is required", i)
+			}
+			if block.Resource.Text == "" && strings.TrimSpace(block.Resource.Blob) == "" {
+				return invalidParamsf("prompt[%d]: resource must include text or blob", i)
+			}
+		case BlockTypeResourceLink:
+			if strings.TrimSpace(block.URI) == "" || strings.TrimSpace(block.Name) == "" {
+				return invalidParamsf("prompt[%d]: resource_link name and uri are required", i)
+			}
+		case BlockTypeAudio:
+			return invalidParamsf("prompt[%d]: audio content is not supported", i)
+		default:
+			return invalidParamsf("prompt[%d]: unsupported content block type %q", i, block.Type)
+		}
+	}
+	return nil
 }
 
 // ContentBlocksToModelMessage converts ACP prompt content blocks into a model.Message.
@@ -99,14 +166,43 @@ func ContentBlocksToModelMessage(blocks []ContentBlock) model.Message {
 			})
 			textParts = append(textParts, fmt.Sprintf("[Attached Image: %s]", mime))
 		case BlockTypeResource:
-			if block.Resource != nil && block.Resource.Text != "" {
+			if block.Resource == nil {
+				continue
+			}
+			if block.Resource.Text != "" {
 				resText := fmt.Sprintf("--- Context from %s ---\n%s\n--- End Context ---", block.Resource.URI, block.Resource.Text)
 				textParts = append(textParts, resText)
 				parts = append(parts, model.ContentPart{
 					Type: model.ContentPartText,
 					Text: resText,
 				})
+				continue
 			}
+			blob := strings.TrimSpace(block.Resource.Blob)
+			if blob == "" {
+				continue
+			}
+			mime := strings.ToLower(strings.TrimSpace(block.Resource.MIMEType))
+			if strings.HasPrefix(mime, "image/") {
+				hasMultiModal = true
+				parts = append(parts, model.ContentPart{
+					Type:     model.ContentPartImage,
+					MIMEType: block.Resource.MIMEType,
+					Data:     blob,
+				})
+				textParts = append(textParts, fmt.Sprintf("[Attached Resource Image: %s (%s)]", block.Resource.URI, block.Resource.MIMEType))
+				continue
+			}
+			if decoded, err := base64.StdEncoding.DecodeString(blob); err == nil && utf8.Valid(decoded) &&
+				(mime == "" || strings.HasPrefix(mime, "text/") || strings.Contains(mime, "json") || strings.Contains(mime, "xml")) {
+				resText := fmt.Sprintf("--- Context from %s ---\n%s\n--- End Context ---", block.Resource.URI, string(decoded))
+				textParts = append(textParts, resText)
+				parts = append(parts, model.ContentPart{Type: model.ContentPartText, Text: resText})
+				continue
+			}
+			placeholder := fmt.Sprintf("[Embedded Resource: %s (%s)]", block.Resource.URI, block.Resource.MIMEType)
+			textParts = append(textParts, placeholder)
+			parts = append(parts, model.ContentPart{Type: model.ContentPartText, Text: placeholder})
 		case BlockTypeResourceLink:
 			refText := fmt.Sprintf("[Reference to %s: %s]", block.Name, block.URI)
 			textParts = append(textParts, refText)

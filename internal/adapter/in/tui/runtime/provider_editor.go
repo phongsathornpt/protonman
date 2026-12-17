@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"image/color"
 	"strings"
+	"sync"
 	"time"
 
 	"charm.land/bubbles/v2/key"
@@ -550,35 +551,21 @@ func (v *providerPaneView) providerSaveRequest(modelID string) providerSaveReque
 	}
 }
 
-type providerEditorModelItem struct {
-	model       model.RemoteModel
-	title       string
-	description string
+type lazyProviderEditorDescription struct {
+	once         sync.Once
+	providerName string
+	model        model.RemoteModel
+	description  string
 }
 
-func (i providerEditorModelItem) FilterValue() string { return i.title + " " + i.description }
-func (i providerEditorModelItem) Title() string       { return i.title }
-func (i providerEditorModelItem) Description() string { return i.description }
-
-func providerEditorListItems(v *providerPaneView) []list.Item {
-	if v == nil {
-		return nil
+func (l *lazyProviderEditorDescription) get() string {
+	if l == nil {
+		return ""
 	}
-	models := v.models
-	items := make([]list.Item, 0, len(models))
-	providerName := strings.TrimSpace(v.nameInput.Value())
-	for _, md := range models {
-		resolved := model.ResolveRemoteMetadata(providerName, md)
-		title := strings.TrimSpace(md.ID)
-		if name := strings.TrimSpace(md.Name); name != "" && !strings.EqualFold(name, title) {
-			if title == "" {
-				title = name
-			} else {
-				title = fmt.Sprintf("%s (%s)", name, title)
-			}
-		}
+	l.once.Do(func() {
+		resolved := model.ResolveRemoteMetadata(l.providerName, l.model)
 		parts := make([]string, 0, 4)
-		if model.IsFreeModel(md.ID) {
+		if model.IsFreeModel(l.model.ID) {
 			parts = append(parts, "free")
 		}
 		if limits := modelpicker.FormatTokenLimits(resolved.Profile.ContextWindow, resolved.Profile.MaxInputTokens, resolved.Profile.MaxOutputTokens); limits != "" {
@@ -590,7 +577,48 @@ func providerEditorListItems(v *providerPaneView) []list.Item {
 		if reasoning := reasoningpolicy.SummaryForProfile(resolved.Profile, false); reasoning != "" {
 			parts = append(parts, reasoning)
 		}
-		items = append(items, providerEditorModelItem{model: md, title: title, description: strings.Join(parts, " · ")})
+		l.description = strings.Join(parts, " · ")
+	})
+	return l.description
+}
+
+type providerEditorModelItem struct {
+	model       model.RemoteModel
+	title       string
+	description string
+	lazy        *lazyProviderEditorDescription
+}
+
+func (i providerEditorModelItem) FilterValue() string { return i.title + " " + i.Description() }
+func (i providerEditorModelItem) Title() string       { return i.title }
+func (i providerEditorModelItem) Description() string {
+	if i.lazy != nil {
+		return i.lazy.get()
+	}
+	return i.description
+}
+
+func providerEditorListItems(v *providerPaneView) []list.Item {
+	if v == nil {
+		return nil
+	}
+	models := v.models
+	items := make([]list.Item, 0, len(models))
+	providerName := strings.TrimSpace(v.nameInput.Value())
+	for _, md := range models {
+		title := strings.TrimSpace(md.ID)
+		if name := strings.TrimSpace(md.Name); name != "" && !strings.EqualFold(name, title) {
+			if title == "" {
+				title = name
+			} else {
+				title = fmt.Sprintf("%s (%s)", name, title)
+			}
+		}
+		items = append(items, providerEditorModelItem{
+			model: md,
+			title: title,
+			lazy:  &lazyProviderEditorDescription{providerName: providerName, model: md},
+		})
 	}
 	return items
 }

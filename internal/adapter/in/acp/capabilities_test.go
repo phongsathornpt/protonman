@@ -32,7 +32,7 @@ func TestSessionCapabilitiesIncludeSupportedAdditionalDirectories(t *testing.T) 
 
 func TestACPInitializeAdvertisesImplementedSessionList(t *testing.T) {
 	server := newTestServer(t, permission.ModeAsk)
-	result, _, err := server.dispatch(context.Background(), RPCRequest{Method: "initialize"}, &bytes.Buffer{})
+	result, _, err := server.dispatch(context.Background(), RPCRequest{Method: "initialize", Params: json.RawMessage(`{"protocolVersion":1}`)}, &bytes.Buffer{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +58,7 @@ func TestACPInitializeAdvertisesImplementedSessionList(t *testing.T) {
 
 func TestACPInitializeOnlyAdvertisesAdditionalDirectoriesWhenRuntimeCanEnforceThem(t *testing.T) {
 	server := newTestServer(t, permission.ModeAsk)
-	result, _, err := server.dispatch(context.Background(), RPCRequest{Method: "initialize"}, &bytes.Buffer{})
+	result, _, err := server.dispatch(context.Background(), RPCRequest{Method: "initialize", Params: json.RawMessage(`{"protocolVersion":1}`)}, &bytes.Buffer{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +69,7 @@ func TestACPInitializeOnlyAdvertisesAdditionalDirectoriesWhenRuntimeCanEnforceTh
 	WithSessionRegistryFactory(func(_ string, _ string, _ []string) (tool.Registry, error) {
 		return server.registry, nil
 	})(server)
-	result, _, err = server.dispatch(context.Background(), RPCRequest{Method: "initialize"}, &bytes.Buffer{})
+	result, _, err = server.dispatch(context.Background(), RPCRequest{Method: "initialize", Params: json.RawMessage(`{"protocolVersion":1}`)}, &bytes.Buffer{})
 	if err != nil {
 		t.Fatal(err)
 	}

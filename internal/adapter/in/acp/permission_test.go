@@ -133,7 +133,7 @@ func runSessionWithPermissionToolCall(t *testing.T, optionID string) (tool.Resul
 	if err := writeFrame(clientWriter, 1, "initialize", map[string]any{"protocolVersion": 1}); err != nil {
 		t.Fatalf("write initialize: %v", err)
 	}
-	if err := writeFrame(clientWriter, 2, "session/new", map[string]any{"cwd": t.TempDir()}); err != nil {
+	if err := writeFrame(clientWriter, 2, "session/new", map[string]any{"cwd": t.TempDir(), "mcpServers": []any{}}); err != nil {
 		t.Fatalf("write session/new: %v", err)
 	}
 	// The session ID is server-generated, so read it from the response.

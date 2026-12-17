@@ -7,12 +7,15 @@ import "encoding/json"
 // implementation is marked advertised.
 func (c SessionCapabilities) MarshalJSON() ([]byte, error) {
 	type wire struct {
-		Meta                  Meta      `json:"_meta,omitempty"`
-		List                  *struct{} `json:"list,omitempty"`
-		Resume                *struct{} `json:"resume,omitempty"`
-		Delete                *struct{} `json:"delete,omitempty"`
-		Close                 *struct{} `json:"close,omitempty"`
-		AdditionalDirectories *struct{} `json:"additionalDirectories,omitempty"`
+		Meta                  Meta                             `json:"_meta,omitempty"`
+		List                  *struct{}                        `json:"list,omitempty"`
+		Resume                *struct{}                        `json:"resume,omitempty"`
+		Delete                *struct{}                        `json:"delete,omitempty"`
+		Close                 *struct{}                        `json:"close,omitempty"`
+		AdditionalDirectories *struct{}                        `json:"additionalDirectories,omitempty"`
+		SystemPrompt          *SessionSystemPromptCapabilities `json:"systemPrompt,omitempty"`
+		Options               *SessionOptionsCapabilities      `json:"options,omitempty"`
+		Title                 *SessionTitleCapabilities        `json:"title,omitempty"`
 	}
 
 	out := wire{
@@ -24,6 +27,15 @@ func (c SessionCapabilities) MarshalJSON() ([]byte, error) {
 	}
 	if feature, ok := stableFeature("session/additional_directories"); ok && feature.Advertised {
 		out.AdditionalDirectories = c.AdditionalDirectories
+	}
+	if feature, ok := stableFeature("session/system_prompt"); ok && feature.Advertised {
+		out.SystemPrompt = c.SystemPrompt
+	}
+	if feature, ok := stableFeature("session/options"); ok && feature.Advertised {
+		out.Options = c.Options
+	}
+	if feature, ok := stableFeature("session/set_title"); ok && feature.Advertised {
+		out.Title = c.Title
 	}
 	return json.Marshal(out)
 }

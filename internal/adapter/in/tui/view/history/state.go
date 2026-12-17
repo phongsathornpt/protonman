@@ -301,23 +301,84 @@ func (s *HistoryState) trim() {
 	if s.maxLines >= 20 {
 		target = s.maxLines - s.maxLines/10
 	}
-	popped := false
+	popped := 0
 	for s.committedLines+activeCount > target && len(s.committed) > 1 {
 		s.committedLines -= s.ensureCount(0)
 		s.committed[0] = nil
 		s.committed = s.committed[1:]
 		s.committedCounts[0] = -1
 		s.committedCounts = s.committedCounts[1:]
-		popped = true
+		popped++
 	}
 	if s.committedLines < 0 {
 		s.committedLines = 0
 	}
-	if popped {
-		// Cell indices shifted: cached anchors/cell indexes are stale.
-		s.resetCommittedCache()
+	if popped > 0 {
+		if !s.trimCommittedCachePrefix(popped) {
+			s.resetCommittedCache()
+		}
 	}
 	s.compactBacking()
+}
+
+// trimCommittedCachePrefix removes the rendered prefix for popped front cells
+// while keeping the surviving cached prefix usable. Indices/anchors are
+// re-based; routine-tool aggregation boundaries and mismatched caches fall
+// back to a full reset by the caller.
+func (s *HistoryState) trimCommittedCachePrefix(popped int) bool {
+	if popped <= 0 || s.cachedWidth != s.renderWidth {
+		return false
+	}
+	if s.cachePrefixCells <= popped || len(s.cachedCells) < s.cachePrefixCells || popped >= len(s.cachedCells) {
+		return false
+	}
+	if len(s.committed) == 0 || !sameHistoryCell(s.cachedCells[popped].cell, s.committed[0]) {
+		return false
+	}
+	// A routine-tool group cannot survive a partial front pop because its
+	// aggregate line count changes; rebuild when the boundary splits a group.
+	if popped > 0 && s.cachedCells[popped].startLine == s.cachedCells[popped-1].startLine {
+		return false
+	}
+	removedLines := s.cachedCells[popped].startLine
+	if removedLines <= 0 || removedLines > len(s.cachedRender) || removedLines > len(s.cachedAnchors) {
+		return false
+	}
+
+	render := make([]string, len(s.cachedRender)-removedLines)
+	copy(render, s.cachedRender[removedLines:])
+	anchors := make([]ScrollAnchor, len(s.cachedAnchors)-removedLines)
+	copy(anchors, s.cachedAnchors[removedLines:])
+	for i := range anchors {
+		anchors[i].cellIndex -= popped
+	}
+	cells := make([]renderedCellIndex, len(s.cachedCells)-popped)
+	copy(cells, s.cachedCells[popped:])
+	for i := range cells {
+		cells[i].startLine -= removedLines
+	}
+
+	s.cachedRender = render
+	s.cachedAnchors = anchors
+	s.cachedCells = cells
+	s.cachePrefixCells -= popped
+	s.cacheSafeCells -= popped
+	if s.cacheSafeCells < 0 {
+		s.cacheSafeCells = 0
+	}
+	if s.cacheDirtyFrom >= 0 {
+		s.cacheDirtyFrom -= popped
+		if s.cacheDirtyFrom < 0 {
+			s.cacheDirtyFrom = 0
+		}
+	}
+	s.cacheValid = false
+	s.cachedRenderText = ""
+	s.renderTextValid = false
+	s.cachedRawText = ""
+	s.rawTextValid = false
+	s.invalidateAlternateRenderCache()
+	return true
 }
 
 // compactBacking releases the retained front-pop headroom once it dominates

@@ -41,6 +41,7 @@ const (
 	EventToolCall       = turn.EventToolCall
 	EventToolResult     = turn.EventToolResult
 	EventMemoryActivity = turn.EventMemoryActivity
+	EventCompaction     = turn.EventCompaction
 	EventRetryScheduled = turn.EventRetryScheduled
 	EventUsage          = turn.EventUsage
 	EventCompleted      = turn.EventCompleted

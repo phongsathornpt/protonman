@@ -31,7 +31,7 @@ func TestACPInitializeAndPrompt(t *testing.T) {
 	var output bytes.Buffer
 	input := strings.Join([]string{
 		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}`,
-		`{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/test/dir"}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/test/dir","mcpServers":[]}}`,
 	}, "\n") + "\n"
 	if err := server.Serve(context.Background(), strings.NewReader(input), &output); err != nil {
 		t.Fatalf("Serve() error = %v", err)
@@ -64,7 +64,7 @@ func TestACPDirectCall(t *testing.T) {
 	var output bytes.Buffer
 	input := strings.Join([]string{
 		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}`,
-		`{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/test/dir"}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/test/dir","mcpServers":[]}}`,
 	}, "\n") + "\n"
 	if err := server.Serve(context.Background(), strings.NewReader(input), &output); err != nil {
 		t.Fatalf("Serve() error = %v", err)
@@ -96,7 +96,10 @@ func TestACPStreamingAndToolCalls(t *testing.T) {
 	server := newTestServerWithRunner(t, permission.ModeAlwaysApprove, runner)
 
 	var output bytes.Buffer
-	input := `{"jsonrpc":"2.0","id":1,"method":"session/new","params":{}}` + "\n"
+	input := strings.Join([]string{
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/test/dir","mcpServers":[]}}`,
+	}, "\n") + "\n"
 	if err := server.Serve(context.Background(), strings.NewReader(input), &output); err != nil {
 		t.Fatalf("Serve session/new error = %v", err)
 	}
@@ -118,7 +121,7 @@ func TestACPStreamingAndToolCalls(t *testing.T) {
 	if !strings.Contains(out, `"sessionUpdate":"tool_call_update"`) {
 		t.Fatalf("missing tool_call_update: %s", out)
 	}
-	if !strings.Contains(out, `"locations":[{"path":"test.go"}]`) {
+	if !strings.Contains(out, `"locations":[{"path":"/test/dir/test.go"}]`) {
 		t.Fatalf("missing tool call locations for Follow-the-Agent: %s", out)
 	}
 	if !strings.Contains(out, `"stopReason":"end_turn"`) {
@@ -134,7 +137,8 @@ func TestACPSessionModes(t *testing.T) {
 	var output bytes.Buffer
 
 	input := strings.Join([]string{
-		`{"jsonrpc":"2.0","id":1,"method":"session/new","params":{}}`,
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/test/dir","mcpServers":[]}}`,
 	}, "\n") + "\n"
 	if err := server.Serve(context.Background(), strings.NewReader(input), &output); err != nil {
 		t.Fatalf("Serve error = %v", err)
@@ -150,8 +154,8 @@ func TestACPSessionModes(t *testing.T) {
 	if !strings.Contains(output.String(), `"current_mode_update"`) {
 		t.Fatalf("missing current_mode_update: %s", output.String())
 	}
-	if !strings.Contains(output.String(), `"modeId":"deny"`) && !strings.Contains(output.String(), `"modeId":"plan"`) {
-		t.Fatalf("set_mode missing plan/deny mode update: %s", output.String())
+	if !strings.Contains(output.String(), `"currentModeId":"deny"`) && !strings.Contains(output.String(), `"currentModeId":"plan"`) {
+		t.Fatalf("set_mode missing plan/deny currentModeId update: %s", output.String())
 	}
 }
 
@@ -159,8 +163,9 @@ func TestACPSessionsHaveIndependentPermissionState(t *testing.T) {
 	server := newTestServer(t, permission.ModeAsk)
 	var output bytes.Buffer
 	input := strings.Join([]string{
-		`{"jsonrpc":"2.0","id":1,"method":"session/new","params":{}}`,
-		`{"jsonrpc":"2.0","id":2,"method":"session/new","params":{}}`,
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/test/dir","mcpServers":[]}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"session/new","params":{"cwd":"/test/dir","mcpServers":[]}}`,
 	}, "\n") + "\n"
 	if err := server.Serve(context.Background(), strings.NewReader(input), &output); err != nil {
 		t.Fatalf("Serve() error = %v", err)
@@ -205,7 +210,8 @@ func TestACPSessionListAndDelete(t *testing.T) {
 
 	var output bytes.Buffer
 	input := strings.Join([]string{
-		`{"jsonrpc":"2.0","id":1,"method":"session/new","params":{"cwd":"/test/project"}}`,
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/test/project","mcpServers":[]}}`,
 	}, "\n") + "\n"
 	if err := server.Serve(context.Background(), strings.NewReader(input), &output); err != nil {
 		t.Fatalf("Serve error = %v", err)
@@ -324,7 +330,10 @@ func TestACPSessionLoadAndReplay(t *testing.T) {
 	server.sessionService = app.NewSessions(store)
 
 	var output bytes.Buffer
-	loadReq := `{"jsonrpc":"2.0","id":1,"method":"session/load","params":{"sessionId":"` + sessionID + `"}}` + "\n"
+	loadReq := strings.Join([]string{
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"session/load","params":{"sessionId":"` + sessionID + `","cwd":"/tmp","mcpServers":[]}}`,
+	}, "\n") + "\n"
 	if err := server.Serve(context.Background(), strings.NewReader(loadReq), &output); err != nil {
 		t.Fatalf("Serve load error = %v", err)
 	}
@@ -368,11 +377,13 @@ func TestACPSessionLoadCanDeferRemoteModelDiscovery(t *testing.T) {
 	}))
 	defer sessionModelOptionsProviders.Delete(server)
 
+	cwd := t.TempDir()
 	deferredParams, err := json.Marshal(SessionLoadParams{
 		MetaCarrier: MetaCarrier{Meta: Meta{
 			"protonman": json.RawMessage(`{"deferModelDiscovery":true}`),
 		}},
 		SessionID: sessionID,
+		Cwd:       cwd,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -393,7 +404,7 @@ func TestACPSessionLoadCanDeferRemoteModelDiscovery(t *testing.T) {
 		t.Fatalf("deferred model options = %#v, want only the current model", deferredModels.Options)
 	}
 
-	regularParams, err := json.Marshal(SessionLoadParams{SessionID: sessionID})
+	regularParams, err := json.Marshal(SessionLoadParams{SessionID: sessionID, Cwd: cwd})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -417,7 +428,8 @@ func TestACPSessionLoadCanDeferRemoteModelDiscovery(t *testing.T) {
 func TestACPSessionLoadEmitsStageTimingsWhenEnabled(t *testing.T) {
 	t.Setenv(envconfig.Timing, "1")
 	server := newTestServer(t, permission.ModeAsk)
-	created, _, err := server.dispatch(context.Background(), RPCRequest{Method: "session/new"}, &bytes.Buffer{})
+	cwd := t.TempDir()
+	created, _, err := server.dispatch(context.Background(), RPCRequest{Method: "session/new", Params: mustJSON(t, SessionNewParams{Cwd: cwd})}, &bytes.Buffer{})
 	if err != nil {
 		t.Fatalf("session/new error = %v", err)
 	}
@@ -431,7 +443,7 @@ func TestACPSessionLoadEmitsStageTimingsWhenEnabled(t *testing.T) {
 		{ID: domain.NewMessageID(), Role: domain.RoleAssistant, Content: "world"},
 	})
 
-	params, err := json.Marshal(SessionLoadParams{SessionID: sessionID})
+	params, err := json.Marshal(SessionLoadParams{SessionID: sessionID, Cwd: cwd})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -467,13 +479,14 @@ func TestACPSessionLoadEmitsStageTimingsWhenEnabled(t *testing.T) {
 func TestACPSessionLoadOmitsStageTimingsByDefault(t *testing.T) {
 	t.Setenv(envconfig.Timing, "")
 	server := newTestServer(t, permission.ModeAsk)
-	created, _, err := server.dispatch(context.Background(), RPCRequest{Method: "session/new"}, &bytes.Buffer{})
+	cwd := t.TempDir()
+	created, _, err := server.dispatch(context.Background(), RPCRequest{Method: "session/new", Params: mustJSON(t, SessionNewParams{Cwd: cwd})}, &bytes.Buffer{})
 	if err != nil {
 		t.Fatalf("session/new error = %v", err)
 	}
 	sessionID := created.(SessionNewResult).SessionID
 
-	params, err := json.Marshal(SessionLoadParams{SessionID: sessionID})
+	params, err := json.Marshal(SessionLoadParams{SessionID: sessionID, Cwd: cwd})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -561,7 +574,8 @@ func TestACPSessionLoadWithEmptyCwd(t *testing.T) {
 	server := newTestServer(t, permission.ModeAsk)
 	server.sessionService = app.NewSessions(store)
 
-	// Load with empty cwd - should succeed and replay history without "belongs to another workspace"
+	// ACP requires cwd on session/load (and it must be absolute). An empty cwd
+	// is invalid params rather than a wildcard that bypasses workspace binding.
 	params, err := json.Marshal(SessionLoadParams{
 		SessionID: sessionID,
 		Cwd:       "",
@@ -570,16 +584,12 @@ func TestACPSessionLoadWithEmptyCwd(t *testing.T) {
 		t.Fatal(err)
 	}
 	var output bytes.Buffer
-	result, _, err := server.dispatch(ctx, RPCRequest{Method: "session/load", Params: params}, &output)
-	if err != nil {
-		t.Fatalf("session/load with empty cwd failed: %v", err)
+	_, _, err = server.dispatch(ctx, RPCRequest{Method: "session/load", Params: params}, &output)
+	if err == nil || !strings.Contains(err.Error(), "cwd is required") {
+		t.Fatalf("session/load with empty cwd error = %v, want cwd is required", err)
 	}
-	if _, ok := result.(SessionLoadResult); !ok {
-		t.Fatalf("expected SessionLoadResult, got %T", result)
-	}
-	out := output.String()
-	if !strings.Contains(out, "Hello from remote session") {
-		t.Fatalf("expected replayed message in output, got: %s", out)
+	if output.Len() != 0 {
+		t.Fatalf("invalid session/load wrote notifications: %s", output.String())
 	}
 }
 
@@ -587,7 +597,7 @@ func TestACPPromptSurfacesPersistenceFailure(t *testing.T) {
 	store := invalidSessionStore(t)
 	server := newTestServerWithRunner(t, permission.ModeAlwaysApprove, &streamingACPRunner{})
 	server.sessionService = app.NewSessions(store)
-	created, _, err := server.dispatch(context.Background(), RPCRequest{Method: "session/new"}, &bytes.Buffer{})
+	created, _, err := server.dispatch(context.Background(), RPCRequest{Method: "session/new", Params: mustJSON(t, SessionNewParams{Cwd: t.TempDir()})}, &bytes.Buffer{})
 	if err != nil {
 		t.Fatalf("session/new error = %v", err)
 	}
@@ -609,7 +619,7 @@ func TestACPStorageOperationFailuresSurface(t *testing.T) {
 	store := invalidSessionStore(t)
 	server := newTestServer(t, permission.ModeAsk)
 	server.sessionService = app.NewSessions(store)
-	created, _, err := server.dispatch(context.Background(), RPCRequest{Method: "session/new"}, &bytes.Buffer{})
+	created, _, err := server.dispatch(context.Background(), RPCRequest{Method: "session/new", Params: mustJSON(t, SessionNewParams{Cwd: t.TempDir()})}, &bytes.Buffer{})
 	if err != nil {
 		t.Fatalf("session/new error = %v", err)
 	}
@@ -638,11 +648,14 @@ func TestACPCancelStopsInFlightPrompt(t *testing.T) {
 	}
 	server := newTestServerWithRunner(t, permission.ModeAlwaysApprove, runner)
 	var output bytes.Buffer
-	created, _, err := server.dispatch(context.Background(), RPCRequest{Method: "session/new"}, &output)
+	created, _, err := server.dispatch(context.Background(), RPCRequest{Method: "session/new", Params: mustJSON(t, SessionNewParams{Cwd: t.TempDir()})}, &output)
 	if err != nil {
 		t.Fatalf("session/new error = %v", err)
 	}
 	sessionID := created.(SessionNewResult).SessionID
+	if _, _, err := server.dispatch(context.Background(), RPCRequest{Method: "initialize", Params: json.RawMessage(`{"protocolVersion":1}`)}, &output); err != nil {
+		t.Fatalf("initialize error = %v", err)
+	}
 
 	reader, writer := io.Pipe()
 	output.Reset()
@@ -691,7 +704,7 @@ func TestACPCancelStopsInFlightPrompt(t *testing.T) {
 func TestACPCancelEmitsTerminalToolUpdate(t *testing.T) {
 	runner := &cancelAfterToolCallRunner{started: make(chan struct{})}
 	server := newTestServerWithRunner(t, permission.ModeAlwaysApprove, runner)
-	created, _, err := server.dispatch(context.Background(), RPCRequest{Method: "session/new"}, &bytes.Buffer{})
+	created, _, err := server.dispatch(context.Background(), RPCRequest{Method: "session/new", Params: mustJSON(t, SessionNewParams{Cwd: t.TempDir()})}, &bytes.Buffer{})
 	if err != nil {
 		t.Fatalf("session/new error = %v", err)
 	}
@@ -744,7 +757,7 @@ func TestACPCancelEmitsTerminalToolUpdate(t *testing.T) {
 func TestACPFailedPromptRollsBackPartialToolTranscript(t *testing.T) {
 	runner := &failingAfterToolCallRunner{}
 	server := newTestServerWithRunner(t, permission.ModeAlwaysApprove, runner)
-	created, _, err := server.dispatch(context.Background(), RPCRequest{Method: "session/new"}, &bytes.Buffer{})
+	created, _, err := server.dispatch(context.Background(), RPCRequest{Method: "session/new", Params: mustJSON(t, SessionNewParams{Cwd: t.TempDir()})}, &bytes.Buffer{})
 	if err != nil {
 		t.Fatalf("session/new error = %v", err)
 	}
@@ -767,7 +780,7 @@ func TestACPFailedPromptRollsBackPartialToolTranscript(t *testing.T) {
 
 func TestACPPreservesReplaySafeCheckpointOnFailure(t *testing.T) {
 	server := newTestServerWithRunner(t, permission.ModeAlwaysApprove, &replaySafeFailureRunner{})
-	created, _, err := server.dispatch(context.Background(), RPCRequest{Method: "session/new"}, &bytes.Buffer{})
+	created, _, err := server.dispatch(context.Background(), RPCRequest{Method: "session/new", Params: mustJSON(t, SessionNewParams{Cwd: t.TempDir()})}, &bytes.Buffer{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -790,7 +803,10 @@ func TestACPUnknownMethod(t *testing.T) {
 	var output bytes.Buffer
 	err := server.Serve(
 		context.Background(),
-		strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"nope","params":{}}`+"\n"),
+		strings.NewReader(strings.Join([]string{
+			`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}`,
+			`{"jsonrpc":"2.0","id":2,"method":"nope","params":{}}`,
+		}, "\n")+"\n"),
 		&output,
 	)
 	if err != nil {
@@ -814,7 +830,7 @@ func TestACPUnknownMethod(t *testing.T) {
 }
 
 func FuzzACPRequest(f *testing.F) {
-	f.Add([]byte(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`))
+	f.Add([]byte(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}`))
 	f.Add([]byte(`{"jsonrpc":"2.0","id":2,"method":"session/new"}`))
 	f.Add([]byte(`not-json`))
 	f.Add([]byte(`{}`))
@@ -1130,6 +1146,16 @@ func newACPReasoningLoop(t *testing.T, modelID string) *applicationturn.Loop {
 
 func TestACPMCPServerConfigsReachSessionConfigurer(t *testing.T) {
 	server := newTestServer(t, permission.ModeAsk)
+	store, err := sessionfs.NewFileStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	server.sessionService = app.NewSessions(store)
+	for _, id := range []string{"load-mcp", "resume-mcp"} {
+		if err := store.Save(context.Background(), id, session.State{SessionID: id, PermissionMode: "ask"}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	var configured [][]MCPServerConfig
 	server.mcpRegistryConfigurer = func(_ context.Context, _ string, _ tool.Registry, configs []MCPServerConfig) (io.Closer, error) {
 		configured = append(configured, cloneMCPServerConfigs(configs))
@@ -1159,11 +1185,11 @@ func TestACPMCPServerConfigsReachSessionConfigurer(t *testing.T) {
 func TestACPMCPServerConfigRejectsInvalidAndUnavailable(t *testing.T) {
 	server := newTestServer(t, permission.ModeAsk)
 	invalid := []MCPServerConfig{{Name: "bad", Command: ""}}
-	if _, _, err := server.dispatch(context.Background(), RPCRequest{Method: "session/new", Params: mustJSON(t, SessionNewParams{MCPServers: invalid})}, io.Discard); err == nil {
+	if _, _, err := server.dispatch(context.Background(), RPCRequest{Method: "session/new", Params: mustJSON(t, SessionNewParams{Cwd: t.TempDir(), MCPServers: invalid})}, io.Discard); err == nil {
 		t.Fatal("invalid MCP config error = nil")
 	}
 	valid := []MCPServerConfig{{Name: "local", Command: "mcp-server"}}
-	if _, _, err := server.dispatch(context.Background(), RPCRequest{Method: "session/new", Params: mustJSON(t, SessionNewParams{MCPServers: valid})}, io.Discard); err == nil || !strings.Contains(err.Error(), "not available") {
+	if _, _, err := server.dispatch(context.Background(), RPCRequest{Method: "session/new", Params: mustJSON(t, SessionNewParams{Cwd: t.TempDir(), MCPServers: valid})}, io.Discard); err == nil || !strings.Contains(err.Error(), "not available") {
 		t.Fatalf("missing MCP configurer error = %v", err)
 	}
 }
