@@ -58,6 +58,8 @@ type Snapshot struct {
 	Connection            ConnectionPhase
 	Status                string
 	CreatingSession       bool
+	SessionsLoading       bool
+	SessionsError         string
 	HistoryState          HistoryState
 	RuntimeUpdating       bool
 	MCPUpdating           bool
@@ -162,6 +164,9 @@ type controller struct {
 	pendingElicitations  map[string]pendingElicitation
 
 	creatingSession bool
+	sessionsLoaded  bool
+	sessionsLoading bool
+	sessionsError   string
 	revision        uint64
 	// timelineRevision counts only revision bumps whose mutations are confined
 	// to a single session's Timeline/Subagents/HistoryTruncated (stream
@@ -218,6 +223,7 @@ func New(parent context.Context, onChange func(), integrations app.MCPIntegratio
 		providerModelsCache:     make(map[string][]string),
 		providerModelsLoading:   make(map[string]bool),
 		filterMode:              "all",
+		sessionsLoading:         true,
 		theme:                   "system",
 	}
 	if integrations.Available() {
@@ -434,6 +440,8 @@ func (c *controller) Snapshot() Snapshot {
 		Connection:            c.connection,
 		Status:                c.status,
 		CreatingSession:       c.creatingSession,
+		SessionsLoading:       c.sessionsLoading,
+		SessionsError:         c.sessionsError,
 		HistoryState:          HistoryStateUnloaded,
 		RuntimeUpdating:       c.runtimeMutation != "",
 		MCPUpdating:           c.mcpMutation,
@@ -1186,14 +1194,34 @@ func (c *controller) superviseProtonman() {
 
 func (c *controller) refreshSessions(client *acpclient.Client) error {
 	if !c.supportsSessionList() {
-		c.setStatus("Connected \u00b7 session list unavailable")
+		c.setStatus("Connected · session list unavailable")
+		c.mu.Lock()
+		c.sessionsLoaded = true
+		c.sessionsLoading = false
+		c.sessionsError = ""
+		c.revision++
+		c.mu.Unlock()
+		c.notify()
 		return nil
 	}
+	c.mu.Lock()
+	c.sessionsLoading = true
+	c.sessionsError = ""
+	c.revision++
+	c.mu.Unlock()
+	c.notify()
 	defer c.lockAgentSession()()
 	callCtx, cancel := context.WithTimeout(c.context(), reconnectRequestTimeout)
 	defer cancel()
 	remoteSessions, err := listAllACPSessions(callCtx, client)
 	if err != nil {
+		c.mu.Lock()
+		c.sessionsLoading = false
+		c.sessionsLoaded = true
+		c.sessionsError = compactError(err)
+		c.revision++
+		c.mu.Unlock()
+		c.notify()
 		return err
 	}
 	c.mu.RLock()
@@ -1203,11 +1231,15 @@ func (c *controller) refreshSessions(client *acpclient.Client) error {
 
 	c.mu.Lock()
 	if c.client != client {
+		c.sessionsLoading = false
 		c.mu.Unlock()
 		return errSessionHistoryClientChanged
 	}
 	next := projectSessions(c.state, ProtonmanAgentID, remoteSessions, defaultWorkspace)
 	c.state = next
+	c.sessionsLoaded = true
+	c.sessionsLoading = false
+	c.sessionsError = ""
 	c.pruneSessionRuntimeLocked()
 	c.pruneSessionRefreshersLocked()
 	c.revision++
@@ -1217,6 +1249,40 @@ func (c *controller) refreshSessions(client *acpclient.Client) error {
 	c.loadSessionHistory(activeSessionID)
 	c.RefreshActiveSession(true)
 	return nil
+}
+
+// RefreshSessionsAsync retries the session listing without blocking the UI
+// event loop. The previous session rows remain visible while retrying, and a
+// failure is surfaced as sidebar retry state rather than dropping the list.
+func (c *controller) RefreshSessionsAsync() {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	if c.sessionsLoading {
+		c.mu.Unlock()
+		return
+	}
+	client := c.client
+	connected := c.connection == ConnectionConnected
+	if client == nil || !connected {
+		c.sessionsLoading = false
+		c.sessionsError = "Not connected to Protonman"
+		c.revision++
+		c.mu.Unlock()
+		c.notify()
+		return
+	}
+	c.sessionsLoading = true
+	c.sessionsError = ""
+	c.revision++
+	c.mu.Unlock()
+	c.notify()
+	c.spawn(func() {
+		if err := c.refreshSessions(client); err != nil && !errors.Is(err, errSessionHistoryClientChanged) && c.context().Err() == nil {
+			log.Printf("desktop controller: session refresh failed: %v", err)
+		}
+	})
 }
 
 func listAllACPSessions(ctx context.Context, client acpRPCClient) ([]acpSession, error) {
@@ -1259,6 +1325,9 @@ func (c *controller) setConnection(phase ConnectionPhase, status string) {
 	c.status = status
 	if phase != ConnectionConnected {
 		c.mcpReconnect = c.mcpReconnect && false
+		if !c.sessionsLoaded {
+			c.sessionsLoading = false
+		}
 	}
 	c.revision++
 	c.mu.Unlock()
@@ -1284,6 +1353,8 @@ func (c *controller) setClient(client *acpclient.Client) {
 	c.mu.Lock()
 	c.client = client
 	c.connection = ConnectionConnected
+	c.sessionsLoading = true
+	c.sessionsError = ""
 	status := "Connected"
 	if c.mcpError != "" {
 		status = "Connected \u00b7 MCP settings unavailable"

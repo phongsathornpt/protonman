@@ -37,6 +37,7 @@ const (
 	paneActionSetPermissionMode
 	paneActionSetLowConcurrency
 	paneActionResumeSession
+	paneActionReloadSessions
 	paneActionScrollLines
 	paneActionScrollPage
 	paneActionProviderDelete
@@ -150,6 +151,8 @@ func (m *bubbleModel) applyPaneAction(action paneAction) tea.Cmd {
 	case paneActionResumeSession:
 		m.panes.bottom.remove(sessionResumeViewID)
 		return m.resumeSession(action.sessionID)
+	case paneActionReloadSessions:
+		m.reloadSessionResumePane()
 	case paneActionScrollLines:
 		m.scrollConversationLines(action.scrollLines)
 	case paneActionScrollPage:

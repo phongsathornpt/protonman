@@ -3,11 +3,14 @@ package runtime
 import (
 	"fmt"
 	"io"
+	"sort"
 	"strings"
+	"time"
 
 	"charm.land/bubbles/v2/key"
 	"charm.land/bubbles/v2/list"
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/paneutil"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/state/agentui"
 	panecommon "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/pane/common"
@@ -501,22 +504,79 @@ type sessionListItem struct {
 	isCurrent bool
 }
 
+func sessionListItemPrimary(item sessionListItem) string {
+	if title := strings.TrimSpace(item.summary.Title); title != "" {
+		return title
+	}
+	if preview := strings.TrimSpace(item.summary.Preview); preview != "" {
+		return preview
+	}
+	return "Untitled session"
+}
+
+func relativeSessionTimeLabel(updated, now time.Time) string {
+	if updated.IsZero() {
+		return ""
+	}
+	if now.IsZero() {
+		now = time.Now()
+	}
+	ago := now.Sub(updated)
+	if ago < 0 {
+		ago = 0
+	}
+	switch {
+	case ago < time.Minute:
+		return "Just now"
+	case ago < time.Hour:
+		return fmt.Sprintf("%dm ago", max(1, int(ago.Minutes())))
+	case ago < 24*time.Hour:
+		return fmt.Sprintf("%dh ago", max(1, int(ago.Hours())))
+	case ago < 7*24*time.Hour:
+		return fmt.Sprintf("%dd ago", max(1, int(ago.Hours()/24)))
+	default:
+		return updated.Local().Format("Jan 2")
+	}
+}
+
+func sessionListMeta(item sessionListItem, now time.Time) string {
+	summary := item.summary
+	workspace := strings.TrimSpace(summary.WorkspaceName)
+	if workspace == "" {
+		workspace = strings.TrimSpace(summary.WorkspaceKey)
+	}
+	if workspace == "" {
+		workspace = "No workspace"
+	}
+	parts := []string{workspace}
+	if label := relativeSessionTimeLabel(summary.UpdatedAt, now); label != "" {
+		parts = append(parts, label)
+	}
+	profile := strings.TrimSpace(summary.AgentProfile)
+	if profile == "" {
+		profile = "universal"
+	}
+	parts = append(parts, profile)
+	return strings.Join(parts, " · ")
+}
+
 func (s sessionListItem) FilterValue() string {
-	return s.summary.ID + " " + s.summary.WorkspaceName + " " + s.summary.AgentProfile + " " + s.summary.Preview
+	return sessionListItemPrimary(s) + " " + s.summary.WorkspaceName + " " + s.summary.WorkspaceKey + " " + s.summary.AgentProfile + " " + s.summary.Preview
 }
 
 func (s sessionListItem) Title() string {
-	return s.summary.ID
+	return sessionListItemPrimary(s)
 }
 
 func (s sessionListItem) Description() string {
-	return s.summary.Preview
+	return strings.TrimSpace(s.summary.Preview)
 }
 
 type sessionResumePaneView struct {
 	picker      list.Model
 	items       []sessionListItem
 	initialized bool
+	err         string
 }
 
 func (*sessionResumePaneView) ID() string                             { return sessionResumeViewID }
@@ -548,6 +608,13 @@ func (v *sessionResumePaneView) resize(ctx paneRenderContext) {
 }
 
 func (v *sessionResumePaneView) Render(ctx paneRenderContext) string {
+	if v.err != "" {
+		contentWidth := panecommon.PaneContentWidth(ctx.width)
+		message := truncateWithEllipsis("Could not load sessions: "+v.err, max(10, contentWidth))
+		rows := []string{warningStyle.Render(message)}
+		help := paneKeyboardHelp(ctx.width-4, "r", "Retry", "esc/q", "Go Back")
+		return renderModalRows(ctx, panecommon.ToneColor(panecommon.ToneAssistant), paneSection("Sessions", rows, help, "error", ctx.width))
+	}
 	if !v.initialized || len(v.items) == 0 {
 		rows := []string{mutedStyle.Render("No sessions found.")}
 		help := paneKeyboardHelp(ctx.width-4, "esc/q", "Go Back")
@@ -562,6 +629,7 @@ func (v *sessionResumePaneView) Render(ctx paneRenderContext) string {
 		listRows = append(listRows, mutedStyle.Render("Search: ")+userStyle.Render(v.picker.FilterValue()))
 	}
 	contentWidth := panecommon.PaneContentWidth(ctx.width)
+	now := time.Now()
 	for index := start; index < end; index++ {
 		item, ok := items[index].(sessionListItem)
 		if !ok {
@@ -573,31 +641,35 @@ func (v *sessionResumePaneView) Render(ctx paneRenderContext) string {
 			prefix = tuistyle.SelectionStyle.Render(glyphPrompt)
 			style = tuistyle.SelectionStyle
 		}
-		idLabel := item.summary.ID
 		currentTag := ""
-		currentTagWidth := 0
+		currentTagPlain := ""
 		if item.isCurrent {
+			currentTagPlain = " [current]"
 			currentTag = " " + successStyle.Render("[current]")
-			currentTagWidth = len(" [current]")
 		}
-		updated := item.summary.UpdatedAt.Local().Format("01/02 15:04")
-		profile := item.summary.AgentProfile
-		if profile == "" {
-			profile = "universal"
+		meta := sessionListMeta(item, now)
+		metaBudget := max(10, contentWidth/2)
+		meta = truncateWithEllipsis(meta, metaBudget)
+		metaWidth := ansi.StringWidth(meta)
+		currentTagWidth := ansi.StringWidth(currentTagPlain)
+		titleBudget := contentWidth - 2 - currentTagWidth - metaWidth - 1
+		if titleBudget < 8 {
+			titleBudget = max(4, contentWidth-currentTagWidth-2)
+			meta = ""
+			metaWidth = 0
 		}
-		meta := fmt.Sprintf("%s · %s", updated, profile)
-		if item.summary.MessageCount > 0 {
-			meta = fmt.Sprintf("%s · %d msgs · %s", updated, item.summary.MessageCount, profile)
+		primary := truncateWithEllipsis(sessionListItemPrimary(item), titleBudget)
+		primaryWidth := ansi.StringWidth(primary)
+		gap := max(1, contentWidth-2-primaryWidth-currentTagWidth-metaWidth)
+		var line strings.Builder
+		line.WriteString(prefix)
+		line.WriteString(style.Render(primary))
+		line.WriteString(currentTag)
+		line.WriteString(strings.Repeat(" ", gap))
+		if meta != "" {
+			line.WriteString(mutedStyle.Render(meta))
 		}
-		metaWidth := len([]rune(meta))
-		rem := contentWidth - metaWidth - currentTagWidth - 4
-		if rem < 10 {
-			rem = 10
-		}
-		idFormatted := truncateWithEllipsis(idLabel, rem)
-		gap := max(2, contentWidth-len([]rune(idFormatted))-currentTagWidth-metaWidth-2)
-		line := prefix + style.Render(idFormatted) + currentTag + strings.Repeat(" ", gap) + mutedStyle.Render(meta)
-		listRows = append(listRows, line)
+		listRows = append(listRows, line.String())
 	}
 
 	status := fmt.Sprintf("%d sessions", len(v.items))
@@ -605,12 +677,11 @@ func (v *sessionResumePaneView) Render(ctx paneRenderContext) string {
 		status = fmt.Sprintf("%d-%d of %d · %s", start+1, end, len(items), status)
 	}
 	if selected, ok := v.selectedItem(); ok {
-		preview := strings.TrimSpace(selected.summary.Preview)
-		if preview != "" {
-			status = selected.summary.ID + " · " + truncateWithEllipsis(preview, 40)
-		} else {
-			status = selected.summary.ID
+		detail := strings.TrimSpace(selected.summary.Preview)
+		if detail == "" {
+			detail = sessionListItemPrimary(selected)
 		}
+		status = selected.summary.ID + " · " + truncateWithEllipsis(detail, 40)
 	}
 	rows := paneSection("Sessions", listRows, help, status, ctx.width)
 	return renderModalRows(ctx, panecommon.ToneColor(panecommon.ToneAssistant), rows)
@@ -629,8 +700,23 @@ func (v *sessionResumePaneView) HandlePaneMsg(_ paneRenderContext, msg tea.Msg) 
 }
 
 func (v *sessionResumePaneView) HandlePaneKey(_ paneRenderContext, message tea.KeyPressMsg) paneKeyResult {
+	if v == nil {
+		return paneKeyResult{}
+	}
+	if v.err != "" {
+		if key.Matches(message, paneutil.Keys.Close, paneutil.Keys.Escape) {
+			return paneKeyResult{handled: true, action: paneAction{kind: paneActionClose, paneID: sessionResumeViewID}}
+		}
+		if message.Text == "r" {
+			return paneKeyResult{handled: true, action: paneAction{kind: paneActionReloadSessions}}
+		}
+		return paneKeyResult{handled: true}
+	}
 	if !v.initialized || len(v.items) == 0 {
-		return paneKeyResult{handled: true, action: paneAction{kind: paneActionClose, paneID: sessionResumeViewID}}
+		if key.Matches(message, paneutil.Keys.Close, paneutil.Keys.Escape) {
+			return paneKeyResult{handled: true, action: paneAction{kind: paneActionClose, paneID: sessionResumeViewID}}
+		}
+		return paneKeyResult{handled: true}
 	}
 	switch {
 	case key.Matches(message, paneutil.Keys.Close):
@@ -659,9 +745,49 @@ func (v *sessionResumePaneView) HandlePaneKey(_ paneRenderContext, message tea.K
 	return paneKeyResult{handled: true, cmd: cmd}
 }
 
-func (m *bubbleModel) openSessionResumePane() {
+func (m *bubbleModel) loadSessionResumePane() *sessionResumePaneView {
+	view := &sessionResumePaneView{initialized: true}
 	if m == nil || m.sessions == nil {
-		m.appendError("session service is unavailable")
+		view.err = "session service is unavailable"
+		return view
+	}
+	summaries, err := m.sessions.ListSummaries(m.ctx, app.SessionListOptions{Limit: 0})
+	if err != nil {
+		view.err = err.Error()
+		return view
+	}
+	sort.SliceStable(summaries, func(i, j int) bool {
+		if summaries[i].UpdatedAt.Equal(summaries[j].UpdatedAt) {
+			return summaries[i].ID > summaries[j].ID
+		}
+		return summaries[i].UpdatedAt.After(summaries[j].UpdatedAt)
+	})
+	items := make([]sessionListItem, 0, len(summaries))
+	initialIndex := 0
+	for _, s := range summaries {
+		isCurrent := m.sessionID != "" && s.ID == m.sessionID
+		if isCurrent {
+			initialIndex = len(items)
+		}
+		items = append(items, sessionListItem{summary: s, isCurrent: isCurrent})
+	}
+	view.items = items
+	if len(items) == 0 {
+		return view
+	}
+	listItems := make([]list.Item, 0, len(items))
+	for _, item := range items {
+		listItems = append(listItems, item)
+	}
+	picker := paneutil.NewMinimalList(listItems, sessionResumeDelegate{}, defaultBubbleWidth-8, 7)
+	picker.InfiniteScrolling = true
+	picker.Select(initialIndex)
+	view.picker = picker
+	return view
+}
+
+func (m *bubbleModel) openSessionResumePane() {
+	if m == nil {
 		return
 	}
 	if m.panes.bottom.has(sessionResumeViewID) {
@@ -669,44 +795,20 @@ func (m *bubbleModel) openSessionResumePane() {
 		m.requestRelayout()
 		return
 	}
-	summaries, err := m.sessions.ListSummaries(m.ctx, app.SessionListOptions{
-		Limit: 0,
-	})
-	if err != nil {
-		m.appendError("failed to list sessions: " + err.Error())
+	m.panes.bottom.push(m.loadSessionResumePane())
+	m.requestRelayout()
+}
+
+func (m *bubbleModel) reloadSessionResumePane() {
+	if m == nil {
 		return
 	}
-	if len(summaries) == 0 {
-		m.appendMuted("no sessions found")
+	view, _ := m.panes.bottom.find(sessionResumeViewID).(*sessionResumePaneView)
+	if view == nil {
+		m.openSessionResumePane()
 		return
 	}
-
-	items := make([]sessionListItem, 0, len(summaries))
-	initialIndex := 0
-	for i, s := range summaries {
-		isCurrent := s.ID == m.sessionID
-		if isCurrent && initialIndex == 0 {
-			initialIndex = i
-		}
-		items = append(items, sessionListItem{
-			summary:   s,
-			isCurrent: isCurrent,
-		})
-	}
-
-	listItems := make([]list.Item, 0, len(items))
-	for _, item := range items {
-		listItems = append(listItems, item)
-	}
-
-	picker := paneutil.NewMinimalList(listItems, sessionResumeDelegate{}, defaultBubbleWidth-8, 7)
-	picker.InfiniteScrolling = true
-	picker.Select(initialIndex)
-
-	m.panes.bottom.push(&sessionResumePaneView{
-		picker:      picker,
-		items:       items,
-		initialized: true,
-	})
+	reloaded := m.loadSessionResumePane()
+	*view = *reloaded
 	m.requestRelayout()
 }

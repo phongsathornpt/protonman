@@ -178,8 +178,8 @@ func TestSidebarPointerClickReachesSessionWithComposerVisible(t *testing.T) {
 	}
 	render()
 	router.Queue(
-		pointer.Event{Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Kind: pointer.Press, Position: f32.Pt(120, 93)},
-		pointer.Event{Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Kind: pointer.Release, Position: f32.Pt(120, 93)},
+		pointer.Event{Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Kind: pointer.Press, Position: f32.Pt(120, 55)},
+		pointer.Event{Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Kind: pointer.Release, Position: f32.Pt(120, 55)},
 	)
 	render()
 	if selected != "session" {

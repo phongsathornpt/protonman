@@ -5,6 +5,7 @@ package shell
 import (
 	"fmt"
 	"image"
+	"strings"
 	"time"
 
 	"gioui.org/font"
@@ -236,6 +237,9 @@ func (s *Shell) handleGlobalShortcuts(gtx layout.Context, snapshot controller.Sn
 			key.Filter{Name: "M", Required: key.ModAlt},
 			key.Filter{Name: "R", Required: key.ModAlt},
 			key.Filter{Name: "P", Required: key.ModAlt},
+			key.Filter{Name: "P", Required: key.ModShortcut | key.ModShift},
+			key.Filter{Name: key.NameF2},
+			key.Filter{Name: key.NameDeleteBackward, Required: key.ModShortcut},
 			key.Filter{Name: key.NameEscape},
 		)
 		if !ok {
@@ -282,11 +286,28 @@ func (s *Shell) handleGlobalShortcuts(gtx layout.Context, snapshot controller.Sn
 					gtx.Execute(key.FocusCmd{Tag: s.conversationUI.Editor()})
 				}
 			case "P":
+				if ev.Modifiers.Contain(key.ModShortcut) && ev.Modifiers.Contain(key.ModShift) {
+					if session, ok := selectedSession(snapshot.State); ok {
+						s.bind.TogglePinSession(session.AgentID, session.ID)
+					}
+					break
+				}
 				if s.runtimeComponent.Widgets().PermissionModePopoverVisible {
 					s.closePopovers()
 				} else {
 					s.openPermissionModePopover()
 					gtx.Execute(key.FocusCmd{Tag: s.conversationUI.Editor()})
+				}
+			case key.NameF2:
+				if session, ok := selectedSession(snapshot.State); ok {
+					s.sidebarData.SetVisible(true)
+					s.sidebarData.BeginRename(gtx, session.AgentID, session.ID, sidebarSessionTitle(snapshot, session))
+				}
+			case key.NameDeleteBackward:
+				if ev.Modifiers.Contain(key.ModShortcut) {
+					if session, ok := selectedSession(snapshot.State); ok {
+						s.sidebarData.RequestDelete(session.AgentID, session.ID, sidebarSessionTitle(snapshot, session))
+					}
 				}
 			case key.NameEscape:
 				if s.mentionActive {
@@ -308,6 +329,18 @@ func (s *Shell) handleGlobalShortcuts(gtx layout.Context, snapshot controller.Sn
 			}
 		}
 	}
+}
+
+func sidebarSessionTitle(snapshot controller.Snapshot, session desktopstate.SessionState) string {
+	title := strings.TrimSpace(session.Title)
+	key := sidebarcomponent.SessionWidgetKey(session.ID, session.AgentID)
+	if custom := strings.TrimSpace(snapshot.CustomTitles[key]); custom != "" {
+		title = custom
+	}
+	if title == "" {
+		title = "Untitled conversation"
+	}
+	return title
 }
 
 // SetSystemDark records the last observed OS appearance so render paths can

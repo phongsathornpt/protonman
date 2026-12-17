@@ -10,9 +10,11 @@ import (
 	"testing"
 	"time"
 
+	"gioui.org/f32"
 	"gioui.org/font"
 	"gioui.org/io/input"
 	"gioui.org/io/key"
+	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/unit"
@@ -195,10 +197,16 @@ func TestSidebarHeaderRendersProjectSwitcherAndToolbar(t *testing.T) {
 	if !containsLabel(recorder.labels, "Protonman") {
 		t.Fatalf("header labels = %#v, want active project name", recorder.labels)
 	}
-	for _, icon := range []uikit.Icon{uikit.IconBrandLogo, uikit.IconCompose, uikit.IconSearch, uikit.IconFilter} {
+	if !containsColor(recorder.surfaces, color.NRGBA{R: 30, A: 255}) {
+		t.Fatalf("header surfaces = %#v, want resting project trigger chip surface", recorder.surfaces)
+	}
+	for _, icon := range []uikit.Icon{uikit.IconCompose, uikit.IconSearch, uikit.IconFilter, uikit.IconChevronDown} {
 		if !containsIcon(recorder.icons, icon) {
 			t.Fatalf("header icons = %#v, want %s", recorder.icons, icon)
 		}
+	}
+	if containsIcon(recorder.icons, uikit.IconBrandLogo) {
+		t.Fatalf("header icons = %#v, must not keep the separate brand row", recorder.icons)
 	}
 	for _, unwanted := range []string{"Pinned", "Running", "Projects"} {
 		if containsLabel(recorder.labels, unwanted) {
@@ -626,6 +634,14 @@ func TestSessionRowKeyboardReturnAndBackspace(t *testing.T) {
 	ops.Reset()
 	component.layoutSidebarRow(gtx, row, desktopstate.State{})
 	router.Frame(&ops)
+	if component.interaction.DeletingSessionID != "" {
+		t.Fatalf("unmodified Backspace must not open delete confirmation, got %q", component.interaction.DeletingSessionID)
+	}
+
+	router.Queue(key.Event{Name: key.NameDeleteBackward, Modifiers: key.ModShortcut, State: key.Press})
+	ops.Reset()
+	component.layoutSidebarRow(gtx, row, desktopstate.State{})
+	router.Frame(&ops)
 
 	if component.interaction.DeletingSessionID != "s1" {
 		t.Fatalf("expected Backspace to set DeletingSessionID, got %q", component.interaction.DeletingSessionID)
@@ -648,6 +664,9 @@ func TestEmptyStateNewConversationButtonTriggersNewSession(t *testing.T) {
 	component.layoutEmptyState(gtx, snapshot, "p1")
 	if !containsLabel(recorder.labels, "No conversations yet. Start one from an existing workspace.") {
 		t.Fatalf("empty state labels = %#v, want empty project copy", recorder.labels)
+	}
+	if !containsLabel(recorder.labels, "New chat") {
+		t.Fatalf("empty state labels = %#v, want New chat CTA", recorder.labels)
 	}
 	component.emptyNewSessionButton.Click()
 	component.layoutEmptyState(rowTestContext(), snapshot, "p1")
@@ -916,7 +935,7 @@ func TestProjectMonogramSmoothColorInterpolation(t *testing.T) {
 		Chrome:  recorder.chrome(),
 	}
 
-	restingBg := recorder.chrome().Colors.SurfaceContainerHigh
+	restingBg := recorder.chrome().Colors.SurfaceContainerHighest
 	activeBg := recorder.chrome().Colors.PrimaryContainer
 	gtx := rowTestContext()
 
@@ -936,5 +955,212 @@ func TestProjectMonogramSmoothColorInterpolation(t *testing.T) {
 	midColor := uikit.InterpolateColor(restingBg, activeBg, 0.5)
 	if !containsColor(recorder.surfaces, midColor) {
 		t.Fatalf("surfaces = %#v, want interpolated color %#v", recorder.surfaces, midColor)
+	}
+}
+
+func TestSidebarSkeletonDelaysThenRendersWithoutEmptyCTA(t *testing.T) {
+	component := New()
+	recorder := &recordingChrome{}
+	input := ViewInput{
+		Actions: withDefaultActions(Actions{}),
+		Chrome:  recorder.chrome(),
+		Snapshot: Snapshot{
+			Connection:      "connected",
+			SessionsLoading: true,
+			State: desktopstate.State{
+				ActiveProjectID: "p1",
+				Projects:        []desktopstate.ProjectState{{ID: "p1", Name: "Protonman"}},
+			},
+		},
+	}
+	gtx := rowTestContext()
+	start := gtx.Now
+	component.Layout(gtx, input)
+	if containsLabel(recorder.labels, "New chat") || containsLabel(recorder.labels, "This conversation") {
+		t.Fatalf("pre-delay loading labels = %#v, want no empty-state CTA", recorder.labels)
+	}
+	beforeSurfaces := len(recorder.surfaces)
+
+	recorder.surfaces = nil
+	gtx.Now = start.Add(sidebarSkeletonDelay)
+	component.Layout(gtx, input)
+	if containsLabel(recorder.labels, "New chat") {
+		t.Fatalf("skeleton labels = %#v, must not render empty-state CTA", recorder.labels)
+	}
+	if len(recorder.surfaces) <= beforeSurfaces+sidebarSkeletonRows {
+		t.Fatalf("skeleton surfaces = %d (before %d), want placeholder bars", len(recorder.surfaces), beforeSurfaces)
+	}
+}
+
+func TestSidebarInitialErrorShowsRetryState(t *testing.T) {
+	retried := false
+	component := New()
+	recorder := &recordingChrome{}
+	input := ViewInput{
+		Actions: withDefaultActions(Actions{RefreshSessions: func() { retried = true }}),
+		Chrome:  recorder.chrome(),
+		Snapshot: Snapshot{
+			Connection:    "connected",
+			SessionsError: "ACP session/list failed",
+			State: desktopstate.State{
+				ActiveProjectID: "p1",
+				Projects:        []desktopstate.ProjectState{{ID: "p1", Name: "Protonman"}},
+			},
+		},
+	}
+	component.Layout(rowTestContext(), input)
+	for _, want := range []string{"Could not load conversations", "ACP session/list failed", "Retry"} {
+		if !containsLabel(recorder.labels, want) {
+			t.Fatalf("error labels = %#v, want %q", recorder.labels, want)
+		}
+	}
+	if containsLabel(recorder.labels, "New chat") {
+		t.Fatalf("initial error labels = %#v, must not show the empty-state CTA", recorder.labels)
+	}
+	component.RetryButton().Click()
+	component.Layout(rowTestContext(), input)
+	if !retried {
+		t.Fatal("clicking Retry in the initial error state did not invoke RefreshSessions")
+	}
+}
+
+func TestSidebarRefreshErrorKeepsRowsAndShowsInlineBanner(t *testing.T) {
+	retried := false
+	component := New()
+	recorder := &recordingChrome{}
+	input := ViewInput{
+		Actions: withDefaultActions(Actions{RefreshSessions: func() { retried = true }}),
+		Chrome:  recorder.chrome(),
+		Snapshot: Snapshot{
+			Connection:    "connected",
+			SessionsError: "connection reset",
+			Revision:      1,
+			State: desktopstate.State{
+				ActiveProjectID: "p1",
+				ActiveSessionID: "s1",
+				Projects:        []desktopstate.ProjectState{{ID: "p1", Name: "Protonman"}},
+				Sessions: []desktopstate.SessionState{{
+					ID: "s1", ProjectID: "p1", AgentID: "protonman", Title: "Existing thread",
+				}},
+			},
+		},
+	}
+	component.Layout(rowTestContext(), input)
+	for _, want := range []string{"Refresh failed", "connection reset", "Existing thread", "Retry"} {
+		if !containsLabel(recorder.labels, want) {
+			t.Fatalf("refresh error labels = %#v, want %q", recorder.labels, want)
+		}
+	}
+	component.RetryButton().Click()
+	component.Layout(rowTestContext(), input)
+	if !retried {
+		t.Fatal("clicking Retry in the inline banner did not invoke RefreshSessions")
+	}
+}
+
+func TestSessionRowShowsAttentionLabelAndStatusDot(t *testing.T) {
+	tests := []struct {
+		status string
+		label  string
+		tint   color.NRGBA
+	}{
+		{"Running", "Running", color.NRGBA{R: 10, A: 255}},
+		{"waiting_permission", "Needs input", color.NRGBA{R: 240, G: 200, A: 255}},
+		{"Failed", "Failed", color.NRGBA{R: 255, G: 60, A: 255}},
+	}
+	for _, tc := range tests {
+		row := Row{Kind: SessionRow, SessionID: "s1", AgentID: "protonman", Title: "Thread", Status: tc.status}
+		recorder := renderSessionRow(t, row, "other-session")
+		if !containsLabel(recorder.labels, tc.label) {
+			t.Fatalf("%s row labels = %#v, want attention label %q", tc.status, recorder.labels, tc.label)
+		}
+		if !containsColor(recorder.surfaces, tc.tint) {
+			t.Fatalf("%s row surfaces = %#v, want status dot tint %#v", tc.status, recorder.surfaces, tc.tint)
+		}
+	}
+
+	idle := renderSessionRow(t, Row{Kind: SessionRow, SessionID: "s1", AgentID: "protonman", Title: "Thread", Status: "Idle"}, "other-session")
+	if containsLabel(idle.labels, "Idle") || containsLabel(idle.labels, "Running") {
+		t.Fatalf("idle row labels = %#v, want no attention label", idle.labels)
+	}
+	if !containsColor(idle.surfaces, color.NRGBA{R: 120, A: 255}) {
+		t.Fatalf("idle row surfaces = %#v, want subtle idle status dot", idle.surfaces)
+	}
+}
+
+func TestRightClickOpensSessionContextMenuAndPinActionWorks(t *testing.T) {
+	selected := ""
+	pinned := ""
+	component := New()
+	recorder := &recordingChrome{}
+	component.view = ViewInput{
+		Actions: withDefaultActions(Actions{
+			SelectSession: func(agentID, sessionID string) { selected = sessionID },
+			TogglePin:     func(agentID, sessionID string) { pinned = sessionID },
+		}),
+		Chrome: recorder.chrome(),
+	}
+	row := Row{Kind: SessionRow, SessionID: "s1", AgentID: "protonman", Title: "Context row"}
+	var ops op.Ops
+	var router input.Router
+	gtx := layout.Context{
+		Ops:         &ops,
+		Constraints: layout.Exact(image.Pt(260, 760)),
+		Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+		Now:         time.Unix(1, 0),
+		Source:      router.Source(),
+	}
+	render := func() {
+		ops.Reset()
+		gtx.Ops = &ops
+		component.layoutSidebarRow(gtx, row, desktopstate.State{})
+		router.Frame(gtx.Ops)
+	}
+	render()
+	router.Queue(pointer.Event{
+		Source:   pointer.Mouse,
+		Buttons:  pointer.ButtonSecondary,
+		Kind:     pointer.Press,
+		Position: f32.Pt(80, 14),
+	})
+	render()
+	if !component.HasActionMenu() || component.interaction.MenuSessionID != "s1" {
+		t.Fatalf("right click did not open session context menu: %+v", component.interaction)
+	}
+	if selected != "" {
+		t.Fatalf("right click selected session %q, want no selection", selected)
+	}
+	component.ActionMenuPinButton().Click()
+	component.layoutActionMenu(rowTestContext())
+	if pinned != "s1" || component.HasActionMenu() {
+		t.Fatalf("pin action pinned=%q menuOpen=%v, want s1 and closed menu", pinned, component.HasActionMenu())
+	}
+}
+
+func TestSidebarHeaderIncludesOpenProjectMenu(t *testing.T) {
+	component := New()
+	recorder := &recordingChrome{}
+	component.view = ViewInput{
+		Actions: withDefaultActions(Actions{}),
+		Chrome:  recorder.chrome(),
+		Snapshot: Snapshot{
+			Connection: "connected",
+			FilterMode: "all",
+			State: desktopstate.State{
+				ActiveProjectID: "p1",
+				Projects: []desktopstate.ProjectState{
+					{ID: "p1", Name: "Protonman", Folders: []desktopstate.ProjectFolder{{Path: "/work/proton"}}},
+					{ID: "p2", Name: "Beta App", Folders: []desktopstate.ProjectFolder{{Path: "/work/beta"}}},
+				},
+			},
+		},
+	}
+	component.projectMenuOpen = true
+	component.layoutSidebarHeader(rowTestContext(), component.view.Snapshot, nil)
+	if !containsLabel(recorder.labels, "Protonman") || !containsLabel(recorder.labels, "Beta App") || !containsLabel(recorder.labels, "/work/beta") {
+		t.Fatalf("header labels with project menu = %#v, want current project plus menu entries", recorder.labels)
+	}
+	if !containsIcon(recorder.icons, uikit.IconCheck) {
+		t.Fatalf("header icons with project menu = %#v, want active-project check", recorder.icons)
 	}
 }

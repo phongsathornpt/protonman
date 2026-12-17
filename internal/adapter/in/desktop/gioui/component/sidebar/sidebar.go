@@ -7,12 +7,15 @@ package sidebar
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
+	"gioui.org/io/key"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/unit"
@@ -27,7 +30,6 @@ type RowKind uint8
 const (
 	SessionRow RowKind = iota
 	PinnedHeaderRow
-	ProjectHeaderRow
 )
 
 // Row is the render-ready sidebar representation of a session or the pinned
@@ -101,6 +103,7 @@ type InteractionState struct {
 	MenuSessionID        string
 	MenuAgentID          string
 	MenuSessionTitle     string
+	MenuPinned           bool
 }
 
 // Model is the immutable input used to build the row projection.
@@ -127,18 +130,21 @@ type Snapshot struct {
 	Connection      string
 	Status          string
 	CreatingSession bool
+	SessionsLoading bool
+	SessionsError   string
 }
 
 // Actions are shell-owned application operations. The component decides when
 // an interaction occurs; the shell supplies the operation that handles it.
 type Actions struct {
-	SelectSession func(agentID, sessionID string)
-	SelectProject func(projectID string)
-	NewSession    func()
-	DeleteSession func(agentID, sessionID string)
-	RenameSession func(agentID, sessionID, title string)
-	TogglePin     func(agentID, sessionID string)
-	SetFilterMode func(mode string)
+	SelectSession   func(agentID, sessionID string)
+	SelectProject   func(projectID string)
+	NewSession      func()
+	DeleteSession   func(agentID, sessionID string)
+	RenameSession   func(agentID, sessionID, title string)
+	TogglePin       func(agentID, sessionID string)
+	SetFilterMode   func(mode string)
+	RefreshSessions func()
 }
 
 func withDefaultActions(actions Actions) Actions {
@@ -162,6 +168,9 @@ func withDefaultActions(actions Actions) Actions {
 	}
 	if actions.SetFilterMode == nil {
 		actions.SetFilterMode = func(string) {}
+	}
+	if actions.RefreshSessions == nil {
+		actions.RefreshSessions = func() {}
 	}
 	return actions
 }
@@ -201,12 +210,10 @@ type Component struct {
 	menuButtons           map[string]*widget.Clickable
 	pinButtons            map[string]*widget.Clickable
 	projectMenuButtons    map[string]*widget.Clickable
-	projectHeaderButtons  map[string]*widget.Clickable
+	rowPointerTags        map[string]*rowPointerTag
 	sessionButtonLive     map[string]struct{}
 	projectMenuButtonLive map[string]struct{}
 	projectOrder          []projectCacheEntry
-	projectOverrides      map[string]bool
-	lastActiveProjectID   string
 	buttonGeneration      uint64
 	buttonGenerationSet   bool
 	pinnedButton          widget.Clickable
@@ -224,10 +231,14 @@ type Component struct {
 	projectMenuOpen       bool
 	filterMenuOpen        bool
 	searchExpanded        bool
+	sessionsLoadingSince  time.Time
+	retryButton           widget.Clickable
+	contextPointerTag     struct{}
 	renameEditor          widget.Editor
 	renameConfirm         widget.Clickable
 	renameCancel          widget.Clickable
 	actionMenuScrim       widget.Clickable
+	actionMenuPin         widget.Clickable
 	actionMenuRename      widget.Clickable
 	actionMenuDelete      widget.Clickable
 	deleteScrim           widget.Clickable
@@ -257,8 +268,7 @@ func New() *Component {
 		menuButtons:           make(map[string]*widget.Clickable),
 		pinButtons:            make(map[string]*widget.Clickable),
 		projectMenuButtons:    make(map[string]*widget.Clickable),
-		projectHeaderButtons:  make(map[string]*widget.Clickable),
-		projectOverrides:      make(map[string]bool),
+		rowPointerTags:        make(map[string]*rowPointerTag),
 		filterOptionButtons:   make(map[string]*widget.Clickable),
 		sessionButtonLive:     make(map[string]struct{}),
 		projectMenuButtonLive: make(map[string]struct{}),
@@ -321,35 +331,7 @@ func (c *Component) ProjectMenuButton(projectID string) *widget.Clickable {
 	return c.projectMenuButtons[projectID]
 }
 
-func (c *Component) ProjectHeaderButton(projectID string) *widget.Clickable {
-	if c.projectHeaderButtons == nil {
-		c.projectHeaderButtons = make(map[string]*widget.Clickable)
-	}
-	if c.projectHeaderButtons[projectID] == nil {
-		c.projectHeaderButtons[projectID] = new(widget.Clickable)
-	}
-	return c.projectHeaderButtons[projectID]
-}
-
-// ProjectExpanded reports whether projectID's sessions are visible in the tree.
-// The active project auto-expands unless the user explicitly toggled it.
-func (c *Component) ProjectExpanded(projectID string) bool {
-	if c.projectOverrides != nil {
-		if expanded, ok := c.projectOverrides[projectID]; ok {
-			return expanded
-		}
-	}
-	return projectID == c.lastActiveProjectID
-}
-
-func (c *Component) ToggleProject(projectID string) {
-	if c.projectOverrides == nil {
-		c.projectOverrides = make(map[string]bool)
-	}
-	current := c.ProjectExpanded(projectID)
-	c.projectOverrides[projectID] = !current
-	c.collapseRevision++
-}
+func (c *Component) RetryButton() *widget.Clickable { return &c.retryButton }
 
 func (c *Component) RenameEditor() *widget.Editor { return &c.renameEditor }
 
@@ -360,6 +342,8 @@ func (c *Component) RenameCancelButton() *widget.Clickable { return &c.renameCan
 func (c *Component) ActionMenuRenameButton() *widget.Clickable { return &c.actionMenuRename }
 
 func (c *Component) ActionMenuDeleteButton() *widget.Clickable { return &c.actionMenuDelete }
+
+func (c *Component) ActionMenuPinButton() *widget.Clickable { return &c.actionMenuPin }
 
 func (c *Component) ActionMenuScrim() *widget.Clickable { return &c.actionMenuScrim }
 
@@ -372,6 +356,36 @@ func (c *Component) DeleteConfirmButton() *widget.Clickable { return &c.deleteCo
 func (c *Component) HasDeleteTarget() bool { return c.interaction.DeletingSessionID != "" }
 
 func (c *Component) HasActionMenu() bool { return c.interaction.MenuSessionID != "" }
+
+// BeginRename opens the inline title editor for a session row. Shell-level
+// keyboard shortcuts call this so rename stays available without a pointer.
+func (c *Component) BeginRename(gtx layout.Context, agentID, sessionID, title string) {
+	if strings.TrimSpace(sessionID) == "" {
+		return
+	}
+	c.closeActionMenu()
+	c.projectMenuOpen = false
+	c.filterMenuOpen = false
+	c.interaction.EditingSessionID = sessionID
+	c.interaction.EditingAgentID = agentID
+	c.RenameEditor().SetText(title)
+	c.RenameEditor().SetCaret(len(title), len(title))
+	gtx.Execute(key.FocusCmd{Tag: c.RenameEditor()})
+}
+
+// EditingSessionID reports which session row is currently being renamed.
+func (c *Component) EditingSessionID() string { return c.interaction.EditingSessionID }
+
+// RequestDelete opens the delete confirmation modal for a session row.
+func (c *Component) RequestDelete(agentID, sessionID, title string) {
+	if strings.TrimSpace(sessionID) == "" {
+		return
+	}
+	c.closeActionMenu()
+	c.interaction.DeletingSessionID = sessionID
+	c.interaction.DeletingAgentID = agentID
+	c.interaction.DeletingSessionTitle = title
+}
 
 func (c *Component) SessionButton(sessionKey string) *widget.Clickable {
 	if c.sessionButtons[sessionKey] == nil {
@@ -386,6 +400,21 @@ func (c *Component) PinButton(sessionID string, agentID ...string) *widget.Click
 
 func (c *Component) MenuButton(sessionID string, agentID ...string) *widget.Clickable {
 	return c.actionButton(c.menuButtons, sessionID, agentID...)
+}
+
+// rowPointerTag marks one session row for secondary-button pointer input.
+type rowPointerTag struct{}
+
+func (c *Component) rowPointerTag(key string) *rowPointerTag {
+	if c.rowPointerTags == nil {
+		c.rowPointerTags = make(map[string]*rowPointerTag)
+	}
+	tag := c.rowPointerTags[key]
+	if tag == nil {
+		tag = &rowPointerTag{}
+		c.rowPointerTags[key] = tag
+	}
+	return tag
 }
 
 func (c *Component) actionButton(buttons map[string]*widget.Clickable, sessionID string, agentIDs ...string) *widget.Clickable {
@@ -445,6 +474,11 @@ func (c *Component) SyncSessionButtons(state desktopstate.State, generation uint
 	pruneButtons(c.sessionButtons)
 	pruneButtons(c.pinButtons)
 	pruneButtons(c.menuButtons)
+	for key := range c.rowPointerTags {
+		if _, ok := c.sessionButtonLive[key]; !ok {
+			delete(c.rowPointerTags, key)
+		}
+	}
 	for key := range c.activityLabelMemo {
 		if _, ok := c.sessionButtonLive[key]; !ok {
 			delete(c.activityLabelMemo, key)
@@ -604,20 +638,15 @@ func (c *Component) RowsGeneration() uint64 {
 	return c.rowsGeneration
 }
 
-// DisplayRows builds the sidebar tree: a global Pinned section plus expandable
-// project sections. Search and status filters switch to flat cross-project
-// results. The returned slice is reused while presentation inputs are unchanged.
+// DisplayRows builds the active-project session list. Normal mode shows the
+// Pinned section for the active project followed by remaining sessions in
+// recency order. Search expands across every project; filters stay scoped to
+// the active project unless a search query is present. The returned slice is
+// reused while presentation inputs are unchanged.
 func (c *Component) DisplayRows(rows []Row, query, filterMode, activeProjectID string) []Row {
 	query = strings.ToLower(strings.TrimSpace(query))
 	filterMode = normalizeFilterMode(filterMode)
 	activeProjectID = strings.TrimSpace(activeProjectID)
-	if activeProjectID != "" && activeProjectID != c.lastActiveProjectID {
-		c.lastActiveProjectID = activeProjectID
-		if expanded, ok := c.projectOverrides[activeProjectID]; ok && !expanded {
-			delete(c.projectOverrides, activeProjectID)
-			c.collapseRevision++
-		}
-	}
 	cache := &c.displayCache
 	if cache.valid && cache.generation == c.rowsGeneration && cache.collapseRevision == c.collapseRevision &&
 		cache.query == query && cache.filterMode == filterMode &&
@@ -626,80 +655,49 @@ func (c *Component) DisplayRows(rows []Row, query, filterMode, activeProjectID s
 	}
 
 	searching := query != ""
-	flat := searching || filterMode != "all"
-	display := make([]Row, 0, len(rows)+4)
-	if flat {
+	filtered := filterMode != "all"
+	display := make([]Row, 0, len(rows)+1)
+	if searching || filtered {
 		for _, row := range rows {
 			if row.Kind != SessionRow {
 				continue
 			}
-			if searching && !matchesQuery(row, query) {
-				continue
+			if searching {
+				if !matchesQuery(row, query) || !matchesFilter(row, filterMode) {
+					continue
+				}
+				row.ShowProject = true
+			} else {
+				if row.ProjectID != activeProjectID || !matchesFilter(row, filterMode) {
+					continue
+				}
+				row.ShowProject = false
 			}
-			if !matchesFilter(row, filterMode) {
-				continue
-			}
-			row.ShowProject = true
 			row.Nested = false
 			display = append(display, row)
 		}
-		*cache = displayCache{
-			valid: true, rows: display, generation: c.rowsGeneration,
-			collapseRevision: c.collapseRevision, query: query,
-			filterMode: filterMode, activeProjectID: activeProjectID,
-			pinnedCollapsed: c.pinnedCollapsed,
-		}
-		return display
-	}
-
-	pinnedRows := make([]Row, 0)
-	byProject := make(map[string][]Row)
-	counts := make(map[string]int)
-	for _, row := range rows {
-		if row.Kind != SessionRow {
-			continue
-		}
-		counts[row.ProjectID]++
-		if row.Pinned {
-			row.ShowProject = true
+	} else {
+		pinned := make([]Row, 0)
+		regular := make([]Row, 0, len(rows))
+		for _, row := range rows {
+			if row.Kind != SessionRow || row.ProjectID != activeProjectID {
+				continue
+			}
+			row.ShowProject = false
 			row.Nested = false
-			pinnedRows = append(pinnedRows, row)
-			continue
+			if row.Pinned {
+				pinned = append(pinned, row)
+			} else {
+				regular = append(regular, row)
+			}
 		}
-		row.ShowProject = false
-		row.Nested = true
-		byProject[row.ProjectID] = append(byProject[row.ProjectID], row)
-	}
-	if len(pinnedRows) > 0 {
-		display = append(display, Row{Kind: PinnedHeaderRow, Title: "Pinned", SessionCount: len(pinnedRows)})
-		if !c.pinnedCollapsed {
-			display = append(display, pinnedRows...)
+		if len(pinned) > 0 {
+			display = append(display, Row{Kind: PinnedHeaderRow, Title: "Pinned", SessionCount: len(pinned)})
+			if !c.pinnedCollapsed {
+				display = append(display, pinned...)
+			}
 		}
-	}
-
-	projects := slices.Clone(c.projectOrder)
-	seen := make(map[string]bool, len(projects))
-	for _, project := range projects {
-		seen[project.id] = true
-	}
-	for _, row := range rows {
-		if row.Kind == SessionRow && !seen[row.ProjectID] {
-			seen[row.ProjectID] = true
-			projects = append(projects, projectCacheEntry{id: row.ProjectID, name: row.ProjectName})
-		}
-	}
-	for _, project := range projects {
-		name := strings.TrimSpace(project.name)
-		if name == "" {
-			name = project.id
-		}
-		display = append(display, Row{
-			Kind: ProjectHeaderRow, ProjectID: project.id, ProjectName: name,
-			Title: name, SessionCount: counts[project.id],
-		})
-		if c.ProjectExpanded(project.id) {
-			display = append(display, byProject[project.id]...)
-		}
+		display = append(display, regular...)
 	}
 
 	*cache = displayCache{
@@ -867,7 +865,8 @@ func matchesFilter(row Row, filterMode string) bool {
 	switch normalizeFilterMode(filterMode) {
 	case "running":
 		status := strings.ToLower(row.Status)
-		return strings.Contains(status, "running") || strings.Contains(status, "permission") || strings.Contains(status, "approval")
+		return strings.Contains(status, "running") || strings.Contains(status, "queued") ||
+			strings.Contains(status, "waiting") || strings.Contains(status, "permission") || strings.Contains(status, "approval")
 	case "pinned":
 		return row.Pinned
 	default:
@@ -928,10 +927,35 @@ func projectSessionCount(state desktopstate.State, projectID string) int {
 func projectWorkspacePath(project desktopstate.ProjectState) string {
 	for _, folder := range project.Folders {
 		if path := strings.TrimSpace(folder.Path); path != "" {
-			return path
+			return compactWorkspacePath(path)
 		}
 	}
 	return "No workspace folder"
+}
+
+func compactWorkspacePath(path string) string {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return "No workspace folder"
+	}
+	home := strings.TrimSpace(os.Getenv("HOME"))
+	if home == "" {
+		if resolved, err := os.UserHomeDir(); err == nil {
+			home = resolved
+		}
+	}
+	home = strings.TrimRight(home, string(filepath.Separator))
+	if home == "" {
+		return path
+	}
+	if path == home {
+		return "~"
+	}
+	prefix := home + string(filepath.Separator)
+	if strings.HasPrefix(path, prefix) {
+		return "~" + string(filepath.Separator) + strings.TrimPrefix(path, prefix)
+	}
+	return path
 }
 
 // customTitle resolves a user-assigned session title, preferring the
@@ -958,18 +982,23 @@ func sessionRefStorageKey(ref desktopstate.SessionRef) string {
 	return string(key)
 }
 
-// StatusLabel maps internal lifecycle values to the sidebar's compact text.
+func normalizedTaskStatus(status string) desktopstate.TaskStatus {
+	normalized := strings.ReplaceAll(strings.ToLower(strings.TrimSpace(status)), " ", "_")
+	return desktopstate.TaskStatus(normalized)
+}
+
+// StatusLabel maps internal lifecycle values to the compact attention label
+// shown beside a session row. Idle/completed/paused states stay dot-only.
 func StatusLabel(status string) string {
-	status = strings.ReplaceAll(strings.ToLower(strings.TrimSpace(status)), "_", " ")
-	switch status {
-	case "", "idle":
-		return ""
-	case "waiting permission":
-		return "Approval"
-	case "waiting user":
-		return "Your input"
+	switch normalizedTaskStatus(status) {
+	case desktopstate.TaskRunning:
+		return "Running"
+	case desktopstate.TaskWaitingPermission, desktopstate.TaskWaitingUser:
+		return "Needs input"
+	case desktopstate.TaskFailed:
+		return "Failed"
 	default:
-		return strings.ToUpper(status[:1]) + status[1:]
+		return ""
 	}
 }
 

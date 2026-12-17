@@ -100,3 +100,30 @@ func (m *memoryPreferencesRepo) Save(_ context.Context, state app.DesktopPrefere
 	m.state = state
 	return nil
 }
+
+func TestRefreshSessionsAsyncDisconnectedSurfacesSidebarError(t *testing.T) {
+	ctrl := newTestController()
+	ctrl.client = nil
+	ctrl.connection = ConnectionReconnecting
+	ctrl.sessionsLoading = false
+	ctrl.sessionsError = ""
+
+	ctrl.RefreshSessionsAsync()
+	snap := ctrl.Snapshot()
+	if snap.SessionsLoading {
+		t.Fatal("loading should be false after disconnected retry")
+	}
+	if snap.SessionsError != "Not connected to Protonman" {
+		t.Fatalf("SessionsError = %q, want disconnected retry error", snap.SessionsError)
+	}
+}
+
+func TestSnapshotCarriesSessionListLoadingAndError(t *testing.T) {
+	ctrl := newTestController()
+	ctrl.sessionsLoading = true
+	ctrl.sessionsError = "session/list failed"
+	snap := ctrl.Snapshot()
+	if !snap.SessionsLoading || snap.SessionsError != "session/list failed" {
+		t.Fatalf("snapshot session state = loading:%v error:%q, want loading true and error preserved", snap.SessionsLoading, snap.SessionsError)
+	}
+}
