@@ -499,12 +499,12 @@ func (s *vtScreen) applySGR(params []int) {
 				switch params[i+1] {
 				case 5:
 					if i+2 < len(params) {
-						*target = TerminalColor{Kind: TerminalColorIndex, Index: uint8(clampInt(params[i+2], 0, 255))}
+						*target = TerminalColor{Kind: TerminalColorIndex, Index: clampByte(params[i+2])}
 						i += 2
 					}
 				case 2:
 					if i+4 < len(params) {
-						*target = TerminalColor{Kind: TerminalColorRGB, R: uint8(clampInt(params[i+2], 0, 255)), G: uint8(clampInt(params[i+3], 0, 255)), B: uint8(clampInt(params[i+4], 0, 255))}
+						*target = TerminalColor{Kind: TerminalColorRGB, R: clampByte(params[i+2]), G: clampByte(params[i+3]), B: clampByte(params[i+4])}
 						i += 4
 					}
 				}
@@ -837,4 +837,15 @@ func clampInt(value, lo, hi int) int {
 		return hi
 	}
 	return value
+}
+
+// clampByte bounds an SGR color component before narrowing it to uint8.
+func clampByte(value int) uint8 {
+	if value < 0 {
+		return 0
+	}
+	if value > 255 {
+		return 255
+	}
+	return uint8(value)
 }

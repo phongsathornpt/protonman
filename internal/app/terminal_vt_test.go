@@ -47,6 +47,19 @@ func TestVTScreenParsesTextCursorMovementAndColors(t *testing.T) {
 	}
 }
 
+func TestVTScreenClampsExtendedSGRColors(t *testing.T) {
+	screen := newVTScreen(10, 2)
+	screen.feed([]byte("\x1b[38;5;300mA\x1b[38;2;999;12;260mB"))
+	indexed := screen.grid[0][0].Style.FG
+	if indexed.Kind != TerminalColorIndex || indexed.Index != 255 {
+		t.Fatalf("indexed color = %+v, want index 255", indexed)
+	}
+	rgb := screen.grid[0][1].Style.FG
+	if rgb.Kind != TerminalColorRGB || rgb.R != 255 || rgb.G != 12 || rgb.B != 255 {
+		t.Fatalf("rgb color = %+v, want 255,12,255", rgb)
+	}
+}
+
 func TestVTScreenScrollbackAndAlternateScreen(t *testing.T) {
 	screen := newVTScreen(12, 2)
 	screen.setScrollbackMax(2)
