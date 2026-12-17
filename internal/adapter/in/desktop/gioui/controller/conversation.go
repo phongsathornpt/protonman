@@ -19,6 +19,7 @@ import (
 
 	"github.com/phongsathornpt/protonman/internal/adapter/out/acpclient"
 	"github.com/phongsathornpt/protonman/internal/base/envconfig"
+	coreconv "github.com/phongsathornpt/protonman/internal/core/conversation"
 	desktopstate "github.com/phongsathornpt/protonman/internal/feature/desktop"
 )
 
@@ -1090,6 +1091,23 @@ func (c *controller) eventsForSessionUpdateLocked(payload sessionUpdatePayload, 
 		// tool notices) into a single item with no separator.
 		if sess, ok := SessionByID(c.state, update.SessionID, update.AgentID); ok &&
 			c.histories[desktopSessionStorageKey(c.state, sess.Ref())] == HistoryStateLoading {
+			if update.Kind == "agent_message_chunk" {
+				if historical, ok := coreconv.ParseHistoricalToolResult(update.Text); ok {
+					return desktopstate.Event{
+						Kind:      desktopstate.EventTimelineAppended,
+						AgentID:   update.AgentID,
+						SessionID: update.SessionID,
+						Item: desktopstate.TimelineItem{
+							Kind:       desktopstate.TimelineTool,
+							ID:         c.nextTimelineIDLocked(update.SessionID, "historical-tool"),
+							Title:      historical.Name,
+							Text:       historical.Text,
+							Status:     historical.Status,
+							Historical: true,
+						},
+					}, true
+				}
+			}
 			return desktopstate.Event{
 				Kind:      desktopstate.EventTimelineAppended,
 				AgentID:   update.AgentID,

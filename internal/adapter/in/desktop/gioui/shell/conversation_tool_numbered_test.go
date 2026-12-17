@@ -7,6 +7,17 @@ import (
 	"testing"
 )
 
+func TestExpandToolTabsAlignsTerminalColumns(t *testing.T) {
+	got := expandToolTabs("129G\t/Users/gg\n 36G\t/Users/gg/Library\n    x\ty\n", 8)
+	want := "129G    /Users/gg\n 36G    /Users/gg/Library\n    x   y\n"
+	if got != want {
+		t.Fatalf("expanded tabs = %q, want %q", got, want)
+	}
+	if plain := expandToolTabs("no tabs", 8); plain != "no tabs" {
+		t.Fatalf("plain text changed to %q", plain)
+	}
+}
+
 func TestParseNumberedLinesToolOutput(t *testing.T) {
 	text := "Historical tool read result:\n" +
 		"   121\t\n" +
