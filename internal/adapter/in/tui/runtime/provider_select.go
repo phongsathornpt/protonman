@@ -130,12 +130,42 @@ func renderProviderSelectRow(row string, marker string, selected bool, lineWidth
 	}
 	width := max(1, lineWidth)
 	if marker != "" {
+		markerStyle := mutedStyle
+		switch marker {
+		case "needs key":
+			markerStyle = warningStyle
+		case "(current)":
+			markerStyle = brandStyle
+		}
 		markerWidth := len([]rune(marker))
 		row = truncateWithEllipsis(row, max(1, width-markerWidth-2))
 		gap := max(2, width-len([]rune(row))-markerWidth)
-		return prefix + textStyle.Render(row) + strings.Repeat(" ", gap) + mutedStyle.Render(marker)
+		return prefix + textStyle.Render(row) + strings.Repeat(" ", gap) + markerStyle.Render(marker)
 	}
 	return prefix + textStyle.Render(truncateWithEllipsis(row, width))
+}
+
+// providerRowDisplayLabel keeps the list text short and avoids duplicating a
+// badge that is already rendered in the right-hand marker column.
+func providerRowDisplayLabel(item providerSelectItem) string {
+	label := item.displayName
+	if item.isFree && !strings.Contains(strings.ToLower(label), "free") {
+		label += "  FREE"
+	}
+	return label
+}
+
+func providerSelectVisibleRows(height int) int {
+	switch {
+	case height < 14:
+		return 2
+	case height < 20:
+		return 3
+	case height < 30:
+		return 4
+	default:
+		return maxProviderListRows
+	}
 }
 
 func (providerSelectDelegate) Render(w io.Writer, m list.Model, index int, item list.Item) {
@@ -226,49 +256,35 @@ func (v *providerSelectPaneView) resize(width, height int) {
 		return
 	}
 	v.initPicker()
-	v.picker.SetSize(panecommon.PaneContentWidth(width), max(1, min(maxProviderListRows, height-6)))
+	v.picker.SetSize(panecommon.PaneContentWidth(width), max(1, min(providerSelectVisibleRows(height), max(1, height-6))))
 }
 
 func (v *providerSelectPaneView) Render(ctx paneRenderContext) string {
+	innerWidth := wideSettingsCardInnerWidth(ctx)
 	if v.deleteConfirm {
 		item, ok := v.selectedItem()
 		if ok && item.isConfigured {
-			rows := []string{item.displayName, mutedStyle.Render(item.baseURL)}
+			rows := []string{warningStyle.Bold(true).Render("Remove Provider?"), item.displayName, mutedStyle.Render(item.baseURL)}
 			if item.isActive {
 				rows = append(rows, warningStyle.Render("This is the active provider."))
 			}
-			help := paneKeyboardHelp(ctx.width-4, "enter", "Remove", "esc", "Cancel")
-			return renderProviderModal(ctx, panecommon.ToneColor(panecommon.ToneWarning), paneSection("Remove Provider?", rows, help, "", ctx.width))
+			help := paneKeyboardHelp(innerWidth, "enter", "Remove", "esc", "Cancel")
+			rows = appendPaneGroup(rows, help)
+			return renderWideSettingsCard(ctx, panecommon.ToneColor(panecommon.ToneWarning), rows)
 		}
 	}
 	help := ""
 	if layoutModeForHeight(ctx.height) != layoutTiny {
-		help = paneKeyboardHelp(ctx.width-4, "↑/↓", "Navigate", "enter", "Select", "e", "Edit", "m", "Models", "d", "Remove", "a", "Custom", "esc", "Back")
-	}
-	status := ""
-	if item, ok := v.selectedItem(); ok {
-		status = item.rowLabelText()
-		if item.isActive {
-			status += " · current"
-			if m_active_model := ctx.activeModel; m_active_model != "" {
-				status += " · " + m_active_model
-			}
-		} else if item.isConfigured {
-			status += " · saved"
-			if item.needsKey {
-				status += " · needs key"
-			}
-		} else if item.needsKey {
-			status += " · setup needs key"
-		}
+		help = paneKeyboardHelp(innerWidth, "↑/↓", "Navigate", "enter", "Select", "e", "Edit", "m", "Models", "d", "Remove", "a", "Custom", "esc", "Back")
 	}
 	items := v.picker.VisibleItems()
-	start, end := paneWindow(len(items), v.picker.Index(), maxProviderListRows, layoutModeForHeight(ctx.height))
-	if len(items) > end-start {
-		if status != "" {
-			status = fmt.Sprintf("%d-%d of %d · %s", start+1, end, len(items), status)
-		} else {
-			status = fmt.Sprintf("%d-%d of %d", start+1, end, len(items))
+	start, end := paneWindow(len(items), v.picker.Index(), providerSelectVisibleRows(ctx.height), layoutModeForHeight(ctx.height))
+	windowed := len(items) > end-start
+	status := ""
+	if windowed {
+		status = fmt.Sprintf("%d-%d of %d", start+1, end, len(items))
+		if item, ok := v.selectedItem(); ok {
+			status += " · " + item.rowLabelText()
 		}
 	}
 	listRows := make([]string, 0, end-start+1)
@@ -281,13 +297,38 @@ func (v *providerSelectPaneView) Render(ctx paneRenderContext) string {
 			continue
 		}
 		listRows = append(listRows, renderProviderSelectRow(
-			item.rowLabelText(),
+			providerRowDisplayLabel(item),
 			item.markerLabel(),
 			index == v.picker.Index(),
-			max(1, providerModalContentWidth(ctx)-2),
+			max(1, innerWidth-2),
 		))
 	}
-	return renderProviderModal(ctx, panecommon.ToneColor(panecommon.ToneAssistant), paneSection("Providers", listRows, help, status, providerModalContentWidth(ctx)+4))
+	configuredCount := 0
+	for _, candidate := range items {
+		if item, ok := candidate.(providerSelectItem); ok && item.isConfigured {
+			configuredCount++
+		}
+	}
+	countLabel := fmt.Sprintf("%d providers", len(items))
+	if len(items) == 1 {
+		countLabel = "1 provider"
+	}
+	if configuredCount > 0 {
+		countLabel += fmt.Sprintf(" · %d configured", configuredCount)
+	}
+	rows := []string{alignSettingsLine(
+		tuistyle.SettingsHeaderStyle.Render("Providers"),
+		tuistyle.SettingsSubtitleStyle.Render(countLabel),
+		innerWidth,
+	)}
+	rows = appendPaneGroup(rows, listRows...)
+	if help != "" {
+		rows = appendPaneGroup(rows, help)
+	}
+	if status != "" {
+		rows = append(rows, paneRightStatus(innerWidth, status))
+	}
+	return renderWideSettingsCard(ctx, panecommon.ToneColor(panecommon.ToneAssistant), rows)
 }
 
 var providerSelectKeys = struct {

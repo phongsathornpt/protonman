@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/phongsathornpt/protonman/internal/app"
+	"github.com/phongsathornpt/protonman/internal/base/failure"
 	"github.com/phongsathornpt/protonman/internal/platform/appdirs"
 	"github.com/phongsathornpt/protonman/pkg/proton-sdk/domain"
 )
@@ -291,20 +292,21 @@ func Classify(err error, activeProvider string, activeModel string) Error {
 		}
 	}
 
-	// 15. Rate Limit (429 Too Many Requests)
-	if statusCode == 429 || parsed.ErrorType == "RateLimitError" || strings.Contains(strings.ToLower(raw), "rate limit") || strings.Contains(strings.ToLower(raw), "too many requests") {
+	// 15. Rate Limit (429 Too Many Requests and OpenCode usage windows)
+	rateLimit, matchedRateLimit := failure.ClassifyRateLimit(raw)
+	if statusCode == 429 || parsed.ErrorType == "RateLimitError" || matchedRateLimit {
+		if !matchedRateLimit {
+			rateLimit = failure.TransientRateLimitNotice()
+		}
 		return Error{
-			Kind:    KindRateLimit,
-			Title:   "Rate Limit Exceeded",
-			Badge:   "429 RATE_LIMIT",
-			Message: "Too many requests sent to the model provider in a short period.",
-			Suggestions: []string{
-				"Wait a few moments before sending another prompt",
-				"Switch to another provider via /provider if limits persist",
-			},
-			RawDetails: raw,
-			Code:       "429",
-			Retryable:  true,
+			Kind:        KindRateLimit,
+			Title:       rateLimit.Title,
+			Badge:       rateLimit.Badge,
+			Message:     rateLimit.Message,
+			Suggestions: append([]string(nil), rateLimit.Suggestions...),
+			RawDetails:  raw,
+			Code:        rateLimit.Code,
+			Retryable:   rateLimit.Retryable,
 		}
 	}
 

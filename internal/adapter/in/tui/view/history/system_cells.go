@@ -78,7 +78,16 @@ func (c ErrorCell) renderCompactDiagnostic(width int) []string {
 			header += ": " + text
 		}
 	}
-	return styledWrappedLines(header, width, tuistyle.ErrorStyle)
+	lines := styledWrappedLines(header, width, tuistyle.ErrorStyle)
+	// Rate-limit guidance is actionable (wait, switch models, or upgrade), so
+	// keep its concise friendly message visible inline instead of only in raw
+	// transcript details. Other known diagnostics remain compact.
+	if c.ErrorKind == diagnostic.KindRateLimit {
+		if text := strings.TrimSpace(c.Text); text != "" {
+			lines = append(lines, indentedMutedLines(text, width, "  ", "  ")...)
+		}
+	}
+	return lines
 }
 
 func (c ErrorCell) renderCompactToolFailure(width int) []string {

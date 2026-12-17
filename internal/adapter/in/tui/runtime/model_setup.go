@@ -18,6 +18,7 @@ import (
 	providerdomain "github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/provider"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/reasoningpolicy"
 	panecommon "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/pane/common"
+	tuistyle "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/style"
 	"github.com/phongsathornpt/protonman/internal/adapter/out/config"
 	"github.com/phongsathornpt/protonman/internal/adapter/out/model"
 	"github.com/phongsathornpt/protonman/internal/app"
@@ -27,6 +28,19 @@ import (
 
 const modelSetupViewID = "model-setup"
 const maxModelSetupRows = 6
+
+func modelSetupVisibleRows(height int) int {
+	switch {
+	case height < 14:
+		return 2
+	case height < 20:
+		return 3
+	case height < 30:
+		return 4
+	default:
+		return maxModelSetupRows
+	}
+}
 
 type modelSetupAppliedMsg struct {
 	operationID  asyncOperationID
@@ -260,11 +274,7 @@ func (v *modelSetupPaneView) resize(width, height int) {
 	v.picker.SetShowStatusBar(false)
 	v.picker.SetShowPagination(false)
 	v.picker.SetShowHelp(false)
-	visibleRows := len(v.picker.VisibleItems())
-	if visibleRows == 0 {
-		visibleRows = 1
-	}
-	visibleRows = min(maxModelSetupRows, visibleRows)
+	visibleRows := max(1, min(modelSetupVisibleRows(height), len(v.picker.VisibleItems())))
 	if v.picker.SettingFilter() {
 		visibleRows++
 	}
@@ -411,19 +421,21 @@ var modelSetupKeys = struct {
 
 func (v *modelSetupPaneView) Render(ctx paneRenderContext) string {
 	mode := layoutModeForHeight(ctx.height)
+	innerWidth := wideSettingsCardInnerWidth(ctx)
 
 	providerName := v.activeProviderName()
-	rows := []string{
-		brandStyle.Render("Switch Model"),
-		mutedStyle.Render("Provider: " + providerName),
-	}
+	rows := []string{alignSettingsLine(
+		tuistyle.SettingsHeaderStyle.Render("Switch Model"),
+		tuistyle.SettingsSubtitleStyle.Render("Provider: "+providerName),
+		innerWidth,
+	)}
 	showSelectionStatus := false
 
 	switch {
 	case v.loading:
 		rows = append(rows, mutedStyle.Render("Loading models…"))
 	case v.err != nil:
-		rows = append(rows, errorStyle.Render("Failed to load models"), mutedStyle.Render(truncateWithEllipsis(v.err.Error(), panecommon.PaneContentWidth(ctx.width))))
+		rows = append(rows, errorStyle.Render("Failed to load models"), mutedStyle.Render(truncateWithEllipsis(v.err.Error(), innerWidth)))
 	case v.missingAuth:
 		rows = append(rows, warningStyle.Render(fmt.Sprintf("Provider %s needs an API key — press p to configure.", providerName)))
 	case len(v.picker.Items()) == 0 && !v.picker.SettingFilter() && !v.picker.IsFiltered():
@@ -451,17 +463,18 @@ func (v *modelSetupPaneView) Render(ctx paneRenderContext) string {
 	}
 	if mode != layoutTiny {
 		if v.picker.SettingFilter() {
-			rows = appendPaneGroup(rows, paneKeyboardHelp(panecommon.PaneHelpWidth(ctx.width), "↑/↓", "Navigate", "enter", "Select", "esc", "Cancel Search"))
+			rows = appendPaneGroup(rows, modelSetupHelp(innerWidth, len(v.reasoningChoices) > 1))
+			rows[len(rows)-1] = paneKeyboardHelp(innerWidth, "↑/↓", "Navigate", "enter", "Select", "esc", "Cancel Search")
 		} else {
-			rows = appendPaneGroup(rows, modelSetupHelp(panecommon.PaneHelpWidth(ctx.width), len(v.reasoningChoices) > 1))
+			rows = appendPaneGroup(rows, modelSetupHelp(innerWidth, len(v.reasoningChoices) > 1))
 		}
 	}
 	if showSelectionStatus {
-		if status := v.selectionStatus(panecommon.PaneHelpWidth(ctx.width)); status != "" {
+		if status := v.selectionStatus(innerWidth); status != "" {
 			rows = append(rows, status)
 		}
 	}
-	return renderModalRows(ctx, accentAssistant, rows)
+	return renderWideSettingsCard(ctx, accentAssistant, rows)
 }
 
 func (v *modelSetupPaneView) modelRows(ctx paneRenderContext) []string {
@@ -469,14 +482,14 @@ func (v *modelSetupPaneView) modelRows(ctx paneRenderContext) []string {
 	if len(items) == 0 {
 		return nil
 	}
-	start, end := paneWindow(len(items), v.picker.Index(), maxModelSetupRows, layoutModeForHeight(ctx.height))
+	start, end := paneWindow(len(items), v.picker.Index(), modelSetupVisibleRows(ctx.height), layoutModeForHeight(ctx.height))
 	rows := make([]string, 0, end-start+1)
 	if v.picker.SettingFilter() {
 		rows = append(rows, mutedStyle.Render("Search: "+v.picker.FilterValue())+brandStyle.Render("█"))
 	} else if v.picker.IsFiltered() {
 		rows = append(rows, mutedStyle.Render("Search: "+v.picker.FilterValue()))
 	}
-	width := panecommon.PaneContentWidth(ctx.width)
+	width := wideSettingsCardInnerWidth(ctx)
 	for i := start; i < end; i++ {
 		entry, ok := items[i].(modelListItem)
 		if !ok {
@@ -608,8 +621,9 @@ func (v *modelSetupPaneView) selectionStatus(width int) string {
 	}
 	status := modelpicker.DisplayName(md) + " · " + reasoningpolicy.EffortLabel(v.selectedReasoning())
 	items := v.picker.VisibleItems()
-	if len(items) > maxModelSetupRows {
-		start, end := paneWindow(len(items), v.picker.Index(), maxModelSetupRows, layoutNormal)
+	maxRows := modelSetupVisibleRows(v.layoutHeight)
+	if len(items) > maxRows {
+		start, end := paneWindow(len(items), v.picker.Index(), maxRows, layoutModeForHeight(v.layoutHeight))
 		status = fmt.Sprintf("%d-%d of %d · %s", start+1, end, len(items), status)
 	}
 	return paneRightStatus(width, status)

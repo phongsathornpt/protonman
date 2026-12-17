@@ -360,6 +360,28 @@ func (v *questionPaneView) Render(ctx paneRenderContext) string {
 	return v.card(ctx)
 }
 
+func orderedQuestionOptions(item questiontool.QuestionItem) []string {
+	options := append([]string(nil), item.Options...)
+	if item.Recommended == "" || len(options) == 0 {
+		return options
+	}
+	index := -1
+	for i, opt := range options {
+		if opt == item.Recommended || strings.EqualFold(opt, item.Recommended) {
+			index = i
+			break
+		}
+	}
+	if index <= 0 {
+		return options
+	}
+	ordered := make([]string, 0, len(options))
+	ordered = append(ordered, options[index])
+	ordered = append(ordered, options[:index]...)
+	ordered = append(ordered, options[index+1:]...)
+	return ordered
+}
+
 func (v *questionPaneView) initQuestionState() {
 	v.index = 0
 	v.selected = make(map[int]bool)
@@ -367,19 +389,11 @@ func (v *questionPaneView) initQuestionState() {
 	v.writeInText = ""
 	if v.currentQuestion < len(v.items) {
 		item := v.items[v.currentQuestion]
-		if item.Recommended != "" {
-			for i, opt := range item.Options {
-				if opt == item.Recommended || strings.EqualFold(opt, item.Recommended) {
-					v.index = i
-					break
-				}
-			}
-		} else {
-			for i, opt := range item.Options {
-				if strings.Contains(opt, "(Recommended)") {
-					v.index = i
-					break
-				}
+		for i, opt := range orderedQuestionOptions(item) {
+			if (item.Recommended != "" && (opt == item.Recommended || strings.EqualFold(opt, item.Recommended))) ||
+				strings.Contains(opt, "(Recommended)") {
+				v.index = i
+				break
 			}
 		}
 	}
@@ -394,7 +408,7 @@ func (v *questionPaneView) card(ctx paneRenderContext) string {
 		Width:          ctx.width,
 		Height:         ctx.height,
 		Question:       item.Question,
-		Options:        item.Options,
+		Options:        orderedQuestionOptions(item),
 		Multiple:       item.Multiple,
 		Recommended:    item.Recommended,
 		QuestionIndex:  v.currentQuestion,
@@ -406,7 +420,11 @@ func (v *questionPaneView) card(ctx paneRenderContext) string {
 		Tone:           v.tone,
 	})
 
-	return renderModalRows(ctx, paneToneColor(result.Tone), result.Rows)
+	rendered := renderModalRows(ctx, paneToneColor(result.Tone), result.Rows)
+	if layoutModeForHeight(ctx.height) == layoutNormal {
+		rendered = paneutil.CenterBlockingCard(rendered, ctx.height)
+	}
+	return rendered
 }
 
 func (v *questionPaneView) HandlePaneKey(_ paneRenderContext, message tea.KeyPressMsg) paneKeyResult {
@@ -414,7 +432,8 @@ func (v *questionPaneView) HandlePaneKey(_ paneRenderContext, message tea.KeyPre
 		return paneKeyResult{handled: true}
 	}
 	item := v.items[v.currentQuestion]
-	hasOptions := len(item.Options) > 0
+	options := orderedQuestionOptions(item)
+	hasOptions := len(options) > 0
 
 	resolveDeclined := func() paneKeyResult {
 		return paneKeyResult{
@@ -492,6 +511,7 @@ func (v *questionPaneView) HandlePaneKey(_ paneRenderContext, message tea.KeyPre
 		case key.Matches(message, paneutil.Keys.Escape):
 			if hasOptions {
 				v.writeInMode = false
+				v.index = len(options)
 				return paneKeyResult{handled: true}
 			}
 			return backtrack()
@@ -500,6 +520,7 @@ func (v *questionPaneView) HandlePaneKey(_ paneRenderContext, message tea.KeyPre
 			if text == "" {
 				if hasOptions {
 					v.writeInMode = false
+					v.index = len(options)
 					return paneKeyResult{handled: true}
 				}
 				return backtrack()
@@ -523,8 +544,8 @@ func (v *questionPaneView) HandlePaneKey(_ paneRenderContext, message tea.KeyPre
 		}
 	}
 
-	// Normal options mode
-	totalItems := len(item.Options) + 1 // options + write-in option
+	// Normal numbered options mode with the inline Other row as the final entry.
+	totalItems := len(options) + 1
 	if v.index >= totalItems {
 		v.index = totalItems - 1
 	}
@@ -547,10 +568,11 @@ func (v *questionPaneView) HandlePaneKey(_ paneRenderContext, message tea.KeyPre
 		return paneKeyResult{handled: true}
 	case message.Text == "w" || message.Text == "W":
 		v.writeInMode = true
+		v.index = len(options)
 		return paneKeyResult{handled: true}
 	case message.Text >= "1" && message.Text <= "9":
 		idx := int(message.Text[0] - '1')
-		if idx < len(item.Options) {
+		if idx < len(options) {
 			if item.Multiple {
 				if v.selected == nil {
 					v.selected = make(map[int]bool)
@@ -559,12 +581,16 @@ func (v *questionPaneView) HandlePaneKey(_ paneRenderContext, message tea.KeyPre
 				v.index = idx
 				return paneKeyResult{handled: true}
 			}
-			opt := item.Options[idx]
+			opt := options[idx]
 			return recordAnswerAndAdvance(opt, []string{opt})
+		}
+		if idx == len(options) {
+			v.index = len(options)
+			v.writeInMode = true
 		}
 		return paneKeyResult{handled: true}
 	case message.Text == " ":
-		if item.Multiple && v.index < len(item.Options) {
+		if item.Multiple && v.index < len(options) {
 			if v.selected == nil {
 				v.selected = make(map[int]bool)
 			}
@@ -573,24 +599,24 @@ func (v *questionPaneView) HandlePaneKey(_ paneRenderContext, message tea.KeyPre
 		}
 		return paneKeyResult{handled: true}
 	case key.Matches(message, paneutil.Keys.Confirm):
-		if v.index == len(item.Options) {
+		if v.index == len(options) {
 			v.writeInMode = true
 			return paneKeyResult{handled: true}
 		}
 		if item.Multiple {
 			selected := make([]string, 0)
-			for i, opt := range item.Options {
+			for i, opt := range options {
 				if v.selected != nil && v.selected[i] {
 					selected = append(selected, opt)
 				}
 			}
-			if len(selected) == 0 && v.index < len(item.Options) {
-				selected = append(selected, item.Options[v.index])
+			if len(selected) == 0 && v.index < len(options) {
+				selected = append(selected, options[v.index])
 			}
 			ans := strings.Join(selected, ", ")
 			return recordAnswerAndAdvance(ans, selected)
 		}
-		opt := item.Options[v.index]
+		opt := options[v.index]
 		return recordAnswerAndAdvance(opt, []string{opt})
 	default:
 		return paneKeyResult{handled: true}

@@ -1023,3 +1023,19 @@ func TestTranscriptMouseClickTogglesCollapsible(t *testing.T) {
 		t.Fatal("expected mouse click to toggle reasoning collapsed")
 	}
 }
+
+func TestErrorCellRateLimitShowsFriendlyInlineGuidance(t *testing.T) {
+	cell := &ErrorCell{
+		ErrorKind: ErrorKindRateLimit,
+		Title:     "OpenCode Free Limit Reached",
+		Badge:     "FREE_USAGE_LIMIT",
+		Text:      "OpenCode's free usage limit has been reached. Wait for it to reset, switch to another model or provider, or subscribe to OpenCode Go: https://opencode.ai/go",
+	}
+	rendered := ansi.Strip(strings.Join(cell.RenderWidth(80), "\n"))
+	if !strings.Contains(rendered, "× OpenCode Free Limit Reached · RATE_LIMITED") {
+		t.Fatalf("inline rate-limit header = %q", rendered)
+	}
+	if !strings.Contains(rendered, "Wait for it to reset") || !strings.Contains(rendered, "https://opencode.ai/go") {
+		t.Fatalf("inline rate-limit guidance missing: %q", rendered)
+	}
+}

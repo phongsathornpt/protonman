@@ -264,6 +264,63 @@ func paneRightStatus(width int, text string) string {
 	return strings.Repeat(" ", padding) + mutedStyle.Render(text)
 }
 
+type settingsActionItem struct {
+	key     string
+	label   string
+	primary bool
+}
+
+// settingsActionFooter aligns a short contextual hint on the left with
+// question-card-style actions on the right. Narrow terminals progressively
+// drop secondary hints so the primary action stays visible.
+func settingsActionFooter(width int, hint string, actions ...settingsActionItem) string {
+	if width <= 0 || len(actions) == 0 {
+		return ""
+	}
+	renderActions := func(items []settingsActionItem) string {
+		parts := make([]string, 0, len(items))
+		for _, action := range items {
+			label, key := strings.TrimSpace(action.label), strings.TrimSpace(action.key)
+			if label == "" || key == "" {
+				continue
+			}
+			if action.primary {
+				parts = append(parts, tuistyle.SettingsActionStyle.Render(label)+" "+mutedStyle.Render(key))
+			} else {
+				parts = append(parts, mutedStyle.Render(label+" "+key))
+			}
+		}
+		return strings.Join(parts, "   ")
+	}
+	rightAlign := func(text string) string {
+		if text == "" || width <= 0 {
+			return ""
+		}
+		if ansi.StringWidth(text) > width {
+			return ansi.Truncate(text, width, "")
+		}
+		return strings.Repeat(" ", max(0, width-ansi.StringWidth(text))) + text
+	}
+	all := renderActions(actions)
+	hint = strings.TrimSpace(hint)
+	if hint != "" && all != "" && ansi.StringWidth(hint)+1+ansi.StringWidth(all) <= width {
+		return alignSettingsLine(mutedStyle.Render(hint), all, width)
+	}
+	if all != "" && ansi.StringWidth(all) <= width {
+		return rightAlign(all)
+	}
+	primary := make([]settingsActionItem, 0, 1)
+	for _, action := range actions {
+		if action.primary {
+			primary = append(primary, action)
+		}
+	}
+	if primaryText := renderActions(primary); primaryText != "" {
+		return rightAlign(primaryText)
+	}
+	return rightAlign(all)
+}
+
 func appendPaneGroup(out []string, group ...string) []string {
 	// Callers commonly pass overlapping slices such as rows[:1], rows[1:]....
 	// Copy the group before appending so inserting the separator cannot clobber it.
@@ -300,4 +357,44 @@ func paneSection(title string, rows []string, help string, status string, width 
 
 func paneToneColor(tone panecommon.Tone) color.Color {
 	return panecommon.ToneColor(tone)
+}
+
+func settingsCardInnerWidth(ctx paneRenderContext) int {
+	return paneutil.SettingsCardInnerWidth(ctx.width, ctx.height)
+}
+
+func settingsCardInnerWidthForSize(width, height int) int {
+	return paneutil.SettingsCardInnerWidth(width, height)
+}
+
+func wideSettingsCardInnerWidth(ctx paneRenderContext) int {
+	return paneutil.WideSettingsCardInnerWidth(ctx.width, ctx.height)
+}
+
+func alignSettingsLine(left, right string, width int) string {
+	return paneutil.AlignSettingsLine(left, right, width)
+}
+
+func renderSettingsCard(ctx paneRenderContext, border color.Color, rows []string) string {
+	return paneutil.RenderSettingsCard(ctx.width, ctx.height, border, rows)
+}
+
+func renderBlockingSettingsCard(ctx paneRenderContext, border color.Color, rows []string) string {
+	return paneutil.RenderBlockingSettingsCard(ctx.width, ctx.height, border, rows)
+}
+
+func renderWideSettingsCard(ctx paneRenderContext, border color.Color, rows []string) string {
+	return paneutil.RenderWideSettingsCard(ctx.width, ctx.height, border, rows)
+}
+
+func settingsSection(title string, rows []string, help, status string, width int) []string {
+	out := []string{tuistyle.SettingsHeaderStyle.Render(title)}
+	out = appendPaneGroup(out, rows...)
+	if help != "" {
+		out = appendPaneGroup(out, help)
+	}
+	if status != "" {
+		out = append(out, paneRightStatus(width, status))
+	}
+	return out
 }

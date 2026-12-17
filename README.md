@@ -21,7 +21,7 @@ Built in Go with a security-first runtime, multi-agent orchestration, provider-n
 </div>
 
 <p align="center">
-  <img src="docs/assets/protonman-readme.svg" alt="protonMAN terminal interface" width="100%">
+  <img src="docs/assets/tui/question.png" alt="protonMAN interactive question card" width="100%">
 </p>
 
 ## What is protonMAN?
@@ -34,7 +34,8 @@ The project is intentionally opinionated about two things: **agents should be us
 
 ## Highlights
 
-- **Terminal-first workflow** with a compact Bubble Tea TUI and streaming responses.
+- **Terminal-first workflow** with a compact Bubble Tea TUI, Catppuccin Mocha palette, responsive cards, and streaming responses.
+- **Interactive question cards** via `askQuestion` for clarifying choices, multi-question interviews, and inline write-in answers.
 - **Autonomous agent loop** with progress-aware safety limits instead of a tiny fixed tool-call budget.
 - **Multi-agent orchestration** using Universal, Strength, Agility, and Intelligence roles.
 - **Provider-neutral models** through the bundled `proton-sdk`, including OpenAI-compatible and Anthropic protocols.
@@ -143,6 +144,7 @@ Subagents run asynchronously and return evidence-backed results to the parent ag
 | `todo` | Durable session task planning with revision control |
 | `skill` | Load Agent Skills into the active context |
 | `subagent` | Spawn, inspect, wait for, or cancel specialized agents |
+| `askQuestion` | Interactive clarifying question cards with options and write-in answers (TUI) |
 
 Tool calls pass through policy evaluation before execution. Mutating file operations create checkpoints that can be restored later.
 
@@ -158,7 +160,7 @@ protonMAN supports both hosted and local providers.
 | **OpenAI** | OpenAI-compatible | Native support through `proton-sdk` |
 | **Anthropic** | Anthropic Messages | Native Messages protocol support |
 
-Provider configuration lives in `~/.protonman/config.json` and can also be managed from the TUI with `/provider`.
+Provider configuration lives in `~/.protonman/config.json` and can also be managed from the TUI with `/provider` (browse, add, edit, delete, and discover models) and `/model` (switch model and reasoning effort, and control low-concurrency mode).
 
 OpenCode free models can use protonMAN's adaptive low-concurrency scheduler. The scheduler starts conservatively, reacts to provider congestion, respects `Retry-After`, and uses replay-safe retry behavior for streams that fail before visible output is committed.
 
@@ -196,6 +198,13 @@ The runtime additionally enforces workspace path confinement, protected paths, s
 See [SECURITY.md](SECURITY.md) and [docs/architecture.md](docs/architecture.md) for the full model.
 
 ## TUI essentials
+
+The terminal UI uses a Catppuccin Mocha palette aligned with the desktop app: mauve primary accent, blue info, green/yellow/red state colors, and subtle rounded card borders.
+
+- **Question cards** (`askQuestion`): numbered flat options with the recommended choice first, inline `Other (write your answer)`, multi-select support, and right-aligned Skip/Back/Next/Submit actions.
+- **Provider and model settings**: below-composer panes mirror the composer width with a separating gap so the draft stays visible; blocking cards such as the provider editor and question card center vertically in normal terminals. Provider rows surface `current`, `saved`, and `needs key`; the editor shows full field labels, focused-field highlighting, and right-aligned primary actions.
+- **Responsive layout**: normal, compact, and tiny modes adapt card width, visible list rows, help/status text, and panel placement so the frame stays within the terminal height. Tiny terminals use borderless compact cards.
+- **TUI icons**: choose `auto`, `unicode`, or `ascii` with `PROTONMAN_ICONS`; see [TUI icon profiles](docs/tui-icons.md).
 
 Common shortcuts:
 
@@ -284,6 +293,7 @@ make vet
 | [System prompt](docs/system-prompt.md) | Agent behavioral contract |
 | [proton-sdk](docs/proton-sdk.md) | Model/provider SDK architecture |
 | [Desktop](docs/desktop.md) | Desktop application architecture |
+| [TUI icons](docs/tui-icons.md) | Terminal icon profiles and width contract |
 | [ACP conformance](docs/acp-conformance.md) | Agent Client Protocol behavior |
 | [Releasing](docs/releasing.md) | Versioning and release process |
 
