@@ -162,21 +162,39 @@ suggestions="Review the error details above, then retry"
 
 ### ratelimit-429
 kind="rate_limit" title="Rate Limit Exceeded" badge="429 RATE_LIMIT"
-message="Too many requests sent to the model provider in a short period."
+message="The provider is temporarily rate limiting requests. Wait a moment, then retry, or switch to another model or provider."
 code="429" retryable=true usercode="RATE_LIMITED"
-suggestions="Wait a few moments before sending another prompt" | "Switch to another provider via /provider if limits persist"
+suggestions="Wait a moment, then retry" | "Switch models with /model or choose another provider with /provider"
 
 ### ratelimit-words
 kind="rate_limit" title="Rate Limit Exceeded" badge="429 RATE_LIMIT"
-message="Too many requests sent to the model provider in a short period."
+message="The provider is temporarily rate limiting requests. Wait a moment, then retry, or switch to another model or provider."
 code="429" retryable=true usercode="RATE_LIMITED"
-suggestions="Wait a few moments before sending another prompt" | "Switch to another provider via /provider if limits persist"
+suggestions="Wait a moment, then retry" | "Switch models with /model or choose another provider with /provider"
 
 ### ratelimit-too-many
 kind="rate_limit" title="Rate Limit Exceeded" badge="429 RATE_LIMIT"
-message="Too many requests sent to the model provider in a short period."
+message="The provider is temporarily rate limiting requests. Wait a moment, then retry, or switch to another model or provider."
 code="429" retryable=true usercode="RATE_LIMITED"
-suggestions="Wait a few moments before sending another prompt" | "Switch to another provider via /provider if limits persist"
+suggestions="Wait a moment, then retry" | "Switch models with /model or choose another provider with /provider"
+
+### ratelimit-opencode-free-usage
+kind="rate_limit" title="OpenCode Free Limit Reached" badge="FREE_USAGE_LIMIT"
+message="OpenCode's free usage limit has been reached. Wait for it to reset, switch to another model or provider, or subscribe to OpenCode Go: https://opencode.ai/go"
+code="429" retryable=false usercode="RATE_LIMITED"
+suggestions="Wait for the free limit to reset, then retry" | "Switch models with /model or choose another provider with /provider" | "Subscribe to OpenCode Go: https://opencode.ai/go"
+
+### ratelimit-underscore
+kind="rate_limit" title="Rate Limit Exceeded" badge="429 RATE_LIMIT"
+message="The provider is temporarily rate limiting requests. Wait a moment, then retry, or switch to another model or provider."
+code="429" retryable=true usercode="RATE_LIMITED"
+suggestions="Wait a moment, then retry" | "Switch models with /model or choose another provider with /provider"
+
+### ratelimit-go-usage
+kind="rate_limit" title="OpenCode Go Limit Reached" badge="GO_USAGE_LIMIT"
+message="Your OpenCode Go usage limit has been reached. Wait for the limit window to reset, or switch to another model or provider."
+code="429" retryable=false usercode="RATE_LIMITED"
+suggestions="Wait for the usage window to reset, then retry" | "Switch models with /model or choose another provider with /provider"
 
 ### server-500
 kind="server_overloaded" title="Provider Server Overloaded" badge="500 SERVER_ERROR"
@@ -456,9 +474,9 @@ suggestions="Review the error details above, then retry"
 
 ### overflow-rate-limit-exclusion
 kind="rate_limit" title="Rate Limit Exceeded" badge="429 RATE_LIMIT"
-message="Too many requests sent to the model provider in a short period."
+message="The provider is temporarily rate limiting requests. Wait a moment, then retry, or switch to another model or provider."
 code="429" retryable=true usercode="RATE_LIMITED"
-suggestions="Wait a few moments before sending another prompt" | "Switch to another provider via /provider if limits persist"
+suggestions="Wait a moment, then retry" | "Switch models with /model or choose another provider with /provider"
 
 ### overflow-parsed-message-beats-exclusion
 kind="context_overflow" title="Context Window Overflow" badge="CONTEXT_OVERFLOW"
@@ -480,9 +498,9 @@ suggestions="Run /provider to configure your API key" | "Switch to OpenCode Free
 
 ### payload-'type''error','error''type''RateLimitError','mes
 kind="rate_limit" title="Rate Limit Exceeded" badge="429 RATE_LIMIT"
-message="Too many requests sent to the model provider in a short period."
+message="The provider is temporarily rate limiting requests. Wait a moment, then retry, or switch to another model or provider."
 code="429" retryable=true usercode="RATE_LIMITED"
-suggestions="Wait a few moments before sending another prompt" | "Switch to another provider via /provider if limits persist"
+suggestions="Wait a moment, then retry" | "Switch models with /model or choose another provider with /provider"
 
 ### payload-'type''error','error''type''invalid_request_erro
 kind="context_overflow" title="Context Window Overflow" badge="CONTEXT_OVERFLOW"
@@ -786,13 +804,13 @@ suggestions="This is usually a temporary outage — please retry in a moment" | 
 
 ### overflow-excluded-02
 kind="rate_limit" title="Rate Limit Exceeded" badge="429 RATE_LIMIT"
-message="Too many requests sent to the model provider in a short period."
+message="The provider is temporarily rate limiting requests. Wait a moment, then retry, or switch to another model or provider."
 code="429" retryable=true usercode="RATE_LIMITED"
-suggestions="Wait a few moments before sending another prompt" | "Switch to another provider via /provider if limits persist"
+suggestions="Wait a moment, then retry" | "Switch models with /model or choose another provider with /provider"
 
 ### overflow-excluded-03
 kind="rate_limit" title="Rate Limit Exceeded" badge="429 RATE_LIMIT"
-message="Too many requests sent to the model provider in a short period."
+message="The provider is temporarily rate limiting requests. Wait a moment, then retry, or switch to another model or provider."
 code="429" retryable=true usercode="RATE_LIMITED"
-suggestions="Wait a few moments before sending another prompt" | "Switch to another provider via /provider if limits persist"
+suggestions="Wait a moment, then retry" | "Switch models with /model or choose another provider with /provider"
 

@@ -803,10 +803,32 @@ func TestClassifyOpenCodeErrorRateLimitAndQuota(t *testing.T) {
 	if cRate.Kind != ErrorKindRateLimit {
 		t.Fatalf("expected ErrorKindRateLimit, got %v", cRate.Kind)
 	}
+	if !strings.Contains(cRate.Message, "Wait a moment, then retry") || len(cRate.Suggestions) == 0 {
+		t.Fatalf("rate limit copy is not actionable: %+v", cRate)
+	}
 	rawQuota := `provider returned status 429: {"error":{"code":"insufficient_quota","message":"You have exceeded your current quota"}}`
 	cQuota := ClassifyOpenCodeError(errors.New(rawQuota), "openai", "gpt-4o")
 	if cQuota.Kind != ErrorKindQuotaExceeded {
 		t.Fatalf("expected ErrorKindQuotaExceeded, got %v", cQuota.Kind)
+	}
+}
+
+func TestClassifyOpenCodeErrorFreeUsageLimit(t *testing.T) {
+	raw := "ACP error -32603: Internal error: stream model round 1: opencode (free) error (rate_limit, FreeUsageLimitError): Free usage limit reached. Free models work in OpenCode (https://opencode.ai); subscribe to OpenCode Go to keep going: https://opencode.ai/go?utm_source=gateway&utm_medium=refusal&utm_campaign=free-limit"
+	classified := ClassifyOpenCodeError(errors.New(raw), "opencode", "nemotron-3.5-lightning-free")
+	if classified.Kind != ErrorKindRateLimit {
+		t.Fatalf("kind = %q, want rate_limit", classified.Kind)
+	}
+	if classified.Title != "OpenCode Free Limit Reached" || classified.Badge != "FREE_USAGE_LIMIT" {
+		t.Fatalf("title/badge = %q/%q", classified.Title, classified.Badge)
+	}
+	if !strings.Contains(classified.Message, "OpenCode Go") || !strings.Contains(classified.Message, "https://opencode.ai/go") {
+		t.Fatalf("free usage copy missing upgrade path: %q", classified.Message)
+	}
+	for _, noise := range []string{"ACP error", "-32603", "stream model round", "FreeUsageLimitError", "utm_"} {
+		if strings.Contains(classified.Message, noise) || strings.Contains(classified.Title, noise) {
+			t.Fatalf("TUI copy leaked %q: %+v", noise, classified)
+		}
 	}
 }
 

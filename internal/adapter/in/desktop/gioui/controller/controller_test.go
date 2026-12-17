@@ -454,3 +454,59 @@ func TestSetModelDoesNotDeadlockWithPreferences(t *testing.T) {
 		t.Fatalf("unexpected default model: %q", snap.AgentDefaultModels[ProtonmanAgentID])
 	}
 }
+
+func TestDescribePromptFailureRateLimitUsesFriendlyCopy(t *testing.T) {
+	raw := errors.New("ACP error -32603: Internal error: stream model round 1: opencode (free) error (rate_limit, FreeUsageLimitError): Free usage limit reached. Free models work in OpenCode (https://opencode.ai); subscribe to OpenCode Go to keep going: https://opencode.ai/go?utm_source=gateway&utm_medium=refusal&utm_campaign=free-limit")
+	presentation := describePromptFailure(raw)
+	if presentation.Title != "OpenCode Free Limit Reached" {
+		t.Fatalf("title = %q", presentation.Title)
+	}
+	if presentation.Status != "failed" {
+		t.Fatalf("status = %q, want failed", presentation.Status)
+	}
+	if !strings.Contains(presentation.Text, "switch to another model or provider") || !strings.Contains(presentation.Text, "OpenCode Go") {
+		t.Fatalf("message missing actionable guidance: %q", presentation.Text)
+	}
+	if !strings.HasPrefix(presentation.StatusLine, "Prompt failed · OpenCode Free Limit Reached") {
+		t.Fatalf("status line = %q", presentation.StatusLine)
+	}
+	for _, leaked := range []string{"ACP error", "-32603", "stream model round", "FreeUsageLimitError", "utm_"} {
+		if strings.Contains(presentation.Text, leaked) || strings.Contains(presentation.Title, leaked) || strings.Contains(presentation.StatusLine, leaked) {
+			t.Fatalf("friendly copy leaked %q: %+v", leaked, presentation)
+		}
+	}
+}
+
+func TestDescribePromptFailureGenericRateLimitUsesFriendlyCopy(t *testing.T) {
+	for _, raw := range []string{
+		"ACP error -32603: provider returned status 429: slow down",
+		"provider error (rate_limit): slow down",
+		"Too Many Requests",
+	} {
+		presentation := describePromptFailure(errors.New(raw))
+		if presentation.Title != "Rate Limit Exceeded" {
+			t.Fatalf("%q: title = %q", raw, presentation.Title)
+		}
+		if presentation.Status != "failed" || !strings.Contains(presentation.Text, "Wait a moment, then retry") {
+			t.Fatalf("%q: presentation = %+v", raw, presentation)
+		}
+		for _, leaked := range []string{"ACP error", "-32603", "rate_limit"} {
+			if strings.Contains(presentation.Text, leaked) {
+				t.Fatalf("%q: friendly copy leaked %q: %q", raw, leaked, presentation.Text)
+			}
+		}
+	}
+}
+
+func TestDescribePromptFailurePreservesNonRateLimitDetail(t *testing.T) {
+	presentation := describePromptFailure(errors.New("ACP error -32603: model is not configured"))
+	if presentation.Title != "" || presentation.Status != "" {
+		t.Fatalf("non-rate-limit presentation changed layout: %+v", presentation)
+	}
+	if !strings.Contains(presentation.Text, "Prompt failed: ACP error -32603: model is not configured") {
+		t.Fatalf("fallback detail = %q", presentation.Text)
+	}
+	if !strings.HasPrefix(presentation.StatusLine, "Prompt failed · ") {
+		t.Fatalf("fallback status line = %q", presentation.StatusLine)
+	}
+}
