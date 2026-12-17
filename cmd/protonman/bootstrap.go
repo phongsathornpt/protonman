@@ -40,20 +40,21 @@ import (
 )
 
 type appRuntime struct {
-	workDir        string
-	config         config.Snapshot
-	coordinator    *agent.Coordinator
-	todoStore      tododomain.Repository
-	registry       tool.Registry
-	stateStore     session.Repository
-	sessionsRoot   string
-	sessionID      string
-	state          session.State
-	service        *toolcall.Service
-	skills         *skill.Registry
-	runner         app.Conversation
-	application    app.Services
-	questionBridge *questionbridge.Bridge
+	workDir         string
+	config          config.Snapshot
+	coordinator     *agent.Coordinator
+	todoStore       tododomain.Repository
+	registry        tool.Registry
+	stateStore      session.Repository
+	sessionsRoot    string
+	checkpointsRoot string
+	sessionID       string
+	state           session.State
+	service         *toolcall.Service
+	skills          *skill.Registry
+	runner          app.Conversation
+	application     app.Services
+	questionBridge  *questionbridge.Bridge
 }
 
 func reconcileDelegatedTaskStatus(ctx context.Context, sessionsRoot, sessionID, taskID string, status tododomain.Status) error {
@@ -404,7 +405,19 @@ func buildRuntime(ctx context.Context, options cliOptions) (*appRuntime, error) 
 		RequestTimeout: loadedConfig.Runtime.ModelRequestTimeout, TurnTimeout: loadedConfig.Runtime.TurnTimeout, RoundTimeout: loadedConfig.Runtime.RoundTimeout, ModelFactory: application.ModelFactory,
 	})
 	failed = false
-	return &appRuntime{workDir: workDir, config: loadedConfig, coordinator: coordinator, todoStore: todoStore, registry: registry, stateStore: stateStore, sessionsRoot: dirs.Sessions, sessionID: sessionID, state: state, service: service, skills: skillRegistry, runner: initialRunner, application: application, questionBridge: questionBridge}, nil
+	return &appRuntime{workDir: workDir, config: loadedConfig, coordinator: coordinator, todoStore: todoStore, registry: registry, stateStore: stateStore, sessionsRoot: dirs.Sessions, checkpointsRoot: dirs.Checkpoints, sessionID: sessionID, state: state, service: service, skills: skillRegistry, runner: initialRunner, application: application, questionBridge: questionBridge}, nil
+}
+
+// workspacePathResolver recovers legacy session workspace paths from checkpoint metadata.
+func (r *appRuntime) workspacePathResolver(ctx context.Context, workspaceKey string) (string, error) {
+	if r == nil || strings.TrimSpace(r.checkpointsRoot) == "" {
+		return "", nil
+	}
+	root, found, err := checkpoint.LookupWorkspaceRoot(ctx, r.checkpointsRoot, workspaceKey)
+	if err != nil || !found {
+		return "", err
+	}
+	return root, nil
 }
 
 func applyAgentProfile(loadedConfig *config.Snapshot, state *session.State, requested string) error {

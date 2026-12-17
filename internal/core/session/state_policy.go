@@ -73,6 +73,9 @@ func PrepareStateForSave(sessionID string, state State, existing *State, now tim
 		if state.WorkspaceName == "" {
 			state.WorkspaceName = existing.WorkspaceName
 		}
+		if state.WorkspacePath == "" {
+			state.WorkspacePath = existing.WorkspacePath
+		}
 	} else {
 		if state.Revision != 0 {
 			return State{}, fmt.Errorf("%w: session does not exist but revision is %d", ErrRevisionConflict, state.Revision)

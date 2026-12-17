@@ -21,6 +21,13 @@ func resolveSession(
 	wsKey := workspaceKey(workDir)
 	wsPrefix := "workspace-" + wsKey
 	workspaceName := filepath.Base(filepath.Clean(workDir))
+	workspacePath := filepath.Clean(workDir)
+	withWorkspacePath := func(state session.State) session.State {
+		if strings.TrimSpace(state.WorkspacePath) == "" {
+			state.WorkspacePath = workspacePath
+		}
+		return state
+	}
 
 	cliID := strings.TrimSpace(options.sessionID)
 	envID := ""
@@ -44,7 +51,7 @@ func resolveSession(
 			if state.WorkspaceKey != "" && state.WorkspaceKey != wsKey {
 				return "", session.State{}, false, fmt.Errorf("session %q belongs to another workspace", explicitID)
 			}
-			return explicitID, state, true, nil
+			return explicitID, withWorkspacePath(state), true, nil
 		}
 
 		latestID, latestState, found, err := store.LatestSession(ctx, wsPrefix)
@@ -54,7 +61,7 @@ func resolveSession(
 		if !found {
 			return "", session.State{}, false, fmt.Errorf("no previous session found for workspace")
 		}
-		return latestID, latestState, true, nil
+		return latestID, withWorkspacePath(latestState), true, nil
 	}
 
 	if cliID != "" {
@@ -65,7 +72,7 @@ func resolveSession(
 		if found {
 			return "", session.State{}, false, fmt.Errorf("session %q already exists; use --resume --session %s", cliID, cliID)
 		}
-		return cliID, session.State{SessionID: cliID, WorkspaceKey: wsKey, WorkspaceName: workspaceName}, false, nil
+		return cliID, session.State{SessionID: cliID, WorkspaceKey: wsKey, WorkspaceName: workspaceName, WorkspacePath: workspacePath}, false, nil
 	}
 
 	if envID != "" && !options.newSession {
@@ -77,13 +84,13 @@ func resolveSession(
 			if state.WorkspaceKey != "" && state.WorkspaceKey != wsKey {
 				return "", session.State{}, false, fmt.Errorf("session %q belongs to another workspace", envID)
 			}
-			return envID, state, true, nil
+			return envID, withWorkspacePath(state), true, nil
 		}
-		return envID, session.State{SessionID: envID, WorkspaceKey: wsKey, WorkspaceName: workspaceName}, false, nil
+		return envID, session.State{SessionID: envID, WorkspaceKey: wsKey, WorkspaceName: workspaceName, WorkspacePath: workspacePath}, false, nil
 	}
 
 	newID := generateSessionID(workDir)
-	return newID, session.State{SessionID: newID, WorkspaceKey: wsKey, WorkspaceName: workspaceName}, false, nil
+	return newID, session.State{SessionID: newID, WorkspaceKey: wsKey, WorkspaceName: workspaceName, WorkspacePath: workspacePath}, false, nil
 }
 
 func workspaceKey(workDir string) string { return session.WorkspaceKey(workDir) }

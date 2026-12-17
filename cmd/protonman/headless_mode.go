@@ -55,6 +55,7 @@ func runHeadless(ctx context.Context, inv headlessInvocation) error {
 		Revision:        inv.state.Revision,
 		WorkspaceKey:    inv.state.WorkspaceKey,
 		WorkspaceName:   inv.state.WorkspaceName,
+		WorkspacePath:   inv.state.WorkspacePath,
 		CreatedAt:       inv.state.CreatedAt,
 		PermissionMode:  inv.service.Mode().String(),
 		ActiveSkills:    activeSkills,

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -497,5 +498,75 @@ func TestSessionNewSystemPromptValidationAndPersistence(t *testing.T) {
 		if len(server.sessions) != before {
 			t.Fatal("invalid systemPrompt created a session")
 		}
+	}
+}
+
+func TestACPLegacySessionListRecoversWorkspacePathFromResolver(t *testing.T) {
+	store, err := sessionfs.NewFileStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	workspace := t.TempDir()
+	resolved, err := filepath.EvalSymlinks(workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolved = filepath.Clean(resolved)
+	key := session.WorkspaceKey(resolved)
+	sessionID := "workspace-" + key + "-20260914-072904.356122000-956d1efa58619287"
+	if err := store.Save(context.Background(), sessionID, session.State{
+		PermissionMode: permission.ModeAsk.String(),
+		WorkspaceKey:   key,
+		WorkspaceName:  "legacy",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	resolverCalls := 0
+	sessions := app.NewSessions(store).WithWorkspacePathResolver(func(_ context.Context, workspaceKey string) (string, error) {
+		resolverCalls++
+		if workspaceKey != key {
+			return "", nil
+		}
+		return resolved, nil
+	})
+	server := newTestServer(t, permission.ModeAsk)
+	server.sessionService = sessions
+
+	listed, _, err := server.dispatch(context.Background(), RPCRequest{Method: "session/list"}, &bytes.Buffer{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var listedCwd string
+	for _, info := range listed.(SessionListResult).Sessions {
+		if info.SessionID == sessionID {
+			listedCwd = info.Cwd
+			break
+		}
+	}
+	if listedCwd != resolved {
+		t.Fatalf("session/list cwd = %q, want %q", listedCwd, resolved)
+	}
+	if resolverCalls != 1 {
+		t.Fatalf("resolver calls = %d, want 1", resolverCalls)
+	}
+
+	if _, _, err := server.dispatch(context.Background(), RPCRequest{
+		Method: "session/resume",
+		Params: mustJSON(t, SessionResumeParams{SessionID: sessionID, Cwd: listedCwd}),
+	}, &bytes.Buffer{}); err != nil {
+		t.Fatalf("session/resume error = %v", err)
+	}
+	if _, _, err := server.dispatch(context.Background(), RPCRequest{
+		Method: "session/set_title",
+		Params: mustJSON(t, SessionSetTitleParams{SessionID: sessionID, Title: "Recovered"}),
+	}, &bytes.Buffer{}); err != nil {
+		t.Fatalf("session/set_title error = %v", err)
+	}
+	state, found, err := store.Load(context.Background(), sessionID)
+	if err != nil || !found {
+		t.Fatalf("load session state = found %v err %v", found, err)
+	}
+	if state.WorkspacePath != resolved {
+		t.Fatalf("persisted workspace path = %q, want %q", state.WorkspacePath, resolved)
 	}
 }

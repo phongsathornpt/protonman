@@ -108,6 +108,48 @@ func TestSessionsUseCase(t *testing.T) {
 	}
 }
 
+func TestSessionsListSummariesResolvesLegacyWorkspacePaths(t *testing.T) {
+	repo := &mockSessionRepo{
+		summaries: []session.Summary{
+			{ID: "legacy-a", WorkspaceKey: "ws-a"},
+			{ID: "legacy-b", WorkspaceKey: "ws-a"},
+			{ID: "modern", WorkspaceKey: "ws-b", WorkspacePath: "/workspace/b"},
+			{ID: "unresolved", WorkspaceKey: "ws-missing"},
+		},
+	}
+	calls := map[string]int{}
+	sessions := app.NewSessions(repo).WithWorkspacePathResolver(func(_ context.Context, key string) (string, error) {
+		calls[key]++
+		switch key {
+		case "ws-a":
+			return "/workspace/a", nil
+		case "ws-missing":
+			return "", errors.New("missing checkpoint metadata")
+		default:
+			return "", nil
+		}
+	})
+	summaries, err := sessions.ListSummaries(context.Background(), app.SessionListOptions{Limit: 10})
+	if err != nil {
+		t.Fatalf("ListSummaries error = %v", err)
+	}
+	if got := summaries[0].WorkspacePath; got != "/workspace/a" {
+		t.Fatalf("summary[0] workspace path = %q, want /workspace/a", got)
+	}
+	if got := summaries[1].WorkspacePath; got != "/workspace/a" {
+		t.Fatalf("summary[1] workspace path = %q, want /workspace/a", got)
+	}
+	if got := summaries[2].WorkspacePath; got != "/workspace/b" {
+		t.Fatalf("persisted workspace path changed: %q", got)
+	}
+	if got := summaries[3].WorkspacePath; got != "" {
+		t.Fatalf("unresolved workspace path = %q, want empty", got)
+	}
+	if calls["ws-a"] != 1 || calls["ws-b"] != 0 || calls["ws-missing"] != 1 {
+		t.Fatalf("resolver calls = %#v", calls)
+	}
+}
+
 func TestSessionsDetailUseCases(t *testing.T) {
 	repo := &mockSessionRepo{
 		state: session.State{

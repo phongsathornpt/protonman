@@ -1694,7 +1694,7 @@ func (c *controller) SendExpandedPrompt(prompt ExpandedPrompt) string {
 			return "the active session changed while resolving the workspace"
 		}
 		session, ok = SessionByID(c.state, sessionID, agentID)
-		if ok && err == nil && resolved != "" {
+		if ok && err == nil && workspaceMatchesSession(session, resolved) {
 			workspace = resolved
 			session.Workspace = resolved
 			if current := desktopstateSessionPointer(&c.state, sessionID, agentID); current != nil && strings.TrimSpace(current.Workspace) == "" {
@@ -2186,6 +2186,25 @@ func isSessionActive(state desktopstate.State, sessionID, agentID string) bool {
 		return true
 	}
 	return false
+}
+
+// workspaceMatchesSession reports whether a resolved workspace path belongs to
+// the session's workspace key. Legacy sessions with an unknown key accept any
+// existing directory; keyed sessions must never resume in an unrelated cwd.
+func workspaceMatchesSession(session desktopstate.SessionState, workspace string) bool {
+	workspace = strings.TrimSpace(workspace)
+	if workspace == "" {
+		return false
+	}
+	key := sessionWorkspaceKeyFromSession(session)
+	if key == "" {
+		return true
+	}
+	if sessionWorkspaceKey(workspace) == key {
+		return true
+	}
+	canonical := canonicalWorkspacePath(workspace)
+	return canonical != "" && sessionWorkspaceKey(canonical) == key
 }
 
 func findWorkspaceForSession(state desktopstate.State, session desktopstate.SessionState) string {

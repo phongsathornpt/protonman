@@ -892,6 +892,46 @@ func TestSendPromptDoesNotMutateBusySession(t *testing.T) {
 	}
 }
 
+func TestSendPromptRejectsWorkspaceFromAnotherSession(t *testing.T) {
+	controller := newTestController()
+	workspace := t.TempDir()
+	t.Setenv("PROTONMAN_GIO_WORKSPACE", workspace)
+	otherKey := sessionWorkspaceKey(t.TempDir())
+	sessionID := "workspace-" + otherKey + "-20261217-000000.000000000-0123456789abcdef"
+	controller.state.ActiveSessionID = sessionID
+	controller.state.Sessions[0].ID = sessionID
+	controller.state.Sessions[0].WorkspaceKey = otherKey
+
+	if reason := controller.SendExpandedPrompt(ExpandedPrompt{DisplayText: "do not send", TurnPrompt: "do not send"}); !strings.Contains(reason, "workspace") {
+		t.Fatalf("blocked reason = %q, want workspace error", reason)
+	}
+	if got := controller.state.Sessions[0].Workspace; got != "" {
+		t.Fatalf("session workspace = %q, want empty fallback rejected", got)
+	}
+	if len(controller.state.Sessions[0].Timeline) != 0 {
+		t.Fatalf("mismatched workspace prompt changed timeline: %#v", controller.state.Sessions[0].Timeline)
+	}
+}
+
+func TestWorkspaceMatchesSession(t *testing.T) {
+	workspace := t.TempDir()
+	resolved := canonicalWorkspacePath(workspace)
+	key := sessionWorkspaceKey(resolved)
+	session := desktopstate.SessionState{
+		ID:           "workspace-" + key + "-20261217-000000.000000000-0123456789abcdef",
+		WorkspaceKey: key,
+	}
+	if !workspaceMatchesSession(session, workspace) {
+		t.Fatalf("workspace %q did not match key %q", workspace, key)
+	}
+	if workspaceMatchesSession(session, t.TempDir()) {
+		t.Fatal("unrelated workspace matched session key")
+	}
+	if !workspaceMatchesSession(desktopstate.SessionState{ID: "session-1"}, workspace) {
+		t.Fatal("keyless session should accept an existing workspace")
+	}
+}
+
 func TestHandlePermissionRequestReturnsSelectedOutcome(t *testing.T) {
 	controller := newTestController()
 	controller.state.Sessions[0].Title = "Cline ACP"

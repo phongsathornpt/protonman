@@ -17,11 +17,15 @@ import (
 // internal/feature/todo and is wired at the composition root.
 type TodoStoreOpener func(ctx context.Context, path string) (tododomain.GoalBoundRepository, error)
 
+// WorkspacePathResolver resolves a persisted workspace key to its absolute path.
+type WorkspacePathResolver func(ctx context.Context, workspaceKey string) (string, error)
+
 // Sessions exposes persisted-session use cases to inbound adapters.
 type Sessions struct {
-	repository   session.Repository
-	sessionsRoot string
-	todoOpener   TodoStoreOpener
+	repository            session.Repository
+	sessionsRoot          string
+	todoOpener            TodoStoreOpener
+	workspacePathResolver WorkspacePathResolver
 }
 
 func NewSessions(repository session.Repository) *Sessions {
@@ -49,6 +53,15 @@ func (s *Sessions) WithTodoOpener(opener TodoStoreOpener) *Sessions {
 	return s
 }
 
+// WithWorkspacePathResolver wires legacy workspace path recovery for session listings.
+func (s *Sessions) WithWorkspacePathResolver(resolver WorkspacePathResolver) *Sessions {
+	if s == nil {
+		return nil
+	}
+	s.workspacePathResolver = resolver
+	return s
+}
+
 type SessionListOptions struct {
 	WorkspaceKey string
 	Prefix       string
@@ -64,6 +77,7 @@ type SessionDetail struct {
 	Revision           uint64
 	WorkspaceKey       string
 	WorkspaceName      string
+	WorkspacePath      string
 	PermissionMode     string
 	ActiveSkills       []string
 	ActiveGoal         string
@@ -78,12 +92,36 @@ func (s *Sessions) ListSummaries(ctx context.Context, options SessionListOptions
 	if s == nil || s.repository == nil {
 		return nil, fmt.Errorf("session repository is unavailable")
 	}
-	return s.repository.ListSummaries(ctx, session.ListOptions{
+	summaries, err := s.repository.ListSummaries(ctx, session.ListOptions{
 		WorkspaceKey: options.WorkspaceKey,
 		Prefix:       options.Prefix,
 		Limit:        options.Limit,
 		Offset:       options.Offset,
 	})
+	if err != nil || s.workspacePathResolver == nil {
+		return summaries, err
+	}
+	resolved := make(map[string]string)
+	for index := range summaries {
+		if strings.TrimSpace(summaries[index].WorkspacePath) != "" {
+			continue
+		}
+		key := strings.TrimSpace(summaries[index].WorkspaceKey)
+		if key == "" {
+			continue
+		}
+		path, cached := resolved[key]
+		if !cached {
+			if candidate, resolveErr := s.workspacePathResolver(ctx, key); resolveErr == nil {
+				path = strings.TrimSpace(candidate)
+			}
+			resolved[key] = path
+		}
+		if path != "" {
+			summaries[index].WorkspacePath = path
+		}
+	}
+	return summaries, nil
 }
 
 func (s *Sessions) Load(ctx context.Context, id string) (session.State, bool, error) {
@@ -148,6 +186,7 @@ func (s *Sessions) SaveCurrent(ctx context.Context, detail SessionDetail) error 
 		Revision:           detail.Revision,
 		WorkspaceKey:       detail.WorkspaceKey,
 		WorkspaceName:      detail.WorkspaceName,
+		WorkspacePath:      detail.WorkspacePath,
 		PermissionMode:     detail.PermissionMode,
 		ActiveSkills:       append([]string(nil), detail.ActiveSkills...),
 		ActiveGoal:         detail.ActiveGoal,
@@ -214,6 +253,7 @@ func stateToDetail(state session.State) *SessionDetail {
 		Revision:           state.Revision,
 		WorkspaceKey:       state.WorkspaceKey,
 		WorkspaceName:      state.WorkspaceName,
+		WorkspacePath:      state.WorkspacePath,
 		PermissionMode:     state.PermissionMode,
 		ActiveSkills:       append([]string(nil), state.ActiveSkills...),
 		ActiveGoal:         state.ActiveGoal,
