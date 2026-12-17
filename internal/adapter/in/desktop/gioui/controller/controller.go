@@ -63,7 +63,13 @@ type Snapshot struct {
 	MCPReconnecting       bool
 	MCPError              string
 	AuthState             string
-	AuthAccounts          []acpAuthAccount
+	AuthAccounts          []ACPAuthAccount
+	AuthMethods           []ACPAuthMethod
+	AuthStatusSupported   bool
+	LogoutSupported       bool
+	AuthBusy              bool
+	AuthProgress          string
+	AuthError             string
 	Revision              uint64
 	PinnedSessions        []string
 	CustomTitles          map[string]string
@@ -146,9 +152,13 @@ type controller struct {
 	mcpReconnect    bool
 	mcpError        string
 
-	authState           string
-	authAccounts        []acpAuthAccount
-	pendingElicitations map[string]pendingElicitation
+	authState            string
+	authAccounts         []ACPAuthAccount
+	authBusy             bool
+	authProgress         string
+	authError            string
+	terminalAuthLauncher terminalAuthLauncherFunc
+	pendingElicitations  map[string]pendingElicitation
 
 	creatingSession bool
 	revision        uint64
@@ -429,7 +439,13 @@ func (c *controller) Snapshot() Snapshot {
 		MCPReconnecting:       c.mcpReconnect,
 		MCPError:              c.mcpError,
 		AuthState:             c.authState,
-		AuthAccounts:          append([]acpAuthAccount(nil), c.authAccounts...),
+		AuthAccounts:          append([]ACPAuthAccount(nil), c.authAccounts...),
+		AuthMethods:           cloneACPAuthMethods(c.features.AuthMethods),
+		AuthStatusSupported:   c.features.SupportsAuthStatus,
+		LogoutSupported:       c.features.SupportsLogout,
+		AuthBusy:              c.authBusy,
+		AuthProgress:          c.authProgress,
+		AuthError:             c.authError,
 		Revision:              c.revision,
 		PinnedSessions:        slices.Clone(c.pinnedSessions),
 		CustomTitles:          cloneCustomTitles(c.customTitles),
@@ -1257,8 +1273,8 @@ func (c *controller) setStatus(status string) {
 }
 
 func (c *controller) setFeatures(features acpAgentFeatures) {
+	features.AuthMethods = cloneACPAuthMethods(features.AuthMethods)
 	c.mu.Lock()
-	features.AuthMethods = slices.Clone(features.AuthMethods)
 	c.features = features
 	c.mu.Unlock()
 }
@@ -1294,6 +1310,9 @@ func (c *controller) markDisconnected(client *acpclient.Client) {
 	c.features = acpAgentFeatures{}
 	c.authState = ""
 	c.authAccounts = nil
+	c.authBusy = false
+	c.authProgress = ""
+	c.authError = ""
 	c.pendingElicitations = nil
 	c.connection = ConnectionReconnecting
 	c.status = "Disconnected \u00b7 retrying"
@@ -1311,11 +1330,8 @@ func (c *controller) notify() {
 	}
 }
 
-func initializeACP(ctx context.Context, client *acpclient.Client) (acpAgentFeatures, error) {
-	callCtx, cancel := context.WithTimeout(ctx, reconnectRequestTimeout)
-	defer cancel()
-	var result initializeACPResponse
-	err := client.Call(callCtx, "initialize", map[string]any{
+func initializeACPParams() map[string]any {
+	return map[string]any{
 		"protocolVersion": 1,
 		"clientInfo": map[string]any{
 			"name":    "protonman-desktop-gio",
@@ -1334,6 +1350,9 @@ func initializeACP(ctx context.Context, client *acpclient.Client) (acpAgentFeatu
 				"configOptions": map[string]any{"boolean": map[string]any{}},
 			},
 			"plan": map[string]any{},
+			"auth": map[string]any{
+				"terminal": supportsTerminalAuthentication(),
+			},
 			"elicitation": map[string]any{
 				"form": map[string]any{},
 				"url":  map[string]any{},
@@ -1342,7 +1361,14 @@ func initializeACP(ctx context.Context, client *acpclient.Client) (acpAgentFeatu
 			// delegated-agent status cards.
 			"subagents": map[string]any{},
 		},
-	}, &result)
+	}
+}
+
+func initializeACP(ctx context.Context, client *acpclient.Client) (acpAgentFeatures, error) {
+	callCtx, cancel := context.WithTimeout(ctx, reconnectRequestTimeout)
+	defer cancel()
+	var result initializeACPResponse
+	err := client.Call(callCtx, "initialize", initializeACPParams(), &result)
 	if err != nil {
 		if errors.Is(err, io.EOF) {
 			return acpAgentFeatures{}, errors.New("connection closed unexpectedly (EOF)")

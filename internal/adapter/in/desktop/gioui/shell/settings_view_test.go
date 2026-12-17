@@ -102,7 +102,13 @@ func TestSettingsModalOpenCloseAndLayout(t *testing.T) {
 		t.Fatal("openSettingsModal did not set settingsModalOpen")
 	}
 
-	for _, tab := range []int{0, 1, 2, 3} {
+	for _, tab := range []int{
+		settingscomponent.GeneralTab,
+		settingscomponent.AuthenticationTab,
+		settingscomponent.ProvidersTab,
+		settingscomponent.MCPTab,
+		settingscomponent.AboutTab,
+	} {
 		view.settingsComponent.SetActiveTab(tab)
 		var operations op.Ops
 		var router input.Router
@@ -203,6 +209,7 @@ func TestSettingsModalOwnsTheWindowAcrossEveryTab(t *testing.T) {
 	}
 	for _, tab := range []int{
 		settingscomponent.GeneralTab,
+		settingscomponent.AuthenticationTab,
 		settingscomponent.ProvidersTab,
 		settingscomponent.MCPTab,
 		settingscomponent.AboutTab,

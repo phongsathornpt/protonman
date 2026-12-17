@@ -39,6 +39,7 @@ const (
 	IconTrash        Icon = "trash"
 	IconPlus         Icon = "plus"
 	IconInfo         Icon = "info"
+	IconQuestion     Icon = "question"
 	IconBolt         Icon = "bolt"
 	IconWarning      Icon = "warning"
 	IconEye          Icon = "eye"

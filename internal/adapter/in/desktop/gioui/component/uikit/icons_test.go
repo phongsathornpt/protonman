@@ -10,7 +10,7 @@ func TestIconVocabularyResolves(t *testing.T) {
 		IconChevronDown, IconChevronLeft, IconChevronRight, IconChevronUp,
 		IconKebab, IconStar, IconSettings, IconCompose, IconEdit,
 		IconFolder, IconArchive, IconDiscord, IconTerminal,
-		IconInfo, IconBolt, IconWarning, IconEye, IconEyeOff,
+		IconInfo, IconQuestion, IconBolt, IconWarning, IconEye, IconEyeOff,
 		IconCheck, IconCopy, IconTrash, IconPlus,
 		IconBrandLogo, IconSend, IconStop,
 	}

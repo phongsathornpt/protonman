@@ -14,7 +14,6 @@ import (
 	"gioui.org/io/semantic"
 	"gioui.org/layout"
 	"gioui.org/op"
-	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 	"gioui.org/unit"
 	"gioui.org/widget"
@@ -289,186 +288,385 @@ func (s *Shell) layoutPermissionOptionRow(gtx layout.Context, button *widget.Cli
 }
 
 func (s *Shell) layoutQuestionRequestCard(gtx layout.Context, request desktopstate.QuestionRequest, qs *questionInteractionState) layout.Dimensions {
+	if len(request.Questions) == 0 || len(qs.items) == 0 {
+		return layout.Dimensions{}
+	}
+	qs.clampActive(len(request.Questions))
+	index := qs.activeQuestion
+	question := request.Questions[index]
+	item := &qs.items[index]
 	children := []layout.FlexChild{
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return s.layoutRequestCardHeader(gtx, uikit.KindInfo, "Question from Agent", "Choose an answer", nil)
+			return s.layoutQuestionHeader(gtx, request, qs, index)
 		}),
 	}
-	for _, q := range request.Questions {
-		q := q
-		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return uikit.Inset{Top: 12, Bottom: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return s.layoutLabel(gtx, q.Question, textBodyMedium, font.Medium, s.theme.Colors.OnSurface, 4)
-			})
-		}))
-		if len(q.Options) > 0 {
-			options := make([]layout.FlexChild, 0, len(q.Options))
-			for optIdx, opt := range q.Options {
-				optIdx, opt := optIdx, opt
-				options = append(options, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					selected := qs.selectedOptions[opt]
-					btn := qs.optionButtons[opt]
-					return s.layoutQuestionOptionRow(gtx, btn, opt, optIdx+1, selected, q.Multiple, opt == q.Recommended)
-				}))
-			}
-			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Vertical}.Layout(gtx, options...)
+	if !qs.collapsed {
+		ordered := orderedQuestionOptions(question)
+		options := make([]layout.FlexChild, 0, len(ordered)+1)
+		for optIdx, opt := range ordered {
+			optIdx, opt := optIdx, opt
+			options = append(options, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				btn := item.optionButtons[opt]
+				return s.layoutQuestionOptionRow(gtx, btn, opt, optIdx+1, item.selectedOptions[opt], question.Multiple, opt == question.Recommended)
 			}))
 		}
-	}
-	children = append(children,
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return uikit.Inset{Top: 10, Bottom: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return s.roundedBorderSurface(gtx, shapeMedium, s.theme.Colors.SurfaceContainerLowest, s.theme.Colors.OutlineVariant, 1, func(gtx layout.Context) layout.Dimensions {
-					return uikit.Inset{Top: 8, Bottom: 8, Left: 12, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						ed := material.Editor(s.theme.Material, &qs.customAnswer, "Or type a custom answer…")
-						ed.TextSize = textLabelMedium
-						ed.Color = s.theme.Colors.OnSurface
-						ed.HintColor = s.theme.Colors.OnSurfaceVariant
-						return ed.Layout(gtx)
-					})
+		options = append(options, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return s.layoutQuestionOtherRow(gtx, item, len(ordered)+1)
+		}))
+		children = append(children,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return uikit.Inset{Top: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Vertical}.Layout(gtx, options...)
 				})
-			})
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return s.layoutButton(gtx, &qs.declineButton, "Decline (Esc)", true, func() {
-						delete(s.questionStates, request.RequestID)
-						if s.bind.ResolveQuestion != nil {
-							s.bind.ResolveQuestion(request.RequestID, desktopstate.QuestionResponse{
-								Status: "declined",
-								Answer: "User declined to answer",
-							})
-						}
-					})
-				}),
-				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return layout.Spacer{}.Layout(gtx) }),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					hasAnswer := len(qs.selectedOptions) > 0 || strings.TrimSpace(qs.customAnswer.Text()) != ""
-					return s.layoutPrimaryButton(gtx, &qs.submitButton, "Submit (Enter)", hasAnswer, func() {
-						var selected []string
-						for opt, sel := range qs.selectedOptions {
-							if sel {
-								selected = append(selected, opt)
-							}
-						}
-						custom := strings.TrimSpace(qs.customAnswer.Text())
-						answer := strings.Join(selected, ", ")
-						if custom != "" {
-							if answer != "" {
-								answer += "\n" + custom
-							} else {
-								answer = custom
-							}
-						}
-						delete(s.questionStates, request.RequestID)
-						if s.bind.ResolveQuestion != nil {
-							s.bind.ResolveQuestion(request.RequestID, desktopstate.QuestionResponse{
-								Status:          "answered",
-								Answer:          answer,
-								SelectedOptions: selected,
-							})
-						}
-					})
-				}),
-			)
-		}),
-	)
-	return s.roundedBorderSurface(gtx, shapeLarge, s.theme.Colors.SurfaceContainerHigh, s.theme.Colors.OutlineVariant, 1, func(gtx layout.Context) layout.Dimensions {
-		return uikit.Inset{Top: 14, Bottom: 14, Left: 16, Right: 16}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return uikit.Inset{Top: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return s.layoutQuestionFooter(gtx, request, qs, index)
+				})
+			}),
+		)
+	}
+	inset := uikit.Inset{Top: 14, Bottom: 12, Left: 16, Right: 12}
+	if qs.collapsed {
+		inset = uikit.Inset{Top: 12, Bottom: 12, Left: 16, Right: 12}
+	}
+	return s.roundedBorderSurface(gtx, shapeExtraLarge, s.theme.Colors.SurfaceContainerHigh, uikit.WithAlpha(s.theme.Colors.OutlineVariant, 0.72), 1, func(gtx layout.Context) layout.Dimensions {
+		return inset.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 		})
 	})
 }
 
-func (s *Shell) layoutQuestionOptionRow(gtx layout.Context, button *widget.Clickable, option string, number int, selected, multiple, recommended bool) layout.Dimensions {
-	background := s.theme.Colors.SurfaceContainerLow
-	foreground := s.theme.Colors.OnSurface
-	border := s.theme.Colors.OutlineVariant
-	if selected {
-		background = s.theme.Colors.PrimaryContainer
-		foreground = s.theme.Colors.OnPrimaryContainer
-		border = s.theme.Colors.Primary
+func (s *Shell) layoutQuestionHeader(gtx layout.Context, request desktopstate.QuestionRequest, qs *questionInteractionState, index int) layout.Dimensions {
+	question := request.Questions[index]
+	titleLines := 4
+	if qs.collapsed {
+		titleLines = 1
 	}
-	gtx.Constraints.Min.Y = gtx.Dp(38)
-	return uikit.Inset{Top: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return material.Clickable(gtx, button, func(gtx layout.Context) layout.Dimensions {
-			gtx.Constraints.Min.Y = gtx.Dp(38)
-			return s.roundedBorderSurface(gtx, shapeMedium, background, border, 1, func(gtx layout.Context) layout.Dimensions {
-				return uikit.Inset{Top: 8, Bottom: 8, Left: 12, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return s.layoutSelectionIndicator(gtx, selected, multiple)
-						}),
-						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-							return uikit.Inset{Left: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								return s.layoutLabel(gtx, option, textLabelMedium, font.Medium, foreground, 2)
-							})
-						}),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							if recommended {
-								return uikit.Inset{Left: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-									return s.roundedSurface(gtx, shapeSmall, s.theme.Colors.SurfaceContainerHigh, func(gtx layout.Context) layout.Dimensions {
-										return uikit.Inset{Top: 2, Bottom: 2, Left: 6, Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-											return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-												layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-													return uikit.LayoutActionIcon(gtx, uikit.KindStar, 11, s.theme.Colors.Primary)
-												}),
-												layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-													return uikit.Inset{Left: 3}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-														return s.layoutLabel(gtx, "Recommended", textLabelSmall, font.SemiBold, s.theme.Colors.OnSurfaceVariant, 1)
-													})
-												}),
-											)
-										})
-									})
-								})
-							}
-							return layout.Dimensions{}
-						}),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return uikit.Inset{Left: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								return s.layoutLabel(gtx, fmt.Sprintf("[%d]", number), textLabelSmall, font.Normal, s.theme.Colors.OnSurfaceVariant, 1)
-							})
-						}),
-					)
+	textChildren := []layout.FlexChild{
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return s.layoutLabel(gtx, question.Question, textBodyLarge, font.Medium, s.theme.Colors.OnSurface, titleLines)
+		}),
+	}
+	if question.Multiple && !qs.collapsed {
+		textChildren = append(textChildren, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return uikit.Inset{Top: 3}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return s.layoutLabel(gtx, "Select all that apply", textLabelSmall, font.Normal, s.theme.Colors.OnSurfaceVariant, 1)
+			})
+		}))
+	}
+	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return uikit.Inset{Top: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return s.layoutQuestionAgentIcon(gtx)
+			})
+		}),
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			return uikit.Inset{Left: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx, textChildren...)
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			icon := uikit.KindChevronDown
+			tooltip := "Collapse question"
+			if qs.collapsed {
+				icon = uikit.KindChevronRight
+				tooltip = "Expand question"
+			}
+			return s.layoutIconActionButton(gtx, &qs.collapseButton, icon, tooltip, func() {
+				qs.collapsed = !qs.collapsed
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return s.layoutIconActionButton(gtx, &qs.closeButton, uikit.KindClose, "Cancel questionnaire", func() {
+				s.declineQuestion(request)
+			})
+		}),
+	)
+}
+
+func (s *Shell) layoutQuestionAgentIcon(gtx layout.Context) layout.Dimensions {
+	size := gtx.Dp(18)
+	gtx.Constraints.Min = image.Pt(size, size)
+	gtx.Constraints.Max = image.Pt(size, size)
+	return layout.Stack{Alignment: layout.NW}.Layout(gtx,
+		layout.Stacked(func(gtx layout.Context) layout.Dimensions {
+			off := op.Offset(image.Pt(0, gtx.Dp(2))).Push(gtx.Ops)
+			defer off.Pop()
+			return uikit.LayoutActionIcon(gtx, uikit.KindQuestion, 16, s.theme.Colors.OnSurfaceVariant)
+		}),
+		layout.Stacked(func(gtx layout.Context) layout.Dimensions {
+			dotSize := gtx.Dp(5)
+			dotGtx := gtx
+			dotGtx.Constraints.Min = image.Pt(dotSize, dotSize)
+			dotGtx.Constraints.Max = image.Pt(dotSize, dotSize)
+			off := op.Offset(image.Pt(gtx.Dp(12), 0)).Push(gtx.Ops)
+			defer off.Pop()
+			return s.roundedSurface(dotGtx, shapeFull, s.theme.Colors.Primary, func(gtx layout.Context) layout.Dimensions {
+				return layout.Dimensions{Size: image.Pt(dotSize, dotSize)}
+			})
+		}),
+	)
+}
+
+func (s *Shell) layoutQuestionProgress(gtx layout.Context, qs *questionInteractionState, questions []desktopstate.QuestionItemState) layout.Dimensions {
+	count := len(questions)
+	if count < 2 {
+		return layout.Dimensions{}
+	}
+	height := gtx.Dp(4)
+	segmentDp := 18
+	if count > 5 {
+		segmentDp = max(6, 96/count)
+	}
+	gapDp := 4
+	children := make([]layout.FlexChild, 0, count*2-1)
+	for i := range questions {
+		i := i
+		if i > 0 {
+			gap := gtx.Dp(unit.Dp(gapDp))
+			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Dimensions{Size: image.Pt(gap, height)}
+			}))
+		}
+		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			width := gtx.Dp(unit.Dp(segmentDp))
+			gtx.Constraints.Min = image.Pt(width, height)
+			gtx.Constraints.Max = image.Pt(width, height)
+			segmentColor := uikit.WithAlpha(s.theme.Colors.OnSurfaceVariant, 0.4)
+			if i == qs.activeQuestion {
+				segmentColor = s.theme.Colors.Primary
+			} else if qs.itemAnswered(i, questions[i]) {
+				segmentColor = uikit.WithAlpha(s.theme.Colors.Primary, 0.55)
+			}
+			return s.roundedSurface(gtx, shapeFull, segmentColor, func(gtx layout.Context) layout.Dimensions {
+				return layout.Dimensions{Size: image.Pt(width, height)}
+			})
+		}))
+	}
+	semantic.DescriptionOp(fmt.Sprintf("Question %d of %d", qs.activeQuestion+1, count)).Add(gtx.Ops)
+	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
+}
+
+func (s *Shell) layoutQuestionFooter(gtx layout.Context, request desktopstate.QuestionRequest, qs *questionInteractionState, index int) layout.Dimensions {
+	multi := len(request.Questions) > 1
+	children := make([]layout.FlexChild, 0, 6)
+	if multi {
+		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return s.layoutQuestionProgress(gtx, qs, request.Questions)
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return uikit.Inset{Left: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return s.layoutLabel(gtx, fmt.Sprintf("Question %d of %d", index+1, len(request.Questions)), textLabelSmall, font.Normal, s.theme.Colors.OnSurfaceVariant, 1)
+					})
+				}),
+			)
+		}))
+	}
+	children = append(children, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+		return layout.Spacer{}.Layout(gtx)
+	}))
+	if multi && index > 0 {
+		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return s.layoutQuestionTextAction(gtx, &qs.backButton, "Back", true, qs.previous)
+		}))
+	}
+	children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+		return s.layoutQuestionTextAction(gtx, &qs.skipButton, "Skip", true, func() {
+			s.declineQuestion(request)
+		})
+	}))
+	if multi && index < len(request.Questions)-1 {
+		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return uikit.Inset{Left: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return s.layoutQuestionPrimaryAction(gtx, &qs.nextButton, "Next", qs.itemAnswered(index, request.Questions[index]), func() {
+					qs.next(len(request.Questions))
 				})
+			})
+		}))
+	} else {
+		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return uikit.Inset{Left: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return s.layoutQuestionPrimaryAction(gtx, &qs.submitButton, "Submit", qs.allAnswered(request.Questions), func() {
+					s.submitQuestion(request, qs)
+				})
+			})
+		}))
+	}
+	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
+}
+
+func (s *Shell) layoutQuestionTextAction(gtx layout.Context, button *widget.Clickable, label string, enabled bool, action func()) layout.Dimensions {
+	if enabled && action != nil && button.Clicked(gtx) {
+		action()
+		gtx.Execute(op.InvalidateCmd{})
+	}
+	if !enabled {
+		gtx = gtx.Disabled()
+	}
+	height := gtx.Dp(36)
+	background := color.NRGBA{}
+	foreground := s.theme.Colors.OnSurfaceVariant
+	if !enabled {
+		foreground = s.theme.Colors.Outline
+	} else if button.Pressed() {
+		background = s.theme.Colors.SurfaceContainerHighest
+		foreground = s.theme.Colors.OnSurface
+	} else if button.Hovered() {
+		background = s.theme.Colors.SurfaceContainerHigh
+		foreground = s.theme.Colors.OnSurface
+	}
+	semantic.Button.Add(gtx.Ops)
+	semantic.EnabledOp(enabled).Add(gtx.Ops)
+	semantic.DescriptionOp(label).Add(gtx.Ops)
+	return button.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		gtx.Constraints.Min.Y = height
+		return s.roundedSurface(gtx, shapeMedium, background, func(gtx layout.Context) layout.Dimensions {
+			return uikit.Inset{Top: 8, Bottom: 8, Left: 12, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Stack{Alignment: layout.Center}.Layout(gtx, layout.Stacked(func(gtx layout.Context) layout.Dimensions {
+					return s.layoutLabel(gtx, label, textLabelMedium, font.Medium, foreground, 1)
+				}))
 			})
 		})
 	})
 }
 
-func (s *Shell) layoutSelectionIndicator(gtx layout.Context, selected, multiple bool) layout.Dimensions {
-	size := gtx.Dp(16)
-	gtx.Constraints.Min = image.Pt(size, size)
-	gtx.Constraints.Max = image.Pt(size, size)
-	radius := size / 2
-	if multiple {
-		radius = gtx.Dp(3)
+func (s *Shell) layoutQuestionPrimaryAction(gtx layout.Context, button *widget.Clickable, label string, enabled bool, action func()) layout.Dimensions {
+	if enabled && action != nil && button.Clicked(gtx) {
+		action()
+		gtx.Execute(op.InvalidateCmd{})
 	}
-	borderColor := s.theme.Colors.Outline
-	fillColor := s.theme.Colors.SurfaceContainerLowest
-	if selected {
-		borderColor = s.theme.Colors.Primary
-		fillColor = s.theme.Colors.Primary
+	if !enabled {
+		gtx = gtx.Disabled()
 	}
-	roundRect := func(r image.Rectangle, rad int) clip.RRect {
-		return clip.RRect{Rect: r, NW: rad, NE: rad, SE: rad, SW: rad}
+	height := gtx.Dp(36)
+	background := s.theme.Colors.Primary
+	foreground := s.theme.Colors.OnPrimary
+	if !enabled {
+		background = s.theme.Colors.SurfaceContainerHigh
+		foreground = s.theme.Colors.Outline
+	} else if button.Pressed() {
+		background = uikit.Darken(background, 0.12)
+	} else if button.Hovered() {
+		background = uikit.InterpolateColor(background, s.theme.Colors.OnSurface, 0.10)
 	}
-	paint.FillShape(gtx.Ops, borderColor, roundRect(image.Rect(0, 0, size, size), radius).Op(gtx.Ops))
-	if !selected {
-		inner := max(0, radius-1)
-		paint.FillShape(gtx.Ops, fillColor, roundRect(image.Rect(1, 1, size-1, size-1), inner).Op(gtx.Ops))
-		return layout.Dimensions{Size: image.Pt(size, size)}
-	}
-	if multiple {
-		return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return uikit.LayoutActionIcon(gtx, uikit.KindCheck, 10, s.theme.Colors.OnPrimary)
+	semantic.Button.Add(gtx.Ops)
+	semantic.EnabledOp(enabled).Add(gtx.Ops)
+	semantic.DescriptionOp(label).Add(gtx.Ops)
+	dims := button.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		gtx.Constraints.Min.Y = height
+		return s.roundedSurface(gtx, shapeFull, background, func(gtx layout.Context) layout.Dimensions {
+			return uikit.Inset{Top: 8, Bottom: 8, Left: 16, Right: 16}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Stack{Alignment: layout.Center}.Layout(gtx, layout.Stacked(func(gtx layout.Context) layout.Dimensions {
+					return s.layoutLabel(gtx, label, textLabelMedium, font.SemiBold, foreground, 1)
+				}))
+			})
+		})
+	})
+	if enabled && gtx.Focused(button) {
+		widget.Border{Color: uikit.WithAlpha(s.theme.Colors.Primary, 0.75), CornerRadius: shapeFull, Width: 1}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Dimensions{Size: dims.Size}
 		})
 	}
-	inner := size / 2
-	off := (size - inner) / 2
-	paint.FillShape(gtx.Ops, s.theme.Colors.OnPrimary, roundRect(image.Rect(off, off, off+inner, off+inner), inner/2).Op(gtx.Ops))
-	return layout.Dimensions{Size: image.Pt(size, size)}
+	return dims
+}
+
+func (s *Shell) layoutQuestionOptionRow(gtx layout.Context, button *widget.Clickable, option string, number int, selected, multiple, recommended bool) layout.Dimensions {
+	if button == nil {
+		return layout.Dimensions{}
+	}
+	background := color.NRGBA{}
+	if selected {
+		background = uikit.InterpolateColor(s.theme.Colors.SurfaceContainerHigh, s.theme.Colors.PrimaryContainer, 0.28)
+	}
+	if button.Hovered() && !button.Pressed() {
+		if selected {
+			background = uikit.InterpolateColor(s.theme.Colors.SurfaceContainerHigh, s.theme.Colors.PrimaryContainer, 0.38)
+		} else {
+			background = s.theme.Colors.SurfaceContainerHigh
+		}
+	} else if button.Pressed() {
+		if selected {
+			background = uikit.Darken(background, 0.08)
+		} else {
+			background = s.theme.Colors.SurfaceContainerHighest
+		}
+	}
+	label := option
+	if recommended {
+		label = "(Recommended) " + option
+	}
+	weight := font.Normal
+	if selected {
+		weight = font.Medium
+	}
+	return s.roundedSurface(gtx, shapeMedium, background, func(gtx layout.Context) layout.Dimensions {
+		return material.Clickable(gtx, button, func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Min.Y = gtx.Dp(44)
+			semantic.SelectedOp(selected).Add(gtx.Ops)
+			semantic.DescriptionOp(label).Add(gtx.Ops)
+			return uikit.Inset{Top: 6, Bottom: 6, Left: 8, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return s.layoutQuestionKeycap(gtx, number, selected)
+					}),
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						return uikit.Inset{Left: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return s.layoutLabel(gtx, label, textLabelLarge, weight, s.theme.Colors.OnSurface, 3)
+						})
+					}),
+				)
+			})
+		})
+	})
+}
+
+func (s *Shell) layoutQuestionOtherRow(gtx layout.Context, item *questionItemInteractionState, number int) layout.Dimensions {
+	focused := gtx.Focused(&item.customAnswer)
+	active := focused || strings.TrimSpace(item.customAnswer.Text()) != ""
+	background := color.NRGBA{}
+	if active {
+		background = uikit.InterpolateColor(s.theme.Colors.SurfaceContainerHigh, s.theme.Colors.PrimaryContainer, 0.16)
+	}
+	return s.roundedSurface(gtx, shapeMedium, background, func(gtx layout.Context) layout.Dimensions {
+		return uikit.Inset{Top: 6, Bottom: 6, Left: 8, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Min.Y = gtx.Dp(32)
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return s.layoutQuestionKeycap(gtx, number, active)
+				}),
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					return uikit.Inset{Left: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						ed := material.Editor(s.theme.Material, &item.customAnswer, "Other (write your answer)")
+						ed.TextSize = textLabelLarge
+						ed.Color = s.theme.Colors.OnSurface
+						ed.HintColor = s.theme.Colors.OnSurfaceVariant
+						ed.SelectionColor = s.theme.Colors.PrimaryContainer
+						return ed.Layout(gtx)
+					})
+				}),
+			)
+		})
+	})
+}
+
+func (s *Shell) layoutQuestionKeycap(gtx layout.Context, number int, selected bool) layout.Dimensions {
+	size := gtx.Dp(22)
+	gtx.Constraints.Min = image.Pt(size, size)
+	gtx.Constraints.Max = image.Pt(size, size)
+	background := s.theme.Colors.SurfaceContainerHighest
+	foreground := s.theme.Colors.OnSurfaceVariant
+	if selected {
+		background = s.theme.Colors.Primary
+		foreground = s.theme.Colors.OnPrimary
+	}
+	return s.roundedSurface(gtx, shapeSmall, background, func(gtx layout.Context) layout.Dimensions {
+		gtx.Constraints.Min = image.Pt(size, size)
+		gtx.Constraints.Max = image.Pt(size, size)
+		return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return s.layoutLabel(gtx, fmt.Sprintf("%d", number), textLabelSmall, font.Medium, foreground, 1)
+		})
+	})
 }

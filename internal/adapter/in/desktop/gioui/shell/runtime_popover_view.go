@@ -8,6 +8,7 @@ import (
 	"gioui.org/widget"
 
 	runtimecomponent "github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/component/runtime"
+	settingscomponent "github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/component/settings"
 	desktopstate "github.com/phongsathornpt/protonman/internal/feature/desktop"
 
 	"github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/controller"
@@ -99,9 +100,8 @@ func (s *Shell) layoutModelPopover(gtx layout.Context, session desktopstate.Sess
 		},
 		OnRefreshRuntime: s.bind.RefreshRuntime,
 		OnManageProviders: func() {
-			s.settingsComponent.SetActiveTab(1)
 			s.closePopovers()
-			s.openSettingsModal()
+			s.openSettingsModalAt(settingscomponent.ProvidersTab)
 		},
 		OnClose: func() {
 			s.closePopovers()
