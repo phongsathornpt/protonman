@@ -146,10 +146,11 @@ func TestQuestionBrokerRoundTrip(t *testing.T) {
 		}
 	}()
 
-	// Create session through session/new
-	sessionNewFrame := `{"jsonrpc":"2.0","id":1,"method":"session/new","params":{"cwd":"/tmp/test"}}` + "\n"
-	if _, err := clientWriter.Write([]byte(sessionNewFrame)); err != nil {
-		t.Fatalf("write session/new: %v", err)
+	// Initialize, then create a session through session/new.
+	initFrame := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}` + "\n"
+	sessionNewFrame := `{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/tmp/test","mcpServers":[]}}` + "\n"
+	if _, err := clientWriter.Write([]byte(initFrame + sessionNewFrame)); err != nil {
+		t.Fatalf("write initialize/session/new: %v", err)
 	}
 
 	// Wait briefly for session creation

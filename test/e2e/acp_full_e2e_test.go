@@ -75,6 +75,12 @@ func TestE2EACPErrorsAndMethods(t *testing.T) {
 		}
 	}
 
+	// Initialize before protocol methods (ACP requests before initialize fail -32600).
+	send(`{"jsonrpc":"2.0","id":99,"method":"initialize","params":{"protocolVersion":1}}`)
+	if resp99 := readResponse(99); resp99["result"] == nil {
+		t.Fatalf("initialize failed: %+v", resp99)
+	}
+
 	// 1. Unknown method (-32601)
 	send(`{"jsonrpc":"2.0","id":100,"method":"non_existent_method_xyz","params":{}}`)
 	resp100 := readResponse(100)

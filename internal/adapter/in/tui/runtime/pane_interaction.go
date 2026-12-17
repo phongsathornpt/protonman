@@ -303,11 +303,15 @@ func (m *bubbleModel) paneRenderContextForHandler(top bottomPaneView) paneRender
 		}
 	case *slashPaneView:
 		if m != nil {
-			ctx.slashMatches = m.slashMatches()
+			if view, ok := top.(*slashPaneView); ok && !view.ready {
+				ctx.slashMatches = m.slashMatches()
+			}
 		}
 	case *mentionPaneView:
 		if m != nil {
-			ctx.mentionMatches = m.mentionMatches()
+			if view, ok := top.(*mentionPaneView); ok && !view.ready {
+				ctx.mentionMatches = m.mentionMatches()
+			}
 		}
 	}
 	return ctx

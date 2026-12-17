@@ -227,6 +227,13 @@ func (c *controller) beginSessionRefresh(sessionID string, force bool, kind sess
 	if !ok || sessionID != c.state.ActiveSessionID || (c.state.ActiveAgentID != "" && c.state.ActiveAgentID != session.AgentID) || (session.AgentID != "" && session.AgentID != ProtonmanAgentID && kind != runtimeRefreshKind) {
 		return nil, nil, "", "", false
 	}
+	// Inspector refreshes sent while session/load is in flight queue behind
+	// or ahead of it in the same ACP session lane and delay transcript load.
+	// finishSessionHistoryLoadRequest refreshes every inspector source once
+	// the history is loaded.
+	if c.histories[desktopSessionStorageKey(c.state, session.Ref())] == HistoryStateLoading {
+		return nil, nil, "", "", false
+	}
 	client, agentID := c.clientForSession(sessionID, session.AgentID)
 	if client == nil || c.connection != ConnectionConnected || source != nil && !c.clientCurrentCompat(agentID, source) {
 		return nil, nil, "", "", false
@@ -280,7 +287,7 @@ func (c *controller) refreshSessionContextFrom(source *acpclient.Client, session
 		start := time.Now()
 		defer func() { logSessionRefreshTiming(contextRefreshKind, sessionID, time.Since(start)) }()
 		var result sessionContextResult
-		if err := c.callInspector(client, "protonman/session/context", map[string]any{"sessionId": sessionID}, &result); err != nil {
+		if err := c.callInspector(client, "_protonman/session/context", map[string]any{"sessionId": sessionID}, &result); err != nil {
 			return
 		}
 		c.applySessionContext(client, result, agentID)
@@ -302,7 +309,7 @@ func (c *controller) refreshSessionMemoryFrom(source *acpclient.Client, sessionI
 		start := time.Now()
 		defer func() { logSessionRefreshTiming(memoryRefreshKind, sessionID, time.Since(start)) }()
 		var result sessionMemoryResult
-		if err := c.callInspector(client, "protonman/session/memory", map[string]any{"sessionId": sessionID}, &result); err != nil {
+		if err := c.callInspector(client, "_protonman/session/memory", map[string]any{"sessionId": sessionID}, &result); err != nil {
 			return
 		}
 		c.applySessionMemory(client, result, agentID)
@@ -328,8 +335,45 @@ func (c *controller) refreshSessionRuntime(sessionID string, force bool, agentID
 		if session.AgentID != "" && session.AgentID != ProtonmanAgentID {
 			return
 		}
+		if c.supportsSessionOptions() && strings.TrimSpace(session.Workspace) != "" {
+			params := map[string]any{
+				"sessionId": sessionID,
+				"cwd":       session.Workspace,
+			}
+			if dirs := c.additionalDirectories(session.AdditionalDirectories); len(dirs) > 0 {
+				params["additionalDirectories"] = dirs
+			}
+			var options struct {
+				Modes         *acpModeState     `json:"modes,omitempty"`
+				ConfigOptions []acpConfigOption `json:"configOptions,omitempty"`
+				Models        *acpModelsResult  `json:"models,omitempty"`
+			}
+			if err := c.callInspector(client, "session/options", params, &options); err == nil {
+				applied := false
+				c.mu.Lock()
+				if c.isCurrentClient(client) {
+					if sess := desktopstateSessionPointer(&c.state, sessionID, agentID); sess != nil {
+						if applySessionSetupLocked(c, sess, options.ConfigOptions, options.Models, options.Modes) {
+							applied = true
+							c.revision++
+						}
+					}
+				}
+				provider := ""
+				if sess := desktopstateSessionPointer(&c.state, sessionID, agentID); sess != nil {
+					provider = strings.TrimSpace(sess.Runtime.Provider)
+				}
+				c.mu.Unlock()
+				if applied {
+					c.notify()
+				}
+				if provider != "" {
+					return
+				}
+			}
+		}
 		var result sessionRuntimeResult
-		if err := c.callInspector(client, "protonman/session/runtime", map[string]any{"sessionId": sessionID}, &result); err != nil {
+		if err := c.callInspector(client, "_protonman/session/runtime", map[string]any{"sessionId": sessionID}, &result); err != nil {
 			return
 		}
 		c.applySessionRuntime(client, result, agentID)
@@ -349,7 +393,7 @@ func (c *controller) refreshSessionSkillsFrom(source *acpclient.Client, sessionI
 	c.spawn(func() {
 		defer tracker.finish(trackerKey, time.Now())
 		var result sessionSkillsResult
-		if err := c.callInspector(client, "protonman/session/skills", map[string]any{"sessionId": sessionID}, &result); err != nil {
+		if err := c.callInspector(client, "_protonman/session/skills", map[string]any{"sessionId": sessionID}, &result); err != nil {
 			return
 		}
 		c.applySessionSkills(client, result, agentID)

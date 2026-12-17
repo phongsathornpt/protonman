@@ -103,10 +103,11 @@ func TestMCPIntegrationPayloadResolvesEnvironmentAtRuntime(t *testing.T) {
 		return "", false
 	})
 	want := []map[string]any{{
+		"type":    "stdio",
 		"name":    "docs",
 		"command": "mcp-docs",
 		"args":    []string{"--stdio"},
-		"env":     []string{"PROTONMAN_MCP_TEST_TOKEN=runtime-secret"},
+		"env":     []map[string]string{{"name": "PROTONMAN_MCP_TEST_TOKEN", "value": "runtime-secret"}},
 	}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("payload = %#v, want %#v", got, want)
@@ -137,8 +138,12 @@ func TestMCPSessionParamsIncludeAdditionalDirectoriesAndServers(t *testing.T) {
 		t.Fatalf("additional directories = %#v", params["additionalDirectories"])
 	}
 	servers, ok := params["mcpServers"].([]map[string]any)
-	if !ok || len(servers) != 1 || servers[0]["env"].([]string)[0] != "PROTONMAN_MCP_TEST_TOKEN=secret" {
+	if !ok || len(servers) != 1 || servers[0]["type"] != "stdio" {
 		t.Fatalf("mcp servers = %#v", params["mcpServers"])
+	}
+	env, ok := servers[0]["env"].([]map[string]string)
+	if !ok || len(env) != 1 || env[0]["name"] != "PROTONMAN_MCP_TEST_TOKEN" || env[0]["value"] != "secret" {
+		t.Fatalf("mcp server env = %#v", servers[0]["env"])
 	}
 }
 

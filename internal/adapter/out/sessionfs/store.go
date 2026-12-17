@@ -119,6 +119,10 @@ func decodeSummaryObject(dec *json.Decoder, summary *Summary) error {
 			err = dec.Decode(&summary.WorkspaceKey)
 		case "workspace_name":
 			err = dec.Decode(&summary.WorkspaceName)
+		case "workspace_path":
+			err = dec.Decode(&summary.WorkspacePath)
+		case "title":
+			err = dec.Decode(&summary.Title)
 		case "created_at":
 			err = dec.Decode(&summary.CreatedAt)
 		case "updated_at":

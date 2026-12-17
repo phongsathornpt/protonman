@@ -80,7 +80,7 @@ func (c *controller) RefreshProviders() {
 	defer cancel()
 
 	var result acpProvidersListResult
-	if err := client.Call(callCtx, "protonman/providers/list", map[string]any{}, &result); err != nil {
+	if err := client.Call(callCtx, "_protonman/providers/list", map[string]any{}, &result); err != nil {
 		return
 	}
 
@@ -140,7 +140,7 @@ func (c *controller) SaveProvider(params ProvidersSaveParams, onDone func(err er
 		defer cancel()
 
 		var result acpProvidersSaveResult
-		err := client.Call(callCtx, "protonman/providers/save", params, &result)
+		err := client.Call(callCtx, "_protonman/providers/save", params, &result)
 		if err != nil {
 			c.mu.Lock()
 			c.providerError = compactError(err)
@@ -196,7 +196,7 @@ func (c *controller) DeleteProvider(providerName string, onDone func(err error))
 		var result struct {
 			Success bool `json:"success"`
 		}
-		err := client.Call(callCtx, "protonman/providers/delete", map[string]any{
+		err := client.Call(callCtx, "_protonman/providers/delete", map[string]any{
 			"providerName": providerName,
 		}, &result)
 		if err != nil {
@@ -259,7 +259,7 @@ func (c *controller) FetchProviderModels(providerID, baseURL, apiKey, providerTy
 		defer cancel()
 
 		var result acpProvidersModelsResult
-		err := client.Call(callCtx, "protonman/providers/models", acpProvidersModelsParams{
+		err := client.Call(callCtx, "_protonman/providers/models", acpProvidersModelsParams{
 			ProviderName: providerID,
 			ProviderType: providerType,
 			BaseURL:      baseURL,

@@ -1,0 +1,104 @@
+//go:build desktop || desktop_gio
+
+package controller
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/phongsathornpt/protonman/internal/adapter/out/acpclient"
+)
+
+func sessionUpdateEvent(t *testing.T, sessionID string, update map[string]any) acpclient.Event {
+	t.Helper()
+	params, err := json.Marshal(map[string]any{"sessionId": sessionID, "update": update})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return acpclient.Event{Method: "session/update", Params: params}
+}
+
+func TestHandleACPStandardSubagentUpdate(t *testing.T) {
+	controller := newTestController()
+	controller.state.ActiveSessionID = "session-1"
+	controller.handleACPEvent(sessionUpdateEvent(t, "session-1", map[string]any{
+		"sessionUpdate": "subagent_update",
+		"sessionId":     "child-1",
+		"title":         "Strength",
+		"description":   "Implement ACP fixes",
+		"state":         map[string]any{"state": "running"},
+		"_meta":         map[string]any{"protonman": map[string]any{"summary": "editing files"}},
+	}))
+	if got := controller.state.Sessions[0].Subagents; len(got) != 1 ||
+		got[0].ID != "child-1" || got[0].Profile != "strength" ||
+		got[0].Task != "Implement ACP fixes" || got[0].Status != "running" ||
+		got[0].Summary != "editing files" {
+		t.Fatalf("subagent state = %#v", got)
+	}
+
+	controller.handleACPEvent(sessionUpdateEvent(t, "session-1", map[string]any{
+		"sessionUpdate": "subagent_update",
+		"sessionId":     "child-1",
+		"state":         map[string]any{"state": "idle", "stopReason": "end_turn"},
+	}))
+	got := controller.state.Sessions[0].Subagents
+	if len(got) != 1 || got[0].Status != "completed" || got[0].Profile != "strength" ||
+		got[0].Task != "Implement ACP fixes" || got[0].Summary != "editing files" {
+		t.Fatalf("updated subagent state = %#v", got)
+	}
+}
+
+func TestHandleACPCurrentModeUpdateReadsCurrentModeId(t *testing.T) {
+	controller := newTestController()
+	controller.state.ActiveSessionID = "session-1"
+	controller.handleACPEvent(sessionUpdateEvent(t, "session-1", map[string]any{
+		"sessionUpdate": "current_mode_update",
+		"currentModeId": "plan",
+	}))
+	if got := controller.state.Sessions[0].Runtime.PermissionMode; got != "plan" {
+		t.Fatalf("permission mode = %q, want plan", got)
+	}
+
+	// Older Protonman servers emitted modeId; keep the compatibility fallback.
+	controller.handleACPEvent(sessionUpdateEvent(t, "session-1", map[string]any{
+		"sessionUpdate": "current_mode_update",
+		"modeId":        "ask",
+	}))
+	if got := controller.state.Sessions[0].Runtime.PermissionMode; got != "ask" {
+		t.Fatalf("legacy modeId permission mode = %q, want ask", got)
+	}
+}
+
+func TestHandleACPChildSessionUpdatesRouteToParent(t *testing.T) {
+	controller := newTestController()
+	controller.state.ActiveSessionID = "session-1"
+	controller.handleACPEvent(sessionUpdateEvent(t, "session-1", map[string]any{
+		"sessionUpdate": "subagent_update",
+		"sessionId":     "child-1",
+		"title":         "Agility",
+		"description":   "Inspect code",
+		"state":         map[string]any{"state": "running"},
+	}))
+	controller.handleACPEvent(sessionUpdateEvent(t, "child-1", map[string]any{
+		"sessionUpdate": "agent_message_chunk",
+		"content":       map[string]any{"type": "text", "text": "child result"},
+	}))
+	controller.handleACPEvent(sessionUpdateEvent(t, "child-1", map[string]any{
+		"sessionUpdate": "session_message_chunk",
+		"messageId":     "msg-1",
+		"content":       map[string]any{"type": "text", "text": "incoming task"},
+	}))
+	controller.mu.Lock()
+	controller.flushMessageStreamsLocked("session-1")
+	timeline := controller.state.Sessions[0].Timeline
+	controller.mu.Unlock()
+	var texts []string
+	for _, item := range timeline {
+		texts = append(texts, item.Text)
+	}
+	joined := strings.Join(texts, "\n")
+	if !strings.Contains(joined, "child result") || !strings.Contains(joined, "incoming task") {
+		t.Fatalf("parent timeline missing child updates: %q", joined)
+	}
+}

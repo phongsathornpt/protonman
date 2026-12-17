@@ -239,10 +239,17 @@ func denyResolution(reason string) permission.Resolution {
 }
 
 func (b *permissionBroker) nextPermissionID() uint64 {
-	b.server.mu.Lock()
-	defer b.server.mu.Unlock()
-	b.server.permissionSeq++
-	return b.server.permissionSeq
+	return b.server.nextServerRequestID()
+}
+
+// nextServerRequestID allocates the next small monotonic JSON-RPC id for a
+// server-initiated request (permission or question). IDs stay well inside
+// IEEE-754 safe-integer range so JS/web clients can round-trip them.
+func (s *Server) nextServerRequestID() uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.serverRequestSeq++
+	return s.serverRequestSeq
 }
 
 // handleServerResponse routes an inbound frame to a blocked permission or question request.
@@ -296,6 +303,24 @@ func (s *Server) handleServerResponse(broker *permissionBroker, line []byte) boo
 			decision = s.questions.decodeOutcome(id, encoded)
 		}
 		s.questions.resolve(id, decision)
+		return true
+	}
+	s.mu.Lock()
+	reverse := s.reverse
+	s.mu.Unlock()
+	if reverse != nil && reverse.hasWaiter(id) {
+		result := reverseResult{}
+		if response.Error != nil {
+			result.err = &reverseRPCError{Code: response.Error.Code, Message: response.Error.Message}
+		} else if response.Result != nil {
+			encoded, err := json.Marshal(response.Result)
+			if err != nil {
+				result.err = fmt.Errorf("encode reverse response: %w", err)
+			} else {
+				result.raw = encoded
+			}
+		}
+		reverse.resolve(id, result)
 		return true
 	}
 	return false

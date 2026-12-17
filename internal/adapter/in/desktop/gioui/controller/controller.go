@@ -62,6 +62,8 @@ type Snapshot struct {
 	MCPUpdating           bool
 	MCPReconnecting       bool
 	MCPError              string
+	AuthState             string
+	AuthAccounts          []acpAuthAccount
 	Revision              uint64
 	PinnedSessions        []string
 	CustomTitles          map[string]string
@@ -129,6 +131,10 @@ type controller struct {
 	messageSequence         map[string]uint64
 	permissionWait          map[string]chan string
 	questionWait            map[string]chan desktopstate.QuestionResponse
+	compactionSummaries     map[string]string
+	servicesMu              sync.Mutex
+	terminals               map[string]*desktopTerminal
+	terminalSeq             atomic.Uint64
 	contextRefresh          *sessionRefreshTracker
 	memoryRefresh           *sessionRefreshTracker
 	runtimeRefresh          *sessionRefreshTracker
@@ -139,6 +145,10 @@ type controller struct {
 	mcpMutation     bool
 	mcpReconnect    bool
 	mcpError        string
+
+	authState           string
+	authAccounts        []acpAuthAccount
+	pendingElicitations map[string]pendingElicitation
 
 	creatingSession bool
 	revision        uint64
@@ -354,10 +364,30 @@ func (c *controller) Close() {
 	c.lifecycleMu.Unlock()
 
 	c.mu.Lock()
+	client := c.client
+	closeSessions := c.features.SupportsSessionClose && client != nil && c.connection == ConnectionConnected
+	var sessionIDs []string
+	if closeSessions {
+		for _, session := range c.state.Sessions {
+			if strings.TrimSpace(session.ID) != "" {
+				sessionIDs = append(sessionIDs, session.ID)
+			}
+		}
+	}
+	c.mu.Unlock()
+
+	if closeSessions && len(sessionIDs) > 0 {
+		closeCtx, closeCancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
+		for _, sessionID := range sessionIDs {
+			_ = client.Call(closeCtx, "session/close", map[string]any{"sessionId": sessionID}, nil)
+		}
+		closeCancel()
+	}
+
+	c.mu.Lock()
 	if c.cancel != nil {
 		c.cancel()
 	}
-	client := c.client
 	c.client = nil
 	for sessionID, load := range c.historyLoads {
 		load.cancel()
@@ -398,6 +428,8 @@ func (c *controller) Snapshot() Snapshot {
 		MCPUpdating:           c.mcpMutation,
 		MCPReconnecting:       c.mcpReconnect,
 		MCPError:              c.mcpError,
+		AuthState:             c.authState,
+		AuthAccounts:          append([]acpAuthAccount(nil), c.authAccounts...),
 		Revision:              c.revision,
 		PinnedSessions:        slices.Clone(c.pinnedSessions),
 		CustomTitles:          cloneCustomTitles(c.customTitles),
@@ -621,17 +653,25 @@ func (c *controller) DeleteSession(sessionID string, agentIDs ...string) {
 		return
 	}
 	client := c.client
+	supportsClose := c.features.SupportsSessionClose
+	supportsDelete := c.features.SupportsSessionDelete
 	activeSessionDeleted := c.state.ActiveSessionID == sessionID
 	c.mu.Unlock()
 
 	if client != nil {
-		type sessionDeleteParams struct {
+		type sessionRefParams struct {
 			SessionID string `json:"sessionId"`
 		}
 		callCtx, cancel := context.WithTimeout(c.context(), reconnectRequestTimeout)
-		_ = client.Call(callCtx, "session/delete", sessionDeleteParams{SessionID: sessionID}, nil)
+		if supportsClose {
+			_ = client.Call(callCtx, "session/close", sessionRefParams{SessionID: sessionID}, nil)
+		}
+		if supportsDelete {
+			_ = client.Call(callCtx, "session/delete", sessionRefParams{SessionID: sessionID}, nil)
+		}
 		cancel()
 	}
+	c.closeSessionTerminals(sessionID)
 
 	if c.preferences != nil {
 		_ = c.preferences.RemoveSession(c.ctx, storageKey)
@@ -715,8 +755,52 @@ func (c *controller) RenameSession(sessionID, newTitle string, agentIDs ...strin
 		}
 	}
 	c.revision++
+	client := c.client
+	connected := c.connection == ConnectionConnected
+	supportsTitle := c.features.SupportsSessionTitle
 	c.mu.Unlock()
 	c.notify()
+	if client != nil && connected && supportsTitle && newTitle != "" {
+		c.spawn(func() {
+			callCtx, cancel := context.WithTimeout(c.context(), reconnectRequestTimeout)
+			defer cancel()
+			var result struct {
+				Title string `json:"title"`
+			}
+			if err := client.Call(callCtx, "session/set_title", map[string]any{
+				"sessionId": sessionID,
+				"title":     newTitle,
+			}, &result); err != nil {
+				if !isACPMethodNotFound(err) && c.context().Err() == nil {
+					c.setStatus("Rename failed · " + compactError(err))
+				}
+				return
+			}
+			stored := strings.TrimSpace(result.Title)
+			if stored == "" {
+				stored = newTitle
+			}
+			c.mu.Lock()
+			if c.client == client {
+				if sess := desktopstateSessionPointer(&c.state, sessionID, ProtonmanAgentID); sess != nil {
+					sess.Title = stored
+					c.revision++
+				}
+				if c.customTitles != nil {
+					if _, ok := c.customTitles[storageKey]; ok {
+						c.customTitles[storageKey] = stored
+						if c.preferences != nil {
+							c.persistPreference(func(ctx context.Context) error {
+								return c.preferences.SetCustomTitle(ctx, storageKey, stored)
+							})
+						}
+					}
+				}
+			}
+			c.mu.Unlock()
+			c.notify()
+		})
+	}
 }
 
 func (c *controller) ToggleSkill(sessionID string, skillName string) {
@@ -739,7 +823,7 @@ func (c *controller) ToggleSkill(sessionID string, skillName string) {
 			Name      string `json:"name"`
 			Active    bool   `json:"active"`
 		}
-		if err := c.callInspector(client, "protonman/session/skills/toggle", map[string]any{
+		if err := c.callInspector(client, "_protonman/session/skills/toggle", map[string]any{
 			"sessionId": sessionID,
 			"name":      skillName,
 		}, &result); err != nil {
@@ -801,6 +885,9 @@ func (c *controller) SetFilterMode(mode string) {
 type acpConfigOption struct {
 	ID           string `json:"id"`
 	Name         string `json:"name"`
+	Description  string `json:"description,omitempty"`
+	Category     string `json:"category,omitempty"`
+	Type         string `json:"type,omitempty"`
 	CurrentValue any    `json:"currentValue"`
 	Options      []struct {
 		Value string `json:"value"`
@@ -878,6 +965,7 @@ func (c *controller) NewSession() {
 	c.revision++
 	features := c.features
 	profile := c.profile
+	defaultModel := c.agentDefaultModels[ProtonmanAgentID]
 	sessionDirectories := requestedAdditionalDirectories
 	if !features.SupportsAdditionalDirectories {
 		sessionDirectories = nil
@@ -896,11 +984,25 @@ func (c *controller) NewSession() {
 		}()
 
 		defer c.lockAgentSession()()
+		if features.SupportsSessionOptions && strings.TrimSpace(defaultModel) != "" {
+			optionsCtx, optionsCancel := context.WithTimeout(c.context(), reconnectRequestTimeout)
+			var options struct {
+				ConfigOptions []acpConfigOption `json:"configOptions,omitempty"`
+			}
+			optionsParams := map[string]any{"cwd": workspace}
+			if len(sessionDirectories) > 0 {
+				optionsParams["additionalDirectories"] = sessionDirectories
+			}
+			if err := client.Call(optionsCtx, "session/options", optionsParams, &options); err == nil {
+				if initial := initialSessionConfigOptions(options.ConfigOptions, defaultModel); len(initial) > 0 {
+					params["configOptions"] = initial
+				}
+			}
+			optionsCancel()
+		}
 		var result struct {
-			SessionID string `json:"sessionId"`
-			Modes     *struct {
-				CurrentModeID string `json:"currentModeId"`
-			} `json:"modes,omitempty"`
+			SessionID     string            `json:"sessionId"`
+			Modes         *acpModeState     `json:"modes,omitempty"`
 			ConfigOptions []acpConfigOption `json:"configOptions,omitempty"`
 			Models        *acpModelsResult  `json:"models,omitempty"`
 		}
@@ -939,27 +1041,13 @@ func (c *controller) NewSession() {
 		}
 		agentID := ProtonmanAgentID
 		c.state = addLocalSession(c.state, result.SessionID, workspace, agentID)
-		if models, currentModel := extractModelsFromACP(result.ConfigOptions, result.Models); len(models) > 0 {
-			c.setAgentAvailableModelsLocked(agentID, models)
-			if sess := desktopstateSessionPointer(&c.state, result.SessionID, agentID); sess != nil {
-				sess.AvailableModels = models
-				if currentModel != "" && sess.Runtime.Model == "" {
-					sess.Runtime.Model = currentModel
-				} else if sess.Runtime.Model == "" && c.agentDefaultModels[agentID] != "" {
-					sess.Runtime.Model = c.agentDefaultModels[agentID]
-				}
+		if sess := desktopstateSessionPointer(&c.state, result.SessionID, agentID); sess != nil {
+			applySessionSetupLocked(c, sess, result.ConfigOptions, result.Models, result.Modes)
+			if sess.Runtime.Model == "" && c.agentDefaultModels[agentID] != "" {
+				sess.Runtime.Model = c.agentDefaultModels[agentID]
 			}
-		} else if c.agentAvailableModels != nil && len(c.agentAvailableModels[agentID]) > 0 {
-			if sess := desktopstateSessionPointer(&c.state, result.SessionID, agentID); sess != nil {
+			if len(sess.AvailableModels) == 0 && c.agentAvailableModels != nil && len(c.agentAvailableModels[agentID]) > 0 {
 				sess.AvailableModels = slices.Clone(c.agentAvailableModels[agentID])
-				if sess.Runtime.Model == "" && c.agentDefaultModels[agentID] != "" {
-					sess.Runtime.Model = c.agentDefaultModels[agentID]
-				}
-			}
-		}
-		if result.Modes != nil && strings.TrimSpace(result.Modes.CurrentModeID) != "" {
-			if sess := desktopstateSessionPointer(&c.state, result.SessionID, agentID); sess != nil {
-				sess.Runtime.PermissionMode = strings.TrimSpace(result.Modes.CurrentModeID)
 			}
 		}
 		c.state.ActiveSessionID = result.SessionID
@@ -1026,10 +1114,24 @@ func (c *controller) superviseProtonman() {
 			switch request.Method {
 			case requestPermissionMethod:
 				return c.handlePermissionRequestFrom(client, requestCtx, request)
-			case requestQuestionMethod:
+			case requestQuestionMethod, legacyRequestQuestionMethod:
 				return c.handleQuestionRequestFrom(client, requestCtx, request)
 			case methodElicitationCreate:
 				return c.handleElicitationRequestFrom(client, requestCtx, request)
+			case methodFSReadTextFile:
+				return c.handleReadTextFileRequest(requestCtx, request)
+			case methodFSWriteTextFile:
+				return c.handleWriteTextFileRequest(requestCtx, request)
+			case methodTerminalCreate:
+				return c.handleTerminalCreateRequest(requestCtx, request)
+			case methodTerminalOutput:
+				return c.handleTerminalOutputRequest(requestCtx, request)
+			case methodTerminalWait:
+				return c.handleTerminalWaitForExitRequest(requestCtx, request)
+			case methodTerminalKill:
+				return c.handleTerminalKillRequest(requestCtx, request)
+			case methodTerminalRelease:
+				return c.handleTerminalReleaseRequest(requestCtx, request)
 			default:
 				return nil, fmt.Errorf("%w: %s", acpclient.ErrMethodNotHandled, request.Method)
 			}
@@ -1073,10 +1175,8 @@ func (c *controller) refreshSessions(client *acpclient.Client) error {
 	defer c.lockAgentSession()()
 	callCtx, cancel := context.WithTimeout(c.context(), reconnectRequestTimeout)
 	defer cancel()
-	var result struct {
-		Sessions []acpSession `json:"sessions"`
-	}
-	if err := client.Call(callCtx, "session/list", map[string]any{}, &result); err != nil {
+	remoteSessions, err := listAllACPSessions(callCtx, client)
+	if err != nil {
 		return err
 	}
 	c.mu.RLock()
@@ -1089,7 +1189,7 @@ func (c *controller) refreshSessions(client *acpclient.Client) error {
 		c.mu.Unlock()
 		return errSessionHistoryClientChanged
 	}
-	next := projectSessions(c.state, ProtonmanAgentID, result.Sessions, defaultWorkspace)
+	next := projectSessions(c.state, ProtonmanAgentID, remoteSessions, defaultWorkspace)
 	c.state = next
 	c.pruneSessionRuntimeLocked()
 	c.pruneSessionRefreshersLocked()
@@ -1100,6 +1200,40 @@ func (c *controller) refreshSessions(client *acpclient.Client) error {
 	c.loadSessionHistory(activeSessionID)
 	c.RefreshActiveSession(true)
 	return nil
+}
+
+func listAllACPSessions(ctx context.Context, client acpRPCClient) ([]acpSession, error) {
+	if client == nil {
+		return nil, errors.New("ACP client is unavailable")
+	}
+	const maxPages = 1024
+	var all []acpSession
+	seenCursors := make(map[string]bool)
+	cursor := ""
+	for page := 0; page < maxPages; page++ {
+		params := map[string]any{}
+		if cursor != "" {
+			params["cursor"] = cursor
+		}
+		var result struct {
+			Sessions   []acpSession `json:"sessions"`
+			NextCursor string       `json:"nextCursor"`
+		}
+		if err := client.Call(ctx, "session/list", params, &result); err != nil {
+			return nil, err
+		}
+		all = append(all, result.Sessions...)
+		next := strings.TrimSpace(result.NextCursor)
+		if next == "" {
+			return all, nil
+		}
+		if seenCursors[next] {
+			return nil, fmt.Errorf("session/list repeated cursor %q", next)
+		}
+		seenCursors[next] = true
+		cursor = next
+	}
+	return nil, fmt.Errorf("session/list exceeded %d pages", maxPages)
 }
 
 func (c *controller) setConnection(phase ConnectionPhase, status string) {
@@ -1140,9 +1274,14 @@ func (c *controller) setClient(client *acpclient.Client) {
 	c.status = status
 	c.mcpReconnect = false
 	c.revision++
+	refreshAuth := c.features.SupportsAuthStatus
+	authClient := client
 	c.mu.Unlock()
 	c.notify()
 	c.spawn(c.RefreshProviders)
+	if refreshAuth {
+		c.spawn(func() { c.queryAuthStatus(authClient) })
+	}
 }
 
 func (c *controller) markDisconnected(client *acpclient.Client) {
@@ -1153,12 +1292,16 @@ func (c *controller) markDisconnected(client *acpclient.Client) {
 	}
 	c.client = nil
 	c.features = acpAgentFeatures{}
+	c.authState = ""
+	c.authAccounts = nil
+	c.pendingElicitations = nil
 	c.connection = ConnectionReconnecting
 	c.status = "Disconnected \u00b7 retrying"
 	c.resetTransientSessionStateLocked()
 	c.state = desktopstate.MarkAgentDisconnected(c.state, ProtonmanAgentID)
 	c.revision++
 	c.mu.Unlock()
+	c.closeClientTerminals()
 	c.notify()
 }
 
@@ -1180,9 +1323,24 @@ func initializeACP(ctx context.Context, client *acpclient.Client) (acpAgentFeatu
 			"version": buildinfo.Version(),
 		},
 		"clientCapabilities": map[string]any{
+			"fs": map[string]any{
+				"readTextFile":  true,
+				"writeTextFile": true,
+			},
+			"terminal": true,
+			"session": map[string]any{
+				"compaction":    map[string]any{},
+				"notices":       map[string]any{},
+				"configOptions": map[string]any{"boolean": map[string]any{}},
+			},
+			"plan": map[string]any{},
 			"elicitation": map[string]any{
 				"form": map[string]any{},
+				"url":  map[string]any{},
 			},
+			// The desktop renders standard subagent_update notifications as
+			// delegated-agent status cards.
+			"subagents": map[string]any{},
 		},
 	}, &result)
 	if err != nil {

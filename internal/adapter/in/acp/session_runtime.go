@@ -18,20 +18,20 @@ import (
 )
 
 const (
-	methodSessionRuntime = "protonman/session/runtime"
-	methodSessionModels  = "protonman/session/models"
+	methodSessionRuntime = "_protonman/session/runtime"
+	methodSessionModels  = "_protonman/session/models"
 
 	// Deprecated: use standard ACP method session/set_config_option with configId: model.
-	methodSessionSetModel = "protonman/session/set_model"
+	methodSessionSetModel = "_protonman/session/set_model"
 
 	// Deprecated: use standard ACP method session/set_config_option with configId: reasoning.
-	methodSessionSetReasoning = "protonman/session/set_reasoning"
+	methodSessionSetReasoning = "_protonman/session/set_reasoning"
 
 	// Deprecated: use standard ACP method session/set_config_option with configId: lowConcurrency.
-	methodSessionSetLowConcurrency = "protonman/session/set_low_concurrency"
+	methodSessionSetLowConcurrency = "_protonman/session/set_low_concurrency"
 
 	// Deprecated: use standard ACP method session/set_config_option with configId: permissionMode.
-	methodSessionSetPermissionMode = "protonman/session/set_permission_mode"
+	methodSessionSetPermissionMode = "_protonman/session/set_permission_mode"
 )
 
 // SessionRuntimeSettings is the typed, session-local runtime selection exposed
@@ -115,7 +115,7 @@ func (s *Server) dispatchSessionRuntime(ctx context.Context, request RPCRequest)
 	case methodSessionRuntime, methodSessionModels:
 		var params ProtonmanSessionRuntimeParams
 		if err := json.Unmarshal(request.Params, &params); err != nil {
-			return nil, true, fmt.Errorf("decode %s: %w", request.Method, err)
+			return nil, true, invalidParams(fmt.Errorf("decode %s: %w", request.Method, err))
 		}
 		sess, err := s.runtimeSession(ctx, params.SessionID)
 		if err != nil {
@@ -126,7 +126,7 @@ func (s *Server) dispatchSessionRuntime(ctx context.Context, request RPCRequest)
 	case methodSessionSetReasoning:
 		var params ProtonmanSessionSetReasoningParams
 		if err := json.Unmarshal(request.Params, &params); err != nil {
-			return nil, true, fmt.Errorf("decode %s: %w", methodSessionSetReasoning, err)
+			return nil, true, invalidParams(fmt.Errorf("decode %s: %w", methodSessionSetReasoning, err))
 		}
 		sess, err := s.runtimeSession(ctx, params.SessionID)
 		if err != nil {
@@ -144,7 +144,7 @@ func (s *Server) dispatchSessionRuntime(ctx context.Context, request RPCRequest)
 	case methodSessionSetLowConcurrency:
 		var params ProtonmanSessionSetLowConcurrencyParams
 		if err := json.Unmarshal(request.Params, &params); err != nil {
-			return nil, true, fmt.Errorf("decode %s: %w", methodSessionSetLowConcurrency, err)
+			return nil, true, invalidParams(fmt.Errorf("decode %s: %w", methodSessionSetLowConcurrency, err))
 		}
 		sess, err := s.runtimeSession(ctx, params.SessionID)
 		if err != nil {
@@ -164,7 +164,7 @@ func (s *Server) dispatchSessionRuntime(ctx context.Context, request RPCRequest)
 	case methodSessionSetPermissionMode:
 		var params ProtonmanSessionSetPermissionModeParams
 		if err := json.Unmarshal(request.Params, &params); err != nil {
-			return nil, true, fmt.Errorf("decode %s: %w", methodSessionSetPermissionMode, err)
+			return nil, true, invalidParams(fmt.Errorf("decode %s: %w", methodSessionSetPermissionMode, err))
 		}
 		sess, err := s.runtimeSession(ctx, params.SessionID)
 		if err != nil {
@@ -182,7 +182,7 @@ func (s *Server) dispatchSessionRuntime(ctx context.Context, request RPCRequest)
 	case methodSessionSetModel:
 		var params ProtonmanSessionSetModelParams
 		if err := json.Unmarshal(request.Params, &params); err != nil {
-			return nil, true, fmt.Errorf("decode %s: %w", methodSessionSetModel, err)
+			return nil, true, invalidParams(fmt.Errorf("decode %s: %w", methodSessionSetModel, err))
 		}
 		sess, err := s.runtimeSession(ctx, params.SessionID)
 		if err != nil {
@@ -190,7 +190,7 @@ func (s *Server) dispatchSessionRuntime(ctx context.Context, request RPCRequest)
 		}
 		modelID := strings.TrimSpace(params.Model)
 		if modelID == "" {
-			return nil, true, fmt.Errorf("model is required")
+			return nil, true, invalidParamsf("model is required")
 		}
 		provider := strings.TrimSpace(params.Provider)
 		if err := s.updateSessionRuntime(ctx, sess, func(next *SessionRuntimeSettings) {
@@ -210,10 +210,13 @@ func (s *Server) dispatchSessionRuntime(ctx context.Context, request RPCRequest)
 func (s *Server) runtimeSession(ctx context.Context, sessionID string) (*Session, error) {
 	sessionID = strings.TrimSpace(sessionID)
 	if sessionID == "" {
-		return nil, fmt.Errorf("sessionId is required")
+		return nil, invalidParamsf("sessionId is required")
 	}
 	sess, ok := s.lookupSession(sessionID)
 	if !ok {
+		if s.isChildSession(sessionID) {
+			return nil, invalidParamsf("session %q is a subagent child session; this method is restricted", sessionID)
+		}
 		if s.sessionService != nil {
 			if ctx == nil {
 				ctx = context.Background()
@@ -224,14 +227,14 @@ func (s *Server) runtimeSession(ctx context.Context, sessionID string) (*Session
 			}
 			return loaded, nil
 		}
-		return nil, fmt.Errorf("unknown session %q", sessionID)
+		return nil, unknownSessionError(sessionID)
 	}
 	return sess, nil
 }
 
 func (s *Server) setSessionReasoning(ctx context.Context, sess *Session, effort domain.ReasoningEffort) error {
 	if !effort.Valid() {
-		return fmt.Errorf("invalid reasoning effort %q", effort)
+		return invalidParamsf("invalid reasoning effort %q", effort)
 	}
 	sess.mu.Lock()
 	if sess.active {

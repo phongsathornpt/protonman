@@ -23,7 +23,8 @@ import (
 )
 
 const (
-	subagentSessionUpdate       = "protonman_subagent_update"
+	subagentSessionUpdate       = "subagent_update"
+	legacySubagentSessionUpdate = "protonman_subagent_update"
 	historyLoadTimeout          = 30 * time.Second
 	maxHistoryStagingBytes      = 8 << 20
 	maxHistoryStagingEvents     = 8192
@@ -87,22 +88,73 @@ const (
 
 var errSessionHistoryClientChanged = errors.New("ACP client changed during history load")
 
+type sessionUpdatePlanEntry struct {
+	Content  string `json:"content"`
+	Priority string `json:"priority"`
+	Status   string `json:"status"`
+}
+
+type sessionUpdatePlan struct {
+	Type    string                   `json:"type"`
+	PlanID  string                   `json:"planId"`
+	Entries []sessionUpdatePlanEntry `json:"entries"`
+}
+
+type sessionUpdateSubagentState struct {
+	State      string `json:"state"`
+	StopReason string `json:"stopReason"`
+}
+
 type sessionUpdatePayload struct {
-	SessionID string `json:"sessionId"`
-	Update    struct {
-		Kind          string            `json:"sessionUpdate"`
-		MessageID     string            `json:"messageId"`
-		ToolCallID    string            `json:"toolCallId"`
-		Title         string            `json:"title"`
-		Status        string            `json:"status"`
-		Content       json.RawMessage   `json:"content"`
-		AgentID       string            `json:"agentId"`
-		Profile       string            `json:"profile"`
-		Task          string            `json:"task"`
-		Summary       string            `json:"summary"`
-		ModeID        string            `json:"modeId"`
-		ConfigOptions []acpConfigOption `json:"configOptions"`
-	} `json:"update"`
+	SessionID string                     `json:"sessionId"`
+	Update    sessionUpdatePayloadUpdate `json:"update"`
+}
+
+type sessionUpdatePayloadUpdate struct {
+	Kind          string                      `json:"sessionUpdate"`
+	SessionID     string                      `json:"sessionId"`
+	MessageID     string                      `json:"messageId"`
+	ToolCallID    string                      `json:"toolCallId"`
+	Title         string                      `json:"title"`
+	Description   string                      `json:"description"`
+	Severity      string                      `json:"severity"`
+	CompactionID  string                      `json:"compactionId"`
+	PlanID        string                      `json:"planId"`
+	Plan          sessionUpdatePlan           `json:"plan"`
+	Entries       []sessionUpdatePlanEntry    `json:"entries"`
+	Status        string                      `json:"status"`
+	Content       json.RawMessage             `json:"content"`
+	AgentID       string                      `json:"agentId"`
+	Profile       string                      `json:"profile"`
+	Task          string                      `json:"task"`
+	Summary       string                      `json:"summary"`
+	ModeID        string                      `json:"modeId"`
+	CurrentModeID string                      `json:"currentModeId"`
+	State         *sessionUpdateSubagentState `json:"state"`
+	Meta          struct {
+		Protonman struct {
+			Summary string `json:"summary"`
+		} `json:"protonman"`
+	} `json:"_meta"`
+	ConfigOptions []acpConfigOption `json:"configOptions"`
+	UsageUsed     uint64            `json:"used"`
+	UsageSize     uint64            `json:"size"`
+	UsageCost     *struct {
+		Amount   float64 `json:"amount"`
+		Currency string  `json:"currency"`
+	} `json:"cost"`
+	AvailableCommands []struct {
+		Name        string `json:"name"`
+		Description string `json:"description"`
+		Input       *struct {
+			Hint string `json:"hint"`
+		} `json:"input"`
+	} `json:"availableCommands"`
+	RawOutput          json.RawMessage `json:"rawOutput"`
+	SenderSessionID    string          `json:"senderSessionId"`
+	RecipientSessionID string          `json:"recipientSessionId"`
+	SenderMessageID    string          `json:"senderMessageId"`
+	RecipientMessageID string          `json:"recipientMessageId"`
 }
 
 func (c *controller) handleACPEvent(event acpclient.Event) {
@@ -111,12 +163,29 @@ func (c *controller) handleACPEvent(event acpclient.Event) {
 
 func (c *controller) handleACPEventFrom(source *acpclient.Client, event acpclient.Event) {
 	agentID := ProtonmanAgentID
-	if event.Method != "session/update" {
+	switch event.Method {
+	case "auth/status_update":
+		c.handleAuthStatusNotificationFrom(source, event.Params)
+		return
+	case "elicitation/complete":
+		c.handleElicitationCompleteNotificationFrom(source, event.Params)
+		return
+	case "session/update":
+	default:
 		return
 	}
 	var payload sessionUpdatePayload
 	if json.Unmarshal(event.Params, &payload) != nil || strings.TrimSpace(payload.SessionID) == "" {
 		return
+	}
+	text := sessionUpdateText(payload.Update.Content)
+	if payload.Update.Kind == "tool_call" || payload.Update.Kind == "tool_call_update" {
+		if contentText := toolCallContentText(payload.Update.Content); contentText != "" {
+			text = contentText
+		}
+		if text == "" {
+			text = rawOutputText(payload.Update.RawOutput)
+		}
 	}
 	update := desktopstate.SessionUpdate{
 		AgentID:    agentID,
@@ -126,7 +195,7 @@ func (c *controller) handleACPEventFrom(source *acpclient.Client, event acpclien
 		ToolCallID: payload.Update.ToolCallID,
 		Title:      payload.Update.Title,
 		Status:     payload.Update.Status,
-		Text:       sessionUpdateText(payload.Update.Content),
+		Text:       text,
 	}
 
 	c.mu.Lock()
@@ -139,13 +208,23 @@ func (c *controller) handleACPEventFrom(source *acpclient.Client, event acpclien
 		agentID = currentAgentID
 	}
 	update.AgentID = agentID
+	if _, exists := SessionByID(c.state, payload.SessionID, agentID); !exists {
+		if parentID := parentSessionIDForSubagent(c.state, agentID, payload.SessionID); parentID != "" {
+			payload.SessionID = parentID
+			update.SessionID = parentID
+		}
+	}
 	session, sessionExists := SessionByID(c.state, payload.SessionID, agentID)
 	if !sessionExists || agentID != "" && session.AgentID != agentID {
 		c.mu.Unlock()
 		return
 	}
 	if update.Kind == "current_mode_update" {
-		modeID := strings.TrimSpace(payload.Update.ModeID)
+		modeID := strings.TrimSpace(payload.Update.CurrentModeID)
+		if modeID == "" {
+			// Compatibility with older Protonman servers that emitted modeId.
+			modeID = strings.TrimSpace(payload.Update.ModeID)
+		}
 		if modeID != "" {
 			if sess := desktopstateSessionPointer(&c.state, payload.SessionID, session.AgentID); sess != nil {
 				sess.Runtime.PermissionMode = modeID
@@ -160,22 +239,74 @@ func (c *controller) handleACPEventFrom(source *acpclient.Client, event acpclien
 	}
 	if update.Kind == "config_option_update" {
 		if sess := desktopstateSessionPointer(&c.state, payload.SessionID, session.AgentID); sess != nil {
-			{
-				for _, opt := range payload.Update.ConfigOptions {
-					val := strings.TrimSpace(acpConfigStringValue(opt.CurrentValue))
-					if val == "" {
-						continue
-					}
-					switch opt.ID {
-					case "permissionMode":
-						sess.Runtime.PermissionMode = val
-					case "model":
-						sess.Runtime.Model = val
-					case "reasoning", "reasoningEffort":
-						sess.Runtime.Reasoning = val
-					}
+			if applyConfigOptionsLocked(c, sess, payload.Update.ConfigOptions) {
+				c.revision++
+			}
+		}
+		c.mu.Unlock()
+		c.notify()
+		return
+	}
+	if update.Kind == "session_info_update" {
+		title, titlePresent, titleNull, updatedAt, updatedPresent := parseSessionInfoUpdate(event.Params)
+		if sess := desktopstateSessionPointer(&c.state, payload.SessionID, session.AgentID); sess != nil {
+			if titlePresent {
+				trimmed := strings.TrimSpace(title)
+				if titleNull || trimmed == "" {
+					sess.Title = "Session " + shortID(sess.ID)
+				} else {
+					sess.Title = trimmed
+				}
+				if c.customTitles != nil {
+					delete(c.customTitles, desktopSessionStorageKey(c.state, sess.Ref()))
 				}
 			}
+			if updatedPresent && updatedAt != "" {
+				if parsed, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(updatedAt)); err == nil {
+					sess.LastActivityAt = parsed
+				}
+			}
+			c.revision++
+		}
+		c.mu.Unlock()
+		c.notify()
+		return
+	}
+	if update.Kind == "usage_update" {
+		if sess := desktopstateSessionPointer(&c.state, payload.SessionID, session.AgentID); sess != nil {
+			sess.Usage = desktopstate.UsageState{
+				Used:    payload.Update.UsageUsed,
+				Size:    payload.Update.UsageSize,
+				HasCost: payload.Update.UsageCost != nil,
+			}
+			if payload.Update.UsageCost != nil {
+				sess.Usage.CostAmount = payload.Update.UsageCost.Amount
+				sess.Usage.Currency = strings.TrimSpace(payload.Update.UsageCost.Currency)
+			}
+			c.revision++
+		}
+		c.mu.Unlock()
+		c.notify()
+		return
+	}
+	if update.Kind == "available_commands_update" {
+		if sess := desktopstateSessionPointer(&c.state, payload.SessionID, session.AgentID); sess != nil {
+			commands := make([]desktopstate.AvailableCommandState, 0, len(payload.Update.AvailableCommands))
+			for _, command := range payload.Update.AvailableCommands {
+				name := strings.TrimSpace(command.Name)
+				if name == "" {
+					continue
+				}
+				item := desktopstate.AvailableCommandState{
+					Name:        name,
+					Description: strings.TrimSpace(command.Description),
+				}
+				if command.Input != nil {
+					item.InputHint = strings.TrimSpace(command.Input.Hint)
+				}
+				commands = append(commands, item)
+			}
+			sess.AvailableCommands = commands
 			c.revision++
 		}
 		c.mu.Unlock()
@@ -197,7 +328,7 @@ func (c *controller) handleACPEventFrom(source *acpclient.Client, event acpclien
 		c.mu.Unlock()
 		return
 	}
-	if update.Kind == "user_message_chunk" || update.Kind == "agent_message_chunk" {
+	if update.Kind == "user_message_chunk" || update.Kind == "agent_message_chunk" || update.Kind == "agent_thought_chunk" || update.Kind == "session_message_chunk" {
 		c.appendMessageChunkLocked(payload.SessionID, update.Kind, timelineEvent)
 		c.mu.Unlock()
 		return
@@ -728,12 +859,68 @@ func suffixBytes(text string, maxBytes int) string {
 	return strings.Clone(text[start:])
 }
 
+func parentSessionIDForSubagent(state desktopstate.State, agentID, childSessionID string) string {
+	childSessionID = strings.TrimSpace(childSessionID)
+	if childSessionID == "" {
+		return ""
+	}
+	for _, session := range state.Sessions {
+		if agentID != "" && session.AgentID != agentID {
+			continue
+		}
+		for _, subagent := range session.Subagents {
+			if subagent.ID == childSessionID {
+				return session.ID
+			}
+		}
+	}
+	return ""
+}
+
+func subagentStatusFromACPState(state *sessionUpdateSubagentState) string {
+	if state == nil {
+		return ""
+	}
+	switch strings.TrimSpace(state.State) {
+	case "running":
+		return "running"
+	case "requires_action":
+		return "requires_action"
+	case "idle":
+		switch strings.TrimSpace(state.StopReason) {
+		case "error":
+			return "failed"
+		case "cancelled":
+			return "canceled"
+		case "end_turn", "max_tokens", "max_turn_requests", "refusal":
+			return "completed"
+		default:
+			return "idle"
+		}
+	case "unknown":
+		return "unknown"
+	default:
+		return strings.TrimSpace(state.State)
+	}
+}
+
 func (c *controller) eventsForSessionUpdateLocked(payload sessionUpdatePayload, update desktopstate.SessionUpdate) (desktopstate.Event, bool) {
 	if update.SessionID == "" {
 		return desktopstate.Event{}, false
 	}
-	if update.Kind == subagentSessionUpdate {
-		agentID := strings.TrimSpace(payload.Update.AgentID)
+	if update.Kind == subagentSessionUpdate || update.Kind == legacySubagentSessionUpdate {
+		agentID := strings.TrimSpace(payload.Update.SessionID)
+		profile := payload.Update.Title
+		task := payload.Update.Description
+		status := subagentStatusFromACPState(payload.Update.State)
+		summary := strings.TrimSpace(payload.Update.Meta.Protonman.Summary)
+		if update.Kind == legacySubagentSessionUpdate {
+			agentID = strings.TrimSpace(payload.Update.AgentID)
+			profile = payload.Update.Profile
+			task = payload.Update.Task
+			status = payload.Update.Status
+			summary = strings.TrimSpace(payload.Update.Summary)
+		}
 		if agentID == "" {
 			return desktopstate.Event{}, false
 		}
@@ -743,21 +930,158 @@ func (c *controller) eventsForSessionUpdateLocked(payload sessionUpdatePayload, 
 			SessionID: update.SessionID,
 			Subagent: desktopstate.SubagentState{
 				ID:      agentID,
-				Profile: strings.ToLower(strings.TrimSpace(payload.Update.Profile)),
-				Task:    strings.TrimSpace(payload.Update.Task),
-				Summary: strings.TrimSpace(payload.Update.Summary),
-				Status:  strings.TrimSpace(payload.Update.Status),
+				Profile: strings.ToLower(strings.TrimSpace(profile)),
+				Task:    strings.TrimSpace(task),
+				Summary: summary,
+				Status:  strings.TrimSpace(status),
 			},
 		}, true
 	}
 
 	switch update.Kind {
-	case "user_message_chunk", "agent_message_chunk":
+	case "plan", "plan_update":
+		entries := payload.Update.Entries
+		planID := "default"
+		if update.Kind == "plan_update" {
+			entries = payload.Update.Plan.Entries
+			if strings.TrimSpace(payload.Update.Plan.PlanID) != "" {
+				planID = strings.TrimSpace(payload.Update.Plan.PlanID)
+			}
+		}
+		var b strings.Builder
+		for _, entry := range entries {
+			marker := "[ ]"
+			switch strings.TrimSpace(entry.Status) {
+			case "completed":
+				marker = "[x]"
+			case "in_progress":
+				marker = "[~]"
+			}
+			fmt.Fprintf(&b, "%s %s\n", marker, strings.TrimSpace(entry.Content))
+		}
+		return desktopstate.Event{
+			Kind:      desktopstate.EventTimelineUpserted,
+			AgentID:   update.AgentID,
+			SessionID: update.SessionID,
+			Item: desktopstate.TimelineItem{
+				Kind:   desktopstate.TimelineStatus,
+				ID:     "plan-" + planID,
+				Title:  "Plan",
+				Text:   strings.TrimSpace(b.String()),
+				Status: "plan",
+			},
+		}, true
+	case "plan_removed":
+		planID := strings.TrimSpace(payload.Update.PlanID)
+		if planID == "" {
+			planID = "default"
+		}
+		return desktopstate.Event{
+			Kind:      desktopstate.EventTimelineUpserted,
+			AgentID:   update.AgentID,
+			SessionID: update.SessionID,
+			Item: desktopstate.TimelineItem{
+				Kind:   desktopstate.TimelineStatus,
+				ID:     "plan-" + planID,
+				Title:  "Plan",
+				Text:   "Plan cleared",
+				Status: "removed",
+			},
+		}, true
+	case "notice":
+		title := strings.TrimSpace(payload.Update.Title)
+		if title == "" {
+			title = "Notice"
+		}
+		text := title
+		if description := strings.TrimSpace(payload.Update.Description); description != "" {
+			text += "\n" + description
+		}
+		return desktopstate.Event{
+			Kind:      desktopstate.EventTimelineAppended,
+			AgentID:   update.AgentID,
+			SessionID: update.SessionID,
+			Item: desktopstate.TimelineItem{
+				Kind:   desktopstate.TimelineStatus,
+				ID:     c.nextTimelineIDLocked(update.SessionID, "notice"),
+				Title:  title,
+				Text:   text,
+				Status: strings.TrimSpace(payload.Update.Severity),
+			},
+		}, true
+	case "compaction_update", "compaction_summary_chunk":
+		compactionID := strings.TrimSpace(payload.Update.CompactionID)
+		if compactionID == "" {
+			return desktopstate.Event{}, false
+		}
+		if c.compactionSummaries == nil {
+			c.compactionSummaries = make(map[string]string)
+		}
+		summary := c.compactionSummaries[compactionID]
+		if update.Kind == "compaction_summary_chunk" {
+			summary += sessionUpdateText(payload.Update.Content)
+			c.compactionSummaries[compactionID] = summary
+		}
+		status := strings.TrimSpace(payload.Update.Status)
+		text := summary
+		if text == "" {
+			switch status {
+			case "completed":
+				text = "Context compacted"
+			case "failed":
+				text = "Context compaction failed"
+			case "cancelled":
+				text = "Context compaction cancelled"
+			default:
+				text = "Compacting context…"
+			}
+		}
+		if update.Kind == "compaction_update" && (status == "completed" || status == "failed" || status == "cancelled") {
+			delete(c.compactionSummaries, compactionID)
+		}
+		return desktopstate.Event{
+			Kind:      desktopstate.EventTimelineUpserted,
+			AgentID:   update.AgentID,
+			SessionID: update.SessionID,
+			Item: desktopstate.TimelineItem{
+				Kind:   desktopstate.TimelineStatus,
+				ID:     "compaction-" + compactionID,
+				Title:  "Context compaction",
+				Text:   text,
+				Status: status,
+			},
+		}, true
+	case "session_message":
+		if update.Text == "" {
+			return desktopstate.Event{}, false
+		}
+		itemKind := desktopstate.TimelineAssistant
+		if strings.TrimSpace(payload.Update.SenderSessionID) == update.SessionID &&
+			strings.TrimSpace(payload.Update.RecipientSessionID) != update.SessionID {
+			itemKind = desktopstate.TimelineUser
+		}
+		return desktopstate.Event{
+			Kind:      desktopstate.EventTimelineAppended,
+			AgentID:   update.AgentID,
+			SessionID: update.SessionID,
+			Item: desktopstate.TimelineItem{
+				Kind: itemKind,
+				ID:   c.nextTimelineIDLocked(update.SessionID, "session-message"),
+				Text: update.Text,
+			},
+		}, true
+	case "user_message_chunk", "agent_message_chunk", "agent_thought_chunk", "session_message_chunk":
 		if update.Text == "" {
 			return desktopstate.Event{}, false
 		}
 		itemKind := desktopstate.TimelineUser
-		if update.Kind == "agent_message_chunk" {
+		title := ""
+		status := ""
+		if update.Kind == "agent_thought_chunk" {
+			itemKind = desktopstate.TimelineStatus
+			title = "Thinking"
+			status = "thought"
+		} else if update.Kind == "agent_message_chunk" || update.Kind == "session_message_chunk" {
 			itemKind = desktopstate.TimelineAssistant
 		}
 		// History replay sends one whole stored message per notification.
@@ -773,7 +1097,9 @@ func (c *controller) eventsForSessionUpdateLocked(payload sessionUpdatePayload, 
 				Item: desktopstate.TimelineItem{
 					Kind:      itemKind,
 					ID:        c.nextTimelineIDLocked(update.SessionID, update.Kind),
+					Title:     title,
 					Text:      update.Text,
+					Status:    status,
 					Streaming: true,
 				},
 			}, true
@@ -793,7 +1119,9 @@ func (c *controller) eventsForSessionUpdateLocked(payload sessionUpdatePayload, 
 			Item: desktopstate.TimelineItem{
 				Kind:      itemKind,
 				ID:        itemID,
+				Title:     title,
 				Text:      update.Text,
+				Status:    status,
 				Streaming: true,
 			},
 		}, true
@@ -807,6 +1135,102 @@ func (c *controller) eventsForSessionUpdateLocked(payload sessionUpdatePayload, 
 	default:
 		return desktopstate.Event{}, false
 	}
+}
+
+func toolCallContentText(raw json.RawMessage) string {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] != '[' {
+		return ""
+	}
+	var items []map[string]json.RawMessage
+	if json.Unmarshal(trimmed, &items) != nil {
+		return ""
+	}
+	parts := make([]string, 0, len(items))
+	for _, item := range items {
+		var kind string
+		if json.Unmarshal(item["type"], &kind) != nil {
+			continue
+		}
+		switch kind {
+		case "content":
+			if text := sessionUpdateText(item["content"]); text != "" {
+				parts = append(parts, text)
+			}
+		case "diff":
+			var path, newText string
+			_ = json.Unmarshal(item["path"], &path)
+			_ = json.Unmarshal(item["newText"], &newText)
+			if path != "" || newText != "" {
+				parts = append(parts, "diff "+strings.TrimSpace(path)+"\n"+newText)
+			}
+		case "terminal":
+			var terminalID string
+			_ = json.Unmarshal(item["terminalId"], &terminalID)
+			if terminalID != "" {
+				parts = append(parts, "terminal "+terminalID)
+			}
+		case "session":
+			var sessionID string
+			_ = json.Unmarshal(item["sessionId"], &sessionID)
+			if sessionID == "" {
+				_ = json.Unmarshal(item["session"], &sessionID)
+			}
+			if sessionID != "" {
+				parts = append(parts, "session "+sessionID)
+			}
+		}
+	}
+	return strings.Join(parts, "\n")
+}
+
+func rawOutputText(raw json.RawMessage) string {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return ""
+	}
+	var compact bytes.Buffer
+	if json.Compact(&compact, trimmed) != nil {
+		return ""
+	}
+	text := compact.String()
+	const maxRawOutputText = 4096
+	if len(text) > maxRawOutputText {
+		text = text[:maxRawOutputText]
+		for len(text) > 0 && !utf8.ValidString(text) {
+			text = text[:len(text)-1]
+		}
+	}
+	return text
+}
+
+func parseSessionInfoUpdate(params json.RawMessage) (title string, titlePresent, titleNull bool, updatedAt string, updatedPresent bool) {
+	var payload struct {
+		Update struct {
+			Title     json.RawMessage `json:"title"`
+			UpdatedAt json.RawMessage `json:"updatedAt"`
+		} `json:"update"`
+	}
+	if json.Unmarshal(params, &payload) != nil {
+		return "", false, false, "", false
+	}
+	title, titlePresent, titleNull = decodeNullableJSONString(payload.Update.Title)
+	updatedAt, updatedPresent, _ = decodeNullableJSONString(payload.Update.UpdatedAt)
+	return title, titlePresent, titleNull, updatedAt, updatedPresent
+}
+
+func decodeNullableJSONString(raw json.RawMessage) (value string, present, null bool) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return "", false, false
+	}
+	if bytes.Equal(trimmed, []byte("null")) {
+		return "", true, true
+	}
+	if json.Unmarshal(trimmed, &value) != nil {
+		return "", false, false
+	}
+	return value, true, false
 }
 
 func sessionUpdateText(raw json.RawMessage) string {
@@ -942,7 +1366,7 @@ func (c *controller) loadSessionHistory(sessionID string) {
 	c.spawn(func() {
 		unlock, acquired := c.lockAgentSessionContext(callCtx)
 		if !acquired {
-			c.finishSessionHistoryLoadRequest(client, sessionID, request, callCtx.Err(), nil, nil)
+			c.finishSessionHistoryLoadRequest(client, sessionID, request, callCtx.Err(), nil, nil, nil)
 			return
 		}
 		defer unlock()
@@ -954,21 +1378,26 @@ func (c *controller) loadSessionHistory(sessionID string) {
 			return
 		}
 		if !activeSession {
-			c.finishSessionHistoryLoadRequest(client, sessionID, request, context.Canceled, nil, nil)
+			c.finishSessionHistoryLoadRequest(client, sessionID, request, context.Canceled, nil, nil, nil)
 			return
 		}
 		var loadResult struct {
+			Modes         *acpModeState     `json:"modes,omitempty"`
 			ConfigOptions []acpConfigOption `json:"configOptions,omitempty"`
 			Models        *acpModelsResult  `json:"models,omitempty"`
 			Meta          json.RawMessage   `json:"_meta,omitempty"`
 		}
 		request.startedAt = time.Now()
+		if !c.supportsLoadSession() {
+			c.finishSessionHistoryLoadRequest(client, sessionID, request, nil, loadResult.ConfigOptions, loadResult.Models, nil)
+			return
+		}
 		err := client.Call(callCtx, "session/load", params, &loadResult)
 		request.serverMeta = loadResult.Meta
 		if isACPMethodNotFound(err) {
 			err = nil
 		}
-		c.finishSessionHistoryLoadRequest(client, sessionID, request, err, loadResult.ConfigOptions, loadResult.Models)
+		c.finishSessionHistoryLoadRequest(client, sessionID, request, err, loadResult.ConfigOptions, loadResult.Models, loadResult.Modes)
 	})
 }
 
@@ -982,10 +1411,10 @@ func (c *controller) sessionHistoryLoadParams(sessionID, workspace string, addit
 }
 
 func (c *controller) finishSessionHistoryLoad(client *acpclient.Client, sessionID string, loadErr error) {
-	c.finishSessionHistoryLoadRequest(client, sessionID, nil, loadErr, nil, nil)
+	c.finishSessionHistoryLoadRequest(client, sessionID, nil, loadErr, nil, nil, nil)
 }
 
-func (c *controller) finishSessionHistoryLoadRequest(client *acpclient.Client, sessionID string, request *sessionHistoryLoad, loadErr error, configOptions []acpConfigOption, modelsResult *acpModelsResult) {
+func (c *controller) finishSessionHistoryLoadRequest(client *acpclient.Client, sessionID string, request *sessionHistoryLoad, loadErr error, configOptions []acpConfigOption, modelsResult *acpModelsResult, modes *acpModeState) {
 	c.mu.Lock()
 	agentID := c.state.ActiveAgentID
 	storageKey := desktopSessionStorageKeyForID(c.state, sessionID, agentID)
@@ -1018,13 +1447,7 @@ func (c *controller) finishSessionHistoryLoadRequest(client *acpclient.Client, s
 	if applyStaged {
 		if session := desktopstateSessionPointer(&c.state, sessionID, agentID); session != nil {
 			session.HistoryTruncated = session.HistoryTruncated || truncated
-			if models, currentModel := extractModelsFromACP(configOptions, modelsResult); len(models) > 0 {
-				c.setAgentAvailableModelsLocked(session.AgentID, models)
-				session.AvailableModels = models
-				if currentModel != "" && session.Runtime.Model == "" {
-					session.Runtime.Model = currentModel
-				}
-			}
+			applySessionSetupLocked(c, session, configOptions, modelsResult, modes)
 		}
 	}
 	c.mu.Unlock()
@@ -1042,14 +1465,8 @@ func (c *controller) finishSessionHistoryLoadRequest(client *acpclient.Client, s
 	if loadErr == nil && active {
 		if session := desktopstateSessionPointer(&c.state, sessionID, agentID); session != nil {
 			session.HistoryTruncated = session.HistoryTruncated || truncated
-			if models, currentModel := extractModelsFromACP(configOptions, modelsResult); len(models) > 0 {
-				if !applyStaged {
-					c.setAgentAvailableModelsLocked(session.AgentID, models)
-					session.AvailableModels = models
-					if currentModel != "" && session.Runtime.Model == "" {
-						session.Runtime.Model = currentModel
-					}
-				}
+			if !applyStaged {
+				applySessionSetupLocked(c, session, configOptions, modelsResult, modes)
 			}
 		}
 		c.histories[storageKey] = HistoryStateLoaded
@@ -1077,6 +1494,7 @@ func (c *controller) finishSessionHistoryLoadRequest(client *acpclient.Client, s
 		c.refreshSessionContextFrom(client, sessionID, false, agentID)
 		c.refreshSessionMemoryFrom(client, sessionID, false, agentID)
 		c.refreshSessionRuntime(sessionID, false, agentID)
+		c.refreshSessionSkillsFrom(client, sessionID, false, agentID)
 	}
 }
 
@@ -1103,6 +1521,15 @@ func (c *controller) resumeKnownSessions(client *acpclient.Client) {
 		// session/load. Resuming all sessions at startup made the server
 		// retain every session in the workspace indefinitely.
 		if session.ID != activeSessionID {
+			continue
+		}
+		// An in-flight session/load already makes the session resident and
+		// replays its history; sending session/resume here would wait on the
+		// same session lane and duplicate the load work.
+		c.mu.RLock()
+		historyLoading := c.historyLoads[desktopSessionStorageKey(c.state, session.Ref())] != nil
+		c.mu.RUnlock()
+		if historyLoading {
 			continue
 		}
 		workspace := strings.TrimSpace(session.Workspace)
@@ -1134,13 +1561,16 @@ func (c *controller) resumeKnownSessions(client *acpclient.Client) {
 		}
 		callCtx, cancel := context.WithTimeout(c.context(), reconnectRequestTimeout)
 		var resumeResult struct {
-			Modes *struct {
-				CurrentModeID string `json:"currentModeId"`
-			} `json:"modes,omitempty"`
+			Modes         *acpModeState     `json:"modes,omitempty"`
 			ConfigOptions []acpConfigOption `json:"configOptions"`
 			Models        *acpModelsResult  `json:"models,omitempty"`
 		}
-		err := client.Call(callCtx, "session/resume", params, &resumeResult)
+		var err error
+		if c.supportsSessionResume() {
+			err = client.Call(callCtx, "session/resume", params, &resumeResult)
+		} else {
+			err = &acpclient.RPCError{Code: -32601, Message: "session/resume is not supported"}
+		}
 		cancel()
 		unlock()
 		if err != nil && !isACPMethodNotFound(err) && c.context().Err() == nil {
@@ -1148,28 +1578,14 @@ func (c *controller) resumeKnownSessions(client *acpclient.Client) {
 				c.setStatus("Session resume failed · " + compactError(err))
 			}
 		} else if err == nil {
-			if models, currentModel := extractModelsFromACP(resumeResult.ConfigOptions, resumeResult.Models); len(models) > 0 {
-				c.mu.Lock()
-				c.setAgentAvailableModelsLocked(ProtonmanAgentID, models)
-				if sess := desktopstateSessionPointer(&c.state, session.ID); sess != nil {
-					sess.AvailableModels = models
-					if currentModel != "" && sess.Runtime.Model == "" {
-						sess.Runtime.Model = currentModel
-					}
+			c.mu.Lock()
+			if sess := desktopstateSessionPointer(&c.state, session.ID); sess != nil {
+				if applySessionSetupLocked(c, sess, resumeResult.ConfigOptions, resumeResult.Models, resumeResult.Modes) {
 					c.revision++
 				}
-				c.mu.Unlock()
-				c.notify()
 			}
-			if resumeResult.Modes != nil && strings.TrimSpace(resumeResult.Modes.CurrentModeID) != "" {
-				c.mu.Lock()
-				if sess := desktopstateSessionPointer(&c.state, session.ID); sess != nil {
-					sess.Runtime.PermissionMode = strings.TrimSpace(resumeResult.Modes.CurrentModeID)
-					c.revision++
-				}
-				c.mu.Unlock()
-				c.notify()
-			}
+			c.mu.Unlock()
+			c.notify()
 		}
 	}
 }
@@ -1276,27 +1692,58 @@ func (c *controller) runPrompt(client *acpclient.Client, session desktopstate.Se
 	}
 	var err error
 	if c.supportsSessionResume() {
-		err = client.Call(c.context(), "session/resume", params, nil)
+		var resumeResult struct {
+			Modes         *acpModeState     `json:"modes,omitempty"`
+			ConfigOptions []acpConfigOption `json:"configOptions,omitempty"`
+			Models        *acpModelsResult  `json:"models,omitempty"`
+		}
+		err = client.Call(c.context(), "session/resume", params, &resumeResult)
+		if err == nil {
+			c.mu.Lock()
+			if sess := desktopstateSessionPointer(&c.state, session.ID, session.AgentID); sess != nil {
+				if applySessionSetupLocked(c, sess, resumeResult.ConfigOptions, resumeResult.Models, resumeResult.Modes) {
+					c.revision++
+				}
+			}
+			c.mu.Unlock()
+			c.notify()
+		}
 	}
 	var result struct {
 		StopReason string `json:"stopReason"`
 	}
 	if err == nil {
+		c.mu.RLock()
+		profile := c.profile
+		authMethods := slices.Clone(c.features.AuthMethods)
+		supportsImages := c.features.SupportsPromptImage
+		c.mu.RUnlock()
 		promptBlocks := []map[string]any{
 			{"type": "text", "text": prompt.TurnPrompt},
 		}
 		unreadableImages := 0
-		for _, imgPath := range prompt.ImagePaths {
-			imgBytes, readErr := os.ReadFile(imgPath)
-			if readErr != nil {
-				unreadableImages++
-				log.Printf("desktop prompt image unreadable: %s: %v", imgPath, readErr)
-				continue
+		unsupportedImages := 0
+		if len(prompt.ImagePaths) > 0 && !supportsImages {
+			unsupportedImages = len(prompt.ImagePaths)
+		} else {
+			for _, imgPath := range prompt.ImagePaths {
+				imgBytes, readErr := os.ReadFile(imgPath)
+				if readErr != nil {
+					unreadableImages++
+					log.Printf("desktop prompt image unreadable: %s: %v", imgPath, readErr)
+					continue
+				}
+				promptBlocks = append(promptBlocks, map[string]any{
+					"type":     "image",
+					"mimeType": detectImageMIME(imgPath),
+					"data":     base64.StdEncoding.EncodeToString(imgBytes),
+				})
 			}
+		}
+		if unsupportedImages > 0 {
 			promptBlocks = append(promptBlocks, map[string]any{
-				"type":     "image",
-				"mimeType": detectImageMIME(imgPath),
-				"data":     base64.StdEncoding.EncodeToString(imgBytes),
+				"type": "text",
+				"text": fmt.Sprintf("[System note: %d attached image(s) were omitted because this agent does not advertise image prompt support.]", unsupportedImages),
 			})
 		}
 		if unreadableImages > 0 {
@@ -1309,10 +1756,6 @@ func (c *controller) runPrompt(client *acpclient.Client, session desktopstate.Se
 			"sessionId": session.ID,
 			"prompt":    promptBlocks,
 		}
-		c.mu.RLock()
-		profile := c.profile
-		authMethods := slices.Clone(c.features.AuthMethods)
-		c.mu.RUnlock()
 		err = promptACPWithReauthentication(c.context(), client, profile, authMethods, promptParams, &result, func(methodName string) {
 			name := strings.TrimSpace(methodName)
 			if name == "" {
@@ -1371,7 +1814,7 @@ func (c *controller) CancelPrompt() {
 	c.spawn(func() {
 		callCtx, cancel := context.WithTimeout(c.context(), reconnectRequestTimeout)
 		defer cancel()
-		if err := client.Call(callCtx, "session/cancel", map[string]any{"sessionId": sessionID}, nil); err != nil && c.context().Err() == nil {
+		if err := client.Notify(callCtx, "session/cancel", map[string]any{"sessionId": sessionID}); err != nil && c.context().Err() == nil {
 			c.mu.Lock()
 			if c.client == client {
 				c.status = "Cancel failed · " + compactError(err)

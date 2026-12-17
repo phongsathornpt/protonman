@@ -153,16 +153,21 @@ forget memory for the workspace its session is bound to. Workspace scope is the
 default; global scope must be requested explicitly because it changes
 cross-project behavior.
 
+## ACP protocol coverage
+
+Desktop is a full ACP v1 client for the pinned schema baseline. It advertises client capabilities for filesystem read/write, terminals, plan updates, form and URL elicitation, notices, compaction, boolean config options, and subagents. It handles reverse requests for permissions, filesystem access, terminals, and elicitation, and sends `session/cancel` and `$/cancel_request` as protocol notifications.
+
+Session lifecycle uses standard ACP methods when advertised: `session/new`, `session/load`, `session/resume`, paginated `session/list`, `session/delete`, `session/close`, `session/options`, `session/set_title`, `session/set_mode`, `session/set_config_option`, and `session/update` subtrees (message/thought/tool content including diff/terminal/session variants, plans, modes, config options, notices, usage, available commands, session info updates, compaction, subagents, and session-directed messages). Authentication uses `authenticate`, `auth/status`, `logout`, and `auth/status_update`; URL elicitations handle `elicitation/complete`.
+
 ## Runtime controls
 
-Desktop uses typed control-plane methods instead of injecting slash commands into prompts:
+Desktop updates runtime settings through standard ACP methods when available:
 
-- `protonman/session/runtime`
-- `protonman/session/set_model`
-- `protonman/session/set_reasoning`
-- `protonman/session/set_low_concurrency`
+- `session/set_config_option` for select and boolean (`type: "boolean"`) options such as model, reasoning, low concurrency, permission mode, and auto-approve
+- `session/set_mode` for session modes
+- `session/options` for standard runtime/config discovery and refresh
 
-Provider/model and low-concurrency changes rebuild future-turn conversation state through the CLI composition root. Runtime changes are rejected while that session has an active prompt.
+Protonman-specific controls continue to use underscore-prefixed extensions when ACP has no equivalent: `_protonman/session/runtime`, `_protonman/session/context`, `_protonman/session/memory`, `_protonman/session/skills`, and provider-scoped `_protonman/session/set_model` for cross-provider moves. Provider/model and low-concurrency changes rebuild future-turn conversation state through the CLI composition root. Runtime changes are rejected while that session has an active prompt.
 
 ## MCP integrations
 

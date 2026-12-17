@@ -519,3 +519,11 @@ func TestTruncateRunes(t *testing.T) {
 		})
 	}
 }
+
+func TestLocationsForToolCallInDirResolvesAbsolutePaths(t *testing.T) {
+	call := makeCall("read", map[string]any{"path": "cmd/main.go"})
+	got := LocationsForToolCallInDir(call, "/workspace/project")
+	if len(got) != 1 || got[0].Path != "/workspace/project/cmd/main.go" {
+		t.Fatalf("LocationsForToolCallInDir() = %+v", got)
+	}
+}
