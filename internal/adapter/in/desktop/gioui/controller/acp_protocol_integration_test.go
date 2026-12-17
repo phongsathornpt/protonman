@@ -285,6 +285,55 @@ func TestDesktopACPSessionOptionsPreflightForNewSession(t *testing.T) {
 	}
 }
 
+func TestDesktopACPPromptResolvesMissingWorkspaceBeforeSessionResume(t *testing.T) {
+	client, recordPath := startDesktopProtocolHelper(t)
+	controller := newTestController()
+	controller.client = client
+	controller.connection = ConnectionConnected
+	controller.features = acpAgentFeatures{SupportsSessionResume: true}
+	workspace := t.TempDir()
+	t.Setenv("PROTONMAN_GIO_WORKSPACE", workspace)
+	resolved, err := existingWorkspaceDirectory(workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// newTestController's active session has no Workspace, so SendExpandedPrompt
+	// must resolve the fallback and resume with that resolved cwd.
+	if reason := controller.SendExpandedPrompt(ExpandedPrompt{DisplayText: "Explore the codebase", TurnPrompt: "Explore the codebase"}); reason != "" {
+		t.Fatalf("SendExpandedPrompt blocked: %q", reason)
+	}
+	record := waitForRecordedMethod(t, recordPath, "session/resume")
+	var found bool
+	for _, line := range strings.Split(record, "\n") {
+		if !strings.Contains(line, `"method":"session/resume"`) {
+			continue
+		}
+		var request struct {
+			Method string `json:"method"`
+			Params struct {
+				Cwd string `json:"cwd"`
+			} `json:"params"`
+		}
+		if json.Unmarshal([]byte(line), &request) != nil || request.Method != "session/resume" {
+			continue
+		}
+		found = true
+		if request.Params.Cwd != resolved {
+			t.Fatalf("session/resume cwd = %q, want %q (request: %s)", request.Params.Cwd, resolved, line)
+		}
+		break
+	}
+	if !found {
+		t.Fatalf("session/resume request not found:\n%s", record)
+	}
+	if got := controller.Snapshot().State.Sessions[0].Workspace; got != resolved {
+		t.Fatalf("session workspace = %q, want %q", got, resolved)
+	}
+	waitForControllerSnapshot(t, controller, func(snapshot Snapshot) bool {
+		return snapshot.State.Sessions[0].Status == desktopstate.TaskCompleted
+	})
+}
+
 func waitForControllerSnapshot(t *testing.T, ctrl *controller, ready func(Snapshot) bool) Snapshot {
 	t.Helper()
 	deadline := time.Now().Add(3 * time.Second)

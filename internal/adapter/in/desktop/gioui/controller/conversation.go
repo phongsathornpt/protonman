@@ -1696,11 +1696,15 @@ func (c *controller) SendExpandedPrompt(prompt ExpandedPrompt) string {
 		session, ok = SessionByID(c.state, sessionID, agentID)
 		if ok && err == nil && resolved != "" {
 			workspace = resolved
-			if current := desktopstateSessionPointer(&c.state, sessionID, agentID); current != nil && current.Workspace == "" {
+			session.Workspace = resolved
+			if current := desktopstateSessionPointer(&c.state, sessionID, agentID); current != nil && strings.TrimSpace(current.Workspace) == "" {
 				current.Workspace = resolved
 			}
 		}
 	}
+	// Keep the spawned prompt bound to the resolved workspace; session/resume
+	// takes its cwd from this snapshot.
+	session.Workspace = workspace
 	client, agentID := c.clientForSession(sessionID)
 	storageKey := desktopSessionStorageKey(c.state, session.Ref())
 	connected := c.connection == ConnectionConnected
