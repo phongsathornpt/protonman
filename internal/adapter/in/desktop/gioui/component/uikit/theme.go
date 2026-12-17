@@ -283,7 +283,10 @@ func (t *Theme) TextFont(weight font.Weight) font.Font {
 // JetBrains Mono leads for the same reason IBM Plex Sans does above: static
 // faces avoid the variable-font (gvar) parse cost of system mono fonts.
 func (t *Theme) MonoFont(weight font.Weight) font.Font {
-	return font.Font{Typeface: font.Typeface("JetBrains Mono, Menlo, monospace"), Weight: weight}
+	// Thai fallback families mirror the text stack: without them JetBrains
+	// Mono's bold/italic system fallback resolves to Latin-only faces and
+	// Thai code/diff/terminal text renders as missing-glyph boxes.
+	return font.Font{Typeface: font.Typeface("JetBrains Mono, Sukhumvit Set, Thonburi, Noto Sans Thai, Menlo, monospace"), Weight: weight}
 }
 
 func rgba(value uint32) color.NRGBA {
