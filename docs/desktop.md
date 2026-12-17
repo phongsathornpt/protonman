@@ -186,7 +186,10 @@ inbox; notification parity is tracked separately.
 Desktop chrome icons are Gio vector paths rendered from the shared `uikit` icon
 set, including request-card status indicators, todo state, and option
 selection controls. Portable Unicode is limited to punctuation and text hints;
-no external font asset is downloaded or bundled.
+no external font asset is downloaded or bundled. IBM Plex Sans and JetBrains
+Mono are embedded for UI and code text; Thai text falls back to installed
+Sukhumvit Set, Thonburi, or Noto Sans Thai faces in both proportional and
+monospace roles.
 
 ## Build
 
