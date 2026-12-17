@@ -1802,19 +1802,21 @@ func (c *controller) runPrompt(client *acpclient.Client, session desktopstate.Se
 	}
 	c.clearMessageStreamsLocked(session.ID)
 	if err != nil {
-		failDetail := promptFailureDetail(err)
+		promptFailure := describePromptFailure(err)
 		desktopstate.Apply(&c.state, desktopstate.Event{Kind: desktopstate.EventPromptFailed, AgentID: session.AgentID, SessionID: session.ID})
 		c.applyTimelineEventLocked(desktopstate.Event{
 			Kind:      desktopstate.EventTimelineAppended,
 			AgentID:   session.AgentID,
 			SessionID: session.ID,
 			Item: desktopstate.TimelineItem{
-				Kind: desktopstate.TimelineStatus,
-				ID:   c.nextTimelineIDLocked(session.ID, "error"),
-				Text: "Prompt failed: " + failDetail,
+				Kind:   desktopstate.TimelineStatus,
+				ID:     c.nextTimelineIDLocked(session.ID, "error"),
+				Title:  promptFailure.Title,
+				Text:   promptFailure.Text,
+				Status: promptFailure.Status,
 			},
 		})
-		c.status = "Prompt failed · " + compactError(err) + promptFailureHint(err)
+		c.status = promptFailure.StatusLine
 	} else {
 		desktopstate.Apply(&c.state, desktopstate.Event{Kind: desktopstate.EventPromptCompleted, AgentID: session.AgentID, SessionID: session.ID})
 		stopReason := strings.TrimSpace(result.StopReason)
