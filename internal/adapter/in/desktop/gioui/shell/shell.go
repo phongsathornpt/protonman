@@ -125,6 +125,7 @@ type Shell struct {
 	permissionRawToggles         map[string]bool
 	permissionRawClickable       map[string]*widget.Clickable
 	permissionCopyButtons        map[string]*widget.Clickable
+	permissionCopiedAt           map[string]time.Time
 	questionStates               map[string]*questionInteractionState
 	activeQuestionRequestID      string
 	activeSessionID              string
@@ -196,6 +197,7 @@ func New(theme *Theme, bind Bindings) *Shell {
 		permissionRawToggles:         make(map[string]bool),
 		permissionRawClickable:       make(map[string]*widget.Clickable),
 		permissionCopyButtons:        make(map[string]*widget.Clickable),
+		permissionCopiedAt:           make(map[string]time.Time),
 		questionStates:               make(map[string]*questionInteractionState),
 		codeCopyButtons:              make(map[string]*widget.Clickable),
 		codeCopiedAt:                 make(map[string]time.Time),
@@ -510,7 +512,7 @@ func (s *Shell) layoutConversationPane(gtx layout.Context, session desktopstate.
 			}
 			return layout.Stack{Alignment: layout.Center}.Layout(gtx, layout.Stacked(func(gtx layout.Context) layout.Dimensions {
 				gtx.Constraints.Min = image.Point{}
-				gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(uikit.ConversationContentMaxWidth))
+				gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(uikit.ComposerMaxWidth))
 				return uikit.Inset{Top: 4, Bottom: 4, Left: 16, Right: 16}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					return s.layoutPermissionPanel(gtx, snapshot.State, *permission)
 				})

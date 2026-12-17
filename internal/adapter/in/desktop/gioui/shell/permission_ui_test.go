@@ -170,3 +170,15 @@ func TestPermissionAuditTimelineItemRendering(t *testing.T) {
 		t.Fatalf("layoutPermissionAuditItem dims = %v, want positive size", dims.Size)
 	}
 }
+
+func TestOrderedPermissionOptionsPutsPrimaryAllowOnTheRight(t *testing.T) {
+	options := []desktopstate.PermissionOption{
+		{ID: "allow_once", Name: "Allow once"},
+		{ID: "allow_session", Name: "Allow for this session"},
+		{ID: "reject_once", Name: "Deny"},
+	}
+	ordered := orderedPermissionOptions(options)
+	if len(ordered) != 3 || ordered[0].ID != "reject_once" || ordered[1].ID != "allow_session" || ordered[2].ID != "allow_once" {
+		t.Fatalf("ordered permission options = %+v, want Deny, session allow, primary allow", ordered)
+	}
+}

@@ -68,6 +68,7 @@ func (s *Shell) syncConversation(state desktopstate.State) {
 	clear(s.activityButtons)
 	s.toolDiffCache.Reset()
 	clear(s.permissionButtons)
+	clear(s.permissionCopiedAt)
 	clear(s.toolExpanded)
 	clear(s.toolExpandButtons)
 	clear(s.messageCopyButtons)
@@ -112,6 +113,7 @@ func (s *Shell) syncPermissionButtons(state desktopstate.State) {
 			delete(s.permissionRawToggles, requestID)
 			delete(s.permissionRawClickable, requestID)
 			delete(s.permissionCopyButtons, requestID)
+			delete(s.permissionCopiedAt, requestID)
 		}
 	}
 	if s.syncRevision != 0 {
