@@ -28,7 +28,12 @@ const (
 	// though only a viewport is visible, so anything larger renders through
 	// the paged plain-text path instead; profiling showed a 100 KiB message
 	// shaping every frame dominated mixed-prose frame time.
-	maxMarkdownRenderBytes        = 16 << 10
+	maxMarkdownRenderBytes = 16 << 10
+	// maxMarkdownRenderSpans keeps a rich message below Gio's 1000-entry
+	// shaper layout cache. styledtext shapes every span independently, so a
+	// span count near the cache capacity makes the LRU evict the next frame's
+	// spans and turns an otherwise cheap frame into repeated full reshaping.
+	maxMarkdownRenderSpans        = 800
 	maxResponseSplitCacheEntries  = 48
 	maxResponseSplitCacheBytes    = 512 << 10
 	maxResponseSplitSourceBytes   = 256 << 10
@@ -79,6 +84,7 @@ type conversationMarkdownCache struct {
 	spans  []richtext.SpanStyle
 	bytes  int
 	plain  bool
+	paged  bool
 }
 
 type conversationCodeCache struct {

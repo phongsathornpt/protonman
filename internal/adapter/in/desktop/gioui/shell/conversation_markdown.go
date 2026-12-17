@@ -55,13 +55,22 @@ func (s *Shell) layoutMarkdown(gtx layout.Context, key conversationCacheKey, sou
 				}
 			}
 			preserveMarkdownSpanSpaces(spans)
+			spans = coalesceMarkdownSpans(spans)
 			spans = splitMarkdownLineBreakSpans(spans)
+			if len(spans) > maxMarkdownRenderSpans {
+				cached = conversationMarkdownCache{source: source, paged: true}
+				s.storeMarkdownCache(key, cached)
+				return s.layoutLargeMessage(gtx, key, source, fallback)
+			}
 			cached = conversationMarkdownCache{source: source, spans: spans}
 			if !s.storeMarkdownCache(key, cached) {
 				return s.layoutLabel(gtx, source, textChatBody, font.Normal, fallback, 0)
 			}
 			cached = s.conversationCache[key]
 		}
+	}
+	if cached.paged {
+		return s.layoutLargeMessage(gtx, key, source, fallback)
 	}
 	if cached.plain {
 		return s.layoutLabel(gtx, source, textChatBody, font.Normal, fallback, 0)
@@ -72,10 +81,36 @@ func (s *Shell) layoutMarkdown(gtx layout.Context, key conversationCacheKey, sou
 	return rich.Layout(gtx)
 }
 
+// coalesceMarkdownSpans merges adjacent spans that share the same visual
+// attributes. Markdown renderers emit style boundaries liberally, and every
+// span becomes a separate Gio shaper cache entry per layout pass.
+func coalesceMarkdownSpans(spans []richtext.SpanStyle) []richtext.SpanStyle {
+	if len(spans) < 2 {
+		return spans
+	}
+	out := make([]richtext.SpanStyle, 0, len(spans))
+	for _, span := range spans {
+		if span.Content == "" {
+			continue
+		}
+		if n := len(out); n > 0 {
+			last := &out[n-1]
+			if !last.Interactive && !span.Interactive &&
+				last.Font == span.Font && last.Size == span.Size && last.Color == span.Color {
+				last.Content += span.Content
+				continue
+			}
+		}
+		out = append(out, span)
+	}
+	return out
+}
+
 // splitMarkdownLineBreakSpans isolates newline runes into their own spans.
 // Gio's styledtext lays out each style span independently; a newline inside a
 // span containing fallback glyphs (arrows, em dashes, Thai) emits an extra
-// line, while a dedicated newline span advances exactly one line.
+// line, while a dedicated newline span advances exactly one line. Keeping one
+// line per span also makes span count a direct proxy for shaper cache entries.
 func splitMarkdownLineBreakSpans(spans []richtext.SpanStyle) []richtext.SpanStyle {
 	out := make([]richtext.SpanStyle, 0, len(spans)+4)
 	for _, span := range spans {

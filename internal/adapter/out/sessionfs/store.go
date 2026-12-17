@@ -9,11 +9,14 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/phongsathornpt/protonman/internal/core/session"
+	"github.com/phongsathornpt/protonman/pkg/proton-sdk/domain"
 )
 
 type State = session.State
@@ -76,7 +79,17 @@ func (s *FileStore) Load(ctx context.Context, sessionID string) (State, bool, er
 // it captures the preview from the first user message and counts the rest.
 // Startup listing hundreds of sessions previously parsed every full state
 // (all messages) per session and inflated peak heap with transient clones.
+// errSummaryWorkspaceMismatch stops summary decoding as soon as a session's
+// workspace_key differs from the requested filter. State documents serialize
+// workspace_key near the top, so project listings avoid reading every large
+// messages array in other workspaces.
+var errSummaryWorkspaceMismatch = errors.New("summary workspace mismatch")
+
 func (s *FileStore) LoadSummary(ctx context.Context, sessionID string) (Summary, bool, error) {
+	return s.loadSummary(ctx, sessionID, "")
+}
+
+func (s *FileStore) loadSummary(ctx context.Context, sessionID, workspaceFilter string) (Summary, bool, error) {
 	if err := session.ValidateID(sessionID); err != nil {
 		return Summary{}, false, err
 	}
@@ -94,13 +107,16 @@ func (s *FileStore) LoadSummary(ctx context.Context, sessionID string) (Summary,
 
 	summary := Summary{ID: sessionID}
 	dec := json.NewDecoder(file)
-	if err := decodeSummaryObject(dec, &summary); err != nil {
+	if err := decodeSummaryObject(dec, &summary, workspaceFilter); err != nil {
+		if errors.Is(err, errSummaryWorkspaceMismatch) {
+			return summary, true, nil
+		}
 		return Summary{}, false, fmt.Errorf("decode session state: %w", err)
 	}
 	return summary, true, nil
 }
 
-func decodeSummaryObject(dec *json.Decoder, summary *Summary) error {
+func decodeSummaryObject(dec *json.Decoder, summary *Summary, workspaceFilter string) error {
 	token, err := dec.Token()
 	if err != nil {
 		return err
@@ -117,6 +133,9 @@ func decodeSummaryObject(dec *json.Decoder, summary *Summary) error {
 		switch key {
 		case "workspace_key":
 			err = dec.Decode(&summary.WorkspaceKey)
+			if err == nil && workspaceFilter != "" && summary.WorkspaceKey != workspaceFilter {
+				return errSummaryWorkspaceMismatch
+			}
 		case "workspace_name":
 			err = dec.Decode(&summary.WorkspaceName)
 		case "workspace_path":
@@ -156,13 +175,16 @@ func decodeSummaryMessages(dec *json.Decoder, summary *Summary) error {
 		return fmt.Errorf("expected messages array")
 	}
 	for dec.More() {
-		var message session.Message
+		var message struct {
+			Role    domain.Role `json:"role"`
+			Content string      `json:"content,omitempty"`
+		}
 		if err := dec.Decode(&message); err != nil {
 			return err
 		}
 		summary.MessageCount++
-		if summary.Preview == "" {
-			summary.Preview = session.Preview([]session.Message{message})
+		if summary.Preview == "" && message.Role == domain.RoleUser {
+			summary.Preview = session.Preview([]session.Message{{Role: message.Role, Content: message.Content}})
 		}
 	}
 	_, err = dec.Token()
@@ -380,16 +402,64 @@ func (s *FileStore) ListSummaries(ctx context.Context, options ListOptions) ([]S
 	if err != nil {
 		return nil, err
 	}
+	results := make([]Summary, len(ids))
+	loaded := make([]bool, len(ids))
+	workers := min(8, max(1, runtime.GOMAXPROCS(0)), len(ids))
+	if workers <= 1 {
+		for index, id := range ids {
+			summary, found, loadErr := s.loadSummary(ctx, id, options.WorkspaceKey)
+			if loadErr != nil || !found {
+				continue
+			}
+			if options.WorkspaceKey != "" && summary.WorkspaceKey != options.WorkspaceKey {
+				continue
+			}
+			results[index] = summary
+			loaded[index] = true
+		}
+	} else {
+		jobs := make(chan int)
+		var wg sync.WaitGroup
+		wg.Add(workers)
+		for range workers {
+			go func() {
+				defer wg.Done()
+				for index := range jobs {
+					if ctx.Err() != nil {
+						return
+					}
+					summary, found, loadErr := s.loadSummary(ctx, ids[index], options.WorkspaceKey)
+					if loadErr != nil || !found {
+						continue
+					}
+					if options.WorkspaceKey != "" && summary.WorkspaceKey != options.WorkspaceKey {
+						continue
+					}
+					results[index] = summary
+					loaded[index] = true
+				}
+			}()
+		}
+		for index := range ids {
+			select {
+			case <-ctx.Done():
+				close(jobs)
+				wg.Wait()
+				return nil, fmt.Errorf("list session summaries: %w", ctx.Err())
+			case jobs <- index:
+			}
+		}
+		close(jobs)
+		wg.Wait()
+		if err := ctx.Err(); err != nil {
+			return nil, fmt.Errorf("list session summaries: %w", err)
+		}
+	}
 	summaries := make([]Summary, 0, len(ids))
-	for _, id := range ids {
-		summary, found, loadErr := s.LoadSummary(ctx, id)
-		if loadErr != nil || !found {
-			continue
+	for index := range ids {
+		if loaded[index] {
+			summaries = append(summaries, results[index])
 		}
-		if options.WorkspaceKey != "" && summary.WorkspaceKey != options.WorkspaceKey {
-			continue
-		}
-		summaries = append(summaries, summary)
 	}
 	sort.Slice(summaries, func(i, j int) bool {
 		if summaries[i].UpdatedAt.Equal(summaries[j].UpdatedAt) {
