@@ -61,6 +61,14 @@ Verify the installation:
 protonman --version
 ```
 
+Install the desktop app on macOS by downloading `protonman-desktop_<version>_darwin_arm64.dmg` from [Releases](https://github.com/phongsathornpt/protonman/releases), opening it, and dragging **Protonman.app** to **Applications**. For a scripted install (or on Linux desktop), use the release installer:
+
+```sh
+curl -fsSL https://github.com/phongsathornpt/protonman/releases/latest/download/install.sh \
+  | sh -s -- --desktop
+protonman-desktop --version
+```
+
 Update later without reinstalling manually:
 
 ```sh
@@ -74,6 +82,10 @@ protonman update v1.2.3
 ```
 
 > Supported release targets currently include Linux amd64 and macOS arm64.
+
+> **Desktop release notes**
+> - macOS desktop builds are currently neither code-signed nor notarized, so Gatekeeper may warn about or block the first launch.
+> - Linux desktop builds are CGO/GLIBC binaries and require a graphical session with X11 or Wayland, EGL/OpenGL, and the usual X11/XKB/Wayland client libraries described in [docs/install.md](docs/install.md). On GNOME, `install.sh --desktop` installs the app entry and icon into the XDG/GNOME app grid and follows the GNOME light/dark color-scheme setting.
 
 For installer details, checksums, custom install paths, and private-release authentication, see [docs/install.md](docs/install.md).
 

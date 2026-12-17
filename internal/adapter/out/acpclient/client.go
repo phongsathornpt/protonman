@@ -240,38 +240,62 @@ func StartCommand(ctx context.Context, spec CommandSpec, onEvent func(Event)) (*
 		return nil, errors.New("ACP executable is required")
 	}
 	procCtx, cancel := context.WithCancel(ctx)
-	cmd := exec.CommandContext(procCtx, spec.Path, spec.Args...)
-	if len(spec.Env) > 0 {
-		cmd.Env = append(os.Environ(), spec.Env...)
-	}
-	stdin, err := cmd.StdinPipe()
+
+	// Own the pipes explicitly instead of using exec.Cmd.StdoutPipe/StderrPipe.
+	// exec.Cmd.Wait closes StdoutPipe/StderrPipe as soon as the child is reaped,
+	// which races with the reader goroutines and can replace the real exit
+	// status and stderr diagnostics with "file already closed".
+	stdinReader, stdinWriter, err := os.Pipe()
 	if err != nil {
 		cancel()
 		return nil, fmt.Errorf("open ACP stdin: %w", err)
 	}
-	stdout, err := cmd.StdoutPipe()
+	stdoutReader, stdoutWriter, err := os.Pipe()
 	if err != nil {
 		cancel()
-		_ = stdin.Close()
+		_ = stdinReader.Close()
+		_ = stdinWriter.Close()
 		return nil, fmt.Errorf("open ACP stdout: %w", err)
 	}
-	stderr, err := cmd.StderrPipe()
+	stderrReader, stderrWriter, err := os.Pipe()
 	if err != nil {
 		cancel()
-		_ = stdin.Close()
-		_ = stdout.Close()
+		_ = stdinReader.Close()
+		_ = stdinWriter.Close()
+		_ = stdoutReader.Close()
+		_ = stdoutWriter.Close()
 		return nil, fmt.Errorf("open ACP stderr: %w", err)
 	}
-	if err := cmd.Start(); err != nil {
-		cancel()
-		_ = stdin.Close()
-		_ = stdout.Close()
-		_ = stderr.Close()
-		return nil, fmt.Errorf("start ACP agent %s: %w", spec.Path, err)
+	closeAll := func() {
+		_ = stdinReader.Close()
+		_ = stdinWriter.Close()
+		_ = stdoutReader.Close()
+		_ = stdoutWriter.Close()
+		_ = stderrReader.Close()
+		_ = stderrWriter.Close()
 	}
 
+	cmd := exec.CommandContext(procCtx, spec.Path, spec.Args...)
+	if len(spec.Env) > 0 {
+		cmd.Env = append(os.Environ(), spec.Env...)
+	}
+	cmd.Stdin = stdinReader
+	cmd.Stdout = stdoutWriter
+	cmd.Stderr = stderrWriter
+	if err := cmd.Start(); err != nil {
+		cancel()
+		closeAll()
+		return nil, fmt.Errorf("start ACP agent %s: %w", spec.Path, err)
+	}
+	// The child inherited its ends of the pipes; drop the parent's copies so
+	// reads observe EOF when the child exits and Wait can never close the pipe
+	// while the parent-side readers are still draining it.
+	_ = stdinReader.Close()
+	_ = stdoutWriter.Close()
+	_ = stderrWriter.Close()
+
 	client := &Client{
-		ctx: procCtx, cmd: cmd, stdin: stdin, cancel: cancel, onEvent: onEvent,
+		ctx: procCtx, cmd: cmd, stdin: stdinWriter, cancel: cancel, onEvent: onEvent,
 		pending: make(map[uint64]chan response), requests: make(chan incomingRequest, incomingRequestQueueCapacity),
 		closed:     make(chan struct{}),
 		stderrDone: make(chan struct{}),
@@ -280,17 +304,21 @@ func StartCommand(ctx context.Context, spec CommandSpec, onEvent func(Event)) (*
 	for range incomingRequestWorkers {
 		go client.requestLoop()
 	}
-	go client.readLoop(stdout)
+	go func() {
+		defer stdoutReader.Close()
+		client.readLoop(stdoutReader)
+	}()
 	go func() {
 		defer close(client.stderrDone)
-		client.drainStderr(stderr)
+		defer stderrReader.Close()
+		client.drainStderr(stderrReader)
 	}()
 	go func() {
 		err := cmd.Wait()
 		client.waitErr = err
 		close(client.waitDone)
-		// Wait() closes the stderr pipe, but the drain may not have consumed the
-		// final chunk yet. Block briefly so the reported tail is complete.
+		// Wait() reaps the child, but the stderr reader may still be consuming
+		// the final buffered chunk. Wait briefly so the reported tail is complete.
 		client.waitForStderrDrain()
 		client.shutdown(err)
 	}()
@@ -483,7 +511,7 @@ func (c *Client) readLoop(r io.Reader) {
 		if err != nil {
 			c.waitForStderrDrain()
 			cause := err
-			if errors.Is(err, io.EOF) {
+			if streamEnded(err) {
 				if c.waitDone != nil {
 					select {
 					case <-c.waitDone:
@@ -500,6 +528,10 @@ func (c *Client) readLoop(r io.Reader) {
 			return
 		}
 	}
+}
+
+func streamEnded(err error) bool {
+	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrClosedPipe) || errors.Is(err, os.ErrClosed)
 }
 
 const maxACPMessageBytes = 64 * 1024 * 1024

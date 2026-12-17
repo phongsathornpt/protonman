@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=Protonman
+Comment=AI coding agent desktop client
+Exec=protonman-desktop
+TryExec=protonman-desktop
+Icon=dev.protonman.desktop
+Terminal=false
+Categories=Development;Utility;
+Keywords=AI;Agent;Code;Developer;Terminal;
+StartupNotify=true
+StartupWMClass=dev.protonman.desktop

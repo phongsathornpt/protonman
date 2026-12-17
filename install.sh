@@ -8,8 +8,14 @@ BINARY_NAME="protonman"
 VERSION="${PROTONMAN_VERSION:-}"
 BIN_DIR="${PROTONMAN_INSTALL_DIR:-${HOME:-}/.local/bin}"
 TOKEN="${GITHUB_TOKEN:-${GH_TOKEN:-}}"
+INSTALL_DESKTOP=0
+INSTALL_OS=""
 TMP_DIR=""
 INSTALL_TMP=""
+INSTALL_TMP_CLI=""
+INSTALL_TMP_LAUNCHER=""
+INSTALL_TMP_ENTRY=""
+INSTALL_TMP_ICON=""
 RELEASE_JSON=""
 
 usage() {
@@ -17,11 +23,13 @@ usage() {
 Install Protonman from GitHub Releases.
 
 Usage:
-  install.sh [--version v1.2.3] [--bin-dir PATH]
+  install.sh [--version v1.2.3] [--bin-dir PATH] [--desktop]
 
 Options:
   --version VERSION  Install an exact release tag. Defaults to latest stable.
   --bin-dir PATH     Install directory. Defaults to $HOME/.local/bin.
+  --desktop          Install the Gio desktop app with its bundled Protonman runtime
+                     (also installs the GNOME/XDG application entry and icon on Linux).
   -h, --help         Show this help.
 
 Environment:
@@ -37,9 +45,11 @@ die() {
 }
 
 cleanup() {
-	if [ -n "$INSTALL_TMP" ]; then
-		rm -f "$INSTALL_TMP"
-	fi
+	for tmp in "$INSTALL_TMP" "$INSTALL_TMP_CLI" "$INSTALL_TMP_LAUNCHER" "$INSTALL_TMP_ENTRY" "$INSTALL_TMP_ICON"; do
+		if [ -n "$tmp" ]; then
+			rm -f "$tmp"
+		fi
+	done
 	if [ -n "$TMP_DIR" ]; then
 		rm -rf "$TMP_DIR"
 	fi
@@ -175,6 +185,53 @@ verify_archive_layout() {
 	[ "$entries" = "$BINARY_NAME" ] || die "unexpected archive contents: $entries"
 }
 
+verify_desktop_archive_layout() {
+	archive=$1
+	entries=$(tar -tzf "$archive") || die "could not inspect desktop archive"
+	has_desktop=0
+	has_launcher=0
+	has_cli=0
+	has_entry=0
+	has_icon=0
+	while IFS= read -r entry; do
+		[ -n "$entry" ] || continue
+		case "$entry" in
+		protonman-desktop-gio) has_desktop=1 ;;
+		run.sh) has_launcher=1 ;;
+		libexec/protonman) has_cli=1 ;;
+		libexec | libexec/) ;;
+		dev.protonman.desktop) has_entry=1 ;;
+		dev.protonman.desktop.svg) has_icon=1 ;;
+		*) die "unexpected desktop archive entry: $entry" ;;
+		esac
+	done <<EOF
+$entries
+EOF
+	if [ "$INSTALL_OS" = "linux" ]; then
+		[ "$has_desktop$has_launcher$has_cli$has_entry$has_icon" = "11111" ] ||
+			die "Linux desktop archive is missing its GNOME/XDG desktop entry or icon"
+	else
+		[ "$has_desktop$has_launcher$has_cli" = "111" ] || die "desktop archive layout is incomplete"
+	fi
+}
+
+stage_file() {
+	source=$1
+	destination=$2
+	mode=${3:-0755}
+	if command -v install >/dev/null 2>&1; then
+		install -m "$mode" "$source" "$destination" || die "could not stage $(basename "$destination")"
+	else
+		cp "$source" "$destination" || die "could not stage $(basename "$destination")"
+		chmod "$mode" "$destination" || die "could not set mode on $(basename "$destination")"
+	fi
+}
+
+desktop_entry_quote() {
+	escaped=$(printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/`/\\`/g' -e 's/\$/\\$/g')
+	printf '"%s"' "$escaped"
+}
+
 install_binary() {
 	source=$1
 	destination_dir=$2
@@ -183,15 +240,139 @@ install_binary() {
 	[ -w "$destination_dir" ] || die "install directory is not writable: $destination_dir (use --bin-dir)"
 
 	INSTALL_TMP="$destination_dir/.${BINARY_NAME}.install.$$"
-	if command -v install >/dev/null 2>&1; then
-		install -m 0755 "$source" "$INSTALL_TMP" || die "could not stage Protonman binary"
-	else
-		cp "$source" "$INSTALL_TMP" || die "could not stage Protonman binary"
-		chmod 0755 "$INSTALL_TMP" || die "could not make Protonman executable"
-	fi
+	stage_file "$source" "$INSTALL_TMP"
 	mv -f "$INSTALL_TMP" "$destination_dir/$BINARY_NAME" || die "could not install Protonman"
 	INSTALL_TMP=""
-RELEASE_JSON=""
+	RELEASE_JSON=""
+}
+
+install_desktop_bundle() {
+	source_dir=$1
+	destination_dir=$2
+	mkdir -p "$destination_dir/libexec" || die "could not create desktop install directory: $destination_dir"
+	[ -d "$destination_dir" ] || die "install path is not a directory: $destination_dir"
+	[ -d "$destination_dir/libexec" ] || die "desktop libexec path is not a directory: $destination_dir/libexec"
+	[ -w "$destination_dir" ] || die "install directory is not writable: $destination_dir (use --bin-dir)"
+	[ -w "$destination_dir/libexec" ] || die "desktop libexec directory is not writable: $destination_dir/libexec"
+
+	INSTALL_TMP="$destination_dir/.protonman-desktop-gio.install.$$"
+	INSTALL_TMP_CLI="$destination_dir/libexec/.protonman.install.$$"
+	INSTALL_TMP_LAUNCHER="$destination_dir/.protonman-desktop.install.$$"
+	stage_file "$source_dir/protonman-desktop-gio" "$INSTALL_TMP"
+	stage_file "$source_dir/libexec/protonman" "$INSTALL_TMP_CLI"
+	stage_file "$source_dir/run.sh" "$INSTALL_TMP_LAUNCHER"
+
+	mv -f "$INSTALL_TMP" "$destination_dir/protonman-desktop-gio" || die "could not install protonman-desktop-gio"
+	INSTALL_TMP=""
+	mv -f "$INSTALL_TMP_CLI" "$destination_dir/libexec/protonman" || die "could not install bundled Protonman runtime"
+	INSTALL_TMP_CLI=""
+	mv -f "$INSTALL_TMP_LAUNCHER" "$destination_dir/protonman-desktop" || die "could not install protonman-desktop launcher"
+	INSTALL_TMP_LAUNCHER=""
+	RELEASE_JSON=""
+}
+
+install_linux_desktop_integration() {
+	source_dir=$1
+	bin_dir=$2
+	desktop_src="$source_dir/dev.protonman.desktop"
+	icon_src="$source_dir/dev.protonman.desktop.svg"
+	[ -f "$desktop_src" ] || die "desktop archive is missing dev.protonman.desktop"
+	[ -f "$icon_src" ] || die "desktop archive is missing dev.protonman.desktop.svg"
+
+	data_home="${XDG_DATA_HOME:-${HOME:-}/.local/share}"
+	[ -n "$data_home" ] || die "desktop data directory is empty; set XDG_DATA_HOME or HOME"
+	applications_dir="$data_home/applications"
+	icons_dir="$data_home/icons/hicolor/scalable/apps"
+	mkdir -p "$applications_dir" "$icons_dir" || die "could not create GNOME/XDG application directories"
+	[ -d "$applications_dir" ] || die "applications path is not a directory: $applications_dir"
+	[ -d "$icons_dir" ] || die "icon path is not a directory: $icons_dir"
+	[ -w "$applications_dir" ] || die "applications directory is not writable: $applications_dir"
+	[ -w "$icons_dir" ] || die "icon directory is not writable: $icons_dir"
+
+	exec_value=$(desktop_entry_quote "$bin_dir/protonman-desktop")
+	INSTALL_TMP_ENTRY="$applications_dir/.dev.protonman.desktop.install.$$"
+	INSTALL_TMP_ICON="$icons_dir/.dev.protonman.desktop.svg.install.$$"
+
+	while IFS= read -r line || [ -n "$line" ]; do
+		case "$line" in
+		Exec=*) printf 'Exec=%s\n' "$exec_value" ;;
+		TryExec=*) ;;
+		*) printf '%s\n' "$line" ;;
+		esac
+	done < "$desktop_src" > "$INSTALL_TMP_ENTRY" || die "could not stage desktop entry"
+	chmod 0644 "$INSTALL_TMP_ENTRY" || die "could not set desktop entry permissions"
+	stage_file "$icon_src" "$INSTALL_TMP_ICON" 0644
+
+	mv -f "$INSTALL_TMP_ENTRY" "$applications_dir/dev.protonman.desktop" || die "could not install GNOME/XDG desktop entry"
+	INSTALL_TMP_ENTRY=""
+	mv -f "$INSTALL_TMP_ICON" "$icons_dir/dev.protonman.desktop.svg" || die "could not install desktop icon"
+	INSTALL_TMP_ICON=""
+
+	if command -v update-desktop-database >/dev/null 2>&1; then
+		update-desktop-database "$applications_dir" >/dev/null 2>&1 || true
+	fi
+	if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+		gtk-update-icon-cache -q -t "$data_home/icons/hicolor" >/dev/null 2>&1 || true
+	fi
+	printf 'Installed desktop entry %s\n' "$applications_dir/dev.protonman.desktop"
+}
+
+install_cli_release() {
+	archive_path=$1
+	plain_version=$2
+	verify_archive_layout "$archive_path"
+	tar -xzf "$archive_path" -C "$TMP_DIR" "$BINARY_NAME" || die "could not extract Protonman"
+
+	extracted="$TMP_DIR/$BINARY_NAME"
+	[ -f "$extracted" ] || die "release archive did not contain $BINARY_NAME"
+	chmod 0755 "$extracted" || die "could not make downloaded binary executable"
+	expected_version="Protonman $plain_version"
+	actual_version=$($extracted --version 2>/dev/null) || die "downloaded binary failed version verification"
+	[ "$actual_version" = "$expected_version" ] ||
+		die "downloaded binary version mismatch: got '$actual_version', want '$expected_version'"
+
+	install_binary "$extracted" "$BIN_DIR"
+	installed_version=$($BIN_DIR/$BINARY_NAME --version 2>/dev/null) || die "installed binary failed verification"
+	[ "$installed_version" = "$expected_version" ] || die "installed binary version mismatch: $installed_version"
+
+	printf 'Installed %s to %s/%s\n' "$expected_version" "$BIN_DIR" "$BINARY_NAME"
+}
+
+install_desktop_release() {
+	archive_path=$1
+	plain_version=$2
+	verify_desktop_archive_layout "$archive_path"
+	desktop_dir="$TMP_DIR/desktop"
+	mkdir -p "$desktop_dir" || die "could not prepare desktop extraction directory"
+	tar -xzf "$archive_path" -C "$desktop_dir" || die "could not extract desktop bundle"
+
+	desktop_binary="$desktop_dir/protonman-desktop-gio"
+	bundled_cli="$desktop_dir/libexec/protonman"
+	launcher="$desktop_dir/run.sh"
+	[ -f "$desktop_binary" ] || die "desktop archive did not contain protonman-desktop-gio"
+	[ -f "$bundled_cli" ] || die "desktop archive did not contain libexec/protonman"
+	[ -f "$launcher" ] || die "desktop archive did not contain run.sh"
+	chmod 0755 "$desktop_binary" "$bundled_cli" "$launcher" || die "could not make desktop bundle executable"
+
+	expected_desktop="Protonman Desktop $plain_version"
+	actual_desktop=$("$desktop_binary" --version 2>/dev/null) || die "downloaded desktop binary failed version verification"
+	[ "$actual_desktop" = "$expected_desktop" ] ||
+		die "downloaded desktop binary version mismatch: got '$actual_desktop', want '$expected_desktop'"
+	expected_cli="Protonman $plain_version"
+	actual_bundled=$("$bundled_cli" --version 2>/dev/null) || die "bundled Protonman runtime failed version verification"
+	[ "$actual_bundled" = "$expected_cli" ] ||
+		die "bundled Protonman runtime version mismatch: got '$actual_bundled', want '$expected_cli'"
+
+	install_desktop_bundle "$desktop_dir" "$BIN_DIR"
+	if [ "$INSTALL_OS" = "linux" ]; then
+		install_linux_desktop_integration "$desktop_dir" "$BIN_DIR"
+	fi
+	installed_desktop=$("$BIN_DIR/protonman-desktop" --version 2>/dev/null) || die "installed desktop launcher failed verification"
+	[ "$installed_desktop" = "$expected_desktop" ] || die "installed desktop version mismatch: $installed_desktop"
+	installed_runtime=$("$BIN_DIR/libexec/protonman" --version 2>/dev/null) || die "installed bundled runtime failed verification"
+	[ "$installed_runtime" = "$expected_cli" ] || die "installed bundled runtime version mismatch: $installed_runtime"
+
+	printf 'Installed %s to %s/protonman-desktop (runtime: %s/libexec/protonman)\n' "$expected_desktop" "$BIN_DIR" "$BIN_DIR"
 }
 
 parse_args() {
@@ -206,6 +387,10 @@ parse_args() {
 			[ "$#" -ge 2 ] || die "--bin-dir requires a value"
 			BIN_DIR=$2
 			shift 2
+			;;
+		--desktop)
+			INSTALL_DESKTOP=1
+			shift
 			;;
 		-h | --help)
 			usage
@@ -233,39 +418,43 @@ main() {
 
 	os=$(detect_os)
 	arch=$(detect_arch)
+	INSTALL_OS=$os
 	case "$os/$arch" in
 	linux/amd64 | darwin/arm64) ;;
 	*) die "unsupported platform: $os/$arch (supported: linux/amd64, darwin/arm64)" ;;
 	esac
 	plain_version=${VERSION#v}
-	archive_name="protonman_${plain_version}_${os}_${arch}.tar.gz"
+	if [ "$INSTALL_DESKTOP" = 1 ]; then
+		archive_name="protonman-desktop_${plain_version}_${os}_${arch}.tar.gz"
+	else
+		archive_name="protonman_${plain_version}_${os}_${arch}.tar.gz"
+	fi
 	TMP_DIR=$(mktemp -d 2>/dev/null || mktemp -d -t protonman-install) || die "could not create temporary directory"
 	archive_path="$TMP_DIR/$archive_name"
 	checksums_path="$TMP_DIR/checksums.txt"
 
-	printf 'Installing Protonman %s for %s/%s...\n' "$plain_version" "$os" "$arch"
+	if [ "$INSTALL_DESKTOP" = 1 ]; then
+		printf 'Installing Protonman Desktop %s for %s/%s...\n' "$plain_version" "$os" "$arch"
+	else
+		printf 'Installing Protonman %s for %s/%s...\n' "$plain_version" "$os" "$arch"
+	fi
 	download_release_asset "$archive_name" "$archive_path"
 	download_release_asset "checksums.txt" "$checksums_path"
 	verify_checksum "$archive_path" "$checksums_path" "$archive_name"
-	verify_archive_layout "$archive_path"
-	tar -xzf "$archive_path" -C "$TMP_DIR" "$BINARY_NAME" || die "could not extract Protonman"
-
-	extracted="$TMP_DIR/$BINARY_NAME"
-	[ -f "$extracted" ] || die "release archive did not contain $BINARY_NAME"
-	chmod 0755 "$extracted" || die "could not make downloaded binary executable"
-	expected_version="Protonman $plain_version"
-	actual_version=$($extracted --version 2>/dev/null) || die "downloaded binary failed version verification"
-	[ "$actual_version" = "$expected_version" ] ||
-		die "downloaded binary version mismatch: got '$actual_version', want '$expected_version'"
-
-	install_binary "$extracted" "$BIN_DIR"
-	installed_version=$($BIN_DIR/$BINARY_NAME --version 2>/dev/null) || die "installed binary failed verification"
-	[ "$installed_version" = "$expected_version" ] || die "installed binary version mismatch: $installed_version"
-
-	printf 'Installed %s to %s/%s\n' "$expected_version" "$BIN_DIR" "$BINARY_NAME"
+	if [ "$INSTALL_DESKTOP" = 1 ]; then
+		install_desktop_release "$archive_path" "$plain_version"
+	else
+		install_cli_release "$archive_path" "$plain_version"
+	fi
 	case ":${PATH:-}:" in
 	*":$BIN_DIR:"*) ;;
-	*) printf 'Add %s to PATH to run protonman from your shell.\n' "$BIN_DIR" ;;
+	*)
+		if [ "$INSTALL_DESKTOP" = 1 ]; then
+			printf 'Add %s to PATH to run protonman-desktop from your shell.\n' "$BIN_DIR"
+		else
+			printf 'Add %s to PATH to run protonman from your shell.\n' "$BIN_DIR"
+		fi
+		;;
 	esac
 }
 
