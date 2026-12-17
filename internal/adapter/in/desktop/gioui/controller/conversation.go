@@ -1609,6 +1609,31 @@ func expandedPromptBlocked(ok bool, connected bool, busy bool, historyLoading bo
 	}
 }
 
+// cancelPendingQuestionsForNewMessageLocked declines every open question for
+// the session so a newly sent prompt can supersede the questionnaire. The
+// question goroutines finish their own cleanup after receiving the response.
+func (c *controller) cancelPendingQuestionsForNewMessageLocked(sessionID, agentID, reason string) bool {
+	cancelled := false
+	for _, question := range c.state.QuestionInbox {
+		if question.SessionID != sessionID {
+			continue
+		}
+		if agentID != "" && question.AgentID != "" && question.AgentID != agentID {
+			continue
+		}
+		waiter := c.questionWait[question.RequestID]
+		if waiter == nil {
+			continue
+		}
+		select {
+		case waiter <- desktopstate.QuestionResponse{Status: "declined", Answer: reason}:
+			cancelled = true
+		default:
+		}
+	}
+	return cancelled
+}
+
 func (c *controller) SendExpandedPrompt(prompt ExpandedPrompt) string {
 	text := strings.TrimSpace(prompt.DisplayText)
 	if text == "" {
@@ -1644,6 +1669,11 @@ func (c *controller) SendExpandedPrompt(prompt ExpandedPrompt) string {
 	connected := c.connection == ConnectionConnected
 	busy := ok && SessionBusy(session.Status)
 	historyLoading := c.histories[storageKey] == HistoryStateLoading
+	if ok && busy && session.Status == desktopstate.TaskWaitingUser && client != nil && connected && !historyLoading && workspace != "" {
+		if c.cancelPendingQuestionsForNewMessageLocked(sessionID, agentID, "User sent a new message") {
+			busy = false
+		}
+	}
 	if !ok || client == nil || !connected || busy || historyLoading || workspace == "" {
 		reason := "the ACP runtime is unavailable"
 		if client == nil {

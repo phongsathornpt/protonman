@@ -3,6 +3,7 @@
 package shell
 
 import (
+	"slices"
 	"strings"
 
 	"gioui.org/font"
@@ -94,33 +95,228 @@ func (s *Shell) layoutPermissionPanel(gtx layout.Context, state desktopstate.Sta
 	return s.layoutPermissionRequestCard(gtx, state, request)
 }
 
-type questionInteractionState struct {
+type questionItemInteractionState struct {
 	selectedOptions map[string]bool
 	customAnswer    widget.Editor
-	submitButton    widget.Clickable
-	declineButton   widget.Clickable
 	optionButtons   map[string]*widget.Clickable
 }
 
-func (s *Shell) layoutQuestionPanel(gtx layout.Context, state desktopstate.State, request desktopstate.QuestionRequest) layout.Dimensions {
-	if s.questionStates[request.RequestID] == nil {
-		qs := &questionInteractionState{
+type questionInteractionState struct {
+	items          []questionItemInteractionState
+	activeQuestion int
+	collapsed      bool
+	submitButton   widget.Clickable
+	skipButton     widget.Clickable
+	nextButton     widget.Clickable
+	backButton     widget.Clickable
+	collapseButton widget.Clickable
+	closeButton    widget.Clickable
+}
+
+func newQuestionInteractionState(request desktopstate.QuestionRequest) *questionInteractionState {
+	qs := &questionInteractionState{items: make([]questionItemInteractionState, len(request.Questions))}
+	for i, q := range request.Questions {
+		item := questionItemInteractionState{
 			selectedOptions: make(map[string]bool),
+			customAnswer:    widget.Editor{MaxLen: 4096},
 			optionButtons:   make(map[string]*widget.Clickable),
 		}
-		for _, q := range request.Questions {
-			if q.Recommended != "" {
-				qs.selectedOptions[q.Recommended] = true
-			}
+		if q.Recommended != "" {
+			item.selectedOptions[q.Recommended] = true
 		}
+		qs.items[i] = item
+	}
+	return qs
+}
+
+func orderedQuestionOptions(question desktopstate.QuestionItemState) []string {
+	options := slices.Clone(question.Options)
+	if question.Recommended == "" || len(options) == 0 {
+		return options
+	}
+	index := slices.Index(options, question.Recommended)
+	if index <= 0 {
+		return options
+	}
+	ordered := make([]string, 0, len(options))
+	ordered = append(ordered, options[index])
+	ordered = append(ordered, options[:index]...)
+	ordered = append(ordered, options[index+1:]...)
+	return ordered
+}
+
+func (qs *questionInteractionState) clampActive(count int) {
+	if len(qs.items) == 0 {
+		qs.activeQuestion = 0
+		return
+	}
+	if qs.activeQuestion < 0 {
+		qs.activeQuestion = 0
+	}
+	if qs.activeQuestion >= count {
+		qs.activeQuestion = max(0, count-1)
+	}
+}
+
+func (qs *questionInteractionState) previous() {
+	if qs.activeQuestion > 0 {
+		qs.activeQuestion--
+	}
+}
+
+func (qs *questionInteractionState) next(count int) {
+	if qs.activeQuestion < count-1 {
+		qs.activeQuestion++
+	}
+}
+
+func (item *questionItemInteractionState) answer(options []string) (string, []string, bool) {
+	selected := make([]string, 0, len(options))
+	for _, option := range options {
+		if item.selectedOptions[option] {
+			selected = append(selected, option)
+		}
+	}
+	answer := strings.Join(selected, ", ")
+	custom := strings.TrimSpace(item.customAnswer.Text())
+	if custom != "" {
+		if answer != "" {
+			answer += "\n" + custom
+		} else {
+			answer = custom
+		}
+	}
+	return answer, selected, answer != ""
+}
+
+func (qs *questionInteractionState) itemAnswered(index int, question desktopstate.QuestionItemState) bool {
+	if index < 0 || index >= len(qs.items) {
+		return false
+	}
+	_, _, answered := qs.items[index].answer(question.Options)
+	return answered
+}
+
+func (qs *questionInteractionState) allAnswered(questions []desktopstate.QuestionItemState) bool {
+	if len(questions) == 0 || len(questions) != len(qs.items) {
+		return false
+	}
+	for i, q := range questions {
+		if !qs.itemAnswered(i, q) {
+			return false
+		}
+	}
+	return true
+}
+
+func (qs *questionInteractionState) answeredCount(questions []desktopstate.QuestionItemState) int {
+	count := 0
+	for i, q := range questions {
+		if qs.itemAnswered(i, q) {
+			count++
+		}
+	}
+	return count
+}
+
+func (qs *questionInteractionState) selectOption(question desktopstate.QuestionItemState, questionIndex int, option string) {
+	if questionIndex < 0 || questionIndex >= len(qs.items) {
+		return
+	}
+	item := &qs.items[questionIndex]
+	if !question.Multiple {
+		for existing := range item.selectedOptions {
+			delete(item.selectedOptions, existing)
+		}
+		item.selectedOptions[option] = true
+		return
+	}
+	if item.selectedOptions[option] {
+		delete(item.selectedOptions, option)
+	} else {
+		item.selectedOptions[option] = true
+	}
+}
+
+func (qs *questionInteractionState) selectOptionByNumber(question desktopstate.QuestionItemState, questionIndex, number int) bool {
+	options := orderedQuestionOptions(question)
+	if number < 0 || number >= len(options) {
+		return false
+	}
+	qs.selectOption(question, questionIndex, options[number])
+	return true
+}
+
+func (qs *questionInteractionState) response(questions []desktopstate.QuestionItemState) desktopstate.QuestionResponse {
+	if len(questions) == 0 || len(qs.items) != len(questions) {
+		return desktopstate.QuestionResponse{Status: "declined", Answer: "Question unavailable"}
+	}
+	if len(questions) == 1 {
+		answer, selected, _ := qs.items[0].answer(questions[0].Options)
+		return desktopstate.QuestionResponse{
+			Status:          "answered",
+			Answer:          answer,
+			SelectedOptions: selected,
+		}
+	}
+	answers := make([]desktopstate.QuestionAnswerItem, len(questions))
+	for i, q := range questions {
+		answer, selected, _ := qs.items[i].answer(q.Options)
+		answers[i] = desktopstate.QuestionAnswerItem{
+			Question:        q.Question,
+			Answer:          answer,
+			SelectedOptions: selected,
+		}
+	}
+	return desktopstate.QuestionResponse{Status: "answered", Answers: answers}
+}
+
+func (s *Shell) ensureQuestionInteraction(request desktopstate.QuestionRequest) *questionInteractionState {
+	qs := s.questionStates[request.RequestID]
+	if qs == nil || len(qs.items) != len(request.Questions) {
+		qs = newQuestionInteractionState(request)
 		s.questionStates[request.RequestID] = qs
 	}
-	qs := s.questionStates[request.RequestID]
+	return qs
+}
+
+func (s *Shell) declineQuestion(request desktopstate.QuestionRequest) {
+	delete(s.questionStates, request.RequestID)
+	if s.bind.ResolveQuestion != nil {
+		s.bind.ResolveQuestion(request.RequestID, desktopstate.QuestionResponse{
+			Status: "declined",
+			Answer: "User skipped question",
+		})
+	}
+}
+
+func (s *Shell) submitQuestion(request desktopstate.QuestionRequest, qs *questionInteractionState) {
+	delete(s.questionStates, request.RequestID)
+	if s.bind.ResolveQuestion != nil {
+		s.bind.ResolveQuestion(request.RequestID, qs.response(request.Questions))
+	}
+}
+
+func (s *Shell) layoutQuestionPanel(gtx layout.Context, state desktopstate.State, request desktopstate.QuestionRequest) layout.Dimensions {
+	if len(request.Questions) == 0 {
+		return layout.Dimensions{}
+	}
+	qs := s.ensureQuestionInteraction(request)
+	qs.clampActive(len(request.Questions))
+	for i := range request.Questions {
+		for _, option := range request.Questions[i].Options {
+			if qs.items[i].optionButtons[option] == nil {
+				qs.items[i].optionButtons[option] = new(widget.Clickable)
+			}
+		}
+	}
 
 	for {
 		evt, ok := gtx.Event(
 			key.Filter{Name: key.NameReturn},
 			key.Filter{Name: key.NameEscape},
+			key.Filter{Name: key.NameLeftArrow},
+			key.Filter{Name: key.NameRightArrow},
 			key.Filter{Name: "1"}, key.Filter{Name: "2"}, key.Filter{Name: "3"},
 			key.Filter{Name: "4"}, key.Filter{Name: "5"}, key.Filter{Name: "6"},
 			key.Filter{Name: "7"}, key.Filter{Name: "8"}, key.Filter{Name: "9"},
@@ -128,88 +324,56 @@ func (s *Shell) layoutQuestionPanel(gtx layout.Context, state desktopstate.State
 		if !ok {
 			break
 		}
-		if e, ok := evt.(key.Event); ok && e.State == key.Press {
-			if e.Name == key.NameEscape {
-				delete(s.questionStates, request.RequestID)
-				if s.bind.ResolveQuestion != nil {
-					s.bind.ResolveQuestion(request.RequestID, desktopstate.QuestionResponse{
-						Status: "declined",
-						Answer: "User declined to answer",
-					})
-				}
-				break
+		e, ok := evt.(key.Event)
+		if !ok || e.State != key.Press {
+			continue
+		}
+		if e.Name == key.NameEscape {
+			s.declineQuestion(request)
+			break
+		}
+		if qs.collapsed {
+			continue
+		}
+		activeItem := &qs.items[qs.activeQuestion]
+		if gtx.Focused(&activeItem.customAnswer) {
+			continue
+		}
+		switch e.Name {
+		case key.NameLeftArrow:
+			qs.previous()
+		case key.NameRightArrow:
+			qs.next(len(request.Questions))
+		case key.NameReturn:
+			current := request.Questions[qs.activeQuestion]
+			if !qs.itemAnswered(qs.activeQuestion, current) {
+				continue
 			}
-			if e.Name == key.NameReturn && !gtx.Focused(&qs.customAnswer) {
-				hasAnswer := len(qs.selectedOptions) > 0 || strings.TrimSpace(qs.customAnswer.Text()) != ""
-				if hasAnswer {
-					var selected []string
-					for opt, sel := range qs.selectedOptions {
-						if sel {
-							selected = append(selected, opt)
-						}
-					}
-					custom := strings.TrimSpace(qs.customAnswer.Text())
-					answer := strings.Join(selected, ", ")
-					if custom != "" {
-						if answer != "" {
-							answer += "\n" + custom
-						} else {
-							answer = custom
-						}
-					}
-					delete(s.questionStates, request.RequestID)
-					if s.bind.ResolveQuestion != nil {
-						s.bind.ResolveQuestion(request.RequestID, desktopstate.QuestionResponse{
-							Status:          "answered",
-							Answer:          answer,
-							SelectedOptions: selected,
-						})
-					}
-				}
-				break
+			if qs.activeQuestion < len(request.Questions)-1 {
+				qs.next(len(request.Questions))
+			} else if qs.allAnswered(request.Questions) {
+				s.submitQuestion(request, qs)
 			}
-			if !gtx.Focused(&qs.customAnswer) && len(e.Name) == 1 && e.Name[0] >= '1' && e.Name[0] <= '9' {
-				numIdx := int(e.Name[0] - '1')
-				for _, q := range request.Questions {
-					if numIdx < len(q.Options) {
-						opt := q.Options[numIdx]
-						if !q.Multiple {
-							for _, otherOpt := range q.Options {
-								delete(qs.selectedOptions, otherOpt)
-							}
-							qs.selectedOptions[opt] = true
-						} else {
-							if qs.selectedOptions[opt] {
-								delete(qs.selectedOptions, opt)
-							} else {
-								qs.selectedOptions[opt] = true
-							}
-						}
-					}
+		default:
+			if len(e.Name) == 1 && e.Name[0] >= '1' && e.Name[0] <= '9' {
+				number := int(e.Name[0] - '1')
+				question := request.Questions[qs.activeQuestion]
+				options := orderedQuestionOptions(question)
+				if number == len(options) {
+					gtx.Execute(key.FocusCmd{Tag: &activeItem.customAnswer})
+				} else {
+					qs.selectOptionByNumber(question, qs.activeQuestion, number)
 				}
 			}
 		}
 	}
 
-	for _, q := range request.Questions {
-		for _, opt := range q.Options {
-			if qs.optionButtons[opt] == nil {
-				qs.optionButtons[opt] = new(widget.Clickable)
-			}
-			if qs.optionButtons[opt].Clicked(gtx) {
-				if !q.Multiple {
-					for _, otherOpt := range q.Options {
-						delete(qs.selectedOptions, otherOpt)
-					}
-					qs.selectedOptions[opt] = true
-				} else {
-					if qs.selectedOptions[opt] {
-						delete(qs.selectedOptions, opt)
-					} else {
-						qs.selectedOptions[opt] = true
-					}
-				}
-			}
+	activeIndex := qs.activeQuestion
+	activeQuestion := request.Questions[activeIndex]
+	activeItem := &qs.items[activeIndex]
+	for _, option := range activeQuestion.Options {
+		if activeItem.optionButtons[option].Clicked(gtx) {
+			qs.selectOption(activeQuestion, activeIndex, option)
 		}
 	}
 

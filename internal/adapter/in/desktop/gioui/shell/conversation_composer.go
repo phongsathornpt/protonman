@@ -64,15 +64,20 @@ func (s *Shell) composerMentions() []controller.AgentMention {
 func (s *Shell) layoutComposer(gtx layout.Context, session desktopstate.SessionState, snapshot controller.Snapshot) layout.Dimensions {
 	s.pollComposerImageTasks(gtx)
 	busy := controller.SessionBusy(session.Status)
+	questionOpen := activeQuestion(snapshot.State, session.ID, session.AgentID) != nil
+	blockingBusy := busy && !questionOpen
 	connected := sessionConnection(snapshot, session.AgentID) == controller.ConnectionConnected
 	loading := snapshot.HistoryState == controller.HistoryStateLoading
-	canSend := connected && !busy && !loading
+	canSend := connected && !blockingBusy && !loading
 	// History loading disables Send (the controller queues prompts until load
 	// finishes) but must not freeze the editor: drafting can continue while
 	// the transcript loads.
-	canEdit := connected && !busy && !s.settingsComponent.IsOpen()
+	canEdit := connected && !blockingBusy && !s.settingsComponent.IsOpen()
 	compact := gtx.Constraints.Max.X < gtx.Dp(480)
-	helper := composerHelper(compact, busy, loading, connected)
+	helper := composerHelper(compact, blockingBusy, loading, connected)
+	if questionOpen && connected && !loading {
+		helper = "Sending a new message cancels the open question"
+	}
 	s.activeWorkspace = session.Workspace
 	s.conversationUI.Editor().ReadOnly = !canEdit
 	if canEdit {
@@ -164,7 +169,7 @@ func (s *Shell) layoutComposer(gtx layout.Context, session desktopstate.SessionS
 	if compact {
 		outerInset = uikit.Inset{Top: 4, Bottom: 8, Left: 8, Right: 8}
 	}
-	helperImportant := busy || loading || !connected
+	helperImportant := blockingBusy || loading || !connected
 	helperColor := s.theme.Colors.OnSurfaceVariant
 	if helperImportant {
 		if !connected {
@@ -264,7 +269,7 @@ func (s *Shell) layoutComposer(gtx layout.Context, session desktopstate.SessionS
 												}),
 												layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return layout.Spacer{}.Layout(gtx) }),
 												layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-													if busy {
+													if busy && (!questionOpen || !sendable) {
 														return s.layoutComposerActionButton(gtx, s.conversationUI.StopButton(), "Stop", "Stop prompt", connected, true, s.bind.CancelPrompt)
 													}
 													return s.layoutComposerActionButton(gtx, s.conversationUI.SendButton(), "Send", "Send prompt", canSend && sendable, false, func() {
@@ -483,6 +488,12 @@ func (s *Shell) submitComposer(text string) {
 	if reason := s.bind.SendPrompt(expanded); reason != "" {
 		s.composerError = "Prompt not sent · " + reason
 		return
+	}
+	// Sending a fresh prompt supersedes an open questionnaire; the controller
+	// declines its pending request before queueing this turn.
+	if s.activeQuestionRequestID != "" {
+		delete(s.questionStates, s.activeQuestionRequestID)
+		s.activeQuestionRequestID = ""
 	}
 	key := controller.SessionRefStorageKey(desktopstate.SessionRef{AgentID: s.activeSessionAgentID, SessionID: s.activeSessionID})
 	s.setComposerText("")

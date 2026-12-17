@@ -80,6 +80,7 @@ func (s *Shell) syncConversation(state desktopstate.State) {
 	clear(s.runtimeComponent.Widgets().PopoverReasoningButtons)
 	clear(s.runtimeComponent.Widgets().PopoverPermissionModeButtons)
 	clear(s.questionStates)
+	s.activeQuestionRequestID = ""
 	s.permissionButtonRevision = 0
 	s.permissionButtonRevisionSet = false
 	s.mentionStateDirty = true
