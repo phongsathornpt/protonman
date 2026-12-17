@@ -37,17 +37,19 @@ type managedTerminal struct {
 	title     string
 	cwd       string
 
-	mu          sync.Mutex
-	proc        TerminalProcess
-	command     string
-	cols        int
-	rows        int
-	screen      *vtScreen
-	running     bool
-	closed      bool
-	hasExitCode bool
-	exitCode    int
-	revision    uint64
+	mu                 sync.Mutex
+	proc               TerminalProcess
+	command            string
+	cols               int
+	rows               int
+	screen             *vtScreen
+	screenSnap         TerminalScreen
+	screenSnapRevision uint64
+	running            bool
+	closed             bool
+	hasExitCode        bool
+	exitCode           int
+	revision           uint64
 }
 
 // NewTerminals builds a terminal service over the supplied process factory and
@@ -146,6 +148,9 @@ func (t *Terminals) Start(sessionID, cwd, shellPath string, cols, rows int) (Ter
 }
 
 func (t *Terminals) readLoop(term *managedTerminal, proc TerminalProcess) {
+	// Release the PTY master once output ends, including natural shell exits
+	// where the retained terminal snapshot stays available in the list.
+	defer func() { _ = proc.Close() }()
 	buf := make([]byte, t.policy.ReadBufferBytes)
 	for {
 		n, err := proc.Read(buf)
@@ -279,8 +284,9 @@ func (t *Terminals) Kill(id string) error {
 	}
 	term.mu.Lock()
 	proc := term.proc
+	running := term.running
 	term.mu.Unlock()
-	if proc == nil {
+	if proc == nil || !running {
 		return nil
 	}
 	return proc.Kill()
@@ -314,7 +320,7 @@ func (t *Terminals) CloseSession(sessionID string) {
 	sessionID = strings.TrimSpace(sessionID)
 	var closing []*managedTerminal
 	t.mu.Lock()
-	kept := t.order[:0]
+	kept := make([]string, 0, len(t.order))
 	for _, id := range t.order {
 		term := t.terminals[id]
 		if term != nil && term.sessionID == sessionID {
@@ -326,7 +332,7 @@ func (t *Terminals) CloseSession(sessionID string) {
 			kept = append(kept, id)
 		}
 	}
-	t.order = append([]string(nil), kept...)
+	t.order = kept
 	t.mu.Unlock()
 	for _, term := range closing {
 		t.closeTerminal(term)
@@ -347,6 +353,9 @@ func (t *Terminals) CloseAll() {
 		return
 	}
 	t.closed = true
+	// Drop the callback so a closed service cannot retain the UI/controller
+	// graph through the notification closure.
+	t.onChange = nil
 	closing := make([]*managedTerminal, 0, len(t.terminals))
 	for _, id := range t.order {
 		if term := t.terminals[id]; term != nil {
@@ -384,21 +393,15 @@ func (t *Terminals) Snapshot(sessionID string) []TerminalSnapshot {
 	}
 	sessionID = strings.TrimSpace(sessionID)
 	t.mu.Lock()
-	ids := make([]string, 0, len(t.order))
+	terms := make([]*managedTerminal, 0, len(t.order))
 	for _, id := range t.order {
 		if term := t.terminals[id]; term != nil && term.sessionID == sessionID {
-			ids = append(ids, id)
+			terms = append(terms, term)
 		}
 	}
 	t.mu.Unlock()
-	out := make([]TerminalSnapshot, 0, len(ids))
-	for _, id := range ids {
-		t.mu.Lock()
-		term := t.terminals[id]
-		t.mu.Unlock()
-		if term == nil {
-			continue
-		}
+	out := make([]TerminalSnapshot, 0, len(terms))
+	for _, term := range terms {
 		if snap, err := t.terminalSnapshot(term); err == nil {
 			out = append(out, snap)
 		}
@@ -428,21 +431,27 @@ func (t *Terminals) terminalSnapshot(term *managedTerminal) (TerminalSnapshot, e
 	if term.screen == nil || term.closed {
 		return TerminalSnapshot{}, ErrTerminalClosed
 	}
+	if term.screenSnap.Rows == 0 || term.screenSnapRevision != term.revision {
+		term.screenSnap = term.screen.snapshot()
+		term.screenSnapRevision = term.revision
+	}
 	return TerminalSnapshot{
 		ID: term.id, SessionID: term.sessionID,
 		Title: term.title, Command: term.command, Cwd: term.cwd,
 		Running: term.running, HasExitCode: term.hasExitCode, ExitCode: term.exitCode,
 		Cols: term.cols, Rows: term.rows,
 		Revision: term.revision,
-		Screen:   term.screen.snapshot(),
+		Screen:   term.screenSnap,
 	}, nil
 }
 
 func removeOrderID(order []string, id string) []string {
 	for i, candidate := range order {
 		if candidate == id {
+			last := len(order) - 1
 			copy(order[i:], order[i+1:])
-			return order[:len(order)-1]
+			order[last] = ""
+			return order[:last]
 		}
 	}
 	return order

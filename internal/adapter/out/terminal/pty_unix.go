@@ -105,6 +105,8 @@ type ptyProcess struct {
 
 	mu        sync.Mutex
 	killed    bool
+	exited    bool
+	killTimer *time.Timer
 	closeOnce sync.Once
 }
 
@@ -124,7 +126,7 @@ func (p *ptyProcess) Resize(cols, rows int) error {
 
 func (p *ptyProcess) Kill() error {
 	p.mu.Lock()
-	if p.killed || p.cmd == nil || p.cmd.Process == nil {
+	if p.killed || p.exited || p.cmd == nil || p.cmd.Process == nil {
 		p.mu.Unlock()
 		return nil
 	}
@@ -140,10 +142,25 @@ func (p *ptyProcess) Kill() error {
 	if errors.Is(err, syscall.ESRCH) {
 		return nil
 	}
-	time.AfterFunc(runtimepolicy.TerminalKillGrace, func() {
+	if err != nil {
+		return err
+	}
+	timer := time.AfterFunc(runtimepolicy.TerminalKillGrace, func() {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		if p.exited {
+			return
+		}
 		_ = syscall.Kill(-pid, syscall.SIGKILL)
 	})
-	return err
+	p.mu.Lock()
+	if p.exited {
+		timer.Stop()
+	} else {
+		p.killTimer = timer
+	}
+	p.mu.Unlock()
+	return nil
 }
 
 func (p *ptyProcess) Close() error {
@@ -159,6 +176,16 @@ func (p *ptyProcess) Wait() (int, error) {
 		return -1, errors.New("missing process")
 	}
 	err := p.cmd.Wait()
+	// Mark exit before releasing the wait result so a grace timer cannot
+	// escalate to SIGKILL after the process has already been reaped.
+	p.mu.Lock()
+	p.exited = true
+	timer := p.killTimer
+	p.killTimer = nil
+	p.mu.Unlock()
+	if timer != nil {
+		timer.Stop()
+	}
 	if err == nil {
 		return 0, nil
 	}

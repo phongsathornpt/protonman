@@ -3,10 +3,22 @@ package app
 import (
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
+)
+
+const (
+	// maxVTRepliesBytes bounds terminal replies queued for a child process so a
+	// chatty or stuck program cannot grow the reply buffer without limit.
+	maxVTRepliesBytes = 4096
+	// maxCellTextBytes bounds one grapheme cluster stored in a cell. Combining
+	// marks append to the previous cell, so unbounded output could otherwise
+	// grow a single cell indefinitely.
+	maxCellTextBytes = 32
+	// maxCSIParam saturates parsed CSI parameters well above any supported
+	// terminal dimension while keeping conversions fixed-width and bounded.
+	maxCSIParam = 1 << 20
 )
 
 type vtParseState uint8
@@ -249,7 +261,10 @@ func (s *vtScreen) feedEscape(b byte) {
 func (s *vtScreen) reset() {
 	rows := s.rows
 	cols := s.cols
-	*s = *newVTScreen(cols, rows)
+	maxScrollback := s.scrollbackMax
+	next := newVTScreen(cols, rows)
+	next.scrollbackMax = maxScrollback
+	*s = *next
 }
 
 func (s *vtScreen) feedCSI(b byte) {
@@ -280,17 +295,40 @@ func parseCSIParams(raw string) (prefix byte, params []int, intermediates string
 	fields := strings.FieldsFunc(raw, func(r rune) bool { return r == ';' || r == ':' })
 	params = make([]int, 0, len(fields))
 	for _, field := range fields {
-		if field == "" {
-			params = append(params, 0)
-			continue
-		}
-		n, err := strconv.Atoi(field)
-		if err != nil || n < 0 {
-			n = 0
-		}
-		params = append(params, n)
+		params = append(params, parseCSIParam(field))
 	}
 	return prefix, params, intermediates
+}
+
+// parseCSIParam parses one decimal CSI parameter without architecture-sized
+// integer conversion. Empty or non-numeric fields parse as zero (the CSI
+// default), and very large values saturate instead of overflowing.
+func parseCSIParam(field string) int {
+	if field == "" {
+		return 0
+	}
+	n := 0
+	for i := 0; i < len(field); i++ {
+		c := field[i]
+		if c < '0' || c > '9' {
+			return 0
+		}
+		if n >= maxCSIParam {
+			continue
+		}
+		n = n*10 + int(c-'0')
+		if n > maxCSIParam {
+			n = maxCSIParam
+		}
+	}
+	return n
+}
+
+func (s *vtScreen) appendReply(reply string) {
+	if len(s.replies)+len(reply) > maxVTRepliesBytes {
+		return
+	}
+	s.replies = append(s.replies, reply...)
 }
 
 func csiParam(params []int, index, fallback int) int {
@@ -376,12 +414,12 @@ func (s *vtScreen) handleCSI(raw string, final byte) {
 	case 'n':
 		switch csiParam(params, 0, 0) {
 		case 5:
-			s.replies = append(s.replies, 0x1b, '[', '0', 'n')
+			s.appendReply("\x1b[0n")
 		case 6:
-			s.replies = append(s.replies, []byte(fmt.Sprintf("\x1b[%d;%dR", s.cursorY+1, s.cursorX+1))...)
+			s.appendReply(fmt.Sprintf("\x1b[%d;%dR", s.cursorY+1, s.cursorX+1))
 		}
 	case 'c':
-		s.replies = append(s.replies, []byte("\x1b[?1;2c")...)
+		s.appendReply("\x1b[?1;2c")
 	case 's':
 		s.savedX, s.savedY = s.cursorX, s.cursorY
 	case 'u':
@@ -701,7 +739,10 @@ func (s *vtScreen) putRune(r rune) {
 			if cell.Wide == 2 && s.cursorX > 1 {
 				cell = &s.grid[s.cursorY][s.cursorX-2]
 			}
-			cell.Text += string(r)
+			mark := string(r)
+			if len(cell.Text)+len(mark) <= maxCellTextBytes {
+				cell.Text += mark
+			}
 		}
 		return
 	}

@@ -60,6 +60,50 @@ func TestVTScreenClampsExtendedSGRColors(t *testing.T) {
 	}
 }
 
+func TestVTScreenBoundsCombiningMarkCellText(t *testing.T) {
+	screen := newVTScreen(4, 2)
+	screen.feed([]byte("a"))
+	for range 1000 {
+		screen.feed([]byte("\u0301"))
+	}
+	text := screen.grid[0][0].Text
+	if len(text) > maxCellTextBytes {
+		t.Fatalf("combining cell text length = %d, want <= %d", len(text), maxCellTextBytes)
+	}
+	if !strings.HasPrefix(text, "a") {
+		t.Fatalf("combining cell text = %q, want base rune preserved", text)
+	}
+}
+
+func TestVTScreenParsesLargeAndOverflowingCSIParams(t *testing.T) {
+	_, params, _ := parseCSIParams("300;400")
+	if len(params) != 2 || params[0] != 300 || params[1] != 400 {
+		t.Fatalf("parsed params = %v, want [300 400]", params)
+	}
+	_, huge, _ := parseCSIParams("999999999999999999999999")
+	if len(huge) != 1 || huge[0] != maxCSIParam {
+		t.Fatalf("overflow params = %v, want [%d]", huge, maxCSIParam)
+	}
+	if got := parseCSIParam("12x"); got != 0 {
+		t.Fatalf("non-numeric param = %d, want 0", got)
+	}
+	screen := newVTScreen(320, 20)
+	screen.feed([]byte("\x1b[1;300HX"))
+	if got := screen.grid[0][299].Text; got != "X" {
+		t.Fatalf("cursor column 300 placed %q, want X", got)
+	}
+}
+
+func TestVTScreenCapsQueuedReplies(t *testing.T) {
+	screen := newVTScreen(10, 2)
+	for range 2000 {
+		screen.feed([]byte("\x1b[6n"))
+	}
+	if len(screen.replies) > maxVTRepliesBytes {
+		t.Fatalf("queued replies = %d bytes, want <= %d", len(screen.replies), maxVTRepliesBytes)
+	}
+}
+
 func TestVTScreenScrollbackAndAlternateScreen(t *testing.T) {
 	screen := newVTScreen(12, 2)
 	screen.setScrollbackMax(2)
