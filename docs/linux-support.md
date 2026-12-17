@@ -15,3 +15,24 @@ The filesystem and network sandbox paths are now native Go/Linux implementations
 ## Compatibility testing
 
 The published Linux release target is currently amd64. Linux CI should exercise normal Ubuntu, restricted user-namespace environments, real PTY behavior, and a no-`bwrap` path for the native backend. Linux arm64 is future compatibility coverage rather than a currently published release target.
+
+## Desktop app on GNOME
+
+The Linux desktop app is a CGO/GLIBC Gio binary built for amd64. It supports
+GNOME on both Wayland and X11 sessions and requires the standard EGL/OpenGL,
+X11/XKB, and Wayland client libraries at runtime. See
+[`install.md`](install.md) for the Debian/Ubuntu runtime package list.
+
+Linux desktop builds pass the Gio app ID `dev.protonman.desktop` at link time
+(`-X gioui.org/app.ID=dev.protonman.desktop`) so the Wayland app_id and X11
+WM_CLASS match the installed `dev.protonman.desktop` launcher. Release packages
+include `dev.protonman.desktop` and its scalable SVG icon. `install.sh
+--desktop` installs them into `$XDG_DATA_HOME/applications` and
+`$XDG_DATA_HOME/icons/hicolor/scalable/apps` and refreshes the desktop/icon
+caches when the corresponding tools are available.
+
+System appearance follows GNOME's `org.gnome.desktop.interface color-scheme`
+setting through `gsettings`; explicit Catppuccin themes remain available in
+the app settings. For a local developer install from source, use
+`make install-desktop` (it installs the same launcher, runtime, entry, and icon
+on Linux).

@@ -97,13 +97,66 @@ SCRIPT
 	(cd "$release_dir" && sha256sum "$archive" > checksums.txt)
 }
 
+make_desktop_release() {
+	release_dir=$1
+	version=$2
+	os_name=${3:-linux}
+	arch=${4:-amd64}
+	package="$release_dir/package"
+	mkdir -p "$package/libexec"
+	cat > "$package/protonman-desktop-gio" <<SCRIPT
+#!/bin/sh
+if [ "\${1:-}" = "--version" ]; then
+	printf '%s\n' 'Protonman Desktop $version'
+	exit 0
+fi
+exit 0
+SCRIPT
+	cat > "$package/libexec/protonman" <<SCRIPT
+#!/bin/sh
+if [ "\${1:-}" = "--version" ]; then
+	printf '%s\n' 'Protonman $version'
+	exit 0
+fi
+exit 0
+SCRIPT
+	cat > "$package/run.sh" <<'SCRIPT'
+#!/bin/sh
+set -eu
+root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+export PROTONMAN_BINARY="${PROTONMAN_BINARY:-$root/libexec/protonman}"
+exec "$root/protonman-desktop-gio" "$@"
+SCRIPT
+	chmod +x "$package/protonman-desktop-gio" "$package/libexec/protonman" "$package/run.sh"
+	archive="protonman-desktop_${version}_${os_name}_${arch}.tar.gz"
+	if [ "$os_name" = "linux" ]; then
+		cat > "$package/dev.protonman.desktop" <<'DESKTOP'
+[Desktop Entry]
+Type=Application
+Name=Protonman
+Exec=protonman-desktop
+TryExec=protonman-desktop
+Icon=dev.protonman.desktop
+Terminal=false
+StartupWMClass=dev.protonman.desktop
+DESKTOP
+		cat > "$package/dev.protonman.desktop.svg" <<'SVG'
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16" rx="3" fill="#141420"/></svg>
+SVG
+		(cd "$package" && tar -czf "../$archive" protonman-desktop-gio libexec run.sh dev.protonman.desktop dev.protonman.desktop.svg)
+	else
+		(cd "$package" && tar -czf "../$archive" protonman-desktop-gio libexec run.sh)
+	fi
+	(cd "$release_dir" && sha256sum "$archive" > checksums.txt)
+}
+
 run_installer() {
 	fake_bin=$1
 	release_dir=$2
 	home=$3
 	shift 3
 	PATH="$fake_bin:$PATH" FAKE_RELEASE_DIR="$release_dir" HOME="$home" \
-		sh "$INSTALLER" "$@"
+		XDG_DATA_HOME="$home/.local/share" sh "$INSTALLER" "$@"
 }
 
 printf '%s\n' 'test: successful verified install'
@@ -116,6 +169,53 @@ run_installer "$case_dir/bin" "$case_dir/release" "$case_dir/home" \
 	--version v1.2.3 --bin-dir "$case_dir/install" >/dev/null
 [ -x "$case_dir/install/protonman" ] || fail 'installed binary missing'
 [ "$("$case_dir/install/protonman" --version)" = 'Protonman 1.2.3' ] || fail 'installed version mismatch'
+
+printf '%s\n' 'test: successful verified desktop install'
+case_dir="$TEST_ROOT/desktop"
+mkdir -p "$case_dir"
+make_fake_tools "$case_dir/bin"
+make_desktop_release "$case_dir/release" 1.2.3
+mkdir -p "$case_dir/home"
+run_installer "$case_dir/bin" "$case_dir/release" "$case_dir/home" 	--desktop --version v1.2.3 --bin-dir "$case_dir/install" >/dev/null
+[ -x "$case_dir/install/protonman-desktop" ] || fail 'installed desktop launcher missing'
+[ -x "$case_dir/install/protonman-desktop-gio" ] || fail 'installed desktop binary missing'
+[ -x "$case_dir/install/libexec/protonman" ] || fail 'installed bundled runtime missing'
+[ "$("$case_dir/install/protonman-desktop" --version)" = 'Protonman Desktop 1.2.3' ] || fail 'installed desktop version mismatch'
+[ "$("$case_dir/install/libexec/protonman" --version)" = 'Protonman 1.2.3' ] || fail 'installed bundled runtime version mismatch'
+entry="$case_dir/home/.local/share/applications/dev.protonman.desktop"
+icon="$case_dir/home/.local/share/icons/hicolor/scalable/apps/dev.protonman.desktop.svg"
+[ -f "$entry" ] || fail 'GNOME/XDG desktop entry missing'
+[ -f "$icon" ] || fail 'GNOME/XDG desktop icon missing'
+grep -Fq "Exec=\"$case_dir/install/protonman-desktop\"" "$entry" || fail "desktop entry missing quoted Exec: $(cat "$entry")"
+grep -Fq 'StartupWMClass=dev.protonman.desktop' "$entry" || fail 'desktop entry missing StartupWMClass'
+if grep -q '^TryExec=' "$entry"; then
+	fail 'desktop entry kept unresolved TryExec'
+fi
+
+printf '%s\n' 'test: desktop checksum mismatch leaves install untouched'
+case_dir="$TEST_ROOT/desktop-checksum"
+mkdir -p "$case_dir"
+make_fake_tools "$case_dir/bin"
+make_desktop_release "$case_dir/release" 1.2.3
+printf '%s\n' 'deadbeef  protonman-desktop_1.2.3_linux_amd64.tar.gz' > "$case_dir/release/checksums.txt"
+mkdir -p "$case_dir/home"
+if run_installer "$case_dir/bin" "$case_dir/release" "$case_dir/home" 	--desktop --version v1.2.3 --bin-dir "$case_dir/install" >/dev/null 2>&1; then
+	fail 'desktop checksum mismatch unexpectedly succeeded'
+fi
+[ ! -e "$case_dir/install/protonman-desktop" ] || fail 'failed desktop install created launcher'
+
+printf '%s\n' 'test: desktop archive unexpected entry is rejected'
+case_dir="$TEST_ROOT/desktop-layout"
+mkdir -p "$case_dir"
+make_fake_tools "$case_dir/bin"
+make_desktop_release "$case_dir/release" 1.2.3
+printf 'extra\n' > "$case_dir/release/package/extra.txt"
+(cd "$case_dir/release/package" && tar -czf ../protonman-desktop_1.2.3_linux_amd64.tar.gz protonman-desktop-gio libexec run.sh dev.protonman.desktop dev.protonman.desktop.svg extra.txt)
+(cd "$case_dir/release" && sha256sum protonman-desktop_1.2.3_linux_amd64.tar.gz > checksums.txt)
+mkdir -p "$case_dir/home"
+if run_installer "$case_dir/bin" "$case_dir/release" "$case_dir/home" 	--desktop --version v1.2.3 --bin-dir "$case_dir/install" >/dev/null 2>&1; then
+	fail 'desktop archive with unexpected entry succeeded'
+fi
 
 printf '%s\n' 'test: checksum mismatch preserves existing binary'
 case_dir="$TEST_ROOT/checksum"
