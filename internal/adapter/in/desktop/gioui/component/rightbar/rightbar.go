@@ -406,6 +406,7 @@ type Component struct {
 	actionButtons         map[overviewButtonKey]*widget.Clickable
 	copiedAt              map[toolButtonKey]time.Time
 	lastToolCount         int
+	toolsFollowSet        bool
 	terminal              terminalState
 	// Frame scratch buffers reused while laying out one snapshot.
 	toolScratch     []ToolItem
@@ -470,9 +471,14 @@ func (c *Component) LoadState(sessionKey string, state State) {
 	clear(c.toolCopyButtons)
 	clear(c.toolTranscriptButtons)
 	clear(c.terminalRowButtons)
+	clear(c.terminalButtons)
+	clear(c.menuButtons)
+	clear(c.actionButtons)
 	c.overviewList.Position = layout.Position{}
 	c.toolsList.Position = layout.Position{}
 	c.inspectorList.Position = layout.Position{}
+	c.inspectorMemoryList.Position = layout.Position{}
+	c.inspectorSkillsList.Position = layout.Position{}
 	c.resetMenus()
 	c.resetToolsFollow()
 	c.toolScratch = nil
@@ -498,6 +504,7 @@ func (c *Component) SetOpen(open bool) {
 		c.state.UserClosed = true
 		c.state.Expanded = false
 		c.terminal.focused = false
+		c.resetMenus()
 		c.resetToolsFollow()
 	}
 	c.emitChange()
@@ -563,6 +570,7 @@ func (c *Component) setMode(mode string) {
 // the tail because tools arrived while the view was hidden.
 func (c *Component) resetToolsFollow() {
 	c.lastToolCount = 0
+	c.toolsFollowSet = false
 	c.toolsList.ScrollToEnd = false
 }
 
@@ -649,16 +657,36 @@ func (c *Component) pruneSnapshotWidgets(snapshot Snapshot) {
 		}
 	}
 	liveTerminals := len(snapshot.Terminals)
-	if len(c.terminalRowButtons) > liveTerminals+16 {
+	if len(c.terminalRowButtons) > liveTerminals+16 || len(c.menuButtons) > liveTerminals+16 {
 		live := make(map[string]struct{}, liveTerminals)
 		for _, term := range snapshot.Terminals {
 			live[term.ID] = struct{}{}
 		}
-		for id := range c.terminalRowButtons {
-			if _, ok := live[id]; !ok {
-				delete(c.terminalRowButtons, id)
+		if len(c.terminalRowButtons) > liveTerminals+16 {
+			for id := range c.terminalRowButtons {
+				if _, ok := live[id]; !ok {
+					delete(c.terminalRowButtons, id)
+				}
 			}
 		}
+		if len(c.menuButtons) > liveTerminals+16 {
+			for key := range c.menuButtons {
+				if key.kind != menuButtonTerminalSelect && key.kind != menuButtonTerminalAction {
+					continue
+				}
+				if _, ok := live[key.target]; !ok {
+					delete(c.menuButtons, key)
+				}
+			}
+		}
+	}
+	// These maps are keyed by fixed chrome identities or bounded labels, so
+	// any growth past their expected sizes indicates stale state.
+	if len(c.terminalButtons) > 16 {
+		clear(c.terminalButtons)
+	}
+	if len(c.actionButtons) > 128 {
+		clear(c.actionButtons)
 	}
 }
 
@@ -1046,9 +1074,13 @@ func (c *Component) layoutIconButton(gtx layout.Context, chrome Chrome, button *
 
 // helper to display bounded text safely.
 func boundedText(text string, maxRunes int) string {
-	text = strings.ReplaceAll(text, "\r\n", "\n")
-	text = strings.ReplaceAll(text, "\r", "\n")
-	text = strings.ReplaceAll(text, "\t", "    ")
+	if strings.IndexByte(text, '\r') >= 0 {
+		text = strings.ReplaceAll(text, "\r\n", "\n")
+		text = strings.ReplaceAll(text, "\r", "\n")
+	}
+	if strings.IndexByte(text, '\t') >= 0 {
+		text = strings.ReplaceAll(text, "\t", "    ")
+	}
 	if maxRunes <= 0 {
 		return text
 	}

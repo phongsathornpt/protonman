@@ -124,7 +124,8 @@ func TestDraggingPaneSplittersResizesAndClamps(t *testing.T) {
 	}
 	render()
 
-	// The right splitter follows the inspector's left edge and clamps at its minimum.
+	// The right splitter follows the inspector's left edge: dragging left
+	// grows the right pane and clamps at its maximum.
 	inspectorEdge := float32(width - 336)
 	router.Queue(
 		pointer.Event{Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Kind: pointer.Press, Position: f32.Pt(inspectorEdge, 300)},
@@ -132,8 +133,55 @@ func TestDraggingPaneSplittersResizesAndClamps(t *testing.T) {
 		pointer.Event{Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Kind: pointer.Release, Position: f32.Pt(100, 300)},
 	)
 	render()
+	if view.inspectorWidth != uikit.InspectorMaxWidth {
+		t.Fatalf("inspector width after leftward drag = %v, want %v (startX=%v startWidth=%v)", view.inspectorWidth, uikit.InspectorMaxWidth, view.inspectorResizer.startX, view.inspectorResizer.startWidth)
+	}
+	render()
+
+	// Dragging right shrinks the inspector and clamps at its minimum.
+	inspectorEdge = float32(width - gtx.Dp(uikit.InspectorMaxWidth))
+	router.Queue(
+		pointer.Event{Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Kind: pointer.Press, Position: f32.Pt(inspectorEdge, 300)},
+		pointer.Event{Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Kind: pointer.Move, Position: f32.Pt(1300, 300)},
+		pointer.Event{Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Kind: pointer.Release, Position: f32.Pt(1300, 300)},
+	)
+	render()
 	if view.inspectorWidth != uikit.InspectorMinWidth {
-		t.Fatalf("inspector width after clamp = %v, want %v (startX=%v startWidth=%v)", view.inspectorWidth, uikit.InspectorMinWidth, view.inspectorResizer.startX, view.inspectorResizer.startWidth)
+		t.Fatalf("inspector width after rightward drag = %v, want %v", view.inspectorWidth, uikit.InspectorMinWidth)
+	}
+}
+
+// The right-bar splitter is scoped to the main pane; its hit target must not
+// overlay the top bar at the same x coordinate.
+func TestInspectorSplitterDoesNotCaptureTopBar(t *testing.T) {
+	view := New(NewTheme("mocha"), Bindings{})
+	snapshot, _ := layoutTestSession()
+	view.inspectorComponent.SetVisible(true)
+	const width, height = 1360, 800
+	var ops op.Ops
+	var router input.Router
+	gtx := layout.Context{
+		Ops:         &ops,
+		Constraints: layout.Exact(image.Pt(width, height)),
+		Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+		Now:         time.Unix(1, 0),
+		Source:      router.Source(),
+	}
+	render := func() {
+		ops.Reset()
+		gtx.Ops = &ops
+		view.Layout(gtx, snapshot)
+		router.Frame(gtx.Ops)
+	}
+	render()
+	router.Queue(
+		pointer.Event{Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Kind: pointer.Press, Position: f32.Pt(width-336, 8)},
+		pointer.Event{Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Kind: pointer.Move, Position: f32.Pt(600, 8)},
+		pointer.Event{Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Kind: pointer.Release, Position: f32.Pt(600, 8)},
+	)
+	render()
+	if view.inspectorWidth != 0 {
+		t.Fatalf("top-bar drag changed inspector width to %v", view.inspectorWidth)
 	}
 }
 

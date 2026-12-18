@@ -89,6 +89,9 @@ func (s *Shell) syncRightBar(snapshot controller.Snapshot) {
 	if storageKey != s.rightBarSessionKey {
 		s.flushRightBarWidth()
 		s.pruneRightBarToolCounts(snapshot.State)
+		// Projections hold references to the previous session's tool output.
+		// Drop them on switch so inactive sessions do not stay retained.
+		s.rightBarToolCache.Reset()
 		saved := snapshot.RightBarStates[storageKey]
 		state := rightBarStateFromApp(saved)
 		s.rightBarComponent.LoadState(storageKey, state)
@@ -250,8 +253,37 @@ func (s *Shell) revealToolInTranscript(session desktopstate.SessionState, toolID
 	timeline.Position = layout.Position{First: rowIndex}
 }
 
+const maxRightBarToolCacheEntries = 256
+
+type rightBarToolCacheKey struct {
+	sessionKey string
+	itemID     string
+}
+
+type rightBarToolProjection struct {
+	rev              uint64
+	rawStatus        string
+	streaming        bool
+	historical       bool
+	title            string
+	name             string
+	target           string
+	icon             uikit.IconKind
+	normalizedStatus string
+	statusLabel      string
+	output           string
+	derivedOutput    bool
+	isDiff           bool
+	additions        int
+	deletions        int
+	omitted          int
+}
+
 func (s *Shell) rightBarSnapshot(session desktopstate.SessionState, snapshot controller.Snapshot) rightbarcomponent.Snapshot {
-	tools := make([]rightbarcomponent.ToolItem, 0, len(session.Timeline))
+	storageKey := controller.SessionStorageKey(snapshot.State, session.Ref())
+	// Most timeline entries are messages, so over-reserving to the whole
+	// timeline wastes memory on tool-light conversations.
+	tools := make([]rightbarcomponent.ToolItem, 0, min(len(session.Timeline), 32))
 	now := time.Now()
 	for index, item := range session.Timeline {
 		if item.Kind != desktopstate.TimelineTool {
@@ -261,36 +293,7 @@ func (s *Shell) rightBarSnapshot(session desktopstate.SessionState, snapshot con
 		if id == "" {
 			id = fmt.Sprintf("tool:%d", index)
 		}
-		status := normalizeRightBarToolStatus(item.Status)
-		diff := s.toolDiffInfoRev(id, item.Text, item.Rev)
-		output := item.Text
-		target := firstMeaningfulLine(item.Text)
-		if item.Historical {
-			output = historicalToolPreview(item.Text)
-		}
-		isDiff := diff.isDiff && !item.Streaming
-		adds, dels, omitted := 0, 0, 0
-		if isDiff {
-			adds, dels, omitted = diff.additions, diff.deletions, diff.omitted
-			output = strings.Join(diff.preview, "\n")
-			if diff.filename != "" {
-				target = diff.filename
-			}
-		}
-		tools = append(tools, rightbarcomponent.ToolItem{
-			ID:          id,
-			Name:        boundedToolTitle(item.Title),
-			Target:      target,
-			Icon:        toolCategoryIcon(item.Title),
-			Status:      status,
-			StatusLabel: humanToolStatus(item.Status),
-			Duration:    toolDurationLabel(item, now),
-			Output:      output,
-			IsDiff:      isDiff,
-			Additions:   adds,
-			Deletions:   dels,
-			Omitted:     omitted,
-		})
+		tools = append(tools, s.rightBarToolItem(storageKey, id, item, now))
 	}
 	summary := inspectorSummarySnapshot(session, snapshot)
 	skillsActive := 0
@@ -313,14 +316,95 @@ func (s *Shell) rightBarSnapshot(session desktopstate.SessionState, snapshot con
 		SkillsActive:    skillsActive,
 		SkillsTotal:     len(session.Skills),
 	}
-	storageKey := controller.SessionStorageKey(snapshot.State, session.Ref())
 	return rightbarcomponent.Snapshot{
-		SessionKey:    storageKey,
-		Ready:         true,
-		Tools:         tools,
-		Terminals:     snapshot.Terminals,
-		TerminalError: snapshot.TerminalError,
-		Inspector:     inspector,
+		SessionKey:       storageKey,
+		Ready:            true,
+		Tools:            tools,
+		Terminals:        snapshot.Terminals,
+		TerminalError:    snapshot.TerminalError,
+		ActiveTerminalID: snapshot.TerminalActiveID,
+		Inspector:        inspector,
+	}
+}
+
+// rightBarToolItem projects one timeline tool. Items with a reducer-assigned
+// Rev reuse their immutable projection across frames; only the live duration
+// is recomputed. Unversioned items always project fresh.
+func (s *Shell) rightBarToolItem(storageKey, id string, item desktopstate.TimelineItem, now time.Time) rightbarcomponent.ToolItem {
+	key := rightBarToolCacheKey{sessionKey: storageKey, itemID: id}
+	projection, ok := s.rightBarToolCache.Get(key)
+	if item.Rev == 0 || !ok ||
+		projection.rev != item.Rev ||
+		projection.rawStatus != item.Status ||
+		projection.streaming != item.Streaming ||
+		projection.historical != item.Historical ||
+		projection.title != item.Title {
+		projection = s.buildRightBarToolProjection(id, item)
+		if item.Rev != 0 {
+			s.rightBarToolCache.Put(key, projection)
+		}
+	}
+	output := item.Text
+	if projection.derivedOutput {
+		output = projection.output
+	}
+	return rightbarcomponent.ToolItem{
+		ID:          id,
+		Name:        projection.name,
+		Target:      projection.target,
+		Icon:        projection.icon,
+		Status:      projection.normalizedStatus,
+		StatusLabel: projection.statusLabel,
+		Duration:    toolDurationLabel(item, projection.normalizedStatus, now),
+		Output:      output,
+		IsDiff:      projection.isDiff,
+		Additions:   projection.additions,
+		Deletions:   projection.deletions,
+		Omitted:     projection.omitted,
+	}
+}
+
+func (s *Shell) buildRightBarToolProjection(id string, item desktopstate.TimelineItem) rightBarToolProjection {
+	status := normalizeRightBarToolStatus(item.Status)
+	diff := s.toolDiffInfoRev(id, item.Text, item.Rev)
+	target := firstMeaningfulLine(item.Text)
+	output := ""
+	derivedOutput := false
+	if item.Historical {
+		output = strings.Clone(historicalToolPreview(item.Text))
+		derivedOutput = true
+	}
+	isDiff := diff.isDiff && !item.Streaming
+	adds, dels, omitted := 0, 0, 0
+	if isDiff {
+		adds, dels, omitted = diff.additions, diff.deletions, diff.omitted
+		// Join once per cached projection instead of every frame.
+		output = strings.Join(diff.preview, "\n")
+		derivedOutput = true
+		if diff.filename != "" {
+			target = diff.filename
+		}
+	}
+	// Cached projections outlive the frame that built them. Clone string
+	// fields that may be substrings of large tool output so a cache hit does
+	// not pin the full text after the tool leaves the timeline.
+	return rightBarToolProjection{
+		rev:              item.Rev,
+		rawStatus:        item.Status,
+		streaming:        item.Streaming,
+		historical:       item.Historical,
+		title:            strings.Clone(item.Title),
+		name:             strings.Clone(boundedToolTitle(item.Title)),
+		target:           strings.Clone(target),
+		icon:             toolCategoryIcon(item.Title),
+		normalizedStatus: status,
+		statusLabel:      humanToolStatus(item.Status),
+		output:           output,
+		derivedOutput:    derivedOutput,
+		isDiff:           isDiff,
+		additions:        adds,
+		deletions:        dels,
+		omitted:          omitted,
 	}
 }
 
@@ -365,13 +449,13 @@ func firstMeaningfulLine(text string) string {
 	return ""
 }
 
-func toolDurationLabel(item desktopstate.TimelineItem, now time.Time) string {
+func toolDurationLabel(item desktopstate.TimelineItem, normalizedStatus string, now time.Time) string {
 	if item.StartedAt.IsZero() {
 		return ""
 	}
 	end := item.FinishedAt
 	if end.IsZero() {
-		if normalizeRightBarToolStatus(item.Status) != "running" {
+		if normalizedStatus != "running" {
 			return ""
 		}
 		end = now

@@ -80,6 +80,7 @@ type Shell struct {
 	transcriptCache              transcriptRowsCache
 	conversationThinkingCache    uikit.BoundedCache[conversationCacheKey, thinkingParseCacheEntry]
 	toolDiffCache                uikit.BoundedCache[string, toolDiffCacheEntry]
+	rightBarToolCache            uikit.BoundedCache[rightBarToolCacheKey, rightBarToolProjection]
 	numberedTextCache            uikit.BoundedCache[conversationCacheKey, toolTextCacheEntry]
 	inspectorComponent           *inspectorcomponent.Component
 	rightBarComponent            *rightbarcomponent.Component
@@ -207,6 +208,7 @@ func New(theme *Theme, bind Bindings) *Shell {
 		conversationThinkingButtons:  make(map[conversationCacheKey]*widget.Clickable),
 		conversationThinkingCache:    uikit.NewBoundedCache[conversationCacheKey, thinkingParseCacheEntry](maxThinkingParseCacheEntries),
 		toolDiffCache:                uikit.NewBoundedCache[string, toolDiffCacheEntry](maxToolDiffCacheEntries),
+		rightBarToolCache:            uikit.NewBoundedCache[rightBarToolCacheKey, rightBarToolProjection](maxRightBarToolCacheEntries),
 		numberedTextCache:            uikit.NewBoundedCache[conversationCacheKey, toolTextCacheEntry](maxToolDiffCacheEntries),
 		conversationDescriptions:     uikit.NewBoundedCache[conversationCacheKey, descriptionCacheEntry](maxConversationDescriptionCacheEntries),
 		permissionButtons:            make(map[string]map[string]*widget.Clickable),
@@ -413,6 +415,7 @@ func (s *Shell) SetTheme(theme *Theme) {
 	s.conversationDescriptions.Reset()
 	s.numberedTextCache.Reset()
 	s.toolDiffCache.Reset()
+	s.rightBarToolCache.Reset()
 	s.onSetThemeNow(theme)
 }
 
@@ -462,7 +465,7 @@ func (s *Shell) Layout(gtx layout.Context, snapshot controller.Snapshot) layout.
 
 	dims := layout.Flex{Axis: layout.Horizontal}.Layout(gtx, children...)
 	if !s.settingsComponent.IsOpen() && !s.sidebarData.HasDeleteTarget() {
-		s.layoutPaneResizers(gtx, panes, windowWidth, dims.Size.Y)
+		s.layoutSidebarResizer(gtx, panes, windowWidth, dims.Size.Y)
 	}
 	s.maybePersistRightBarWidth(gtx)
 	if s.sidebarData.HasDeleteTarget() {
@@ -526,7 +529,7 @@ func (s *Shell) layoutMainWithPanes(gtx layout.Context, snapshot controller.Snap
 	if rightBarWidth <= 0 {
 		rightBarWidth = rightbarcomponent.PanelWidth
 	}
-	return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
+	dims := layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			return s.layoutConversationPane(gtx, session, snapshot)
 		}),
@@ -537,6 +540,10 @@ func (s *Shell) layoutMainWithPanes(gtx layout.Context, snapshot controller.Snap
 			return s.layoutRightBarFixed(gtx, session, snapshot, rightBarWidth, false)
 		}),
 	)
+	if !s.settingsComponent.IsOpen() && !s.sidebarData.HasDeleteTarget() {
+		s.layoutInspectorResizer(gtx, panes, windowWidth, dims.Size.Y)
+	}
+	return dims
 }
 
 func (s *Shell) layoutConversationPane(gtx layout.Context, session desktopstate.SessionState, snapshot controller.Snapshot) layout.Dimensions {

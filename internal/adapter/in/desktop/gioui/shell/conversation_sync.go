@@ -71,6 +71,7 @@ func (s *Shell) syncConversation(state desktopstate.State) {
 	clear(s.activityPageAll)
 	clear(s.activityButtons)
 	s.toolDiffCache.Reset()
+	s.rightBarToolCache.Reset()
 	clear(s.permissionButtons)
 	clear(s.permissionCopiedAt)
 	clear(s.toolExpanded)
