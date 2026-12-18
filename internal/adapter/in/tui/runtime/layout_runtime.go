@@ -6,6 +6,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/reasoningpolicy"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/state/runtimeui"
 	tuihistory "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/history"
@@ -192,7 +193,19 @@ func (m *bubbleModel) computeLiveView() string {
 			if frame.paneGap {
 				parts = append(parts, "")
 			}
-			parts = append(parts, frame.top)
+			topText := frame.top
+			if m.layout.height > 0 {
+				used := 0
+				for _, p := range parts {
+					used += strings.Count(p, "\n") + 1
+				}
+				footerReserve := 0
+				if frame.footer != "" {
+					footerReserve = strings.Count(frame.footer, "\n") + 1
+				}
+				topText = pinPaneFooterToBottom(topText, max(1, m.layout.height-used-footerReserve))
+			}
+			parts = append(parts, topText)
 		}
 		if frame.footer != "" {
 			parts = append(parts, frame.footer)
@@ -215,6 +228,34 @@ func (m *bubbleModel) computeLiveView() string {
 		}
 		return result
 	}
+	if top != nil && top.ID() == providerViewID && m.layout.height > 0 && m.layout.width > 0 {
+		// Keep provider editor blocking (swallows shortcuts/hides composer) while
+		// anchoring its form left-aligned below the header and pinning its footer.
+		parts = make([]string, 0, 5)
+		if frame.header != "" {
+			parts = append(parts, frame.header)
+		}
+		if frame.divider != "" {
+			parts = append(parts, frame.divider)
+		}
+		if frame.top != "" {
+			used := 0
+			for _, p := range parts {
+				used += strings.Count(p, "\n") + 1
+			}
+			// Leave one calm breathing row below the header rule when space permits.
+			if m.layout.height-used > 6 {
+				parts = append(parts, "")
+				used++
+			}
+			parts = append(parts, pinPaneFooterToBottom(frame.top, max(1, m.layout.height-used)))
+		}
+		lines := strings.Split(strings.Join(parts, "\n"), "\n")
+		if len(lines) > m.layout.height {
+			lines = lines[:m.layout.height]
+		}
+		return textview.FitLineGrid(lines, m.layout.width, m.layout.height)
+	}
 	if top != nil && top.PresentationMode() == paneBelowComposer {
 		if frame.composer != "" {
 			parts = append(parts, frame.composer)
@@ -236,6 +277,25 @@ func (m *bubbleModel) computeLiveView() string {
 		parts = append(parts, frame.footer)
 	}
 	return strings.Join(parts, "\n")
+}
+
+func pinPaneFooterToBottom(top string, availableRows int) string {
+	lines := strings.Split(top, "\n")
+	for len(lines) > 0 && strings.TrimSpace(ansi.Strip(lines[len(lines)-1])) == "" {
+		lines = lines[:len(lines)-1]
+	}
+	if len(lines) < 2 || availableRows <= len(lines) {
+		return strings.Join(lines, "\n")
+	}
+	last := lines[len(lines)-1]
+	body := lines[:len(lines)-1]
+	out := make([]string, 0, availableRows)
+	out = append(out, body...)
+	for len(out) < availableRows-1 {
+		out = append(out, "")
+	}
+	out = append(out, last)
+	return strings.Join(out, "\n")
 }
 
 func (m *bubbleModel) invalidateViewportView() {

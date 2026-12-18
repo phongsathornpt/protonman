@@ -760,9 +760,9 @@ func providerEditorPaneState(state providerPaneState) providerpane.ProviderEdito
 }
 
 func renderProviderModal(ctx paneRenderContext, border color.Color, rows []string) string {
-	return renderBlockingSettingsCard(ctx, border, rows)
+	return renderWideSettingsCard(ctx, border, rows)
 }
 
 func providerModalContentWidth(ctx paneRenderContext) int {
-	return settingsCardInnerWidth(ctx)
+	return wideSettingsCardInnerWidth(ctx)
 }

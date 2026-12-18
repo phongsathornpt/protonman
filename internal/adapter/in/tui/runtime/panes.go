@@ -3,6 +3,8 @@ package runtime
 import (
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -11,13 +13,17 @@ import (
 	"charm.land/bubbles/v2/list"
 	tea "charm.land/bubbletea/v2"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/paneutil"
+	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/reasoningpolicy"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/state/agentui"
+	tuihistory "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/history"
 	panecommon "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/pane/common"
+	contextpane "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/pane/context"
 	tuistyle "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/style"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/textview"
 	"github.com/phongsathornpt/protonman/internal/adapter/out/model"
 	"github.com/phongsathornpt/protonman/internal/app"
 	"github.com/phongsathornpt/protonman/internal/core/permission"
+	"github.com/phongsathornpt/protonman/internal/platform/appdirs"
 )
 
 // --- Shortcuts Pane ---
@@ -854,5 +860,163 @@ func (m *bubbleModel) reloadSessionResumePane() {
 	}
 	reloaded := m.loadSessionResumePane()
 	*view = *reloaded
+	m.requestRelayout()
+}
+
+// --- Context Usage Pane (/context) ---
+
+const contextViewID = "context"
+
+type contextPaneView struct {
+	snapshot     contextpane.Snapshot
+	scrollOffset int
+}
+
+func (*contextPaneView) ID() string                             { return contextViewID }
+func (*contextPaneView) PresentationMode() panePresentationMode { return paneBelowComposer }
+
+func (m *bubbleModel) activeContextWindow() int {
+	if m == nil {
+		return 0
+	}
+	if m.runner != nil {
+		if w := app.ModelContextWindow(m.runner); w > 0 {
+			return w
+		}
+	}
+	if rm, ok := m.activeRemoteModel(); ok {
+		resolved := model.ResolveRemoteMetadata(m.activeProvider, rm)
+		if resolved.Profile.ContextWindow > 0 {
+			return resolved.Profile.ContextWindow
+		}
+	}
+	return 0
+}
+
+func (m *bubbleModel) buildContextUsageSnapshot() contextpane.Snapshot {
+	snap := contextpane.Snapshot{
+		ModelLabel:     strings.TrimSpace(m.activeModel),
+		ReasoningLabel: reasoningpolicy.EffortLabel(m.reasoningEffort),
+		WindowTokens:   m.activeContextWindow(),
+	}
+	if snap.ModelLabel == "" {
+		snap.ModelLabel = "unconfigured model"
+	}
+	if snap.WindowTokens > 0 {
+		snap.CompactThreshold = (snap.WindowTokens * contextpane.CompactPct) / 100
+	}
+
+	if m.historyState != nil {
+		accumulate := func(cell tuihistory.HistoryCell) {
+			if cell == nil {
+				return
+			}
+			switch c := cell.(type) {
+			case *tuihistory.UserCell:
+				snap.UserTokens += contextpane.EstimateTokens(c.Text)
+			case tuihistory.UserCell:
+				snap.UserTokens += contextpane.EstimateTokens(c.Text)
+			case *tuihistory.AssistantCell:
+				snap.AssistantTokens += contextpane.EstimateTokens(c.Text)
+			case *tuihistory.ReasoningCell:
+				if c.TokenCount > 0 {
+					snap.AssistantTokens += c.TokenCount
+				} else {
+					snap.AssistantTokens += contextpane.EstimateTokens(c.Content)
+				}
+			case *tuihistory.ToolCell:
+				snap.ToolTokens += contextpane.EstimateTokens(c.Name) + contextpane.EstimateTokens(c.Body) + contextpane.EstimateTokens(c.Stdout) + contextpane.EstimateTokens(c.Stderr)
+			case *tuihistory.HistoricalToolCell:
+				snap.ToolTokens += contextpane.EstimateTokens(c.Name) + contextpane.EstimateTokens(c.Text)
+			case *tuihistory.ExecCell:
+				snap.ToolTokens += contextpane.EstimateTokens(c.Command) + contextpane.EstimateTokens(c.Body) + contextpane.EstimateTokens(c.Stdout) + contextpane.EstimateTokens(c.Stderr)
+			case *tuihistory.PatchCell:
+				snap.ToolTokens += contextpane.EstimateTokens(c.Summary) + contextpane.EstimateTokens(c.Body) + contextpane.EstimateTokens(c.Diff)
+			case *tuihistory.AgentRunCell:
+				snap.ToolTokens += contextpane.EstimateTokens(c.Task) + contextpane.EstimateTokens(c.Summary)
+			}
+		}
+		for _, cell := range m.historyState.Cells() {
+			accumulate(cell)
+		}
+		accumulate(m.historyState.Active())
+	}
+
+	snap.UsedTokens = snap.UserTokens + snap.AssistantTokens + snap.ToolTokens
+	if snap.WindowTokens > 0 {
+		snap.FreeTokens = max(0, snap.WindowTokens-snap.UsedTokens)
+	}
+	snap.SystemItems = m.discoverSystemContextItems()
+	return snap
+}
+
+func (m *bubbleModel) discoverSystemContextItems() []string {
+	var items []string
+	if wd := strings.TrimSpace(m.workDir); wd != "" {
+		if info, err := os.Stat(filepath.Join(wd, "AGENTS.md")); err == nil && !info.IsDir() {
+			items = append(items, "AGENTS.md")
+		}
+		if info, err := os.Stat(filepath.Join(wd, ".protonman", "config.json")); err == nil && !info.IsDir() {
+			if m.projectTrusted {
+				items = append(items, ".protonman/config.json")
+			} else {
+				items = append(items, ".protonman/config.json (untrusted)")
+			}
+		}
+	}
+	if dirs, err := appdirs.Resolve(""); err == nil && strings.TrimSpace(dirs.Root) != "" {
+		notes := filepath.Join(dirs.Root, "memory", "workspace-notes.md")
+		if info, err := os.Stat(notes); err == nil && !info.IsDir() {
+			items = append(items, filepath.Join(appdirs.UserMemoryDisplay(), "workspace-notes.md"))
+		}
+	}
+	if m.skills != nil {
+		if active := len(m.skills.ActiveSkills()); active > 0 {
+			items = append(items, fmt.Sprintf("~/.protonman/skills/ (%d active)", active))
+		}
+	}
+	if goal := strings.TrimSpace(m.activeGoal); goal != "" {
+		items = append(items, "Active goal: "+truncateWithEllipsis(goal, 64))
+	}
+	if len(items) == 0 {
+		items = append(items, "No optional workspace context files detected")
+	}
+	return items
+}
+
+func (v *contextPaneView) Render(ctx paneRenderContext) string {
+	return renderModalRows(ctx, panecommon.ToneColor(panecommon.ToneAssistant), contextpane.RenderRows(v.snapshot, ctx.width, ctx.height, v.scrollOffset))
+}
+
+func (v *contextPaneView) HandlePaneKey(ctx paneRenderContext, message tea.KeyPressMsg) paneKeyResult {
+	switch {
+	case key.Matches(message, paneutil.Keys.Close, paneutil.Keys.Confirm) || message.String() == "q":
+		return paneKeyResult{handled: true, action: paneAction{kind: paneActionClose, paneID: contextViewID}}
+	case message.String() == "up" || message.String() == "k":
+		v.scrollOffset = max(0, v.scrollOffset-1)
+		return paneKeyResult{handled: true}
+	case message.String() == "down" || message.String() == "j":
+		v.scrollOffset++
+		return paneKeyResult{handled: true}
+	case message.String() == "pgup":
+		v.scrollOffset = max(0, v.scrollOffset-max(1, ctx.height/3))
+		return paneKeyResult{handled: true}
+	case message.String() == "pgdown":
+		v.scrollOffset += max(1, ctx.height/3)
+		return paneKeyResult{handled: true}
+	case message.String() == "home":
+		v.scrollOffset = 0
+		return paneKeyResult{handled: true}
+	}
+	return paneKeyResult{handled: true}
+}
+
+func (m *bubbleModel) openContextPane() {
+	if m.panes.bottom.has(contextViewID) {
+		m.panes.bottom.remove(contextViewID)
+		m.requestRelayout()
+		return
+	}
+	m.panes.bottom.push(&contextPaneView{snapshot: m.buildContextUsageSnapshot()})
 	m.requestRelayout()
 }

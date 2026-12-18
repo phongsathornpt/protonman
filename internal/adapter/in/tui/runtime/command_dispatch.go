@@ -48,6 +48,8 @@ func (m *bubbleModel) executeCommand(line string) tea.Cmd {
 		return m.executeProviderCommand(line, cmd.Name)
 	case cmdpolicy.KindAgents:
 		return m.openAgentsPane()
+	case cmdpolicy.KindContext:
+		m.openContextPane()
 	case cmdpolicy.KindCall:
 		return m.startCall(cmd.Parts)
 	case cmdpolicy.KindQuit:
