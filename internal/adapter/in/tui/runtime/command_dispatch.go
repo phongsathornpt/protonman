@@ -56,6 +56,10 @@ func (m *bubbleModel) executeCommand(line string) tea.Cmd {
 		m.openContextPane()
 	case cmdpolicy.KindMCP:
 		m.openMCPPane()
+	case cmdpolicy.KindDiff:
+		m.openDiffPane()
+	case cmdpolicy.KindArtifact:
+		m.openArtifactPane()
 	case cmdpolicy.KindCall:
 		return m.startCall(cmd.Parts)
 	case cmdpolicy.KindQuit:
@@ -132,6 +136,9 @@ func (m *bubbleModel) handleGoalCommand(argument string) tea.Cmd {
 			return nil
 		}
 		m.appendMuted("goal cleared")
+		return nil
+	case "review":
+		m.openGoalPlanPane()
 		return nil
 	default:
 		if m.busy {

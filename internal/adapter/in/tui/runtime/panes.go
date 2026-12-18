@@ -1,11 +1,14 @@
 package runtime
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -16,8 +19,11 @@ import (
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/reasoningpolicy"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/state/agentui"
 	tuihistory "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/history"
+	artifactpane "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/pane/artifact"
 	panecommon "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/pane/common"
 	contextpane "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/pane/context"
+	diffpane "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/pane/diff"
+	goalplanpane "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/pane/goalplan"
 	mcppane "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/pane/mcp"
 	permissionpane "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/pane/permission"
 	tuistyle "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/style"
@@ -1391,6 +1397,550 @@ func (m *bubbleModel) openPermissionRulesPane() {
 			return nil
 		},
 		refresh: m.currentPermissionRules,
+	})
+	m.requestRelayout()
+}
+
+// --- Diff Review Pane (/diff) ---
+
+const diffViewID = "diff"
+
+type diffPaneView struct {
+	tab          diffpane.Tab
+	files        []diffpane.FileSummary
+	selected     int
+	scrollOffset int
+	commenting   bool
+	commentDraft string
+	statusNote   string
+	errorNote    string
+	loadTab      func(diffpane.Tab) ([]diffpane.FileSummary, error)
+	onComment    func(path, comment string)
+}
+
+func (*diffPaneView) ID() string                             { return diffViewID }
+func (*diffPaneView) PresentationMode() panePresentationMode { return paneBelowComposer }
+
+func runReadOnlyGit(workDir string, args ...string) (string, error) {
+	if strings.TrimSpace(workDir) == "" {
+		return "", fmt.Errorf("workspace directory unavailable")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd.Dir = workDir
+	out, err := cmd.Output()
+	if err != nil {
+		return "", err
+	}
+	return string(out), nil
+}
+
+func parseGitNumstat(output string) []diffpane.FileSummary {
+	var files []diffpane.FileSummary
+	for _, line := range strings.Split(strings.TrimSpace(output), "\n") {
+		if line == "" {
+			continue
+		}
+		parts := strings.SplitN(line, "\t", 3)
+		if len(parts) < 3 {
+			continue
+		}
+		adds, _ := strconv.Atoi(parts[0])
+		dels, _ := strconv.Atoi(parts[1])
+		files = append(files, diffpane.FileSummary{
+			Status:    "M",
+			Path:      parts[2],
+			Additions: adds,
+			Deletions: dels,
+		})
+	}
+	return files
+}
+
+func (m *bubbleModel) loadDiffTab(tab diffpane.Tab) ([]diffpane.FileSummary, error) {
+	switch tab {
+	case diffpane.TabPerTurn:
+		if m.historyState == nil {
+			return nil, nil
+		}
+		var out []diffpane.FileSummary
+		for _, cell := range m.historyState.Cells() {
+			if pc, ok := cell.(*tuihistory.PatchCell); ok && pc != nil {
+				path := pc.Summary
+				if len(pc.Paths) > 0 {
+					path = pc.Paths[0]
+				}
+				out = append(out, diffpane.FileSummary{
+					Status:    "M",
+					Path:      path,
+					Additions: pc.Additions,
+					Deletions: pc.Deletions,
+					Patch:     pc.Diff,
+				})
+			}
+		}
+		return out, nil
+	case diffpane.TabCommits:
+		raw, err := runReadOnlyGit(m.workDir, "log", "-n", "8", "--oneline")
+		if err != nil {
+			return nil, err
+		}
+		var out []diffpane.FileSummary
+		for _, line := range strings.Split(strings.TrimSpace(raw), "\n") {
+			if line == "" {
+				continue
+			}
+			hash, msg, _ := strings.Cut(line, " ")
+			patch, _ := runReadOnlyGit(m.workDir, "show", "--stat", "--no-color", hash)
+			out = append(out, diffpane.FileSummary{
+				Status: hash[:min(7, len(hash))],
+				Path:   msg,
+				Patch:  strings.TrimSpace(patch),
+			})
+		}
+		return out, nil
+	default:
+		raw, err := runReadOnlyGit(m.workDir, "diff", "--numstat", "--no-color")
+		if err != nil {
+			return nil, err
+		}
+		files := parseGitNumstat(raw)
+		for i := range files {
+			if i >= 6 {
+				break
+			}
+			patch, pErr := runReadOnlyGit(m.workDir, "diff", "--no-color", "-U2", "--", files[i].Path)
+			if pErr == nil {
+				lines := strings.Split(strings.TrimSpace(patch), "\n")
+				if len(lines) > 24 {
+					lines = lines[:24]
+				}
+				files[i].Patch = strings.Join(lines, "\n")
+			}
+		}
+		return files, nil
+	}
+}
+
+func (v *diffPaneView) Render(ctx paneRenderContext) string {
+	return renderWideSettingsCard(ctx, panecommon.ToneColor(panecommon.ToneAssistant), diffpane.RenderRows(diffpane.Snapshot{
+		Width:        ctx.width,
+		Height:       ctx.height,
+		ActiveTab:    v.tab,
+		Files:        v.files,
+		Selected:     v.selected,
+		ScrollOffset: v.scrollOffset,
+		Commenting:   v.commenting,
+		CommentDraft: v.commentDraft,
+		StatusNote:   v.statusNote,
+		ErrorNote:    v.errorNote,
+	}))
+}
+
+func (v *diffPaneView) switchTab(next diffpane.Tab) {
+	v.tab = next
+	v.selected = 0
+	v.scrollOffset = 0
+	v.statusNote = ""
+	v.errorNote = ""
+	if v.loadTab != nil {
+		files, err := v.loadTab(next)
+		if err != nil {
+			v.files = nil
+			v.errorNote = err.Error()
+		} else {
+			v.files = files
+		}
+	}
+}
+
+func (v *diffPaneView) HandlePaneKey(ctx paneRenderContext, message tea.KeyPressMsg) paneKeyResult {
+	if v.commenting {
+		switch message.Code {
+		case tea.KeyEscape:
+			v.commenting = false
+			v.commentDraft = ""
+			return paneKeyResult{handled: true}
+		case tea.KeyEnter:
+			text := strings.TrimSpace(v.commentDraft)
+			if text != "" && len(v.files) > 0 && v.onComment != nil {
+				sel := min(max(0, v.selected), len(v.files)-1)
+				v.onComment(v.files[sel].Path, text)
+				v.statusNote = "Review comment inserted into composer for " + v.files[sel].Path
+			}
+			v.commenting = false
+			v.commentDraft = ""
+			return paneKeyResult{handled: true, action: paneAction{kind: paneActionClose, paneID: diffViewID}}
+		case tea.KeyBackspace:
+			if r := []rune(v.commentDraft); len(r) > 0 {
+				v.commentDraft = string(r[:len(r)-1])
+			}
+			return paneKeyResult{handled: true}
+		default:
+			if message.Text != "" {
+				v.commentDraft += message.Text
+			} else if message.Code == tea.KeySpace {
+				v.commentDraft += " "
+			}
+			return paneKeyResult{handled: true}
+		}
+	}
+	switch message.String() {
+	case "esc", "q":
+		return paneKeyResult{handled: true, action: paneAction{kind: paneActionClose, paneID: diffViewID}}
+	case "left", "h":
+		v.switchTab((v.tab + 2) % 3)
+		return paneKeyResult{handled: true}
+	case "right", "l", "tab":
+		v.switchTab((v.tab + 1) % 3)
+		return paneKeyResult{handled: true}
+	case "up", "k":
+		if v.selected > 0 {
+			v.selected--
+		}
+		return paneKeyResult{handled: true}
+	case "down", "j":
+		if v.selected < len(v.files)-1 {
+			v.selected++
+		}
+		return paneKeyResult{handled: true}
+	case "pgup":
+		v.scrollOffset = max(0, v.scrollOffset-max(1, ctx.height/3))
+		return paneKeyResult{handled: true}
+	case "pgdown":
+		v.scrollOffset += max(1, ctx.height/3)
+		return paneKeyResult{handled: true}
+	case "c":
+		if len(v.files) > 0 {
+			v.commenting = true
+			v.commentDraft = ""
+		}
+		return paneKeyResult{handled: true}
+	}
+	return paneKeyResult{handled: true}
+}
+
+func (m *bubbleModel) openDiffPane() {
+	if m.panes.bottom.has(diffViewID) {
+		m.panes.bottom.remove(diffViewID)
+		m.requestRelayout()
+		return
+	}
+	pv := &diffPaneView{
+		loadTab: m.loadDiffTab,
+		onComment: func(path, comment string) {
+			if m.panes.bottom != nil && m.panes.bottom.prompt() != nil {
+				m.panes.bottom.prompt().SetValue(fmt.Sprintf("Review feedback on %s: %s", path, comment))
+			}
+		},
+	}
+	pv.switchTab(diffpane.TabWorkingTree)
+	m.panes.bottom.push(pv)
+	m.requestRelayout()
+}
+
+// --- Generated Files Review Pane (/artifact) ---
+
+const artifactViewID = "artifact"
+
+type artifactPaneView struct {
+	entries      []artifactpane.Entry
+	selected     int
+	showPreview  bool
+	scrollOffset int
+}
+
+func (*artifactPaneView) ID() string                             { return artifactViewID }
+func (*artifactPaneView) PresentationMode() panePresentationMode { return paneBelowComposer }
+
+func formatArtifactSize(bytes int64) string {
+	if bytes >= 1024*1024 {
+		return fmt.Sprintf("%.1f MB", float64(bytes)/(1024*1024))
+	}
+	if bytes >= 1024 {
+		return fmt.Sprintf("%.1f KB", float64(bytes)/1024)
+	}
+	return fmt.Sprintf("%d B", bytes)
+}
+
+func artifactKindLabel(name string) string {
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".html", ".htm":
+		return "HTML document"
+	case ".md":
+		return "Markdown document"
+	case ".json":
+		return "JSON file"
+	case ".png", ".jpg", ".jpeg", ".webp":
+		return "Image"
+	default:
+		return "File"
+	}
+}
+
+func readArtifactPreview(path string, maxLines int) []string {
+	ext := strings.ToLower(filepath.Ext(path))
+	if ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".webp" {
+		return []string{"(binary image — open in viewer to inspect)"}
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	buf := make([]byte, 4096)
+	n, _ := f.Read(buf)
+	if n == 0 {
+		return nil
+	}
+	lines := strings.Split(strings.ReplaceAll(string(buf[:n]), "\r\n", "\n"), "\n")
+	out := make([]string, 0, min(len(lines), maxLines))
+	for _, line := range lines {
+		if trimmed := strings.TrimSpace(line); trimmed != "" {
+			out = append(out, trimmed)
+		}
+		if len(out) >= maxLines {
+			break
+		}
+	}
+	return out
+}
+
+func (m *bubbleModel) discoverArtifacts() []artifactpane.Entry {
+	wd := strings.TrimSpace(m.workDir)
+	if wd == "" {
+		return nil
+	}
+	root := filepath.Join(wd, "artifacts")
+	info, err := os.Stat(root)
+	if err != nil || !info.IsDir() {
+		return nil
+	}
+	type rawEntry struct {
+		path    string
+		rel     string
+		name    string
+		size    int64
+		modTime time.Time
+	}
+	var found []rawEntry
+	_ = filepath.WalkDir(root, func(p string, d os.DirEntry, wErr error) error {
+		if wErr != nil || d.IsDir() || len(found) >= 24 {
+			return nil
+		}
+		fi, sErr := d.Info()
+		if sErr != nil {
+			return nil
+		}
+		rel, _ := filepath.Rel(wd, p)
+		found = append(found, rawEntry{
+			path:    p,
+			rel:     rel,
+			name:    d.Name(),
+			size:    fi.Size(),
+			modTime: fi.ModTime(),
+		})
+		return nil
+	})
+	sort.Slice(found, func(i, j int) bool { return found[i].modTime.After(found[j].modTime) })
+	now := time.Now()
+	entries := make([]artifactpane.Entry, 0, len(found))
+	for _, r := range found {
+		age := now.Sub(r.modTime)
+		ago := "just now"
+		switch {
+		case age >= 24*time.Hour:
+			ago = fmt.Sprintf("updated %dd ago", int(age.Hours()/24))
+		case age >= time.Hour:
+			ago = fmt.Sprintf("updated %dh ago", int(age.Hours()))
+		case age >= time.Minute:
+			ago = fmt.Sprintf("updated %dm ago", int(age.Minutes()))
+		}
+		entries = append(entries, artifactpane.Entry{
+			Name:        r.name,
+			RelPath:     r.rel,
+			KindLabel:   artifactKindLabel(r.name),
+			SizeLabel:   formatArtifactSize(r.size),
+			UpdatedAgo:  ago,
+			PreviewLine: readArtifactPreview(r.path, 8),
+		})
+	}
+	return entries
+}
+
+func (v *artifactPaneView) Render(ctx paneRenderContext) string {
+	return renderWideSettingsCard(ctx, panecommon.ToneColor(panecommon.ToneAssistant), artifactpane.RenderRows(artifactpane.Snapshot{
+		Width:        ctx.width,
+		Height:       ctx.height,
+		Entries:      v.entries,
+		Selected:     v.selected,
+		ShowPreview:  v.showPreview,
+		ScrollOffset: v.scrollOffset,
+	}))
+}
+
+func (v *artifactPaneView) HandlePaneKey(ctx paneRenderContext, message tea.KeyPressMsg) paneKeyResult {
+	switch message.String() {
+	case "esc", "q":
+		return paneKeyResult{handled: true, action: paneAction{kind: paneActionClose, paneID: artifactViewID}}
+	case "up", "k":
+		if v.selected > 0 {
+			v.selected--
+		}
+		return paneKeyResult{handled: true}
+	case "down", "j":
+		if v.selected < len(v.entries)-1 {
+			v.selected++
+		}
+		return paneKeyResult{handled: true}
+	case "p", "enter":
+		if len(v.entries) > 0 {
+			v.showPreview = !v.showPreview
+			v.scrollOffset = 0
+		}
+		return paneKeyResult{handled: true}
+	case "pgup":
+		v.scrollOffset = max(0, v.scrollOffset-max(1, ctx.height/3))
+		return paneKeyResult{handled: true}
+	case "pgdown":
+		v.scrollOffset += max(1, ctx.height/3)
+		return paneKeyResult{handled: true}
+	}
+	return paneKeyResult{handled: true}
+}
+
+func (m *bubbleModel) openArtifactPane() {
+	if m.panes.bottom.has(artifactViewID) {
+		m.panes.bottom.remove(artifactViewID)
+		m.requestRelayout()
+		return
+	}
+	entries := m.discoverArtifacts()
+	m.panes.bottom.push(&artifactPaneView{
+		entries:     entries,
+		showPreview: len(entries) > 0,
+	})
+	m.requestRelayout()
+}
+
+// --- Goal & Plan Review Pane (/goal review) ---
+
+const goalPlanViewID = "goal-plan"
+
+type goalPlanPaneView struct {
+	goal         string
+	planMode     bool
+	todoRevision uint64
+	tasks        []goalplanpane.TaskLine
+	changes      []goalplanpane.ChangeLine
+	actionIndex  int
+	scrollOffset int
+	onAction     func(idx int) tea.Cmd
+}
+
+func (*goalPlanPaneView) ID() string                             { return goalPlanViewID }
+func (*goalPlanPaneView) PresentationMode() panePresentationMode { return paneBelowComposer }
+
+func (v *goalPlanPaneView) Render(ctx paneRenderContext) string {
+	return renderWideSettingsCard(ctx, panecommon.ToneColor(panecommon.ToneAssistant), goalplanpane.RenderRows(goalplanpane.Snapshot{
+		Width:        ctx.width,
+		Height:       ctx.height,
+		Goal:         v.goal,
+		PlanMode:     v.planMode,
+		TodoRevision: v.todoRevision,
+		Tasks:        v.tasks,
+		Changes:      v.changes,
+		ActionIndex:  v.actionIndex,
+		ScrollOffset: v.scrollOffset,
+	}))
+}
+
+func (v *goalPlanPaneView) HandlePaneKey(ctx paneRenderContext, message tea.KeyPressMsg) paneKeyResult {
+	switch message.String() {
+	case "esc", "q":
+		return paneKeyResult{handled: true, action: paneAction{kind: paneActionClose, paneID: goalPlanViewID}}
+	case "up", "k":
+		if v.actionIndex > 0 {
+			v.actionIndex--
+		}
+		return paneKeyResult{handled: true}
+	case "down", "j":
+		if v.actionIndex < len(goalplanpane.Actions)-1 {
+			v.actionIndex++
+		}
+		return paneKeyResult{handled: true}
+	case "pgup":
+		v.scrollOffset = max(0, v.scrollOffset-max(1, ctx.height/3))
+		return paneKeyResult{handled: true}
+	case "pgdown":
+		v.scrollOffset += max(1, ctx.height/3)
+		return paneKeyResult{handled: true}
+	case "enter":
+		var cmd tea.Cmd
+		if v.onAction != nil {
+			cmd = v.onAction(v.actionIndex)
+		}
+		return paneKeyResult{handled: true, cmd: cmd, action: paneAction{kind: paneActionClose, paneID: goalPlanViewID}}
+	}
+	return paneKeyResult{handled: true}
+}
+
+func (m *bubbleModel) openGoalPlanPane() {
+	if m.panes.bottom.has(goalPlanViewID) {
+		m.panes.bottom.remove(goalPlanViewID)
+		m.requestRelayout()
+		return
+	}
+	tasks := make([]goalplanpane.TaskLine, 0, len(m.todo))
+	for _, item := range m.todo {
+		tasks = append(tasks, goalplanpane.TaskLine{
+			Done:   string(item.Status) == "completed",
+			Text:   item.Text,
+			Status: string(item.Status),
+		})
+	}
+	var changes []goalplanpane.ChangeLine
+	if raw, err := runReadOnlyGit(m.workDir, "diff", "--numstat", "--no-color"); err == nil {
+		for _, f := range parseGitNumstat(raw) {
+			if len(changes) >= 4 {
+				break
+			}
+			changes = append(changes, goalplanpane.ChangeLine{
+				Verb:      "edit",
+				Target:    f.Path,
+				Additions: f.Additions,
+				Deletions: f.Deletions,
+			})
+		}
+	}
+	m.panes.bottom.push(&goalPlanPaneView{
+		goal:         m.activeGoal,
+		planMode:     m.planMode,
+		todoRevision: m.todoRevision,
+		tasks:        tasks,
+		changes:      changes,
+		onAction: func(idx int) tea.Cmd {
+			switch idx {
+			case 0: // Approve and execute
+				m.setPlanEnabled(false)
+				if strings.TrimSpace(m.activeGoal) != "" && !m.busy {
+					return m.startTurn(m.activeGoal)
+				}
+				return nil
+			case 1: // Approve plan only (stay in plan mode)
+				m.setPlanEnabled(true)
+				m.appendMuted("plan approved · staying in read-only plan mode")
+				return nil
+			case 2: // Revise with feedback
+				if m.panes.bottom != nil && m.panes.bottom.prompt() != nil {
+					m.panes.bottom.prompt().SetValue("Revise plan: ")
+				}
+				return nil
+			default: // Cancel
+				return nil
+			}
+		},
 	})
 	m.requestRelayout()
 }
