@@ -21,110 +21,131 @@ import (
 	desktopstate "github.com/phongsathornpt/protonman/internal/feature/desktop"
 )
 
+const (
+	topBarHeight          = unit.Dp(44)
+	topBarVerticalInset   = unit.Dp(4)
+	topBarHorizontalInset = unit.Dp(8)
+)
+
 // The unified workspace header spans the conversation and inspector panes.
 func (s *Shell) layoutTopBar(gtx layout.Context, snapshot controller.Snapshot, windowWidth unit.Dp) layout.Dimensions {
-	const barHeight = unit.Dp(44)
+	leftInset := topBarHorizontalInset
+	if s.windowChrome == WindowChromeMacOS && !s.sidebarData.Visible() {
+		// When the sidebar is hidden the traffic lights overlay the leading
+		// edge of the workspace header, so keep the toggle clear of them.
+		leftInset = macOSTrafficLightZone + topBarVerticalInset
+	}
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			height := gtx.Dp(barHeight)
+			height := gtx.Dp(topBarHeight)
 			gtx.Constraints.Min.Y = height
 			gtx.Constraints.Max.Y = height
 			paint.FillShape(gtx.Ops, s.theme.Colors.Surface, clip.Rect{Max: image.Pt(gtx.Constraints.Max.X, height)}.Op())
-			return uikit.Inset{Top: 4, Bottom: 4, Left: 8, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return uikit.Inset{Top: topBarVerticalInset, Bottom: topBarVerticalInset, Left: leftInset, Right: topBarHorizontalInset}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				// The bar child has an exact 44dp height, so the inset leaves a
 				// tight 36dp minimum Y constraint. Stack drops the minimum for
 				// the row; otherwise Flex passes 36dp down to every rigid
 				// child, forcing labels to that height and drawing their ink
 				// at the top instead of centering it with dots and icons.
 				return layout.Stack{Alignment: layout.W}.Layout(gtx, layout.Stacked(func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					children := make([]layout.FlexChild, 0, 2)
+					if !s.sidebarData.Visible() {
+						// The visible sidebar owns the collapse control in its own
+						// top chrome; only surface a toggle here when it is hidden.
+						children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							return uikit.Inset{Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								tip := "Show sidebar"
-								if s.sidebarData.Visible() {
-									tip = "Hide sidebar"
-								}
-								return s.layoutIconActionButton(gtx, s.sidebarData.ToggleButton(), uikit.KindSidebar, tip, func() {
+								return s.layoutIconActionButton(gtx, s.sidebarData.ToggleButton(), uikit.KindSidebar, "Show sidebar", func() {
 									s.sidebarData.ToggleVisible()
 								})
 							})
-						}),
-						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-							session, ok := selectedSession(snapshot.State)
-							title, workspace := "New conversation", "Choose a workspace to get started"
-							if ok {
-								title = strings.TrimSpace(session.Title)
-								if title == "" {
-									title = "Untitled conversation"
-								}
-								workspace = strings.TrimSpace(session.WorkspaceName)
-								if workspace == "" {
-									workspace = strings.TrimSpace(session.Workspace)
-								}
-								if project := projectDisplayName(snapshot.State, session.ProjectID); project != "" {
-									workspace = project
-								}
-								if workspace == "" {
-									workspace = "Workspace"
-								}
+						}))
+					}
+					children = append(children, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						// With OS decorations disabled, the title block is
+						// the window drag handle. Restrict the action area
+						// to this non-interactive region so sibling header
+						// buttons keep receiving pointer input.
+						s.layoutWindowDragRegion(gtx, clip.Rect{Max: image.Pt(gtx.Constraints.Max.X, gtx.Constraints.Max.Y)})
+						session, ok := selectedSession(snapshot.State)
+						title, workspace := "New conversation", "Choose a workspace to get started"
+						if ok {
+							title = strings.TrimSpace(session.Title)
+							if title == "" {
+								title = "Untitled conversation"
 							}
-							titleRows := []layout.FlexChild{
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return s.layoutFixedLineLabel(gtx, title, textLabelLarge, unit.Sp(18), font.SemiBold, s.theme.Colors.OnSurface, 1)
-								}),
+							workspace = strings.TrimSpace(session.WorkspaceName)
+							if workspace == "" {
+								workspace = strings.TrimSpace(session.Workspace)
 							}
-							if workspace != "" && !strings.EqualFold(strings.TrimSpace(workspace), strings.TrimSpace(title)) {
-								titleRows = append(titleRows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return s.layoutFixedLineLabel(gtx, workspace, textLabelSmall, unit.Sp(15), font.Normal, s.theme.Colors.OnSurfaceVariant, 1)
-								}))
+							if project := projectDisplayName(snapshot.State, session.ProjectID); project != "" {
+								workspace = project
 							}
-							// Center the title block vertically as a group. Without the
-							// stack, a session with no workspace subtitle sits at the
-							// top edge of the flexed column instead of aligning with
-							// the connection status and header icons.
-							return layout.Stack{Alignment: layout.W}.Layout(gtx, layout.Stacked(func(gtx layout.Context) layout.Dimensions {
-								return layout.Flex{Axis: layout.Vertical, Alignment: layout.Start}.Layout(gtx, titleRows...)
+							if workspace == "" {
+								workspace = "Workspace"
+							}
+						}
+						titleRows := []layout.FlexChild{
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return s.layoutFixedLineLabel(gtx, title, textLabelLarge, unit.Sp(18), font.SemiBold, s.theme.Colors.OnSurface, 1)
+							}),
+						}
+						if workspace != "" && !strings.EqualFold(strings.TrimSpace(workspace), strings.TrimSpace(title)) {
+							titleRows = append(titleRows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return s.layoutFixedLineLabel(gtx, workspace, textLabelSmall, unit.Sp(15), font.Normal, s.theme.Colors.OnSurfaceVariant, 1)
 							}))
-						}),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							children := make([]layout.FlexChild, 0, 5)
-							children = append(children,
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									agentName := compactInspectorText(activeAgentDisplayName(snapshot), 16)
-									if strings.EqualFold(agentName, "Protonman") {
-										return layout.Dimensions{}
-									}
-									return uikit.Inset{Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-										return s.layoutLabel(gtx, agentName, textLabelSmall, font.Normal, s.theme.Colors.OnSurfaceVariant, 1)
+						}
+						// Center the title block vertically as a group. Without the
+						// stack, a session with no workspace subtitle sits at the
+						// top edge of the flexed column instead of aligning with
+						// the connection status and header icons.
+						return layout.Stack{Alignment: layout.W}.Layout(gtx, layout.Stacked(func(gtx layout.Context) layout.Dimensions {
+							return layout.Flex{Axis: layout.Vertical, Alignment: layout.Start}.Layout(gtx, titleRows...)
+						}))
+					}))
+					children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						trailing := make([]layout.FlexChild, 0, 5)
+						trailing = append(trailing,
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								agentName := compactInspectorText(activeAgentDisplayName(snapshot), 16)
+								if strings.EqualFold(agentName, "Protonman") {
+									return layout.Dimensions{}
+								}
+								return uikit.Inset{Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+									return s.layoutLabel(gtx, agentName, textLabelSmall, font.Normal, s.theme.Colors.OnSurfaceVariant, 1)
+								})
+							}),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return uikit.Inset{Right: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+									return s.layoutConnectionPill(gtx, snapshot)
+								})
+							}),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								if snapshot.AuthState != "unauthenticated" {
+									return layout.Dimensions{}
+								}
+								return uikit.Inset{Right: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+									return s.layoutTopBarSignIn(gtx)
+								})
+							}),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return s.layoutIconActionButton(gtx, &s.settingsActionButton, uikit.KindSettings, "Open Settings (⌘,)", s.openSettingsModal)
+							}),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return uikit.Inset{Left: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+									return s.layoutIconActionButton(gtx, &s.inspectorToggle, uikit.KindInspector, "Toggle activity panel", func() {
+										s.toggleRightBar(windowWidth)
 									})
-								}),
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return uikit.Inset{Right: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-										return s.layoutConnectionPill(gtx, snapshot)
-									})
-								}),
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									if snapshot.AuthState != "unauthenticated" {
-										return layout.Dimensions{}
-									}
-									return uikit.Inset{Right: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-										return s.layoutTopBarSignIn(gtx)
-									})
-								}),
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return s.layoutIconActionButton(gtx, &s.settingsActionButton, uikit.KindSettings, "Open Settings (⌘,)", s.openSettingsModal)
-								}),
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return uikit.Inset{Left: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-										return s.layoutIconActionButton(gtx, &s.inspectorToggle, uikit.KindInspector, "Toggle activity panel", func() {
-											s.toggleRightBar(windowWidth)
-										})
-									})
-								}),
-							)
-							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
-						}),
-					)
+								})
+							}),
+						)
+						if s.windowChrome != WindowChromeMacOS {
+							trailing = append(trailing, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return uikit.Inset{Left: 6}.Layout(gtx, s.layoutWindowControls)
+							}))
+						}
+						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, trailing...)
+					}))
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
 				}))
 			})
 		}),

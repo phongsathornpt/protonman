@@ -13,7 +13,8 @@ func TestIconVocabularyResolves(t *testing.T) {
 		IconFolder, IconArchive, IconDiscord, IconTerminal,
 		IconInfo, IconQuestion, IconBolt, IconWarning, IconEye, IconEyeOff,
 		IconCheck, IconCopy, IconTrash, IconPlus,
-		IconBrandLogo, IconSend, IconStop,
+		IconBrandLogo, IconSend, IconStop, IconMinimize,
+		IconHome, IconClock,
 	}
 	seen := make(map[IconKind]Icon, len(icons))
 	for _, icon := range icons {

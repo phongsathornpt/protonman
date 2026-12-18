@@ -200,9 +200,14 @@ func TestSidebarHeaderRendersProjectSwitcherAndToolbar(t *testing.T) {
 	if !containsColor(recorder.surfaces, color.NRGBA{R: 30, A: 255}) {
 		t.Fatalf("header surfaces = %#v, want resting project trigger chip surface", recorder.surfaces)
 	}
-	for _, icon := range []uikit.Icon{uikit.IconCompose, uikit.IconSearch, uikit.IconFilter, uikit.IconChevronDown} {
+	for _, icon := range []uikit.Icon{uikit.IconSidebar, uikit.IconCompose, uikit.IconHome, uikit.IconSearch, uikit.IconClock, uikit.IconFilter, uikit.IconChevronDown} {
 		if !containsIcon(recorder.icons, icon) {
 			t.Fatalf("header icons = %#v, want %s", recorder.icons, icon)
+		}
+	}
+	for _, label := range []string{"New session", "Home", "Search sessions", "Automations", "SESSIONS", "Protonman"} {
+		if !containsLabel(recorder.labels, label) {
+			t.Fatalf("header labels = %#v, want %q", recorder.labels, label)
 		}
 	}
 	if containsIcon(recorder.icons, uikit.IconBrandLogo) {
@@ -212,6 +217,62 @@ func TestSidebarHeaderRendersProjectSwitcherAndToolbar(t *testing.T) {
 		if containsLabel(recorder.labels, unwanted) {
 			t.Fatalf("header labels = %#v, must not render old %q chrome", recorder.labels, unwanted)
 		}
+	}
+}
+
+func TestSidebarNavActionsAndCollapseControl(t *testing.T) {
+	newSessions := 0
+	component := New()
+	recorder := &recordingChrome{}
+	component.view = ViewInput{
+		Actions: withDefaultActions(Actions{NewSession: func() { newSessions++ }}),
+		Chrome:  recorder.chrome(),
+		Snapshot: Snapshot{
+			Connection: "connected",
+			FilterMode: "all",
+			State: desktopstate.State{
+				ActiveProjectID: "p1",
+				Projects:        []desktopstate.ProjectState{{ID: "p1", Name: "Protonman"}},
+			},
+		},
+	}
+
+	component.NewSessionButton().Click()
+	component.layoutSidebarHeader(rowTestContext(), component.view.Snapshot, nil)
+	if newSessions != 1 {
+		t.Fatalf("New session click invoked action %d times, want 1", newSessions)
+	}
+
+	component.HomeButton().Click()
+	component.layoutSidebarHeader(rowTestContext(), component.view.Snapshot, nil)
+	if !component.ProjectMenuOpen() {
+		t.Fatal("Home click should open the project switcher menu")
+	}
+
+	component.SearchToggleButton().Click()
+	component.layoutSidebarHeader(rowTestContext(), component.view.Snapshot, nil)
+	if !component.SearchExpanded() {
+		t.Fatal("Search sessions click should expand the search field")
+	}
+	if component.ProjectMenuOpen() {
+		t.Fatal("Search sessions click should close the project switcher menu")
+	}
+
+	// Automations is intentionally not backed by a runtime action: clicking it
+	// must be a no-op rather than toggling unrelated state.
+	component.AutomationsButton().Click()
+	component.layoutSidebarHeader(rowTestContext(), component.view.Snapshot, nil)
+	if !component.SearchExpanded() {
+		t.Fatal("Automations click should not alter unrelated sidebar state")
+	}
+
+	if !component.Visible() {
+		t.Fatal("sidebar should start visible")
+	}
+	component.ToggleButton().Click()
+	component.layoutSidebarHeader(rowTestContext(), component.view.Snapshot, nil)
+	if component.Visible() {
+		t.Fatal("collapse control should hide the sidebar")
 	}
 }
 
@@ -491,6 +552,41 @@ func TestFilterButtonOpensMenuAndAppliesMode(t *testing.T) {
 	}
 	if component.FilterMenuOpen() {
 		t.Fatal("filter menu should close after selecting a mode")
+	}
+}
+
+func TestSearchToggleClickFocusesFieldForTyping(t *testing.T) {
+	component := New()
+	component.view = ViewInput{
+		Actions: withDefaultActions(Actions{}),
+		Chrome:  (&recordingChrome{}).chrome(),
+	}
+	rows := []Row{
+		{Kind: SessionRow, ProjectID: "p1", SessionID: "s1", AgentID: "protonman", Title: "First Session"},
+	}
+
+	var ops op.Ops
+	var router input.Router
+	gtx := layout.Context{
+		Ops:         &ops,
+		Constraints: layout.Exact(image.Pt(260, 760)),
+		Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+		Now:         time.Now(),
+		Source:      router.Source(),
+	}
+
+	component.SearchToggleButton().Click()
+	component.layoutSidebarHeader(gtx, Snapshot{Connection: "connected"}, rows)
+	router.Frame(&ops)
+	if !component.SearchExpanded() {
+		t.Fatal("search icon click did not expand search")
+	}
+
+	ops.Reset()
+	router.Queue(key.EditEvent{Text: "First"})
+	component.layoutSidebarHeader(gtx, Snapshot{Connection: "connected"}, rows)
+	if got := component.SearchQuery(); got != "First" {
+		t.Fatalf("search query after edit = %q, want First", got)
 	}
 }
 

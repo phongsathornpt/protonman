@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"gioui.org/gesture"
 	"gioui.org/io/key"
 	"gioui.org/layout"
 	"gioui.org/op"
@@ -188,6 +189,11 @@ type ViewInput struct {
 	// Width optionally pins the sidebar allocation in dp. Zero keeps the
 	// responsive default width.
 	Width unit.Dp
+	// WindowChromeHeight reserves a draggable top strip for host window chrome.
+	// WindowControlsWidth keeps the leading area interactive for host controls.
+	WindowChromeHeight       unit.Dp
+	WindowControlsWidth      unit.Dp
+	OnWindowTitleDoubleClick func()
 }
 
 // Component owns sidebar projection caches, Gio widgets, interaction state,
@@ -223,8 +229,11 @@ type Component struct {
 	searchClearButton     widget.Clickable
 	searchToggleButton    widget.Clickable
 	clearFilterButton     widget.Clickable
+	windowDragClick       gesture.Click
 	newSessionButton      widget.Clickable
 	emptyNewSessionButton widget.Clickable
+	homeButton            widget.Clickable
+	automationsButton     widget.Clickable
 	filterButton          widget.Clickable
 	filterOptionButtons   map[string]*widget.Clickable
 	projectSwitcherButton widget.Clickable
@@ -307,6 +316,10 @@ func (c *Component) SearchExpanded() bool { return c.searchExpanded }
 func (c *Component) ClearFilterButton() *widget.Clickable { return &c.clearFilterButton }
 
 func (c *Component) NewSessionButton() *widget.Clickable { return &c.newSessionButton }
+
+func (c *Component) HomeButton() *widget.Clickable { return &c.homeButton }
+
+func (c *Component) AutomationsButton() *widget.Clickable { return &c.automationsButton }
 
 func (c *Component) FilterButton() *widget.Clickable { return &c.filterButton }
 

@@ -10,10 +10,12 @@ import (
 	"time"
 
 	"gioui.org/font"
+	"gioui.org/gesture"
 	"gioui.org/io/event"
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
 	"gioui.org/io/semantic"
+	"gioui.org/io/system"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
@@ -31,8 +33,15 @@ const (
 	RowGlyphSize                 = 14
 	sidebarPinnedHeaderHeight    = 28
 	sidebarProjectMenuItemHeight = 48
-	sidebarRowActionSlotWidth    = 52
+	sidebarRowActionSlotWidth    = 48
 	sidebarToolbarButtonSize     = 28
+	sidebarChromeToggleReserve   = 40
+	sidebarNavRowHeight          = 42
+	sidebarNavIconSize           = 20
+	sidebarToolbarIconSize       = 23
+	sidebarFilterIconSize        = 17
+	sidebarSessionsSectionHeight = 34
+	sidebarProjectSwitcherHeight = 34
 	sidebarFilterMenuRowHeight   = 30
 	sidebarActionMenuRowHeight   = 32
 	sidebarSkeletonRows          = 4
@@ -58,6 +67,23 @@ func (c *Component) FocusSearch(gtx layout.Context) {
 	gtx.Execute(key.FocusCmd{Tag: &c.searchEditor})
 }
 
+func (c *Component) layoutWindowDragRegion(gtx layout.Context, area clip.Rect) {
+	stack := area.Push(gtx.Ops)
+	system.ActionInputOp(system.ActionMove).Add(gtx.Ops)
+	c.windowDragClick.Add(gtx.Ops)
+	stack.Pop()
+	for {
+		ev, ok := c.windowDragClick.Update(gtx.Source)
+		if !ok {
+			break
+		}
+		if ev.Kind == gesture.KindClick && ev.NumClicks >= 2 && c.view.OnWindowTitleDoubleClick != nil {
+			c.view.OnWindowTitleDoubleClick()
+			gtx.Execute(op.InvalidateCmd{})
+		}
+	}
+}
+
 func (c *Component) layoutSidebar(gtx layout.Context, snapshot Snapshot) layout.Dimensions {
 	width := c.view.Width
 	if width <= 0 {
@@ -71,6 +97,16 @@ func (c *Component) layoutSidebar(gtx layout.Context, snapshot Snapshot) layout.
 	paint.FillShape(gtx.Ops, c.view.Chrome.Colors.SurfaceDim, clip.Rect{
 		Max: image.Pt(gtx.Dp(width), gtx.Constraints.Max.Y),
 	}.Op())
+	if c.view.WindowChromeHeight > 0 {
+		chromeHeight := gtx.Dp(c.view.WindowChromeHeight)
+		dragStart := gtx.Dp(c.view.WindowControlsWidth)
+		// Reserve the trailing edge for the sidebar collapse button so the
+		// drag strip never swallows clicks on the interactive control.
+		dragEnd := gtx.Dp(width - sidebarChromeToggleReserve)
+		if dragStart < dragEnd {
+			c.layoutWindowDragRegion(gtx, clip.Rect{Min: image.Pt(dragStart, 0), Max: image.Pt(dragEnd, chromeHeight)})
+		}
+	}
 
 	nextMinute := gtx.Now.Truncate(time.Minute).Add(time.Minute)
 	if !nextMinute.After(gtx.Now) {
@@ -328,75 +364,223 @@ func (c *Component) layoutSidebarHeader(gtx layout.Context, snapshot Snapshot, r
 		filterTip = "Filter: Running"
 	}
 
-	return uikit.Inset{Top: 8, Bottom: 4, Left: 8, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	// The sidebar chrome row matches the workspace header height so the
+	// collapse control and traffic lights share the same vertical center.
+	chromeHeight := c.view.WindowChromeHeight
+	if chromeHeight <= 0 {
+		chromeHeight = unit.Dp(44)
+	}
+
+	return uikit.Inset{Bottom: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		items := []layout.FlexChild{
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						return c.layoutProjectSwitcher(gtx, snapshot)
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return uikit.Inset{Left: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return c.layoutToolbarIconButton(gtx, c.NewSessionButton(), uikit.IconCompose, false, canCreate,
-								"New chat (⌘N)", func() {
-									if canCreate && c.view.Actions.NewSession != nil {
-										c.view.Actions.NewSession()
-									}
-								})
-						})
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return uikit.Inset{Left: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return c.layoutToolbarIconButton(gtx, c.SearchToggleButton(), uikit.IconSearch, c.searchExpanded, true,
-								"Search conversations (⌘K)", func() {
-									c.searchExpanded = !c.searchExpanded
-									c.projectMenuOpen = false
-									c.filterMenuOpen = false
-									gtx.Execute(op.InvalidateCmd{})
-									if c.searchExpanded {
-										gtx.Execute(key.FocusCmd{Tag: &c.searchEditor})
-									} else {
-										c.searchEditor.SetText("")
-										gtx.Execute(key.FocusCmd{Tag: nil})
-									}
-								})
-						})
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return uikit.Inset{Left: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return c.layoutToolbarIconButton(gtx, c.FilterButton(), uikit.IconFilter, filterActive, true,
-								filterTip, func() {
-									c.filterMenuOpen = !c.filterMenuOpen
-									c.projectMenuOpen = false
-									gtx.Execute(op.InvalidateCmd{})
-								})
-						})
-					}),
-				)
+				return c.layoutSidebarChromeRow(gtx, chromeHeight)
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return uikit.Inset{Top: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return c.layoutSidebarNav(gtx, snapshot, canCreate)
+				})
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return uikit.Inset{Top: 16, Bottom: 2, Left: 14, Right: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return c.view.Chrome.Divider(gtx)
+				})
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return c.layoutSessionsSectionHeader(gtx, filterActive, filterTip)
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return uikit.Inset{Top: 3, Left: 12, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return c.layoutProjectSwitcher(gtx, snapshot)
+				})
 			}),
 		}
-		if c.projectMenuOpen {
-			items = append(items, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return uikit.Inset{Top: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		// Menu and search visibility is evaluated lazily during layout so a
+		// nav-row click that opens them also renders them in the same frame.
+		// This matters for search: Gio drops focus commands whose target was
+		// not laid out in that frame.
+		items = append(items,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				if !c.projectMenuOpen {
+					return layout.Dimensions{}
+				}
+				return uikit.Inset{Top: 4, Left: 12, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					return c.layoutProjectMenu(gtx)
 				})
-			}))
-		}
-		if c.searchExpanded {
-			items = append(items, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return uikit.Inset{Top: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				if !c.searchExpanded {
+					return layout.Dimensions{}
+				}
+				return uikit.Inset{Top: 6, Left: 12, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					return c.layoutSidebarSearch(gtx, rows)
 				})
-			}))
-		}
-		if c.filterMenuOpen {
-			items = append(items, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return uikit.Inset{Top: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				if !c.filterMenuOpen {
+					return layout.Dimensions{}
+				}
+				return uikit.Inset{Top: 6, Left: 12, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					return c.layoutFilterMenu(gtx, filterMode)
 				})
-			}))
-		}
+			}),
+		)
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, items...)
+	})
+}
+
+func (c *Component) layoutSidebarChromeRow(gtx layout.Context, height unit.Dp) layout.Dimensions {
+	return uikit.Inset{Left: 12, Right: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		rowHeight := gtx.Dp(height)
+		gtx.Constraints.Min.Y = rowHeight
+		gtx.Constraints.Max.Y = rowHeight
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				return layout.Dimensions{Size: image.Pt(gtx.Constraints.Min.X, rowHeight)}
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				// Bias the odd-sized icon one pixel below the even row's
+				// geometric center so its ink center lands on the midline.
+				return uikit.Inset{Top: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return c.layoutToolbarIconButton(gtx, c.ToggleButton(), uikit.IconSidebar, sidebarToolbarIconSize, false, true,
+						"Hide sidebar", func() {
+							c.ToggleVisible()
+							gtx.Execute(op.InvalidateCmd{})
+						})
+				})
+			}),
+		)
+	})
+}
+
+func (c *Component) layoutSidebarNav(gtx layout.Context, snapshot Snapshot, canCreate bool) layout.Dimensions {
+	hasProjects := len(snapshot.State.Projects) > 0
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return c.layoutSidebarNavRow(gtx, c.NewSessionButton(), uikit.IconCompose, "New session", canCreate, false,
+				"New session (⌘N)", func() {
+					if canCreate && c.view.Actions.NewSession != nil {
+						c.view.Actions.NewSession()
+					}
+				})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return c.layoutSidebarNavRow(gtx, c.HomeButton(), uikit.IconHome, "Home", hasProjects, c.projectMenuOpen,
+				"Home: switch project", func() {
+					c.projectMenuOpen = !c.projectMenuOpen
+					c.filterMenuOpen = false
+					gtx.Execute(op.InvalidateCmd{})
+				})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return c.layoutSidebarNavRow(gtx, c.SearchToggleButton(), uikit.IconSearch, "Search sessions", true, c.searchExpanded,
+				"Search conversations (⌘K)", func() {
+					c.searchExpanded = !c.searchExpanded
+					c.projectMenuOpen = false
+					c.filterMenuOpen = false
+					gtx.Execute(op.InvalidateCmd{})
+					if c.searchExpanded {
+						gtx.Execute(key.FocusCmd{Tag: &c.searchEditor})
+					} else {
+						c.searchEditor.SetText("")
+						gtx.Execute(key.FocusCmd{Tag: nil})
+					}
+				})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			// Automations has no desktop runtime yet. Keep the row visible so
+			// the navigation rhythm matches the design, but fail closed and do
+			// not present a dead control as active.
+			return c.layoutSidebarNavRow(gtx, c.AutomationsButton(), uikit.IconClock, "Automations", false, false,
+				"Automations are not available yet", nil)
+		}),
+	)
+}
+
+func (c *Component) layoutSidebarNavRow(gtx layout.Context, btn *widget.Clickable, icon uikit.Icon, label string, enabled, active bool, description string, action func()) layout.Dimensions {
+	if enabled && btn.Clicked(gtx) && action != nil {
+		action()
+	}
+	return uikit.Inset{Top: 1, Bottom: 1, Left: 8, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		btnGtx := gtx
+		if !enabled {
+			btnGtx = btnGtx.Disabled()
+		}
+		rowHeight := btnGtx.Dp(sidebarNavRowHeight)
+		btnGtx.Constraints.Min.Y = rowHeight
+		btnGtx.Constraints.Max.Y = rowHeight
+		semantic.Button.Add(btnGtx.Ops)
+		semantic.EnabledOp(enabled).Add(btnGtx.Ops)
+		semantic.SelectedOp(active).Add(btnGtx.Ops)
+		semantic.DescriptionOp(description).Add(btnGtx.Ops)
+
+		bg := color.NRGBA{}
+		fg := c.view.Chrome.Colors.OnSurfaceVariant
+		switch {
+		case !enabled:
+			fg = c.view.Chrome.Colors.Outline
+		case active:
+			bg = c.view.Chrome.Colors.SurfaceContainerHigh
+			fg = c.view.Chrome.Colors.OnSurface
+		case btn.Pressed():
+			bg = c.view.Chrome.Colors.SurfaceContainerHighest
+			fg = c.view.Chrome.Colors.OnSurface
+		case btn.Hovered():
+			bg = c.view.Chrome.Colors.SurfaceContainerHigh
+			fg = c.view.Chrome.Colors.OnSurface
+		}
+
+		return btn.Layout(btnGtx, func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Min.Y = rowHeight
+			gtx.Constraints.Max.Y = rowHeight
+			return c.view.Chrome.RoundedSurface(gtx, uikit.ShapeMedium, bg, func(gtx layout.Context) layout.Dimensions {
+				// Reset the inherited minimum height before measuring the label,
+				// then offset the recorded row back to the vertical center.
+				gtx.Constraints.Min.Y = 0
+				macro := op.Record(gtx.Ops)
+				dims := uikit.Inset{Left: 13, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return c.view.Chrome.ActionIcon(gtx, icon, sidebarNavIconSize, fg)
+						}),
+						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+							return uikit.Inset{Left: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return c.view.Chrome.Label(gtx, label, uikit.TextBodyMedium, font.Normal, fg, 1)
+							})
+						}),
+					)
+				})
+				call := macro.Stop()
+				gap := max(0, (rowHeight-dims.Size.Y)/2)
+				trans := op.Offset(image.Pt(0, gap)).Push(gtx.Ops)
+				call.Add(gtx.Ops)
+				trans.Pop()
+				dims.Size.Y = max(dims.Size.Y, rowHeight)
+				return dims
+			})
+		})
+	})
+}
+
+func (c *Component) layoutSessionsSectionHeader(gtx layout.Context, filterActive bool, filterTip string) layout.Dimensions {
+	return uikit.Inset{Left: 18, Right: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		height := gtx.Dp(sidebarSessionsSectionHeight)
+		gtx.Constraints.Min.Y = height
+		gtx.Constraints.Max.Y = height
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				gtx.Constraints.Min.Y = 0
+				return c.view.Chrome.Label(gtx, "SESSIONS", uikit.TextLabelSmall, font.SemiBold, c.view.Chrome.Colors.OnSurfaceVariant, 1)
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return c.layoutToolbarIconButton(gtx, c.FilterButton(), uikit.IconFilter, sidebarFilterIconSize, filterActive, true,
+					filterTip, func() {
+						c.filterMenuOpen = !c.filterMenuOpen
+						c.projectMenuOpen = false
+						gtx.Execute(op.InvalidateCmd{})
+					})
+			}),
+		)
 	})
 }
 
@@ -425,7 +609,7 @@ func (c *Component) layoutProjectSwitcher(gtx layout.Context, snapshot Snapshot)
 	if !enabled {
 		btnGtx = btnGtx.Disabled()
 	}
-	btnGtx.Constraints.Min.Y = btnGtx.Dp(sidebarToolbarButtonSize)
+	btnGtx.Constraints.Min.Y = btnGtx.Dp(sidebarProjectSwitcherHeight)
 
 	// Keep the project trigger on a quiet surface even at rest: a bare
 	// monogram and name on the sidebar canvas reads as floating chrome.
@@ -452,15 +636,15 @@ func (c *Component) layoutProjectSwitcher(gtx layout.Context, snapshot Snapshot)
 	semantic.EnabledOp(enabled).Add(btnGtx.Ops)
 	semantic.DescriptionOp(desc).Add(btnGtx.Ops)
 	return btn.Layout(btnGtx, func(gtx layout.Context) layout.Dimensions {
-		gtx.Constraints.Min.Y = gtx.Dp(sidebarToolbarButtonSize)
+		gtx.Constraints.Min.Y = gtx.Dp(sidebarProjectSwitcherHeight)
 		content := func(gtx layout.Context) layout.Dimensions {
-			return uikit.Inset{Left: 6, Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return uikit.Inset{Left: 8, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				// Do not pass the trigger's fixed minimum height down to the
 				// label: widget.Label then grows to that height but paints its
 				// glyph near the top, making the project name jump upward
 				// relative to the centered monogram and chevron.
 				gtx.Constraints.Min.Y = 0
-				targetHeight := gtx.Dp(sidebarToolbarButtonSize)
+				targetHeight := gtx.Dp(sidebarProjectSwitcherHeight)
 				macro := op.Record(gtx.Ops)
 				dims := layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -616,7 +800,7 @@ func (c *Component) layoutProjectMenuRow(gtx layout.Context, project desktopstat
 	})
 }
 
-func (c *Component) layoutToolbarIconButton(gtx layout.Context, btn *widget.Clickable, icon uikit.Icon, active, enabled bool, description string, action func()) layout.Dimensions {
+func (c *Component) layoutToolbarIconButton(gtx layout.Context, btn *widget.Clickable, icon uikit.Icon, iconSize unit.Dp, active, enabled bool, description string, action func()) layout.Dimensions {
 	if enabled && btn.Clicked(gtx) && action != nil {
 		action()
 	}
@@ -649,7 +833,7 @@ func (c *Component) layoutToolbarIconButton(gtx layout.Context, btn *widget.Clic
 		gtx.Constraints.Max = image.Pt(size, size)
 		return c.view.Chrome.RoundedSurface(gtx, uikit.ShapeSmall, bg, func(gtx layout.Context) layout.Dimensions {
 			return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return c.view.Chrome.ActionIcon(gtx, icon, 15, fg)
+				return c.view.Chrome.ActionIcon(gtx, icon, iconSize, fg)
 			})
 		})
 	})
@@ -974,7 +1158,7 @@ func (c *Component) layoutSidebarRow(gtx layout.Context, row Row, state desktops
 	description := c.rowDescription(row, subtitle, statusLabel)
 	isFocused := gtx.Focused(button)
 
-	return uikit.Inset{Top: 1, Bottom: 1, Left: 6, Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	return uikit.Inset{Top: 1, Bottom: 1, Left: 8, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		dims := button.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints.Min.Y = gtx.Dp(sidebarSessionRowMinHeight - 2)
 			semantic.Button.Add(gtx.Ops)
@@ -1061,7 +1245,7 @@ func (c *Component) layoutSidebarRow(gtx layout.Context, row Row, state desktops
 							if !sessionStatusVisible(row.Status) {
 								return layout.Dimensions{}
 							}
-							return uikit.Inset{Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return uikit.Inset{Right: 11}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 								return c.layoutStatusDot(gtx, row.Status)
 							})
 						}),

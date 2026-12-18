@@ -46,4 +46,7 @@ const (
 	IconWarning      Icon = "warning"
 	IconEye          Icon = "eye"
 	IconEyeOff       Icon = "eye-off"
+	IconMinimize     Icon = "minimize"
+	IconHome         Icon = "home"
+	IconClock        Icon = "clock"
 )

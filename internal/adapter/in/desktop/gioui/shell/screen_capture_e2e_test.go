@@ -48,14 +48,19 @@ func TestE2EScreenCapture(t *testing.T) {
 	var _ = controller.Snapshot{}
 
 	cases := []struct {
-		name     string
-		snapshot controller.Snapshot
-		width    int
-		height   int
+		name        string
+		snapshot    controller.Snapshot
+		width       int
+		height      int
+		style       WindowChromeStyle
+		hideSidebar bool
 	}{
 		{name: "wide", snapshot: wide, width: 1360, height: 800},
 		{name: "compact", snapshot: wide, width: 900, height: 640},
 		{name: "streaming", snapshot: streaming, width: 1360, height: 800},
+		{name: "macos-wide", snapshot: wide, width: 1360, height: 800, style: WindowChromeMacOS},
+		{name: "macos-compact", snapshot: wide, width: 900, height: 640, style: WindowChromeMacOS},
+		{name: "macos-nosidebar", snapshot: wide, width: 1360, height: 800, style: WindowChromeMacOS, hideSidebar: true},
 	}
 	captureDir := os.Getenv("PROTONMAN_CAPTURE_DIR")
 	for _, tc := range cases {
@@ -68,6 +73,10 @@ func TestE2EScreenCapture(t *testing.T) {
 
 			render := func() image.Image {
 				view := New(NewTheme("mocha"), Bindings{})
+				view.SetWindowChromeStyle(tc.style)
+				if tc.hideSidebar {
+					view.sidebarData.SetVisible(false)
+				}
 				var ops op.Ops
 				var router input.Router
 				gtx := layout.Context{
