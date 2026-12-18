@@ -9,7 +9,7 @@ import (
 
 func TestCatalogContainsCanonicalCommandsOnly(t *testing.T) {
 	catalog := Catalog()
-	want := []string{"help", "permission", "low", "model", "provider", "skills", "agents", "context", "goal", "todo", "clear", "resume", "call", "quit"}
+	want := []string{"help", "permission", "low", "model", "provider", "skills", "agents", "context", "mcp", "goal", "todo", "clear", "resume", "call", "quit"}
 	if len(catalog) != len(want) {
 		t.Fatalf("catalog size = %d, want %d: %#v", len(catalog), len(want), catalog)
 	}

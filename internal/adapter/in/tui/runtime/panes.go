@@ -18,11 +18,13 @@ import (
 	tuihistory "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/history"
 	panecommon "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/pane/common"
 	contextpane "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/pane/context"
+	mcppane "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/pane/mcp"
 	tuistyle "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/style"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/textview"
 	"github.com/phongsathornpt/protonman/internal/adapter/out/model"
 	"github.com/phongsathornpt/protonman/internal/app"
 	"github.com/phongsathornpt/protonman/internal/core/permission"
+	"github.com/phongsathornpt/protonman/internal/core/tool"
 	"github.com/phongsathornpt/protonman/internal/platform/appdirs"
 )
 
@@ -1018,5 +1020,137 @@ func (m *bubbleModel) openContextPane() {
 		return
 	}
 	m.panes.bottom.push(&contextPaneView{snapshot: m.buildContextUsageSnapshot()})
+	m.requestRelayout()
+}
+
+// --- MCP Servers Pane (/mcp) ---
+
+const mcpViewID = "mcp"
+
+type mcpPaneView struct {
+	snapshot     mcppane.Snapshot
+	selected     int
+	scrollOffset int
+	expanded     string
+	refresh      func() mcppane.Snapshot
+}
+
+func (*mcpPaneView) ID() string                             { return mcpViewID }
+func (*mcpPaneView) PresentationMode() panePresentationMode { return paneBelowComposer }
+
+func (m *bubbleModel) buildMCPSnapshot() mcppane.Snapshot {
+	snap := mcppane.Snapshot{Source: "active session registry"}
+	if m == nil || m.registry == nil {
+		return snap
+	}
+	byServer := make(map[string][]mcppane.ToolEntry)
+	for _, def := range m.registry.Definitions() {
+		if def.Kind != tool.KindMCP {
+			continue
+		}
+		server, toolName := splitMCPToolName(def.Name)
+		safety := "potentially mutating"
+		switch def.Mutability {
+		case tool.MutabilityReadOnly:
+			safety = "read-only"
+		case tool.MutabilityMutating:
+			safety = "mutating"
+		}
+		byServer[server] = append(byServer[server], mcppane.ToolEntry{
+			Name:        toolName,
+			Description: def.Description,
+			Safety:      safety,
+		})
+	}
+	names := make([]string, 0, len(byServer))
+	for name := range byServer {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	snap.Servers = make([]mcppane.Server, 0, len(names))
+	for _, name := range names {
+		tools := byServer[name]
+		sort.Slice(tools, func(i, j int) bool { return tools[i].Name < tools[j].Name })
+		snap.Servers = append(snap.Servers, mcppane.Server{
+			Name:   name,
+			Status: "enabled",
+			Tools:  tools,
+		})
+	}
+	return snap
+}
+
+func splitMCPToolName(full string) (server, toolName string) {
+	trimmed := strings.TrimPrefix(full, "mcp.")
+	if server, rest, ok := strings.Cut(trimmed, "."); ok && server != "" && rest != "" {
+		return server, rest
+	}
+	return "mcp", full
+}
+
+func (v *mcpPaneView) Render(ctx paneRenderContext) string {
+	return renderWideSettingsCard(ctx, panecommon.ToneColor(panecommon.ToneAssistant), mcppane.RenderRows(v.snapshot, ctx.width, ctx.height, v.selected, v.scrollOffset, v.expanded))
+}
+
+func (v *mcpPaneView) HandlePaneKey(ctx paneRenderContext, message tea.KeyPressMsg) paneKeyResult {
+	switch message.String() {
+	case "esc", "q":
+		return paneKeyResult{handled: true, action: paneAction{kind: paneActionClose, paneID: mcpViewID}}
+	case "up", "k":
+		if v.selected > 0 {
+			v.selected--
+		}
+		return paneKeyResult{handled: true}
+	case "down", "j":
+		if v.selected < len(v.snapshot.Servers)-1 {
+			v.selected++
+		}
+		return paneKeyResult{handled: true}
+	case "pgup":
+		v.scrollOffset = max(0, v.scrollOffset-max(1, ctx.height/3))
+		return paneKeyResult{handled: true}
+	case "pgdown":
+		v.scrollOffset += max(1, ctx.height/3)
+		return paneKeyResult{handled: true}
+	case "home":
+		v.scrollOffset = 0
+		return paneKeyResult{handled: true}
+	case "enter":
+		if v.selected >= 0 && v.selected < len(v.snapshot.Servers) {
+			name := v.snapshot.Servers[v.selected].Name
+			if v.expanded == name {
+				v.expanded = ""
+			} else {
+				v.expanded = name
+			}
+			v.scrollOffset = 0
+		}
+		return paneKeyResult{handled: true}
+	case "r":
+		if v.refresh != nil {
+			v.snapshot = v.refresh()
+			if len(v.snapshot.Servers) == 0 {
+				v.selected = 0
+				v.expanded = ""
+				v.scrollOffset = 0
+			} else if v.selected >= len(v.snapshot.Servers) {
+				v.selected = len(v.snapshot.Servers) - 1
+			}
+		}
+		return paneKeyResult{handled: true}
+	}
+	return paneKeyResult{handled: true}
+}
+
+func (m *bubbleModel) openMCPPane() {
+	if m.panes.bottom.has(mcpViewID) {
+		m.panes.bottom.remove(mcpViewID)
+		m.requestRelayout()
+		return
+	}
+	m.panes.bottom.push(&mcpPaneView{
+		snapshot: m.buildMCPSnapshot(),
+		refresh:  m.buildMCPSnapshot,
+	})
 	m.requestRelayout()
 }
