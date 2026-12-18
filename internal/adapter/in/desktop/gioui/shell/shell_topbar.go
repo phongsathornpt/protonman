@@ -5,8 +5,11 @@ package shell
 import (
 	"fmt"
 	"image"
+	"math"
 	"strings"
+	"time"
 
+	"gioui.org/f32"
 	"gioui.org/font"
 	"gioui.org/io/semantic"
 	"gioui.org/layout"
@@ -14,7 +17,6 @@ import (
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 	"gioui.org/unit"
-	"gioui.org/widget"
 
 	settingscomponent "github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/component/settings"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/component/uikit"
@@ -304,20 +306,48 @@ func (s *Shell) layoutConnectionPill(gtx layout.Context, snapshot controller.Sna
 	})
 }
 
+const workingSpinnerPeriod = 900 * time.Millisecond
+
+func (s *Shell) layoutWorkingSpinner(gtx layout.Context, size int) layout.Dimensions {
+	if size <= 0 {
+		return layout.Dimensions{}
+	}
+	cx := float32(size) / 2
+	cy := float32(size) / 2
+	stroke := float32(max(1, gtx.Dp(1.5)))
+	radius := cx - stroke/2 - 0.5
+	if radius <= 0 {
+		return layout.Dimensions{Size: image.Pt(size, size)}
+	}
+	// Quiet full ring track.
+	var track clip.Path
+	track.Begin(gtx.Ops)
+	track.MoveTo(f32.Pt(cx+radius, cy))
+	track.ArcTo(f32.Pt(cx, cy), f32.Pt(cx, cy), 2*math.Pi)
+	track.Close()
+	paint.FillShape(gtx.Ops, uikit.WithAlpha(s.theme.Colors.Primary, 0.24), clip.Stroke{Path: track.End(), Width: stroke}.Op())
+
+	// Rotating mauve arc.
+	phase := s.animPhase(gtx.Now, workingSpinnerPeriod)
+	if !gtx.Now.IsZero() {
+		s.requestAnimFrame(gtx)
+	}
+	startAngle := phase * 2 * math.Pi
+	sx := cx + radius*float32(math.Cos(startAngle))
+	sy := cy + radius*float32(math.Sin(startAngle))
+	var arc clip.Path
+	arc.Begin(gtx.Ops)
+	arc.MoveTo(f32.Pt(sx, sy))
+	arc.ArcTo(f32.Pt(cx, cy), f32.Pt(cx, cy), float32(math.Pi*0.62))
+	paint.FillShape(gtx.Ops, uikit.WithAlpha(s.theme.Colors.Primary, 0.95), clip.Stroke{Path: arc.End(), Width: stroke}.Op())
+	return layout.Dimensions{Size: image.Pt(size, size)}
+}
+
 func (s *Shell) layoutWorkingStatus(gtx layout.Context) layout.Dimensions {
 	semantic.DescriptionOp("Agent working").Add(gtx.Ops)
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			size := gtx.Dp(12)
-			gtx.Constraints.Min = image.Pt(size, size)
-			gtx.Constraints.Max = image.Pt(size, size)
-			return widget.Border{
-				Color:        uikit.WithAlpha(s.theme.Colors.Primary, 0.85),
-				CornerRadius: unit.Dp(6),
-				Width:        1,
-			}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Dimensions{Size: image.Pt(size, size)}
-			})
+			return s.layoutWorkingSpinner(gtx, gtx.Dp(12))
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return uikit.Inset{Left: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {

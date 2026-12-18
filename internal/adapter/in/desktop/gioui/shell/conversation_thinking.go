@@ -161,12 +161,39 @@ const (
 	shimmerFrameInterval = 33 * time.Millisecond
 )
 
+// animPhase returns a monotonic, wrap-safe phase in [0, 1) for periodic UI
+// animations. Anchoring to animEpoch avoids wall-clock modulo jumps and
+// negative remainders on pre-1970 timestamps.
+func (s *Shell) animPhase(now time.Time, period time.Duration) float64 {
+	if now.IsZero() || period <= 0 {
+		return 0
+	}
+	if s.animEpoch.IsZero() {
+		s.animEpoch = now
+	}
+	elapsed := now.Sub(s.animEpoch) % period
+	if elapsed < 0 {
+		elapsed += period
+	}
+	return float64(elapsed) / float64(period)
+}
+
+// requestAnimFrame schedules at most one animation repaint per frame timestamp
+// even when multiple spinners and shimmer labels are visible simultaneously.
+func (s *Shell) requestAnimFrame(gtx layout.Context) {
+	if gtx.Now.IsZero() || s.animFrameScheduledFor.Equal(gtx.Now) {
+		return
+	}
+	s.animFrameScheduledFor = gtx.Now
+	gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(shimmerFrameInterval)})
+}
+
 // shimmerPhase returns a 0..1 sweep position for the moving gradient.
 func (s *Shell) shimmerPhase(now time.Time) float64 {
 	if now.IsZero() {
 		return 0.5
 	}
-	return float64(now.UnixNano()%int64(shimmerPeriod)) / float64(shimmerPeriod)
+	return s.animPhase(now, shimmerPeriod)
 }
 
 // shimmerColor returns the highlight color at a normalized string position.
@@ -187,10 +214,7 @@ func (s *Shell) shimmerColor(now time.Time, position float64) color.NRGBA {
 }
 
 func (s *Shell) requestShimmerFrame(gtx layout.Context) {
-	if gtx.Now.IsZero() {
-		return
-	}
-	gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(shimmerFrameInterval)})
+	s.requestAnimFrame(gtx)
 }
 
 func (s *Shell) shimmerSpans(now time.Time, value string, size unit.Sp, weight font.Weight) []richtext.SpanStyle {
@@ -283,12 +307,7 @@ func (s *Shell) layoutActiveThinkingIndicator(gtx layout.Context, session deskto
 	return uikit.Inset{Top: 6, Bottom: 8, Left: 16, Right: 16}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				size := gtx.Dp(13)
-				gtx.Constraints.Min = image.Pt(size, size)
-				gtx.Constraints.Max = image.Pt(size, size)
-				return widget.Border{Color: uikit.WithAlpha(s.theme.Colors.OnSurfaceVariant, 0.7), CornerRadius: unit.Dp(6.5), Width: 1}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return layout.Dimensions{Size: image.Pt(size, size)}
-				})
+				return s.layoutWorkingSpinner(gtx, gtx.Dp(13))
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return uikit.Inset{Left: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {

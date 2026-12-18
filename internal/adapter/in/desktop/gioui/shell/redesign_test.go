@@ -179,8 +179,8 @@ func TestSidebarPointerClickReachesSessionWithComposerVisible(t *testing.T) {
 	}
 	render()
 	router.Queue(
-		pointer.Event{Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Kind: pointer.Press, Position: f32.Pt(120, 313)},
-		pointer.Event{Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Kind: pointer.Release, Position: f32.Pt(120, 313)},
+		pointer.Event{Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Kind: pointer.Press, Position: f32.Pt(120, 231)},
+		pointer.Event{Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Kind: pointer.Release, Position: f32.Pt(120, 231)},
 	)
 	render()
 	if selected != "session" {
@@ -257,7 +257,7 @@ func TestCalloutCardRendersWithReferenceAccent(t *testing.T) {
 func TestShimmerPulseChangesOverTime(t *testing.T) {
 	view := New(NewTheme("mocha"), Bindings{})
 	first := view.shimmerColor(time.Unix(1, 0), 0.10)
-	second := view.shimmerColor(time.Unix(1, 0).Add(800*time.Millisecond), 0.10)
+	second := view.shimmerColor(time.Unix(1, 0).Add(400*time.Millisecond), 0.10)
 	if first == second {
 		t.Fatalf("shimmer color did not change over time: %v", first)
 	}
@@ -309,5 +309,33 @@ func TestSubagentDetailRendersStepCountAndNestedRows(t *testing.T) {
 	collapsed := view.layoutSubagentItem(gtx2, "s1", subagent, true)
 	if collapsed.Size.Y >= expanded.Size.Y {
 		t.Fatalf("collapsed subagent height = %d, expanded = %d; nested steps should collapse", collapsed.Size.Y, expanded.Size.Y)
+	}
+}
+
+func TestCalloutSpansParsesInlineCodeAndKeepsUnbalancedBacktick(t *testing.T) {
+	view := New(NewTheme("mocha"), Bindings{})
+	spans := view.calloutSpans("**Important:** use `rightBarComponent`.")
+	foundCode := false
+	for _, sp := range spans {
+		if sp.Content == "rightBarComponent" {
+			foundCode = true
+			if sp.Color != view.theme.Colors.Primary {
+				t.Fatalf("inline code color = %v, want primary %v", sp.Color, view.theme.Colors.Primary)
+			}
+			if sp.Font.Typeface != view.theme.MonoFont(font.Normal).Typeface {
+				t.Fatalf("inline code typeface = %q, want mono", sp.Font.Typeface)
+			}
+		}
+		if sp.Content == "`" {
+			t.Fatalf("raw backtick leaked into callout spans: %+v", spans)
+		}
+	}
+	if !foundCode {
+		t.Fatalf("expected inline code span for rightBarComponent in %+v", spans)
+	}
+
+	unbalanced := view.calloutSpans("Keep literal `tick")
+	if len(unbalanced) != 1 || unbalanced[0].Content != "Keep literal `tick" {
+		t.Fatalf("unbalanced backtick spans = %+v, want literal text", unbalanced)
 	}
 }

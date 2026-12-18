@@ -48,6 +48,9 @@ func (s *Shell) syncConversation(state desktopstate.State) {
 		s.conversationUI.Timeline().Position = layout.Position{}
 	}
 	s.inspectorComponent.ResetVisibility()
+	s.editorActivePath = ""
+	s.editorCodeList.Position = layout.Position{}
+	clear(s.editorTabButtons)
 	s.focusComposerPending = true
 	// Fresh shaper per session: drops the previous session's shaping/glyph
 	// caches instead of accumulating them across long multi-session use.

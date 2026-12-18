@@ -137,9 +137,9 @@ type Shell struct {
 	externalDropActive           bool
 	externalDropHoverZone        externalDropZone
 	externalDropTransition       externalDropTransitionState
+	animEpoch                    time.Time
+	animFrameScheduledFor        time.Time
 	externalDropSnapshot         atomic.Pointer[externalDropZoneSnapshot]
-	dropGlowTheme                *theme
-	dropGlowImage                paint.ImageOp
 	mentionItems                 []conversationcomponent.MentionItem
 	mentionSelectedIndex         int
 	mentionCache                 workspaceMentionCache
@@ -185,6 +185,15 @@ type Shell struct {
 	runtimeComponent  *runtimecomponent.Component
 
 	tailFollowBeforeOverlay bool
+
+	// Shell chrome state
+	shellProjectButtons      map[string]*widget.Clickable
+	shellPluginsButton       widget.Clickable
+	shellSessionList         layout.List
+	conversationLayoutButton widget.Clickable
+	editorTabButtons         map[string]*widget.Clickable
+	editorActivePath         string
+	editorCodeList           layout.List
 
 	// Settings Providers tab widgets
 	backgroundAttentionButton widget.Clickable
@@ -234,7 +243,12 @@ func New(theme *Theme, bind Bindings) *Shell {
 		questionStates:               make(map[string]*questionInteractionState),
 		codeCopyButtons:              make(map[string]*widget.Clickable),
 		codeCopiedAt:                 make(map[string]time.Time),
+		shellProjectButtons:          make(map[string]*widget.Clickable),
+		editorTabButtons:             make(map[string]*widget.Clickable),
+		shellSessionList:             layout.List{Axis: layout.Vertical},
+		editorCodeList:               layout.List{Axis: layout.Vertical},
 	}
+	shell.inspectorComponent.SetVisible(true)
 	shell.rightBarComponent.SetChangeHandler(shell.handleRightBarStateChange)
 	shell.onSetThemeNow = func(next *Theme) {
 		shell.conversationMarkdown.Config.DefaultFont = next.TextFont(font.Normal)
@@ -314,15 +328,15 @@ func (s *Shell) handleGlobalShortcuts(gtx layout.Context, snapshot controller.Sn
 				if s.runtimeComponent.Widgets().ModelPopoverVisible {
 					s.closePopovers()
 					gtx.Execute(key.FocusCmd{Tag: s.conversationUI.Editor()})
-				} else {
+				} else if session, ok := selectedSession(snapshot.State); ok && s.composerEditable(session, snapshot) {
 					s.openModelPopover()
 				}
 			case "R":
 				if s.runtimeComponent.Widgets().ReasoningPopoverVisible {
 					s.closePopovers()
-				} else {
-					s.openReasoningPopover()
 					gtx.Execute(key.FocusCmd{Tag: s.conversationUI.Editor()})
+				} else if session, ok := selectedSession(snapshot.State); ok && s.composerEditable(session, snapshot) {
+					s.openReasoningPopover()
 				}
 			case "P":
 				if ev.Modifiers.Contain(key.ModShortcut) && ev.Modifiers.Contain(key.ModShift) {
@@ -333,9 +347,9 @@ func (s *Shell) handleGlobalShortcuts(gtx layout.Context, snapshot controller.Sn
 				}
 				if s.runtimeComponent.Widgets().PermissionModePopoverVisible {
 					s.closePopovers()
-				} else {
-					s.openPermissionModePopover()
 					gtx.Execute(key.FocusCmd{Tag: s.conversationUI.Editor()})
+				} else if session, ok := selectedSession(snapshot.State); ok && s.composerEditable(session, snapshot) {
+					s.openPermissionModePopover()
 				}
 			case key.NameF2:
 				if session, ok := selectedSession(snapshot.State); ok {
@@ -361,7 +375,7 @@ func (s *Shell) handleGlobalShortcuts(gtx layout.Context, snapshot controller.Sn
 					})
 					break
 				}
-				if s.runtimeComponent.Widgets().ModelPopoverVisible || s.runtimeComponent.Widgets().ReasoningPopoverVisible || s.runtimeComponent.Widgets().PermissionModePopoverVisible || s.skillPopoverVisible {
+				if s.hasRuntimePopoverOpen() {
 					s.closePopovers()
 					gtx.Execute(key.FocusCmd{Tag: s.conversationUI.Editor()})
 				}
@@ -450,31 +464,31 @@ func (s *Shell) Layout(gtx layout.Context, snapshot controller.Snapshot) layout.
 	windowWidth := windowWidthDp(gtx)
 	panes := s.resolvePanes(windowWidth)
 
-	children := make([]layout.FlexChild, 0, 3)
-	if s.sidebarData.Visible() {
-		children = append(children,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				gtx.Constraints.Min.X = gtx.Dp(panes.sidebarWidth)
-				gtx.Constraints.Max.X = gtx.Dp(panes.sidebarWidth)
-				return s.layoutSidebar(gtx, snapshot, panes.sidebarWidth)
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return s.layoutVerticalDivider(gtx)
-			}),
-		)
+	workspace := func(gtx layout.Context) layout.Dimensions {
+		children := make([]layout.FlexChild, 0, 3)
+		if s.sidebarData.Visible() {
+			children = append(children,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					gtx.Constraints.Min.X = gtx.Dp(panes.sidebarWidth)
+					gtx.Constraints.Max.X = gtx.Dp(panes.sidebarWidth)
+					return s.layoutReferenceSidebar(gtx, snapshot, panes.sidebarWidth)
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return s.layoutVerticalDivider(gtx)
+				}),
+			)
+		}
+		children = append(children, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			return s.layoutMainWithPanes(gtx, snapshot, windowWidth, panes)
+		}))
+		return layout.Flex{Axis: layout.Horizontal}.Layout(gtx, children...)
 	}
-	children = append(children, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return s.layoutTopBar(gtx, snapshot, windowWidth)
-			}),
-			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				return s.layoutMainWithPanes(gtx, snapshot, windowWidth, panes)
-			}),
-		)
-	}))
-
-	dims := layout.Flex{Axis: layout.Horizontal}.Layout(gtx, children...)
+	dims := layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return s.layoutMainTitleBar(gtx, snapshot, windowWidth)
+		}),
+		layout.Flexed(1, workspace),
+	)
 	if !s.settingsComponent.IsOpen() && !s.sidebarData.HasDeleteTarget() {
 		s.layoutPaneResizers(gtx, panes, windowWidth, dims.Size.Y)
 	}
@@ -564,6 +578,10 @@ func (s *Shell) layoutConversationPane(gtx layout.Context, session desktopstate.
 		s.ClearExternalDropHover()
 	}
 
+	children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+		return s.layoutConversationHeader(gtx, session, snapshot)
+	}))
+
 	if target := backgroundAttentionTarget(snapshot.State, session.AgentID, session.ID); target != nil {
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return s.layoutBackgroundAttentionBanner(gtx, *target)
@@ -612,7 +630,7 @@ func (s *Shell) layoutConversationPane(gtx layout.Context, session desktopstate.
 	}
 
 	children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-		return s.layoutComposer(gtx, session, snapshot)
+		return s.layoutComposerWithDrop(gtx, session, snapshot, dropProgress)
 	}))
 
 	// Record and replay the content with the original full-width constraints
@@ -624,7 +642,7 @@ func (s *Shell) layoutConversationPane(gtx layout.Context, session desktopstate.
 	content := macro.Stop()
 	content.Add(gtx.Ops)
 	if dropProgress > 0 {
-		s.layoutUnifiedDropOverlay(gtx, dropProgress)
+		s.layoutConversationDropTint(gtx, dropProgress)
 	}
 	return dims
 }

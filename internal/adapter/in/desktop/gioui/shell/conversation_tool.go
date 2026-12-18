@@ -990,29 +990,18 @@ func (s *Shell) layoutSubagentItem(gtx layout.Context, sessionID string, subagen
 	}
 	profile := strings.ToLower(strings.TrimSpace(subagent.Profile))
 	title := "Subagent"
-	badge := "SUB"
-	containerColor, foregroundColor := s.theme.Colors.SurfaceContainerHigh, s.theme.Colors.OnSurfaceVariant
 	switch profile {
 	case "strength", "str":
-		title, badge = "Strength", "STR"
-		containerColor, foregroundColor = s.theme.Colors.StrengthContainer, s.theme.Colors.OnStrengthContainer
+		title = "Strength"
 	case "agility", "agi":
-		title, badge = "Agility", "AGI"
-		containerColor, foregroundColor = s.theme.Colors.AgilityContainer, s.theme.Colors.OnAgilityContainer
+		title = "Agility"
 	case "intelligence", "int":
-		title, badge = "Intelligence", "INT"
-		containerColor, foregroundColor = s.theme.Colors.IntelligenceContainer, s.theme.Colors.OnIntelligenceContainer
+		title = "Intelligence"
 	default:
 		if profile != "" {
 			title = strings.ToUpper(profile[:1]) + profile[1:]
-			runes := []rune(strings.ToUpper(profile))
-			if len(runes) > 3 {
-				runes = runes[:3]
-			}
-			badge = string(runes)
 		}
 	}
-	_, statusColor := subagentStatusPresentation(subagent.Status, s.theme)
 	steps := subagentStepViews(subagent)
 	key := sessionID + ":subagent:" + strings.TrimSpace(subagent.ID)
 	if strings.TrimSpace(subagent.ID) == "" {
@@ -1058,39 +1047,47 @@ func (s *Shell) layoutSubagentItem(gtx layout.Context, sessionID string, subagen
 					}
 					return s.roundedSurface(gtx, shapeSmall, bg, func(gtx layout.Context) layout.Dimensions {
 						return uikit.Inset{Top: 2, Bottom: 2, Left: 2, Right: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return s.roundedSurface(gtx, shapeSmall, containerColor, func(gtx layout.Context) layout.Dimensions {
-										return uikit.Inset{Top: 1, Bottom: 1, Left: 5, Right: 5}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-											return s.layoutLabel(gtx, badge, textLabelSmall, font.SemiBold, foregroundColor, 1)
+							taskTitle := strings.TrimSpace(subagent.Task)
+							if taskTitle == "" {
+								taskTitle = title
+							}
+							running := isRunningAgentStatus(subagent.Status)
+							failed := isTerminalFailureStatus(subagent.Status)
+							return centerRowVertically(gtx, func(gtx layout.Context) layout.Dimensions {
+								return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+										if running {
+											return s.statusDot(gtx, s.theme.Colors.Secondary, 6)
+										}
+										if failed {
+											return uikit.LayoutActionIcon(gtx, uikit.KindClose, 12, s.theme.Colors.OnErrorContainer)
+										}
+										return uikit.LayoutActionIcon(gtx, uikit.KindCheck, 12, s.theme.Colors.OnSurfaceVariant)
+									}),
+									layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+										return uikit.Inset{Left: 7, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+											return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+												layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+													return s.layoutLabel(gtx, taskTitle, textLabelSmall, font.Medium, s.theme.Colors.OnSurface, 1)
+												}),
+												layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+													return uikit.Inset{Left: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+														return s.layoutLabel(gtx, "subagent", textLabelSmall, font.Normal, s.theme.Colors.OnSurfaceVariant, 1)
+													})
+												}),
+											)
 										})
-									})
-								}),
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return uikit.Inset{Left: 7}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-										return s.layoutLabel(gtx, title, textLabelSmall, font.Medium, s.theme.Colors.OnSurface, 1)
-									})
-								}),
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return uikit.Inset{Left: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-										return s.layoutLabel(gtx, "subagent", textLabelSmall, font.Normal, s.theme.Colors.OnSurfaceVariant, 1)
-									})
-								}),
-								layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return layout.Spacer{}.Layout(gtx) }),
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return s.statusDot(gtx, statusColor, 5)
-								}),
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return uikit.Inset{Left: 5}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+									}),
+									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 										return s.layoutLabel(gtx, stepCountLabel, textLabelSmall, font.Normal, s.theme.Colors.OnSurfaceVariant, 1)
-									})
-								}),
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return uikit.Inset{Left: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-										return uikit.LayoutActionIcon(gtx, chevron, 12, s.theme.Colors.OnSurfaceVariant)
-									})
-								}),
-							)
+									}),
+									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+										return uikit.Inset{Left: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+											return uikit.LayoutActionIcon(gtx, chevron, 12, s.theme.Colors.OnSurfaceVariant)
+										})
+									}),
+								)
+							})
 						})
 					})
 				})
@@ -1210,50 +1207,52 @@ func newSubagentStepView(verb, detail, status string) subagentStepView {
 
 func (s *Shell) layoutSubagentStepRow(gtx layout.Context, step subagentStepView) layout.Dimensions {
 	gtx.Constraints.Min.Y = gtx.Dp(23)
-	statusText := "done"
+	statusText := ""
 	statusColor := s.theme.Colors.OnSurfaceVariant
-	iconKind := uikit.KindCheck
-	iconColor := s.theme.Colors.OnSuccessContainer
+	iconKind := toolCategoryIcon(step.Verb)
+	iconColor := s.theme.Colors.OnSurfaceVariant
 	if step.Running {
 		statusText = "working"
 		statusColor = s.theme.Colors.OnSurfaceVariant
-		iconColor = s.theme.Colors.Primary
 	} else if step.Failed {
 		statusText = "failed"
 		statusColor = s.theme.Colors.OnErrorContainer
 		iconKind = uikit.KindClose
 		iconColor = s.theme.Colors.OnErrorContainer
 	}
-	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			if step.Running {
-				size := gtx.Dp(12)
-				gtx.Constraints.Min = image.Pt(size, size)
-				gtx.Constraints.Max = image.Pt(size, size)
-				return widget.Border{Color: uikit.WithAlpha(s.theme.Colors.Primary, 0.7), CornerRadius: unit.Dp(6), Width: 1}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return layout.Dimensions{Size: image.Pt(size, size)}
+	return centerRowVertically(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				if step.Running {
+					return s.layoutWorkingSpinner(gtx, gtx.Dp(12))
+				}
+				return uikit.LayoutActionIcon(gtx, iconKind, 12, iconColor)
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return uikit.Inset{Left: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return s.layoutLabel(gtx, step.Verb, textBodySmall, font.Medium, s.theme.Colors.OnSurface, 1)
 				})
-			}
-			return uikit.LayoutActionIcon(gtx, iconKind, 12, iconColor)
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return uikit.Inset{Left: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return s.layoutLabel(gtx, step.Verb, textBodySmall, font.Medium, s.theme.Colors.OnSurface, 1)
-			})
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			if step.Detail == "" {
-				return layout.Dimensions{}
-			}
-			return uikit.Inset{Left: 5}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return s.layoutLabel(gtx, step.Detail, textBodySmall, font.Normal, s.theme.Colors.OnSurfaceVariant, 1)
-			})
-		}),
-		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return layout.Spacer{}.Layout(gtx) }),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return s.layoutLabel(gtx, statusText, textLabelSmall, font.Normal, statusColor, 1)
-		}),
-	)
+			}),
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				if step.Detail == "" {
+					return layout.Spacer{}.Layout(gtx)
+				}
+				rightPad := unit.Dp(0)
+				if statusText != "" {
+					rightPad = 10
+				}
+				return uikit.Inset{Left: 5, Right: rightPad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return s.layoutLabel(gtx, step.Detail, textBodySmall, font.Normal, s.theme.Colors.OnSurfaceVariant, 1)
+				})
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				if statusText == "" {
+					return layout.Dimensions{}
+				}
+				return s.layoutLabel(gtx, statusText, textLabelSmall, font.Normal, statusColor, 1)
+			}),
+		)
+	})
 }
 
 func humanToolStatus(status string) string {

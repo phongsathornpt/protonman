@@ -131,7 +131,7 @@ func (s *Shell) resolvePanes(windowWidth unit.Dp) paneLayoutState {
 	return panes
 }
 
-func (r *paneResizer) handleDrag(gtx layout.Context, current unit.Dp, apply func(unit.Dp)) {
+func (r *paneResizer) handleDrag(gtx layout.Context, current unit.Dp, invert bool, apply func(unit.Dp)) {
 	pxPerDp := gtx.Metric.PxPerDp
 	if pxPerDp <= 0 {
 		pxPerDp = 1
@@ -147,16 +147,22 @@ func (r *paneResizer) handleDrag(gtx layout.Context, current unit.Dp, apply func
 			r.startWidth = current
 		case pointer.Drag:
 			delta := unit.Dp((evt.Position.X - r.startX) / pxPerDp)
+			if invert {
+				delta = -delta
+			}
 			apply(r.startWidth + delta)
 		}
 	}
 }
 
-func (s *Shell) layoutPaneResizeHandle(gtx layout.Context, resizer *paneResizer, centerX, height int, current unit.Dp, apply func(unit.Dp)) {
-	resizer.handleDrag(gtx, current, apply)
+func (s *Shell) layoutPaneResizeHandle(gtx layout.Context, resizer *paneResizer, centerX, topY, height int, current unit.Dp, invert bool, apply func(unit.Dp)) {
+	resizer.handleDrag(gtx, current, invert, apply)
+	if height <= topY {
+		return
+	}
 	hit := max(gtx.Dp(uikit.PaneResizerHitWidth), 8)
 	x0 := centerX - hit/2
-	area := clip.Rect{Min: image.Pt(x0, 0), Max: image.Pt(x0+hit, height)}.Push(gtx.Ops)
+	area := clip.Rect{Min: image.Pt(x0, topY), Max: image.Pt(x0+hit, height)}.Push(gtx.Ops)
 	pointer.CursorColResize.Add(gtx.Ops)
 	resizer.drag.Add(gtx.Ops)
 	area.Pop()
@@ -164,7 +170,7 @@ func (s *Shell) layoutPaneResizeHandle(gtx layout.Context, resizer *paneResizer,
 		lineWidth := max(2, gtx.Dp(2))
 		lineX := centerX - lineWidth/2
 		paint.FillShape(gtx.Ops, uikit.WithAlpha(s.theme.Colors.Primary, 0.9), clip.Rect{
-			Min: image.Pt(lineX, 0),
+			Min: image.Pt(lineX, topY),
 			Max: image.Pt(lineX+lineWidth, height),
 		}.Op())
 	}
@@ -191,10 +197,11 @@ func (s *Shell) layoutPaneResizers(gtx layout.Context, panes paneLayoutState, wi
 	if panes.inspectorDocked {
 		dividers += uikit.InspectorDividerWidth
 	}
+	topY := gtx.Dp(mainTitleBarHeight) + dividerPx
 	if panes.sidebarVisible {
 		sidebarPx := gtx.Dp(panes.sidebarWidth)
 		centerX := sidebarPx + dividerPx/2
-		s.layoutPaneResizeHandle(gtx, &s.sidebarResizer, centerX, height, panes.sidebarWidth, func(target unit.Dp) {
+		s.layoutPaneResizeHandle(gtx, &s.sidebarResizer, centerX, topY, height, panes.sidebarWidth, false, func(target unit.Dp) {
 			other := unit.Dp(0)
 			if panes.inspectorDocked {
 				other = panes.inspectorWidth
@@ -211,7 +218,7 @@ func (s *Shell) layoutPaneResizers(gtx layout.Context, panes paneLayoutState, wi
 		inspectorPx := gtx.Dp(panes.inspectorWidth)
 		inspectorX := totalPx - inspectorPx
 		centerX := inspectorX - dividerPx/2
-		s.layoutPaneResizeHandle(gtx, &s.inspectorResizer, centerX, height, panes.inspectorWidth, func(target unit.Dp) {
+		s.layoutPaneResizeHandle(gtx, &s.inspectorResizer, centerX, topY, height, panes.inspectorWidth, true, func(target unit.Dp) {
 			other := unit.Dp(0)
 			if panes.sidebarVisible {
 				other = panes.sidebarWidth

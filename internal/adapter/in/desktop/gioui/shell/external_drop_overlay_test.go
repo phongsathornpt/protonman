@@ -68,18 +68,13 @@ func TestExternalDropOverlayTextContrast(t *testing.T) {
 	for _, mode := range []string{"mocha", "latte"} {
 		t.Run(mode, func(t *testing.T) {
 			sh := New(NewTheme(mode), Bindings{})
-			c := sh.theme.Colors
-			card := sh.dropCalloutSurface()
 			hoverComposer := sh.composerDropSurface()
 			pairs := []struct {
 				name string
 				fg   color.NRGBA
 				bg   color.NRGBA
 			}{
-				{name: "callout title", fg: c.OnSurface, bg: card},
-				{name: "callout subtitle", fg: c.OnSurfaceVariant, bg: card},
-				{name: "composer hover text", fg: c.OnSurface, bg: hoverComposer},
-				{name: "composer hover secondary", fg: c.OnSurfaceVariant, bg: hoverComposer},
+				{name: "composer drop label", fg: sh.dropLabelColor(), bg: hoverComposer},
 			}
 			for _, pair := range pairs {
 				if ratio := dropTestContrastRatio(pair.fg, pair.bg); ratio < 4.5 {

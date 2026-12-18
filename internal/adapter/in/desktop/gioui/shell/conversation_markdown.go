@@ -14,6 +14,7 @@ import (
 	"gioui.org/font"
 	"gioui.org/io/clipboard"
 	"gioui.org/layout"
+	"gioui.org/op"
 	"gioui.org/widget"
 	"gioui.org/x/richtext"
 
@@ -421,8 +422,9 @@ func (s *Shell) layoutCalloutCard(gtx layout.Context, text string) layout.Dimens
 	})
 }
 
-// calloutSpans parses `**bold**` segments into rich-text spans so callout
-// lead-ins stand out in the foreground color while body copy stays muted.
+// calloutSpans parses `**bold**` and “ `inline code` “ segments into
+// rich-text spans so callout lead-ins and code tokens render cleanly instead
+// of leaking raw markdown delimiters.
 func (s *Shell) calloutSpans(text string) []richtext.SpanStyle {
 	parts := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "**")
 	spans := make([]richtext.SpanStyle, 0, len(parts))
@@ -430,17 +432,40 @@ func (s *Shell) calloutSpans(text string) []richtext.SpanStyle {
 		if part == "" {
 			continue
 		}
-		style := richtext.SpanStyle{
-			Font:    s.theme.TextFont(font.Normal),
-			Size:    textBodySmall,
-			Color:   s.theme.Colors.OnSurfaceVariant,
-			Content: part,
+		isBold := index%2 == 1
+		baseFont := s.theme.TextFont(font.Normal)
+		baseColor := s.theme.Colors.OnSurfaceVariant
+		if isBold {
+			baseFont = s.theme.TextFont(font.SemiBold)
+			baseColor = s.theme.Colors.OnSurface
 		}
-		if index%2 == 1 {
-			style.Font = s.theme.TextFont(font.SemiBold)
-			style.Color = s.theme.Colors.OnSurface
+		codeParts := strings.Split(part, "`")
+		if len(codeParts)%2 == 0 {
+			// Unbalanced backtick — keep literal text rather than swallowing the rest.
+			spans = append(spans, richtext.SpanStyle{
+				Font:    baseFont,
+				Size:    textBodySmall,
+				Color:   baseColor,
+				Content: part,
+			})
+			continue
 		}
-		spans = append(spans, style)
+		for cIdx, seg := range codeParts {
+			if seg == "" {
+				continue
+			}
+			style := richtext.SpanStyle{
+				Font:    baseFont,
+				Size:    textBodySmall,
+				Color:   baseColor,
+				Content: seg,
+			}
+			if cIdx%2 == 1 {
+				style.Font = s.theme.MonoFont(font.Normal)
+				style.Color = s.theme.Colors.Primary
+			}
+			spans = append(spans, style)
+		}
 	}
 	return spans
 }
@@ -457,6 +482,10 @@ func (s *Shell) layoutCodeCard(gtx layout.Context, key conversationCacheKey, lan
 		s.codeCopyButtons[keyStr] = copyBtn
 	}
 
+	now := gtx.Now
+	if now.IsZero() {
+		now = time.Now()
+	}
 	if copyBtn.Clicked(gtx) {
 		gtx.Execute(clipboard.WriteCmd{
 			Type: "application/text",
@@ -465,14 +494,16 @@ func (s *Shell) layoutCodeCard(gtx layout.Context, key conversationCacheKey, lan
 		if s.codeCopiedAt == nil {
 			s.codeCopiedAt = make(map[string]time.Time)
 		}
-		s.codeCopiedAt[keyStr] = time.Now()
+		s.codeCopiedAt[keyStr] = now
+		gtx.Execute(op.InvalidateCmd{At: now.Add(2 * time.Second)})
 	}
 
 	copied := false
 	if s.codeCopiedAt != nil {
 		if t, ok := s.codeCopiedAt[keyStr]; ok {
-			if time.Since(t) < 2*time.Second {
+			if resetAt := t.Add(2 * time.Second); now.Before(resetAt) {
 				copied = true
+				gtx.Execute(op.InvalidateCmd{At: resetAt})
 			} else {
 				delete(s.codeCopiedAt, keyStr)
 			}
@@ -482,7 +513,8 @@ func (s *Shell) layoutCodeCard(gtx layout.Context, key conversationCacheKey, lan
 	return s.roundedBorderSurface(gtx, shapeSmall, s.theme.Colors.SurfaceContainerLowest, s.theme.Colors.OutlineVariant, 1, func(gtx layout.Context) layout.Dimensions {
 		return layout.Stack{Alignment: layout.NE}.Layout(gtx,
 			layout.Stacked(func(gtx layout.Context) layout.Dimensions {
-				return uikit.Inset{Top: 10, Bottom: 10, Left: 12, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				gtx.Constraints.Min.X = gtx.Constraints.Max.X
+				return uikit.Inset{Top: 10, Bottom: 10, Left: 12, Right: 40}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					spans := s.cachedCodeSpans(key, lang, code)
 					return richtext.Text(nil, s.theme.Material.Shaper, spans...).Layout(gtx)
 				})

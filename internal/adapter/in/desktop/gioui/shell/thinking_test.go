@@ -3,7 +3,9 @@
 package shell
 
 import (
+	"math"
 	"testing"
+	"time"
 )
 
 func TestParseAssistantThinking(t *testing.T) {
@@ -73,5 +75,47 @@ func TestParseAssistantThinking(t *testing.T) {
 				t.Errorf("responseText = %q, want %q", got.responseText, tc.wantResp)
 			}
 		})
+	}
+}
+
+func TestAnimPhaseIsMonotonicAndBounded(t *testing.T) {
+	view := New(NewTheme("mocha"), Bindings{})
+	base := time.Unix(100, 0)
+	period := 900 * time.Millisecond
+
+	if got := view.animPhase(base, period); got != 0 {
+		t.Fatalf("initial phase = %v, want 0", got)
+	}
+	if got := view.animPhase(base.Add(450*time.Millisecond), period); math.Abs(got-0.5) > 1e-6 {
+		t.Fatalf("half-period phase = %v, want 0.5", got)
+	}
+	if got := view.animPhase(base.Add(1125*time.Millisecond), period); math.Abs(got-0.25) > 1e-6 {
+		t.Fatalf("wrapped phase = %v, want 0.25", got)
+	}
+	// Earlier timestamp must wrap into [0, 1), never return a negative phase.
+	earlier := view.animPhase(base.Add(-225*time.Millisecond), period)
+	if earlier < 0 || earlier >= 1 || math.Abs(earlier-0.75) > 1e-6 {
+		t.Fatalf("earlier timestamp phase = %v, want 0.75", earlier)
+	}
+}
+
+func TestRequestAnimFrameDeduplicatesPerFrame(t *testing.T) {
+	view := New(NewTheme("mocha"), Bindings{})
+	gtx, _, _ := layoutTestContext(400, 100)
+	gtx.Now = time.Unix(10, 0)
+
+	view.requestAnimFrame(gtx)
+	if !view.animFrameScheduledFor.Equal(gtx.Now) {
+		t.Fatalf("animFrameScheduledFor = %v, want %v", view.animFrameScheduledFor, gtx.Now)
+	}
+	// Calling again at the same timestamp must be a no-op; a later timestamp updates it.
+	view.requestAnimFrame(gtx)
+	if !view.animFrameScheduledFor.Equal(gtx.Now) {
+		t.Fatalf("animFrameScheduledFor mutated = %v, want %v", view.animFrameScheduledFor, gtx.Now)
+	}
+	gtx.Now = gtx.Now.Add(shimmerFrameInterval)
+	view.requestAnimFrame(gtx)
+	if !view.animFrameScheduledFor.Equal(gtx.Now) {
+		t.Fatalf("animFrameScheduledFor did not advance = %v, want %v", view.animFrameScheduledFor, gtx.Now)
 	}
 }

@@ -72,76 +72,33 @@ Theme choices are applied immediately from settings and saved to preferences.
 
 ## Workspace shell
 
-The main pane uses a compact unified workspace header spanning the conversation
-and the right activity bar. The sidebar owns the Protonman brand, project
-identity, and conversation tree, with a quiet footer for Settings and the live
-ACP connection state; the header owns the active conversation title/workspace,
-agent and connection state, settings, and the activity-bar toggle
-(`Cmd/Ctrl+I`). While the selected session is busy the header replaces the
-connection pill with a `Working` status indicator.
+The window uses a full-width 44dp titlebar above the workspace with
+client-side decorations: traffic lights on macOS or right-aligned window
+controls elsewhere, a `workspace / session` breadcrumb drag region, and the
+connection status (`Connected` or `Working`). The OS title bar is disabled.
 
-The window uses client-side decorations: the OS title bar is disabled and the
-workspace header provides the drag region plus minimize, maximize/restore, and
-close controls. macOS uses left-aligned traffic lights over the sidebar and
-reserves the sidebar/workspace title strips for dragging; other platforms use
-right-aligned header controls. Double-clicking a title drag region toggles
-maximize/restore.
+Below the titlebar the workspace is split into three panes:
 
-The vertical dividers beside the sidebar and docked right bar are draggable
-splitter handles with a horizontal-resize cursor. Users can widen or narrow the
-left and right panes (sidebar 180–360dp, right bar 280–520dp); the conversation
-column takes the remaining space and always keeps at least 420dp.
+- **Sidebar (236dp)**: `New Conversation`, `Automations`, `Plugins`, a
+  `Projects` list, a `Sessions` list with compact relative timestamps
+  (`now`, `1h`, `2d`), and a Settings-only footer. The ACP connection status
+  lives in the titlebar rather than the sidebar footer.
+- **Conversation pane**: a 48dp header with the `project / session` breadcrumb,
+  a Working pill while busy, a kebab action button, and a pane toggle, followed
+  by the transcript and composer.
+- **Workspace pane (608dp default)**: a split editor-like workspace pane with
+  tabs for files touched/read by session tools, path breadcrumbs, line-numbered
+  syntax-highlighted content, an active-line highlight, and a status bar
+  (`Ln 18, Col 13 · UTF-8 · language`).
 
-### Right activity bar
+The vertical dividers beside the sidebar and workspace pane are draggable
+splitter handles with a horizontal-resize cursor. Users can widen or narrow
+the left and right panes (sidebar 180–360dp, workspace pane 280–640dp); the
+conversation column takes the remaining space and always keeps at least 420dp.
 
-The right bar is a flat side panel flush with the window edge. Its Overview
-header shows the `Overview` title, a three-dot menu that opens `Customize
-Sections` with checkmarks to show or hide the `Tools`, `Terminal`, and
-`Inspector` sections, and maximize/close controls. There is no panel-wide
-search field.
-
-The Overview page presents `Review` (with aggregate diff line stats when
-available), `Terminal` (starts a new session terminal), and `Plugins` quick
-actions. Recent tool rows follow directly beneath the quick actions with no
-separate `Tools` heading; the `Tools` title lives once on the Review view
-header row. Terminal and Inspector stay collapsible sections with muted title
-pills; empty or hidden sections are omitted; expanded sections show up to four
-recent items and a `See all` action only when more items exist. The `Inspector`
-section previews the active goal, task plan progress, and memory and skill
-counts, linking into the matching Inspector tab.
-
-Every focused view replaces the overview with its own single compact header row
-rather than stacking a tab strip above the content. Headers use dedicated
-maximize/restore icons, and below 304dp the `Overview` back button and terminal
-`+ New` action collapse to icon-only controls so the selector keeps usable
-width:
-
-- `Review` (`tools`): `Overview` back button, the `Tools` title, an
-  All/Running/Failed filter dropdown with counts, maximize/close; lists session
-  tool calls with duration, inline output/diff detail, copy, and Show in
-  transcript.
-- `Terminal`: `Overview` back button, a terminal selector dropdown (status dot
-  and title), `+ New`, a kebab action menu (Restart, Clear, Kill, Close
-  terminal; Kill is disabled for exited shells), maximize/close; the PTY
-  viewport starts directly below with VT rendering, keyboard input,
-  copy/paste, bounded scrollback, and resize.
-- `Inspector`: `Overview` back button, a Plan/Memory/Skills dropdown,
-  maximize/close; embeds the existing Plan (Goal + Task Plan), Memory, and
-  Skills panels.
-
-Layout state is persisted per session in desktop preferences (open state,
-width, active view, tool filter, section collapse and visibility state, active
-terminal, inspector tab, expanded tools). New sessions start closed; the first
-live tool activity during a busy turn auto-opens the overview unless the user
-explicitly closed the bar. Terminal processes and scrollback are runtime-only
-and never persisted; session deletion and app shutdown terminate their process
-trees. The local terminal is separate from ACP reverse-request terminal
-handlers used by the agent.
-
-The active session's Goal and TODO progress are shown in the Overview
-inspector previews rather than as a separate strip under the workspace header,
-matching the Phase 1 reference layout. The Goal is not repeated inside the
-composer.
+The active session's Goal and TODO progress are shown in the inspector previews
+rather than as a separate strip under the workspace header. The Goal is not
+repeated inside the composer.
 
 ## Composer context
 
@@ -159,15 +116,11 @@ for discovered skills.
 
 Images can be attached with the toolbar picker, by pasting from the clipboard,
 or by dragging and dropping onto either the conversation timeline or the
-composer. Hovering either drop target fades in one shared borderless overlay
-over the conversation pane with a short ease-out transition: a soft radial
-primary spotlight is centered on the conversation column and fades to
-transparent at the edges without drawing any frame, the composer dissolves its
-own rings into a soft tinted surface, and a single borderless hint card floats
-in the center of the conversation pane (collapsing to a single-line capsule on
-narrow panes) reading
-"Drop images anywhere / Release to attach to your message in the timeline or
-composer". Both routes feed the same composer attachment pipeline (dropping on
+composer. While a drag hovers either drop target, the conversation pane gains
+the shared `primary/10` tint and the composer card highlights
+with a `primary` border and `primary/15` surface tint; a centered image icon
+and `Drop images to attach` label appear inside the highlighted card without
+shifting layout. Both routes feed the same composer attachment pipeline (dropping on
 the timeline attaches images to the next prompt). All paths share one bounded
 image pipeline: attachments
 render as removable thumbnail chips, are validated against Protonman's image
@@ -201,7 +154,7 @@ ACP reverse requests are rendered inline and added to a cross-session permission
 
 Permission and question requests share unified structured request cards with
 monospace command blocks, copy actions, and clear primary/secondary actions.
-Question cards follow the Antigravity interaction model: the current question
+Question cards follow the reference interaction model: the current question
 renders above the composer as a flat numbered list, with the recommended answer
 listed first and labeled `(Recommended)`, an inline `Other (write your answer)`
 row as the last option, and right-aligned Skip / Submit (or Next/Back for

@@ -518,11 +518,12 @@ func HighlightCodeSpans(st SyntaxTheme, lang, code string) []richtext.SpanStyle 
 		}
 		for _, tok := range lineTokens {
 			c := st.TokenColor(tok.Type)
+			content := strings.ReplaceAll(tok.Text, "\t", "    ")
 			spans = append(spans, richtext.SpanStyle{
 				Font:    st.Font,
 				Size:    st.FontSize,
 				Color:   c,
-				Content: tok.Text,
+				Content: content,
 			})
 		}
 	}

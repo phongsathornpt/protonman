@@ -95,7 +95,9 @@ func (c *Component) layoutQuickActions(gtx layout.Context, chrome Chrome, snapsh
 			c.setMode(ModeTools)
 		}},
 		{label: "Terminal", icon: uikit.KindTerminal, run: func() {
-			c.actions.StartTerminal()
+			if len(snapshot.Terminals) == 0 {
+				c.actions.StartTerminal()
+			}
 			c.setMode(ModeTerminal)
 		}},
 		{label: "Plugins", detail: "MCP Integrations", icon: uikit.KindBolt, run: func() {
@@ -269,6 +271,9 @@ func progressLabel(done, total int) string {
 func pluralCount(count int, noun string) string {
 	if count == 1 {
 		return "1 " + noun
+	}
+	if noun == "memory" {
+		return intString(count) + " memories"
 	}
 	return strings.TrimSpace(strings.Join([]string{intString(count), noun + "s"}, " "))
 }
@@ -498,11 +503,15 @@ func (c *Component) layoutPreviewRow(gtx layout.Context, chrome Chrome, block ov
 func (c *Component) layoutTerminalRow(gtx layout.Context, chrome Chrome, term app.TerminalSnapshot, inTerminalView bool) layout.Dimensions {
 	btn := buttonFor(&c.terminalRowButtons, term.ID)
 	if btn.Clicked(gtx) {
+		prevID := c.state.ActiveTerminalID
+		prevMode := c.state.ViewMode
 		c.state.ActiveTerminalID = term.ID
 		if !inTerminalView {
 			c.setMode(ModeTerminal)
 		}
-		c.emitChange()
+		if prevMode == c.state.ViewMode && prevID != term.ID {
+			c.emitChange()
+		}
 		gtx.Execute(op.InvalidateCmd{})
 	}
 	title := app.TerminalDisplayTitle(term, runtimepolicy.TerminalMaxTitleBytes)

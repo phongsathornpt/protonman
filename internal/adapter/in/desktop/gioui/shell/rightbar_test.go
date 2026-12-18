@@ -3,9 +3,15 @@
 package shell
 
 import (
+	"image"
 	"testing"
 	"time"
 
+	"gioui.org/f32"
+	"gioui.org/io/input"
+	"gioui.org/io/pointer"
+	"gioui.org/layout"
+	"gioui.org/op"
 	"gioui.org/unit"
 
 	rightbarcomponent "github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/component/rightbar"
@@ -63,25 +69,27 @@ func TestRightBarLoadsPersistedStateAndAutoOpensOnBusyToolActivity(t *testing.T)
 		t.Fatalf("restored expanded tools = %+v", state.ExpandedToolIDs)
 	}
 
-	// Switching to a fresh session restores the default closed state.
+	// Switching to a fresh session defaults to open overview to match the shell.
 	sessionB := desktopstate.SessionState{ID: "session-b", AgentID: controller.ProtonmanAgentID, ProjectID: "project", Workspace: "/workspace", Status: desktopstate.TaskRunning}
 	view.syncRightBar(rightBarTestSnapshot(saved, sessionB))
-	if view.rightBarComponent.Open() || view.rightBarComponent.State().ViewMode != rightbarcomponent.ModeOverview {
-		t.Fatalf("new session state = %+v, want closed overview", view.rightBarComponent.State())
+	if !view.rightBarComponent.Open() || view.rightBarComponent.State().ViewMode != rightbarcomponent.ModeOverview || !view.inspectorComponent.ShouldShowForWidth(1180, true) {
+		t.Fatalf("new session state = %+v, want open overview", view.rightBarComponent.State())
 	}
 
-	// First live tool activity during a busy turn auto-opens the bar once.
-	sessionB.Timeline = []desktopstate.TimelineItem{{ID: "tool-1", Kind: desktopstate.TimelineTool, Title: "bash", Status: "running"}}
-	view.syncRightBar(rightBarTestSnapshot(saved, sessionB))
-	if !view.rightBarComponent.Open() || !view.rightBarComponent.State().ToolActivitySeen {
-		t.Fatalf("auto-open state = %+v", view.rightBarComponent.State())
-	}
-	// Explicit close must stick across later tool activity.
+	// Explicit close must stick across later tool activity and session switches.
 	view.rightBarComponent.SetOpen(false)
-	sessionB.Timeline = append(sessionB.Timeline, desktopstate.TimelineItem{ID: "tool-2", Kind: desktopstate.TimelineTool, Title: "read", Status: "completed"})
+	sessionB.Timeline = append(sessionB.Timeline, desktopstate.TimelineItem{ID: "tool-1", Kind: desktopstate.TimelineTool, Title: "bash", Status: "running"})
 	view.syncRightBar(rightBarTestSnapshot(saved, sessionB))
-	if view.rightBarComponent.Open() {
+	if view.rightBarComponent.Open() || view.inspectorComponent.ShouldShowForWidth(1180, true) {
 		t.Fatal("auto-open overrode an explicit user close")
+	}
+
+	// A persisted UserClosed=true stays closed when switching to that session.
+	sessionC := desktopstate.SessionState{ID: "session-c", AgentID: controller.ProtonmanAgentID, ProjectID: "project", Workspace: "/workspace", Status: desktopstate.TaskIdle}
+	saved[controller.SessionStorageKey(rightBarTestSnapshot(nil, sessionC).State, sessionC.Ref())] = app.DesktopRightBarState{Open: false, UserClosed: true}
+	view.syncRightBar(rightBarTestSnapshot(saved, sessionC))
+	if view.rightBarComponent.Open() || view.inspectorComponent.ShouldShowForWidth(1180, true) {
+		t.Fatalf("explicitly closed session reopened: state=%+v", view.rightBarComponent.State())
 	}
 }
 
@@ -109,12 +117,19 @@ func TestRightBarToggleAndPersistenceCallback(t *testing.T) {
 	session := desktopstate.SessionState{ID: "session-a", AgentID: controller.ProtonmanAgentID, ProjectID: "project", Workspace: "/workspace"}
 	snapshot := rightBarTestSnapshot(nil, session)
 	view.syncRightBar(snapshot)
-	if view.rightBarComponent.Open() {
-		t.Fatal("right bar should start closed")
+	if !view.rightBarComponent.Open() || !view.inspectorComponent.ShouldShowForWidth(1180, true) {
+		t.Fatal("right bar should start open for a fresh session")
+	}
+	view.toggleRightBar(1180)
+	if view.rightBarComponent.Open() || view.inspectorComponent.ShouldShowForWidth(1180, true) {
+		t.Fatal("first toggle did not close the right bar and legacy visibility mirror")
+	}
+	if len(*savedCalls) == 0 || (*savedCalls)[len(*savedCalls)-1].Open || !(*savedCalls)[len(*savedCalls)-1].UserClosed {
+		t.Fatalf("toggle did not persist closed state: %+v", *savedCalls)
 	}
 	view.toggleRightBar(1180)
 	if !view.rightBarComponent.Open() || !view.inspectorComponent.ShouldShowForWidth(1180, true) {
-		t.Fatal("toggle did not open the right bar and legacy visibility mirror")
+		t.Fatal("second toggle did not reopen the right bar and legacy visibility mirror")
 	}
 	if len(*savedCalls) == 0 || !(*savedCalls)[len(*savedCalls)-1].Open {
 		t.Fatalf("toggle did not persist open state: %+v", *savedCalls)
@@ -216,5 +231,114 @@ func TestRightBarToolIdentitySplitsTypeAndTarget(t *testing.T) {
 	}
 	if snapshot.Tools[1].Name != "bash" || snapshot.Tools[1].Target != "go test ./..." {
 		t.Fatalf("bash tool = %+v, want compact type and command target", snapshot.Tools[1])
+	}
+}
+
+func TestClickingTerminalInRightBarKeepsPanelOpenAndShowsTerminal(t *testing.T) {
+	started := 0
+	var savedCalls []app.DesktopRightBarState
+	view := New(NewTheme("dark"), Bindings{})
+	view.bind.SaveRightBarState = func(agentID, sessionID string, state app.DesktopRightBarState) {
+		savedCalls = append(savedCalls, state)
+	}
+	view.bind.StartTerminal = func() {
+		started++
+	}
+	view.sidebarData.SetVisible(true)
+	session := desktopstate.SessionState{
+		ID: "session-a", AgentID: controller.ProtonmanAgentID, ProjectID: "project", Workspace: "/workspace",
+		Status: desktopstate.TaskIdle,
+	}
+	snapshot := rightBarTestSnapshot(nil, session)
+
+	const width, height = 1360, 800
+	var ops op.Ops
+	var router input.Router
+	gtx := layout.Context{
+		Ops:         &ops,
+		Constraints: layout.Exact(image.Pt(width, height)),
+		Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+		Now:         time.Unix(1, 0),
+		Source:      router.Source(),
+	}
+	render := func() {
+		ops.Reset()
+		gtx.Ops = &ops
+		view.Layout(gtx, snapshot)
+		router.Frame(gtx.Ops)
+	}
+
+	// Initial frames: fresh session with no persisted RightBarStates shows the rightbar.
+	render()
+	render()
+	if !view.resolvePanes(unit.Dp(width)).showInspector {
+		t.Fatal("rightbar should start visible for a fresh session")
+	}
+
+	// Click the "Terminal" row in Overview (x in rightbar [1000..1360], y in row 1 [131..167]).
+	router.Queue(
+		pointer.Event{Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Kind: pointer.Press, Position: f32.Pt(1180, 149)},
+		pointer.Event{Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Kind: pointer.Release, Position: f32.Pt(1180, 149)},
+	)
+	render()
+	render()
+
+	if started != 1 {
+		t.Fatalf("StartTerminal calls = %d, want 1", started)
+	}
+	state := view.rightBarComponent.State()
+	if state.ViewMode != rightbarcomponent.ModeTerminal {
+		t.Fatalf("ViewMode = %q, want %q", state.ViewMode, rightbarcomponent.ModeTerminal)
+	}
+	if !state.Open {
+		t.Fatalf("rightBarComponent.Open() = false after clicking Terminal; state=%+v saved=%+v", state, savedCalls)
+	}
+	if !view.resolvePanes(unit.Dp(width)).showInspector {
+		t.Fatalf("rightbar disappeared after clicking Terminal; state=%+v saved=%+v", state, savedCalls)
+	}
+	if len(savedCalls) == 0 || !savedCalls[len(savedCalls)-1].Open || savedCalls[len(savedCalls)-1].ViewMode != rightbarcomponent.ModeTerminal {
+		t.Fatalf("saved rightbar state = %+v, want open terminal", savedCalls)
+	}
+
+	// Returning to Overview and clicking Terminal again while a terminal exists
+	// must reuse it instead of spawning another shell.
+	snapshot.Terminals = []app.TerminalSnapshot{{ID: "term-1", Title: "zsh", Running: true}}
+	state.ViewMode = rightbarcomponent.ModeOverview
+	view.rightBarComponent.LoadState(view.rightBarSessionKey, state)
+	render()
+	router.Queue(
+		pointer.Event{Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Kind: pointer.Press, Position: f32.Pt(1180, 149)},
+		pointer.Event{Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Kind: pointer.Release, Position: f32.Pt(1180, 149)},
+	)
+	render()
+	render()
+	if started != 1 {
+		t.Fatalf("StartTerminal calls with existing terminal = %d, want 1", started)
+	}
+	if got := view.rightBarComponent.State(); !got.Open || got.ViewMode != rightbarcomponent.ModeTerminal {
+		t.Fatalf("state after reopening existing terminal = %+v, want open terminal", got)
+	}
+}
+
+func TestRightBarSnapshotPropagatesActiveTerminalIDAndClearsOnEmptySession(t *testing.T) {
+	view, _ := rightBarTestShell(nil)
+	session := desktopstate.SessionState{ID: "session-a", AgentID: controller.ProtonmanAgentID, ProjectID: "project", Workspace: "/workspace"}
+	snapshot := rightBarTestSnapshot(nil, session)
+	snapshot.TerminalActiveID = "term-2"
+	view.syncRightBar(snapshot)
+	view.rightBarWidthDirty = true
+
+	rbSnap := view.rightBarSnapshot(session, snapshot)
+	if rbSnap.ActiveTerminalID != "term-2" {
+		t.Fatalf("ActiveTerminalID = %q, want term-2", rbSnap.ActiveTerminalID)
+	}
+
+	// When no session is selected, stale tracking fields must be cleared so
+	// subsequent flushes never target a removed session.
+	empty := rightBarTestSnapshot(nil)
+	view.syncRightBar(empty)
+	if view.rightBarSessionKey != "" || view.rightBarSessionID != "" || view.rightBarAgentID != "" || view.rightBarWidthDirty {
+		t.Fatalf("stale rightbar session state remained: key=%q agent=%q session=%q dirty=%v",
+			view.rightBarSessionKey, view.rightBarAgentID, view.rightBarSessionID, view.rightBarWidthDirty)
 	}
 }

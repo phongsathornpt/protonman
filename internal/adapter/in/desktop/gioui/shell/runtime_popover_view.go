@@ -14,8 +14,17 @@ import (
 	"github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/controller"
 )
 
+func (s *Shell) hasRuntimePopoverOpen() bool {
+	widgets := s.runtimeComponent.Widgets()
+	return widgets.ModelPopoverVisible || widgets.ReasoningPopoverVisible || widgets.PermissionModePopoverVisible || s.skillPopoverVisible
+}
+
+func (s *Shell) hasComposerOverlayOpen() bool {
+	return s.hasRuntimePopoverOpen() || (s.mentionActive && len(s.mentionItems) > 0)
+}
+
 func (s *Shell) openModelPopover() {
-	if !s.runtimeComponent.Widgets().ModelPopoverVisible && !s.runtimeComponent.Widgets().ReasoningPopoverVisible && !s.runtimeComponent.Widgets().PermissionModePopoverVisible && !s.conversationUI.Timeline().Position.BeforeEnd {
+	if !s.hasRuntimePopoverOpen() && !s.conversationUI.Timeline().Position.BeforeEnd {
 		s.tailFollowBeforeOverlay = true
 	}
 	s.runtimeComponent.Widgets().ModelPopoverVisible = true

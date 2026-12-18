@@ -40,7 +40,7 @@ const (
 // centering cannot silently disagree about the window geometry.
 const (
 	// SidebarWidth is the default sidebar allocation.
-	SidebarWidth unit.Dp = 256
+	SidebarWidth unit.Dp = 236
 	// SidebarMinWidth is the narrowest interactive sidebar allocation.
 	SidebarMinWidth unit.Dp = 180
 	// SidebarMaxWidth is the widest sidebar allocation a user can drag to.
@@ -60,7 +60,7 @@ const (
 	InspectorMinWidth unit.Dp = 280
 	// InspectorMaxWidth is the widest docked inspector allocation the user
 	// can drag to.
-	InspectorMaxWidth unit.Dp = 520
+	InspectorMaxWidth unit.Dp = 640
 	// PaneResizerHitWidth is the invisible drag target centered on a pane
 	// divider.
 	PaneResizerHitWidth unit.Dp = 10

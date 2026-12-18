@@ -218,7 +218,7 @@ func (s *Shell) layoutTranscriptContent(gtx layout.Context, session desktopstate
 	return s.conversationUI.LayoutTranscript(gtx, conversationcomponent.TranscriptInput{
 		Session: session, HistoryLoading: history == controller.HistoryStateLoading,
 		OverlayOpen: func() bool {
-			return s.runtimeComponent.Widgets().ModelPopoverVisible || s.runtimeComponent.Widgets().ReasoningPopoverVisible || s.runtimeComponent.Widgets().PermissionModePopoverVisible || (s.mentionActive && len(s.mentionItems) > 0)
+			return s.hasComposerOverlayOpen()
 		},
 		MaxTextWidth: maxConversationTextWidth,
 		Chrome: conversationcomponent.TranscriptChrome{
@@ -688,7 +688,8 @@ func (s *Shell) layoutTimelineItem(gtx layout.Context, sessionID string, index i
 				}
 				return uikit.Inset{Top: topInset}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					if item.Streaming {
-						return s.layoutLabel(gtx, streamingText(parsed.responseText), textChatBody, font.Normal, foreground, 6)
+						text := strings.ReplaceAll(streamingText(parsed.responseText), "\t", "    ")
+						return s.layoutRichResponse(gtx, key, s.responseBlocks(key, text), foreground)
 					}
 					if len(parsed.responseText) > maxMarkdownRenderBytes {
 						return s.layoutLargeMessage(gtx, key, parsed.responseText, foreground)
@@ -852,6 +853,10 @@ func (s *Shell) layoutMessageCopyButton(gtx layout.Context, keyStr, text string)
 		s.messageCopyButtons[keyStr] = btn
 	}
 
+	now := gtx.Now
+	if now.IsZero() {
+		now = time.Now()
+	}
 	if btn.Clicked(gtx) {
 		gtx.Execute(clipboard.WriteCmd{
 			Type: "application/text",
@@ -860,14 +865,16 @@ func (s *Shell) layoutMessageCopyButton(gtx layout.Context, keyStr, text string)
 		if s.messageCopiedAt == nil {
 			s.messageCopiedAt = make(map[string]time.Time)
 		}
-		s.messageCopiedAt[keyStr] = time.Now()
+		s.messageCopiedAt[keyStr] = now
+		gtx.Execute(op.InvalidateCmd{At: now.Add(2 * time.Second)})
 	}
 
 	copied := false
 	if s.messageCopiedAt != nil {
 		if t, ok := s.messageCopiedAt[keyStr]; ok {
-			if time.Since(t) < 2*time.Second {
+			if resetAt := t.Add(2 * time.Second); now.Before(resetAt) {
 				copied = true
+				gtx.Execute(op.InvalidateCmd{At: resetAt})
 			} else {
 				delete(s.messageCopiedAt, keyStr)
 			}
