@@ -132,7 +132,7 @@ func (s *Shell) layoutToolItem(gtx layout.Context, sessionID string, index int, 
 		}
 	}
 
-	if item.Historical {
+	if item.Historical && !nested {
 		return s.layoutHistoricalToolItem(gtx, sessionID, index, item, cacheKey, toolKey, btn, statusLabel, statusColor, isFailed)
 	}
 
@@ -1294,7 +1294,7 @@ func splitToolAction(title string) (verb, target string) {
 		return "Edited", target
 	case "write":
 		return "Wrote", target
-	case "bash", "shell", "terminal":
+	case "bash", "shell", "terminal", "git":
 		return "Ran", target
 	case "grep", "find", "ls", "search":
 		return "Searched", target
@@ -1324,6 +1324,9 @@ func formatTimelineDuration(item desktopstate.TimelineItem) string {
 
 func (s *Shell) layoutEmbeddedToolItem(gtx layout.Context, cacheKey conversationCacheKey, toolKey string, item desktopstate.TimelineItem, btn *widget.Clickable, statusLabel string, statusColor color.NRGBA, isFailed, expanded bool) layout.Dimensions {
 	verb, target := splitToolAction(item.Title)
+	if target == "" && item.Historical {
+		target = compactInspectorText(historicalToolPreview(item.Text), 96)
+	}
 	icon := toolCategoryIcon(item.Title)
 	timeLabel := ""
 	if isRunningToolStatus(item.Status) {

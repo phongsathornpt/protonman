@@ -9,6 +9,7 @@ import (
 	"gioui.org/f32"
 	"gioui.org/font"
 	"gioui.org/layout"
+	"gioui.org/op"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 	"gioui.org/unit"
@@ -97,7 +98,17 @@ func (c *Component) LayoutTranscript(gtx layout.Context, input TranscriptInput) 
 					return layout.Spacer{Height: 48}.Layout(gtx)
 				})
 				overlayOpen := input.OverlayOpen != nil && input.OverlayOpen()
-				if c.timeline.Position.BeforeEnd || overlayOpen {
+				pos := c.timeline.Position
+				shortContent := pos.First == 0 && pos.Count == itemCount && !pos.BeforeEnd && pos.OffsetLast > 0
+				if shortContent {
+					// Gio's ScrollToEnd pins even short lists to the bottom edge.
+					// Keep short conversations top-aligned like the reference shell.
+					if c.timeline.ScrollToEnd || pos.Offset != 0 {
+						c.timeline.ScrollToEnd = false
+						c.timeline.Position.Offset = 0
+						gtx.Execute(op.InvalidateCmd{})
+					}
+				} else if c.timeline.Position.BeforeEnd || overlayOpen {
 					c.timeline.ScrollToEnd = false
 				} else {
 					c.timeline.ScrollToEnd = true
