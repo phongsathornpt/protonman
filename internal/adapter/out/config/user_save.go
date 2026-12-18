@@ -130,6 +130,19 @@ func SaveUserPermissionRule(homeDir string, rule permission.Rule) error {
 	})
 }
 
+// DeleteUserPermissionRule removes a static permission rule from ~/.protonman/config.json.
+func DeleteUserPermissionRule(homeDir string, rule permission.Rule) error {
+	if !rule.Action.Valid() {
+		return fmt.Errorf("invalid permission action: %v", rule.Action)
+	}
+	if !permission.ValidToolKind(rule.Tool) {
+		return fmt.Errorf("invalid permission tool kind: %q", rule.Tool)
+	}
+	return modifyUserConfigFile(homeDir, true, func(doc *fileDocument) {
+		removeRuleFromDocument(doc, rule)
+	})
+}
+
 // SaveUserActiveSkills updates the active skills list in ~/.protonman/config.json.
 func SaveUserActiveSkills(homeDir string, activeSkills []string) error {
 	return modifyUserConfigFile(homeDir, false, func(doc *fileDocument) {

@@ -44,7 +44,7 @@ func (c Command) DisplayDescription() string {
 func Catalog() []Command {
 	return []Command{
 		{Name: "help", Description: "list commands"},
-		{Name: "permission", Description: "select permission mode"},
+		{Name: "permission", Description: "select permission mode or manage rules", Argument: ArgumentWord},
 		{Name: "low", Description: "inspect or set low concurrency mode", Argument: ArgumentWord},
 		{Name: "model", Description: "open model setup or select active model", Argument: ArgumentWord},
 		{Name: "provider", Description: "select or configure model providers", Argument: ArgumentRest},

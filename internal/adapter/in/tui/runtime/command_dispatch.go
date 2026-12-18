@@ -31,7 +31,11 @@ func (m *bubbleModel) executeCommand(line string) tea.Cmd {
 	case cmdpolicy.KindHelp:
 		m.appendHelp()
 	case cmdpolicy.KindPermission:
-		m.openPermissionModePane()
+		if strings.EqualFold(strings.TrimSpace(cmd.Argument), "rules") {
+			m.openPermissionRulesPane()
+		} else {
+			m.openPermissionModePane()
+		}
 	case cmdpolicy.KindLow:
 		return m.handleLowConcurrencyCommand(cmd.Argument)
 	case cmdpolicy.KindSkills:

@@ -84,6 +84,19 @@ func SaveProjectPermissionRule(workDir string, rule permission.Rule) error {
 	})
 }
 
+// DeleteProjectPermissionRule removes a static permission rule from the project config.
+func DeleteProjectPermissionRule(workDir string, rule permission.Rule) error {
+	if !rule.Action.Valid() {
+		return fmt.Errorf("invalid permission action: %v", rule.Action)
+	}
+	if !permission.ValidToolKind(rule.Tool) {
+		return fmt.Errorf("invalid permission tool kind: %q", rule.Tool)
+	}
+	return modifyProjectConfigFile(workDir, func(doc *fileDocument) {
+		removeRuleFromDocument(doc, rule)
+	})
+}
+
 // SaveProjectActiveSkills updates the project-local active skills list.
 func SaveProjectActiveSkills(workDir string, activeSkills []string) error {
 	return modifyProjectConfigFile(workDir, func(doc *fileDocument) {
@@ -123,6 +136,38 @@ func appendRuleToDocument(doc *fileDocument, rule permission.Rule) {
 		}
 	}
 	doc.Permission.Rules = append(doc.Permission.Rules, raw)
+}
+
+func removeRuleFromDocument(doc *fileDocument, rule permission.Rule) {
+	patternModeStr := ""
+	if rule.PatternMode == permission.PatternModeDomain {
+		patternModeStr = "domain"
+	}
+	pattern := rule.Pattern
+	if rule.PatternMode != permission.PatternModeDomain && (strings.EqualFold(strings.TrimSpace(pattern), "all") || strings.TrimSpace(pattern) == "") {
+		pattern = "*"
+	}
+	actionStr := rule.Action.String()
+	toolStr := string(rule.Tool)
+	filtered := doc.Permission.Rules[:0]
+	for _, existing := range doc.Permission.Rules {
+		existingMode := existing.PatternMode
+		if existingMode == "glob" {
+			existingMode = ""
+		}
+		existingPattern := existing.Pattern
+		if existingMode != "domain" && (strings.EqualFold(strings.TrimSpace(existingPattern), "all") || strings.TrimSpace(existingPattern) == "") {
+			existingPattern = "*"
+		}
+		if existing.Action == actionStr &&
+			strings.EqualFold(existing.Tool, toolStr) &&
+			existingPattern == pattern &&
+			existingMode == patternModeStr {
+			continue
+		}
+		filtered = append(filtered, existing)
+	}
+	doc.Permission.Rules = filtered
 }
 
 func modifyProjectConfigFile(workDir string, mutate func(*fileDocument)) error {

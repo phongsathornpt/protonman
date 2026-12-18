@@ -19,6 +19,7 @@ import (
 	panecommon "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/pane/common"
 	contextpane "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/pane/context"
 	mcppane "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/pane/mcp"
+	permissionpane "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/pane/permission"
 	tuistyle "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/style"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/textview"
 	"github.com/phongsathornpt/protonman/internal/adapter/out/model"
@@ -223,7 +224,7 @@ func (v *permissionModePaneView) Render(ctx paneRenderContext) string {
 	if layoutModeForHeight(ctx.height) == layoutNormal {
 		rows = append(rows, "", mutedStyle.Render("Static rule precedence is deny › ask › allow. Plan mode blocks mutating tools with a read-only CallGuard."))
 	}
-	help := paneKeyboardHelp(ctx.width-4, "↑/↓", "Navigate", "enter", "Select", "esc/q", "Go Back")
+	help := paneKeyboardHelp(ctx.width-4, "↑/↓", "Navigate", "enter", "Select", "r", "Rules", "esc/q", "Go Back")
 	return renderModalRows(ctx, panecommon.ToneColor(panecommon.ToneAssistant), paneSection("Permission Mode", rows, help, "shift+tab cycles", ctx.width))
 }
 
@@ -231,6 +232,8 @@ func (v *permissionModePaneView) HandlePaneKey(_ paneRenderContext, message tea.
 	switch {
 	case key.Matches(message, paneutil.Keys.Close):
 		return paneKeyResult{handled: true, action: paneAction{kind: paneActionClose, paneID: permissionModeViewID}}
+	case message.String() == "r":
+		return paneKeyResult{handled: true, action: paneAction{kind: paneActionOpenPermissionRules}}
 	case key.Matches(message, paneutil.Keys.Up):
 		if v.index > 0 {
 			v.index--
@@ -1151,6 +1154,243 @@ func (m *bubbleModel) openMCPPane() {
 	m.panes.bottom.push(&mcpPaneView{
 		snapshot: m.buildMCPSnapshot(),
 		refresh:  m.buildMCPSnapshot,
+	})
+	m.requestRelayout()
+}
+
+// --- Permission Rules Editor Pane (/permission rules) ---
+
+const permissionRulesViewID = "permission-rules"
+
+var permissionRuleTabs = []permission.Action{permission.ActionAllow, permission.ActionAsk, permission.ActionDeny}
+
+type permissionRulesPaneView struct {
+	rules        []permission.Rule
+	scope        string
+	scopeDetail  string
+	tabIndex     int
+	selected     int
+	scrollOffset int
+	adding       bool
+	addDraft     string
+	statusNote   string
+	errorNote    string
+	addRule      func(permission.Rule) error
+	deleteRule   func(permission.Rule) error
+	refresh      func() []permission.Rule
+}
+
+func (*permissionRulesPaneView) ID() string                             { return permissionRulesViewID }
+func (*permissionRulesPaneView) PresentationMode() panePresentationMode { return paneBelowComposer }
+
+func parseRuleDraft(action permission.Action, draft string) (permission.Rule, error) {
+	fields := strings.Fields(strings.TrimSpace(draft))
+	if len(fields) == 0 {
+		return permission.Rule{}, fmt.Errorf("enter <tool> <pattern>, e.g. bash go test ./...")
+	}
+	toolKind := permission.ToolKind(strings.ToLower(fields[0]))
+	if !permission.ValidToolKind(toolKind) {
+		return permission.Rule{}, fmt.Errorf("unknown tool kind %q (use read, edit, bash, grep, git, web, mcp, or *)", fields[0])
+	}
+	pattern := "*"
+	if len(fields) > 1 {
+		pattern = strings.TrimSpace(strings.Join(fields[1:], " "))
+	}
+	mode := permission.PatternModeGlob
+	if strings.HasPrefix(strings.ToLower(pattern), "domain:") {
+		mode = permission.PatternModeDomain
+		pattern = strings.TrimSpace(pattern[len("domain:"):])
+	}
+	return permission.Rule{
+		Action:      action,
+		Tool:        toolKind,
+		Pattern:     pattern,
+		PatternMode: mode,
+	}, nil
+}
+
+func (v *permissionRulesPaneView) Render(ctx paneRenderContext) string {
+	return renderWideSettingsCard(ctx, panecommon.ToneColor(panecommon.ToneAssistant), permissionpane.RenderRulesRows(permissionpane.RulesSnapshot{
+		Width:        ctx.width,
+		Height:       ctx.height,
+		Scope:        v.scope,
+		ScopeDetail:  v.scopeDetail,
+		ActiveTab:    permissionRuleTabs[v.tabIndex],
+		Rules:        v.rules,
+		Selected:     v.selected,
+		ScrollOffset: v.scrollOffset,
+		Adding:       v.adding,
+		AddDraft:     v.addDraft,
+		StatusNote:   v.statusNote,
+		ErrorNote:    v.errorNote,
+	}))
+}
+
+func (v *permissionRulesPaneView) HandlePaneKey(ctx paneRenderContext, message tea.KeyPressMsg) paneKeyResult {
+	activeAction := permissionRuleTabs[v.tabIndex]
+	if v.adding {
+		switch message.Code {
+		case tea.KeyEscape:
+			v.adding = false
+			v.addDraft = ""
+			v.errorNote = ""
+			return paneKeyResult{handled: true}
+		case tea.KeyEnter:
+			rule, err := parseRuleDraft(activeAction, v.addDraft)
+			if err != nil {
+				v.errorNote = err.Error()
+				return paneKeyResult{handled: true}
+			}
+			if v.addRule != nil {
+				if err := v.addRule(rule); err != nil {
+					v.errorNote = err.Error()
+					return paneKeyResult{handled: true}
+				}
+			}
+			if v.refresh != nil {
+				v.rules = v.refresh()
+			}
+			v.adding = false
+			v.addDraft = ""
+			v.errorNote = ""
+			v.statusNote = fmt.Sprintf("Added %s %s %s", rule.Action.String(), rule.Tool, rule.Pattern)
+			return paneKeyResult{handled: true}
+		case tea.KeyBackspace:
+			if r := []rune(v.addDraft); len(r) > 0 {
+				v.addDraft = string(r[:len(r)-1])
+			}
+			return paneKeyResult{handled: true}
+		default:
+			if message.Text != "" {
+				v.addDraft += message.Text
+			} else if message.Code == tea.KeySpace {
+				v.addDraft += " "
+			}
+			return paneKeyResult{handled: true}
+		}
+	}
+
+	filtered := permissionpane.RulesByAction(v.rules, activeAction)
+	switch message.String() {
+	case "esc", "q":
+		return paneKeyResult{handled: true, action: paneAction{kind: paneActionClose, paneID: permissionRulesViewID}}
+	case "left", "h":
+		v.tabIndex = (v.tabIndex + len(permissionRuleTabs) - 1) % len(permissionRuleTabs)
+		v.selected = 0
+		v.scrollOffset = 0
+		v.statusNote = ""
+		v.errorNote = ""
+		return paneKeyResult{handled: true}
+	case "right", "l", "tab":
+		v.tabIndex = (v.tabIndex + 1) % len(permissionRuleTabs)
+		v.selected = 0
+		v.scrollOffset = 0
+		v.statusNote = ""
+		v.errorNote = ""
+		return paneKeyResult{handled: true}
+	case "up", "k":
+		if v.selected > 0 {
+			v.selected--
+		}
+		return paneKeyResult{handled: true}
+	case "down", "j":
+		if v.selected < len(filtered)-1 {
+			v.selected++
+		}
+		return paneKeyResult{handled: true}
+	case "pgup":
+		v.scrollOffset = max(0, v.scrollOffset-max(1, ctx.height/3))
+		return paneKeyResult{handled: true}
+	case "pgdown":
+		v.scrollOffset += max(1, ctx.height/3)
+		return paneKeyResult{handled: true}
+	case "a":
+		v.adding = true
+		v.addDraft = ""
+		v.errorNote = ""
+		v.statusNote = ""
+		return paneKeyResult{handled: true}
+	case "d":
+		if len(filtered) == 0 {
+			return paneKeyResult{handled: true}
+		}
+		sel := min(max(0, v.selected), len(filtered)-1)
+		target := filtered[sel]
+		if v.deleteRule != nil {
+			if err := v.deleteRule(target); err != nil {
+				v.errorNote = err.Error()
+				return paneKeyResult{handled: true}
+			}
+		}
+		if v.refresh != nil {
+			v.rules = v.refresh()
+		}
+		nextLen := len(permissionpane.RulesByAction(v.rules, activeAction))
+		if v.selected >= nextLen && nextLen > 0 {
+			v.selected = nextLen - 1
+		} else if nextLen == 0 {
+			v.selected = 0
+		}
+		v.errorNote = ""
+		v.statusNote = fmt.Sprintf("Deleted %s %s %s", target.Action.String(), target.Tool, target.Pattern)
+		return paneKeyResult{handled: true}
+	}
+	return paneKeyResult{handled: true}
+}
+
+func (m *bubbleModel) currentPermissionRules() []permission.Rule {
+	if m == nil || m.service == nil || m.service.Policy() == nil {
+		return nil
+	}
+	return m.service.Policy().Rules()
+}
+
+func (m *bubbleModel) openPermissionRulesPane() {
+	if m.panes.bottom.has(permissionRulesViewID) {
+		m.panes.bottom.remove(permissionRulesViewID)
+		m.requestRelayout()
+		return
+	}
+	scope, detail := "user", "user config · "+appdirs.UserConfigDisplay()
+	saveToProject := m.projectTrusted && strings.TrimSpace(m.workDir) != ""
+	if saveToProject {
+		scope, detail = "project", "project config · trusted workspace"
+	}
+	m.panes.bottom.push(&permissionRulesPaneView{
+		rules:       m.currentPermissionRules(),
+		scope:       scope,
+		scopeDetail: detail,
+		addRule: func(rule permission.Rule) error {
+			if saveToProject {
+				if err := m.application.Projects.SavePermissionRule(m.workDir, rule); err != nil {
+					return err
+				}
+			} else {
+				if err := m.application.UserSettings.SavePermissionRule(rule); err != nil {
+					return err
+				}
+			}
+			if m.service != nil {
+				return m.service.AddRule(rule)
+			}
+			return nil
+		},
+		deleteRule: func(rule permission.Rule) error {
+			if saveToProject {
+				if err := m.application.Projects.DeletePermissionRule(m.workDir, rule); err != nil {
+					return err
+				}
+			} else {
+				if err := m.application.UserSettings.DeletePermissionRule(rule); err != nil {
+					return err
+				}
+			}
+			if m.service != nil {
+				m.service.RemoveRule(rule)
+			}
+			return nil
+		},
+		refresh: m.currentPermissionRules,
 	})
 	m.requestRelayout()
 }
