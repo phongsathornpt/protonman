@@ -263,3 +263,24 @@ func TestTokenizeLineCommentDetection(t *testing.T) {
 		})
 	}
 }
+
+func TestSplitMarkdownCalloutBlocks(t *testing.T) {
+	input := "Intro\n\n> **Layout invariant:** the overlay stays inside the pane.\n> It never shifts the composer.\n\nOutro"
+	blocks := conversation.SplitMarkdownCodeBlocks(input)
+	if len(blocks) != 3 {
+		t.Fatalf("blocks = %#v, want text + callout + text", blocks)
+	}
+	if blocks[0].Kind != conversation.MarkdownBlockText || blocks[0].Text != "Intro\n" {
+		t.Fatalf("block[0] = %#v, want intro text", blocks[0])
+	}
+	if blocks[1].Kind != conversation.MarkdownBlockCallout {
+		t.Fatalf("block[1] = %#v, want callout block", blocks[1])
+	}
+	want := "**Layout invariant:** the overlay stays inside the pane.\nIt never shifts the composer."
+	if blocks[1].Text != want {
+		t.Fatalf("callout text = %q, want %q", blocks[1].Text, want)
+	}
+	if blocks[2].Kind != conversation.MarkdownBlockText || blocks[2].Text != "\nOutro" {
+		t.Fatalf("block[2] = %#v, want trailing text", blocks[2])
+	}
+}

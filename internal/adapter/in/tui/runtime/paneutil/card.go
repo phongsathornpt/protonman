@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	panecommon "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/pane/common"
-	tuistyle "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/style"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/textview"
 )
 
@@ -62,9 +61,8 @@ func AlignSettingsLine(left, right string, width int) string {
 	return left + strings.Repeat(" ", gap) + right
 }
 
-// RenderSettingsCard draws provider/model settings inside a centered rounded
-// card matching the question card and desktop settings surface. Tiny
-// terminals keep a borderless compact fallback so content stays usable.
+// RenderSettingsCard draws provider/model settings as a clean borderless panel
+// aligned with the reference layout. Tiny terminals keep compact clamping.
 func RenderSettingsCard(width, height int, border color.Color, rows []string) string {
 	if panecommon.ModeForSize(width, height) == panecommon.LayoutTiny {
 		wrapped := wrapSettingsRows(rows, SettingsCardInnerWidth(width, height))
@@ -72,49 +70,32 @@ func RenderSettingsCard(width, height int, border color.Color, rows []string) st
 	}
 	innerRowWidth := max(1, width-6)
 	cardWidth := min(innerRowWidth, SettingsCardMaxWidth)
-	innerWidth := max(1, cardWidth-4)
+	innerWidth := max(1, cardWidth-2)
 	wrapped := wrapSettingsRows(rows, innerWidth)
-	borderStyle := tuistyle.SettingsBorderStyle
-	card := make([]string, 0, len(wrapped)+2)
-	card = append(card, borderStyle.Render("╭"+strings.Repeat("─", max(0, cardWidth-2))+"╮"))
+	out := make([]string, 0, len(wrapped))
+	leftPad := ""
+	if pad := max(0, (innerRowWidth-cardWidth)/2); pad > 0 {
+		leftPad = strings.Repeat(" ", pad)
+	}
 	for _, row := range wrapped {
 		if textview.Width(row) > innerWidth {
 			row = textview.Truncate(row, innerWidth)
 		}
-		if pad := innerWidth - textview.Width(row); pad > 0 {
-			row += strings.Repeat(" ", pad)
-		}
-		card = append(card, borderStyle.Render("│")+" "+row+" "+borderStyle.Render("│"))
+		out = append(out, leftPad+row)
 	}
-	card = append(card, borderStyle.Render("╰"+strings.Repeat("─", max(0, cardWidth-2))+"╯"))
-	if leftPad := max(0, (innerRowWidth-cardWidth)/2); leftPad > 0 {
-		pad := strings.Repeat(" ", leftPad)
-		for i := range card {
-			card[i] = pad + card[i]
-		}
-	}
-	return panecommon.RenderModal(width, height, border, card)
+	return panecommon.RenderModal(width, height, border, out)
 }
 
-// RenderWideSettingsCard renders a below-composer settings card spanning the
-// same width as the composer card above it.
+// RenderWideSettingsCard renders a below-composer settings panel as borderless
+// rows aligned cleanly across the terminal width.
 func RenderWideSettingsCard(width, height int, border color.Color, rows []string) string {
 	if panecommon.ModeForSize(width, height) == panecommon.LayoutTiny {
 		wrapped := wrapSettingsRows(rows, WideSettingsCardInnerWidth(width, height))
 		return panecommon.RenderModal(width, height, border, wrapped)
 	}
-	// The below-composer card mirrors the composer's full row width. Build it
-	// directly instead of through RenderModal, whose max-width inset would
-	// shave columns from the right border.
-	cardWidth := max(1, width-2)
-	innerWidth := max(1, cardWidth-4)
+	innerWidth := max(1, width-4)
 	wrapped := wrapSettingsRows(rows, innerWidth)
-	borderStyle := tuistyle.SettingsBorderStyle
-	out := make([]string, 0, len(wrapped)+2)
-	paintLine := func(line string) {
-		out = append(out, " "+line+" ")
-	}
-	paintLine(borderStyle.Render("╭" + strings.Repeat("─", max(0, cardWidth-2)) + "╮"))
+	out := make([]string, 0, len(wrapped))
 	for _, row := range wrapped {
 		if textview.Width(row) > innerWidth {
 			row = textview.Truncate(row, innerWidth)
@@ -122,9 +103,8 @@ func RenderWideSettingsCard(width, height int, border color.Color, rows []string
 		if pad := innerWidth - textview.Width(row); pad > 0 {
 			row += strings.Repeat(" ", pad)
 		}
-		paintLine(borderStyle.Render("│") + " " + row + " " + borderStyle.Render("│"))
+		out = append(out, "  "+row+"  ")
 	}
-	paintLine(borderStyle.Render("╰" + strings.Repeat("─", max(0, cardWidth-2)) + "╯"))
 	return strings.Join(out, "\n")
 }
 

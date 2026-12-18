@@ -15,6 +15,7 @@ type Palette struct {
 	TextSecondary color.Color
 	TextMuted     color.Color
 	Brand         color.Color
+	BrandAccent   color.Color
 	BrandHover    color.Color
 	BrandStrong   color.Color
 	Success       color.Color
@@ -36,6 +37,7 @@ var DefaultDarkPalette = Palette{
 	TextSecondary: lipgloss.Color("#bac2de"), // Catppuccin Mocha subtext1
 	TextMuted:     lipgloss.Color("#a6adc8"), // Catppuccin Mocha subtext0
 	Brand:         lipgloss.Color("#cba6f7"), // Catppuccin Mocha mauve (Primary)
+	BrandAccent:   lipgloss.Color("#f5c2e7"), // Catppuccin Mocha pink (logo gradient)
 	BrandHover:    lipgloss.Color("#d7bbfa"), // lightened mauve hover
 	BrandStrong:   lipgloss.Color("#b48ef0"), // deeper mauve
 	Success:       lipgloss.Color("#a6e3a1"), // Catppuccin Mocha green

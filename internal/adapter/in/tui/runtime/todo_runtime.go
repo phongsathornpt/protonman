@@ -290,7 +290,17 @@ func (v *todoPaneView) Render(ctx paneRenderContext) string {
 		}
 		footer = paneKeyboardHelp(ctx.width-4, "esc/q", "Go Back")
 	} else {
+		if layoutModeForHeight(ctx.height) == layoutNormal {
+			listRows = append(listRows, "")
+			if ctx.activeGoal != "" {
+				listRows = append(listRows, mutedStyle.Render("Bound to goal: "+truncateWithEllipsis(ctx.activeGoal, max(10, ctx.width-20))))
+			}
+			listRows = append(listRows, mutedStyle.Render("Task metadata is coordination state, not evidence that code changed or tests passed."))
+		}
 		status := fmt.Sprintf("%d/%d done", completed, len(ctx.todos))
+		if ctx.todoRevision > 0 {
+			status += fmt.Sprintf(" · revision %d", ctx.todoRevision)
+		}
 		if len(items) > end-start {
 			status = fmt.Sprintf("%d-%d of %d · %s", start+1, end, len(items), status)
 		}

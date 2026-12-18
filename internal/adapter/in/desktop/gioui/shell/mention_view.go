@@ -30,7 +30,7 @@ func (s *Shell) updateMentionStateForText(workDir, text string) {
 		s.mentionDismissedQuery = ""
 		s.mentionItems = nil
 		s.mentionContext = conversationcomponent.MentionContext{}
-		if wasMention && s.tailFollowBeforeOverlay && !s.runtimeComponent.Widgets().ModelPopoverVisible && !s.runtimeComponent.Widgets().ReasoningPopoverVisible {
+		if wasMention && s.tailFollowBeforeOverlay && !s.hasRuntimePopoverOpen() {
 			s.conversationUI.Timeline().ScrollToEnd = true
 			s.conversationUI.Timeline().Position = layout.Position{}
 			s.tailFollowBeforeOverlay = false
@@ -125,7 +125,7 @@ func (s *Shell) insertMention(item conversationcomponent.MentionItem) {
 	s.mentionDismissedQuery = ""
 	s.mentionItems = nil
 	s.mentionContext = conversationcomponent.MentionContext{}
-	if s.tailFollowBeforeOverlay && !s.runtimeComponent.Widgets().ModelPopoverVisible && !s.runtimeComponent.Widgets().ReasoningPopoverVisible {
+	if s.tailFollowBeforeOverlay && !s.hasRuntimePopoverOpen() {
 		s.conversationUI.Timeline().ScrollToEnd = true
 		s.conversationUI.Timeline().Position = layout.Position{}
 		s.tailFollowBeforeOverlay = false

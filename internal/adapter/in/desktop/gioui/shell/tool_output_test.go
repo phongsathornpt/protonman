@@ -66,7 +66,7 @@ func TestDiffToolItemKeepsExplicitExpansion(t *testing.T) {
 	}
 }
 
-func TestHistoricalToolsRenderAsStandaloneRows(t *testing.T) {
+func TestHistoricalToolsGroupIntoActivityRow(t *testing.T) {
 	session := desktopstate.SessionState{
 		ID: "s1",
 		Timeline: []desktopstate.TimelineItem{
@@ -77,13 +77,26 @@ func TestHistoricalToolsRenderAsStandaloneRows(t *testing.T) {
 	}
 
 	rows := buildTranscriptRows(session)
-	if len(rows) != 3 {
-		t.Fatalf("rows = %d, want user + 2 standalone historical tools: %#v", len(rows), rows)
+	if len(rows) != 2 {
+		t.Fatalf("rows = %d, want user + 1 grouped activity row: %#v", len(rows), rows)
 	}
-	for index := 1; index < len(rows); index++ {
-		if rows[index].kind != transcriptRowTool || rows[index].index != index {
-			t.Fatalf("row %d = %#v, want standalone tool row", index, rows[index])
-		}
+	if rows[1].kind != transcriptRowActivity || rows[1].index != 1 || rows[1].toolsEnd != 3 {
+		t.Fatalf("row 1 = %#v, want grouped activity row [1,3)", rows[1])
+	}
+}
+
+func TestSummarizeActivityStepsCountsGitAsCommand(t *testing.T) {
+	verb, _ := splitToolAction("git")
+	if verb != "Ran" {
+		t.Fatalf("splitToolAction(git) verb = %q, want Ran", verb)
+	}
+	tools := []desktopstate.TimelineItem{
+		{Title: "ls", Status: "completed"},
+		{Title: "git", Status: "completed"},
+		{Title: "bash", Status: "completed"},
+	}
+	if got := summarizeActivitySteps(tools, nil); got != "Explored 1 file, ran 2 commands" {
+		t.Fatalf("summarizeActivitySteps = %q, want %q", got, "Explored 1 file, ran 2 commands")
 	}
 }
 

@@ -200,12 +200,12 @@ func TestSidebarHeaderRendersProjectSwitcherAndToolbar(t *testing.T) {
 	if !containsColor(recorder.surfaces, color.NRGBA{R: 30, A: 255}) {
 		t.Fatalf("header surfaces = %#v, want resting project trigger chip surface", recorder.surfaces)
 	}
-	for _, icon := range []uikit.Icon{uikit.IconSidebar, uikit.IconCompose, uikit.IconHome, uikit.IconSearch, uikit.IconClock, uikit.IconFilter, uikit.IconChevronDown} {
+	for _, icon := range []uikit.Icon{uikit.IconSidebar, uikit.IconCompose, uikit.IconHome, uikit.IconSearch, uikit.IconFilter, uikit.IconChevronDown} {
 		if !containsIcon(recorder.icons, icon) {
 			t.Fatalf("header icons = %#v, want %s", recorder.icons, icon)
 		}
 	}
-	for _, label := range []string{"New session", "Home", "Search sessions", "Automations", "SESSIONS", "Protonman"} {
+	for _, label := range []string{"New session", "Home", "Search sessions", "SESSIONS", "Protonman"} {
 		if !containsLabel(recorder.labels, label) {
 			t.Fatalf("header labels = %#v, want %q", recorder.labels, label)
 		}
@@ -258,12 +258,8 @@ func TestSidebarNavActionsAndCollapseControl(t *testing.T) {
 		t.Fatal("Search sessions click should close the project switcher menu")
 	}
 
-	// Automations is intentionally not backed by a runtime action: clicking it
-	// must be a no-op rather than toggling unrelated state.
-	component.AutomationsButton().Click()
-	component.layoutSidebarHeader(rowTestContext(), component.view.Snapshot, nil)
-	if !component.SearchExpanded() {
-		t.Fatal("Automations click should not alter unrelated sidebar state")
+	if containsLabel(recorder.labels, "Automations") {
+		t.Fatalf("header labels = %#v, must not render the unavailable Automations row", recorder.labels)
 	}
 
 	if !component.Visible() {
@@ -1258,5 +1254,29 @@ func TestSidebarHeaderIncludesOpenProjectMenu(t *testing.T) {
 	}
 	if !containsIcon(recorder.icons, uikit.IconCheck) {
 		t.Fatalf("header icons with project menu = %#v, want active-project check", recorder.icons)
+	}
+}
+
+func TestSidebarFooterOpensSettingsAndShowsConnection(t *testing.T) {
+	opened := 0
+	component := New()
+	recorder := &recordingChrome{}
+	component.view = ViewInput{
+		Actions:  withDefaultActions(Actions{OpenSettings: func() { opened++ }}),
+		Chrome:   recorder.chrome(),
+		Snapshot: Snapshot{Connection: "connected"},
+	}
+	component.SettingsButton().Click()
+	component.layoutSidebarFooter(rowTestContext(), component.view.Snapshot)
+	if opened != 1 {
+		t.Fatalf("Settings click invoked action %d times, want 1", opened)
+	}
+	for _, label := range []string{"Settings", "Connected"} {
+		if !containsLabel(recorder.labels, label) {
+			t.Fatalf("footer labels = %#v, want %q", recorder.labels, label)
+		}
+	}
+	if !containsIcon(recorder.icons, uikit.IconSettings) {
+		t.Fatalf("footer icons = %#v, want settings icon", recorder.icons)
 	}
 }

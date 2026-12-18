@@ -40,7 +40,7 @@ const (
 // centering cannot silently disagree about the window geometry.
 const (
 	// SidebarWidth is the default sidebar allocation.
-	SidebarWidth unit.Dp = 260
+	SidebarWidth unit.Dp = 236
 	// SidebarMinWidth is the narrowest interactive sidebar allocation.
 	SidebarMinWidth unit.Dp = 180
 	// SidebarMaxWidth is the widest sidebar allocation a user can drag to.
@@ -60,7 +60,7 @@ const (
 	InspectorMinWidth unit.Dp = 280
 	// InspectorMaxWidth is the widest docked inspector allocation the user
 	// can drag to.
-	InspectorMaxWidth unit.Dp = 520
+	InspectorMaxWidth unit.Dp = 640
 	// PaneResizerHitWidth is the invisible drag target centered on a pane
 	// divider.
 	PaneResizerHitWidth unit.Dp = 10
@@ -69,11 +69,11 @@ const (
 	// the main pane.
 	InspectorDividerWidth unit.Dp = 1
 	// TimelineTextMaxWidth caps centered transcript text.
-	TimelineTextMaxWidth unit.Dp = 720
+	TimelineTextMaxWidth unit.Dp = 820
 	// ComposerMaxWidth caps the centered chatbox just beyond the transcript
 	// column, matching Antigravity's aligned chat column rather than spanning
 	// the entire conversation pane on wide windows.
-	ComposerMaxWidth unit.Dp = 760
+	ComposerMaxWidth unit.Dp = 820
 	// CenteredCardMaxWidth caps the empty-session centered card.
 	CenteredCardMaxWidth unit.Dp = 680
 	// EmptyStateMaxWidth caps the starter empty-state column.
@@ -96,7 +96,7 @@ const (
 	TextBodyMedium    unit.Sp = 14
 	// TextChatBody is the transcript response size, slightly larger than the
 	// dense desktop chrome labels to match Antigravity's chat hierarchy.
-	TextChatBody    unit.Sp = 15
+	TextChatBody    unit.Sp = 14
 	TextBodySmall   unit.Sp = 12
 	TextLabelLarge  unit.Sp = 14
 	TextLabelMedium unit.Sp = 13

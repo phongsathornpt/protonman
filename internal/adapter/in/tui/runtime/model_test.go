@@ -1779,7 +1779,7 @@ func TestEffortLayoutAlignsLabelsWithTrackSlots(t *testing.T) {
 	labelRunes := []rune(labels)
 	dots := make([]int, 0, len(view.reasoningChoices))
 	for i, r := range trackRunes {
-		if r == '●' {
+		if r == '●' || r == '◉' || r == '○' {
 			dots = append(dots, i)
 		}
 	}

@@ -5,7 +5,6 @@ package rightbar
 import (
 	"gioui.org/font"
 	"gioui.org/layout"
-	"gioui.org/op"
 
 	"github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/component/uikit"
 )
@@ -84,5 +83,3 @@ func (c *Component) layoutInspectorHeader(gtx layout.Context, chrome Chrome, tab
 		}),
 	)
 }
-
-var _ = op.InvalidateCmd{}

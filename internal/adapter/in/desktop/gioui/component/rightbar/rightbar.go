@@ -28,7 +28,7 @@ import (
 
 const (
 	// PanelWidth is the default activity-bar width.
-	PanelWidth unit.Dp = 336
+	PanelWidth unit.Dp = 360
 	// compactHeaderBreakpoint collapses labeled header actions to icons so the
 	// terminal selector keeps usable width at the 280dp minimum panel size.
 	compactHeaderBreakpoint unit.Dp = 304
@@ -767,13 +767,16 @@ func (c *Component) layoutOverviewHeader(gtx layout.Context, chrome Chrome) layo
 	)
 }
 
-// layoutHeaderRow places one compact chrome row at the top of the panel.
+// layoutHeaderRow places one chrome row at the top of the panel, matching the
+// conversation header height (48dp including inset) so dividers align across panes.
 func (c *Component) layoutHeaderRow(gtx layout.Context, chrome Chrome, children ...layout.FlexChild) layout.Dimensions {
-	height := gtx.Dp(34)
+	height := gtx.Dp(44)
 	gtx.Constraints.Min.Y = height
 	gtx.Constraints.Min.X = gtx.Constraints.Max.X
 	return uikit.Inset{Top: 2, Bottom: 2, Left: 6, Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
+		return centerVertically(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
+		})
 	})
 }
 

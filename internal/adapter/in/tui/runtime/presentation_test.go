@@ -73,8 +73,8 @@ func TestCompactLayoutReducesChrome(t *testing.T) {
 	m := newTestBubbleModel(t, permission.ModeAsk, []tododomain.Item{{ID: "one", Text: "one", Status: tododomain.StatusPending}})
 	m.activeModel = "provider/a-very-long-model-name"
 	m.resize(60, 18)
-	if !strings.Contains(m.promptView(), "╭") || !strings.Contains(m.promptView(), "╰") {
-		t.Fatalf("compact prompt missing box card chrome: %q", m.promptView())
+	if !strings.Contains(m.promptView(), "─") || strings.Contains(m.promptView(), "╭") || strings.Contains(m.promptView(), "╰") {
+		t.Fatalf("compact prompt should use two-rule borderless chrome: %q", m.promptView())
 	}
 	if got := m.infoView(); strings.Contains(got, "ctrl+p") || strings.Contains(got, "/help") {
 		t.Fatalf("compact info leaked shortcut chrome: %q", got)

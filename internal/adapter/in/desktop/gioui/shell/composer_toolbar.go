@@ -42,15 +42,21 @@ func selectComposerToolbarStyle(budget unit.Dp) composerToolbarStyle {
 		}
 	case budget >= 420:
 		return composerToolbarStyle{
-			modelLimit: 16, modelPrefix: true,
+			modelLimit: 22, modelPrefix: true,
 			reasoningLabel: "Effort: ", modeLabel: "Mode: ",
 			padding: 7, gap: 7, iconSize: 11, iconInset: 5,
 		}
 	case budget >= 320:
 		return composerToolbarStyle{
-			modelLimit: 12, modelPrefix: false,
+			modelLimit: 16, modelPrefix: false,
 			reasoningLabel: "Effort: ", modeLabel: "",
 			padding: 6, gap: 4, iconSize: 9, iconInset: 3,
+		}
+	case budget >= 295:
+		return composerToolbarStyle{
+			modelLimit: 12, modelPrefix: false,
+			reasoningLabel: "", modeLabel: "",
+			padding: 5, gap: 3, iconSize: 9, iconInset: 3,
 		}
 	case budget >= 250:
 		return composerToolbarStyle{
@@ -155,7 +161,7 @@ func (s *Shell) layoutComposerOptionChip(gtx layout.Context, cfg composerOptionC
 					children := make([]layout.FlexChild, 0, 4)
 					if cfg.hasLeading {
 						leadingColor := cfg.leadingColor
-						if leadingColor.A == 0 {
+						if !cfg.enabled || leadingColor.A == 0 {
 							leadingColor = fg
 						}
 						children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -171,13 +177,13 @@ func (s *Shell) layoutComposerOptionChip(gtx layout.Context, cfg composerOptionC
 						if cfg.label != "" {
 							children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 								return uikit.Inset{Left: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-									return s.layoutLabel(gtx, cfg.label, textLabelMedium, font.Medium, fg, 1)
+									return s.layoutLabel(gtx, cfg.label, textLabelMedium, font.Normal, fg, 1)
 								})
 							}))
 						}
 					} else {
 						children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return s.layoutLabel(gtx, cfg.label, textLabelMedium, font.Medium, fg, 1)
+							return s.layoutLabel(gtx, cfg.label, textLabelMedium, font.Normal, fg, 1)
 						}))
 					}
 					children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -248,7 +254,7 @@ func (s *Shell) layoutComposerContextChips(gtx layout.Context, session desktopst
 	}
 
 	modelLabel := compactInspectorText(model, style.modelLimit)
-	modeFG := s.theme.Colors.OnSurface
+	modeFG := s.theme.Colors.OnSurfaceVariant
 	switch mode {
 	case "plan", "deny":
 		modeFG = s.theme.Colors.Secondary
@@ -263,7 +269,7 @@ func (s *Shell) layoutComposerContextChips(gtx layout.Context, session desktopst
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return s.layoutComposerOptionChip(gtx, composerOptionChip{
 				button: &widgets.ModelChipButton, label: modelLabel, tooltip: "Change model (Alt+M)",
-				foreground: s.theme.Colors.OnSurface, ghost: true,
+				foreground: s.theme.Colors.Primary, ghost: true,
 				hasLeading: true, leadingIcon: uikit.KindStar, leadingColor: s.theme.Colors.Primary,
 				active: widgets.ModelPopoverVisible, enabled: enabled, style: style,
 				onClick: func(ctx layout.Context) {
@@ -280,7 +286,7 @@ func (s *Shell) layoutComposerContextChips(gtx layout.Context, session desktopst
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return s.layoutComposerOptionChip(gtx, composerOptionChip{
 				button: &widgets.ReasoningChipButton, label: reasoning, tooltip: "Change reasoning effort (Alt+R)",
-				foreground: s.theme.Colors.OnSurface, ghost: true,
+				foreground: s.theme.Colors.OnSurfaceVariant, ghost: true,
 				active: widgets.ReasoningPopoverVisible, enabled: enabled, style: style,
 				onClick: func(ctx layout.Context) {
 					if widgets.ReasoningPopoverVisible {

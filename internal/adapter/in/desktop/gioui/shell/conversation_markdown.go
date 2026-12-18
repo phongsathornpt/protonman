@@ -14,6 +14,7 @@ import (
 	"gioui.org/font"
 	"gioui.org/io/clipboard"
 	"gioui.org/layout"
+	"gioui.org/op"
 	"gioui.org/widget"
 	"gioui.org/x/richtext"
 
@@ -43,7 +44,7 @@ func (s *Shell) layoutMarkdown(gtx layout.Context, key conversationCacheKey, sou
 			cached = s.conversationCache[key]
 		} else {
 			monoFace := s.theme.MonoFont(font.Normal).Typeface
-			codeColor := uikit.InterpolateColor(s.theme.Colors.OnSurface, s.theme.Colors.Secondary, 0.55)
+			codeColor := s.theme.Colors.Primary
 			for index := range spans {
 				span := &spans[index]
 				span.Interactive = false
@@ -76,7 +77,7 @@ func (s *Shell) layoutMarkdown(gtx layout.Context, key conversationCacheKey, sou
 		return s.layoutLabel(gtx, source, textChatBody, font.Normal, fallback, 0)
 	}
 	rich := richtext.Text(nil, s.theme.Material.Shaper, cached.spans...)
-	rich.LineHeight = unit.Sp(28)
+	rich.LineHeight = unit.Sp(23)
 	rich.LineHeightScale = 1
 	return rich.Layout(gtx)
 }
@@ -379,13 +380,22 @@ func (s *Shell) layoutRichResponse(gtx layout.Context, key conversationCacheKey,
 			sessionID: key.sessionID,
 			itemID:    fmt.Sprintf("%s-b%d", key.itemID, blockIdx),
 		}
-		if block.Kind == markdownBlockCode {
+		switch block.Kind {
+		case markdownBlockCode:
 			blockChildren = append(blockChildren, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return uikit.Inset{Top: 6, Bottom: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					return s.layoutCodeCard(gtx, subKey, block.Lang, block.Code)
 				})
 			}))
-		} else {
+		case markdownBlockCallout:
+			if strings.TrimSpace(block.Text) != "" {
+				blockChildren = append(blockChildren, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return uikit.Inset{Top: 8, Bottom: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return s.layoutCalloutCard(gtx, block.Text)
+					})
+				}))
+			}
+		default:
 			if strings.TrimSpace(block.Text) != "" {
 				blockChildren = append(blockChildren, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return s.layoutMarkdown(gtx, subKey, block.Text, foreground)
@@ -394,6 +404,70 @@ func (s *Shell) layoutRichResponse(gtx layout.Context, key conversationCacheKey,
 		}
 	}
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, blockChildren...)
+}
+
+// layoutCalloutCard renders a blockquote callout as the primary-tinted card
+// shown in the long-context reference: 1dp primary border at 28% alpha,
+// primary-tinted surface, 8dp radius, and compact 12sp body copy.
+func (s *Shell) layoutCalloutCard(gtx layout.Context, text string) layout.Dimensions {
+	background := uikit.InterpolateColor(s.theme.Colors.Surface, s.theme.Colors.Primary, 0.09)
+	border := uikit.InterpolateColor(s.theme.Colors.Surface, s.theme.Colors.Primary, 0.28)
+	return s.roundedBorderSurface(gtx, shapeMedium, background, border, 1, func(gtx layout.Context) layout.Dimensions {
+		return uikit.Inset{Top: 8, Bottom: 8, Left: 11, Right: 11}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			rich := richtext.Text(nil, s.theme.Material.Shaper, s.calloutSpans(text)...)
+			rich.LineHeight = unit.Sp(19)
+			rich.LineHeightScale = 1
+			return rich.Layout(gtx)
+		})
+	})
+}
+
+// calloutSpans parses `**bold**` and “ `inline code` “ segments into
+// rich-text spans so callout lead-ins and code tokens render cleanly instead
+// of leaking raw markdown delimiters.
+func (s *Shell) calloutSpans(text string) []richtext.SpanStyle {
+	parts := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "**")
+	spans := make([]richtext.SpanStyle, 0, len(parts))
+	for index, part := range parts {
+		if part == "" {
+			continue
+		}
+		isBold := index%2 == 1
+		baseFont := s.theme.TextFont(font.Normal)
+		baseColor := s.theme.Colors.OnSurfaceVariant
+		if isBold {
+			baseFont = s.theme.TextFont(font.SemiBold)
+			baseColor = s.theme.Colors.OnSurface
+		}
+		codeParts := strings.Split(part, "`")
+		if len(codeParts)%2 == 0 {
+			// Unbalanced backtick — keep literal text rather than swallowing the rest.
+			spans = append(spans, richtext.SpanStyle{
+				Font:    baseFont,
+				Size:    textBodySmall,
+				Color:   baseColor,
+				Content: part,
+			})
+			continue
+		}
+		for cIdx, seg := range codeParts {
+			if seg == "" {
+				continue
+			}
+			style := richtext.SpanStyle{
+				Font:    baseFont,
+				Size:    textBodySmall,
+				Color:   baseColor,
+				Content: seg,
+			}
+			if cIdx%2 == 1 {
+				style.Font = s.theme.MonoFont(font.Normal)
+				style.Color = s.theme.Colors.Primary
+			}
+			spans = append(spans, style)
+		}
+	}
+	return spans
 }
 
 func (s *Shell) layoutCodeCard(gtx layout.Context, key conversationCacheKey, lang, code string) layout.Dimensions {
@@ -408,6 +482,10 @@ func (s *Shell) layoutCodeCard(gtx layout.Context, key conversationCacheKey, lan
 		s.codeCopyButtons[keyStr] = copyBtn
 	}
 
+	now := gtx.Now
+	if now.IsZero() {
+		now = time.Now()
+	}
 	if copyBtn.Clicked(gtx) {
 		gtx.Execute(clipboard.WriteCmd{
 			Type: "application/text",
@@ -416,56 +494,42 @@ func (s *Shell) layoutCodeCard(gtx layout.Context, key conversationCacheKey, lan
 		if s.codeCopiedAt == nil {
 			s.codeCopiedAt = make(map[string]time.Time)
 		}
-		s.codeCopiedAt[keyStr] = time.Now()
+		s.codeCopiedAt[keyStr] = now
+		gtx.Execute(op.InvalidateCmd{At: now.Add(2 * time.Second)})
 	}
 
 	copied := false
 	if s.codeCopiedAt != nil {
 		if t, ok := s.codeCopiedAt[keyStr]; ok {
-			if time.Since(t) < 2*time.Second {
+			if resetAt := t.Add(2 * time.Second); now.Before(resetAt) {
 				copied = true
+				gtx.Execute(op.InvalidateCmd{At: resetAt})
 			} else {
 				delete(s.codeCopiedAt, keyStr)
 			}
 		}
 	}
 
-	displayLang := strings.ToUpper(strings.TrimSpace(lang))
-	if displayLang == "" {
-		displayLang = "CODE"
-	}
-
 	return s.roundedBorderSurface(gtx, shapeSmall, s.theme.Colors.SurfaceContainerLowest, s.theme.Colors.OutlineVariant, 1, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return s.roundedSurface(gtx, shapeSmall, s.theme.Colors.SurfaceContainerLow, func(gtx layout.Context) layout.Dimensions {
-					return uikit.Inset{Top: 4, Bottom: 4, Left: 10, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return s.layoutLabel(gtx, displayLang, textLabelSmall, font.Bold, s.theme.Colors.OnSurfaceVariant, 1)
-							}),
-							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-								return layout.Spacer{}.Layout(gtx)
-							}),
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								icon := uikit.KindCopy
-								btColor := s.theme.Colors.OnSurfaceVariant
-								description := "Copy code"
-								if copied {
-									icon = uikit.KindCheck
-									btColor = s.theme.Colors.OnSuccessContainer
-									description = "Copied"
-								}
-								return s.layoutGhostIconAction(gtx, copyBtn, icon, description, btColor)
-							}),
-						)
-					})
-				})
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return uikit.Inset{Top: 8, Bottom: 8, Left: 12, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Stack{Alignment: layout.NE}.Layout(gtx,
+			layout.Stacked(func(gtx layout.Context) layout.Dimensions {
+				gtx.Constraints.Min.X = gtx.Constraints.Max.X
+				return uikit.Inset{Top: 10, Bottom: 10, Left: 12, Right: 40}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					spans := s.cachedCodeSpans(key, lang, code)
 					return richtext.Text(nil, s.theme.Material.Shaper, spans...).Layout(gtx)
+				})
+			}),
+			layout.Stacked(func(gtx layout.Context) layout.Dimensions {
+				return uikit.Inset{Top: 4, Right: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					icon := uikit.KindCopy
+					btColor := s.theme.Colors.OnSurfaceVariant
+					description := "Copy code"
+					if copied {
+						icon = uikit.KindCheck
+						btColor = s.theme.Colors.OnSuccessContainer
+						description = "Copied"
+					}
+					return s.layoutGhostIconAction(gtx, copyBtn, icon, description, btColor)
 				})
 			}),
 		)

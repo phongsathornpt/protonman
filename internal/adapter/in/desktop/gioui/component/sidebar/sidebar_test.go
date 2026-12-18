@@ -198,8 +198,8 @@ func TestRowsOrderSessionsByRecencyAndHideIdleBadges(t *testing.T) {
 		t.Fatalf("completed status label = %q, want empty", got)
 	}
 	now := activity.Add(3 * time.Minute)
-	if got := SessionSubtitle(rows[1], now); got != "3m ago" {
-		t.Fatalf("activity subtitle = %q, want 3m ago", got)
+	if got := SessionSubtitle(rows[1], now); got != "3m" {
+		t.Fatalf("activity subtitle = %q, want compact 3m", got)
 	}
 	if got := SessionSubtitle(rows[2], now); got != "" {
 		t.Fatalf("session without a timestamp should render no subtitle, got %q", got)

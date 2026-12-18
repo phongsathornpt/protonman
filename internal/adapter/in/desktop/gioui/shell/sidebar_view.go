@@ -70,6 +70,7 @@ func (s *Shell) sidebarViewInput(snapshot controller.Snapshot, width unit.Dp) si
 			TogglePin:       s.bind.TogglePinSession,
 			SetFilterMode:   s.bind.SetFilterMode,
 			RefreshSessions: s.bind.RefreshSessions,
+			OpenSettings:    s.openSettingsModal,
 		},
 		Chrome: s.sidebarChrome(),
 		Width:  width,

@@ -707,6 +707,9 @@ func providerEditorKeyboardHelp(width int, state providerPaneState, editing, act
 
 func (v *providerPaneView) resizeInputs(width, height int) {
 	inputWidth := max(1, settingsCardInnerWidthForSize(width, height)-2)
+	if panecommon.ModeForSize(width, height) == panecommon.LayoutNormal {
+		inputWidth = max(12, inputWidth-25)
+	}
 	v.nameInput.SetWidth(inputWidth)
 	v.endpointInput.SetWidth(inputWidth)
 	v.apiKeyInput.SetWidth(inputWidth)

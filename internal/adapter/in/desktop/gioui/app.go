@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"gioui.org/app"
+	"gioui.org/f32"
 	"gioui.org/io/system"
 	"gioui.org/op"
 	"gioui.org/unit"
@@ -96,6 +97,10 @@ func Run(ctx context.Context, mcpIntegrations application.MCPIntegrations, prefe
 					window.Perform(system.ActionUnmaximize)
 					return
 				}
+				if runtime.GOOS == "darwin" {
+					window.Perform(system.ActionFullscreen)
+					return
+				}
 				window.Perform(system.ActionMaximize)
 			},
 			Close: func() { window.Perform(system.ActionClose) },
@@ -141,6 +146,9 @@ func Run(ctx context.Context, mcpIntegrations application.MCPIntegrations, prefe
 		CloseTerminal:            ctrl.CloseTerminal,
 	})
 	view.SetWindowChromeStyle(windowChrome)
+	window.SetExternalDropPolicy(func(pos f32.Point, mimes []string) string {
+		return view.ExternalDropMIMEType(pos, mimes)
+	})
 
 	view.SetSystemDark(systemDark)
 	systemThemeActive.Store(configuredTheme == "system")
@@ -180,7 +188,7 @@ func Run(ctx context.Context, mcpIntegrations application.MCPIntegrations, prefe
 		case app.DestroyEvent:
 			return event.Err
 		case app.ConfigEvent:
-			if view.SetMaximized(event.Config.Mode == app.Maximized) {
+			if view.SetMaximized(event.Config.Mode == app.Maximized || event.Config.Mode == app.Fullscreen) {
 				window.Invalidate()
 			}
 			if configuredTheme == "system" {
@@ -196,6 +204,20 @@ func Run(ctx context.Context, mcpIntegrations application.MCPIntegrations, prefe
 			gtx := app.NewContext(&operations, event)
 			view.Layout(gtx, ctrl.Snapshot())
 			event.Frame(gtx.Ops)
+			// Frame processing updates the input router's tag bounds; publish
+			// the external drop hit-test snapshot immediately after it completes.
+			view.RefreshExternalDropZones(gtx.Source)
+		case app.ExternalDropEvent:
+			switch event.Kind {
+			case app.ExternalDropEnter, app.ExternalDropOver:
+				view.SetExternalDropHover(event.Position)
+			case app.ExternalDropLeave:
+				view.ClearExternalDropHover()
+			case app.ExternalDropDrop:
+				view.ClearExternalDropHover()
+				view.HandleExternalDrop(event.MIMEType, event.Data, event.Err)
+			}
+			window.Invalidate()
 		}
 	}
 }

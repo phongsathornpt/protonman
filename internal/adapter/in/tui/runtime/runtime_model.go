@@ -204,6 +204,9 @@ type composerRailCacheKey struct {
 
 type idleFooterCacheKey struct {
 	width      int
+	busy       bool
+	canceling  bool
+	bashMode   bool
 	permission string
 	reasoning  string
 	model      string
@@ -281,7 +284,7 @@ func newBubbleModel(ctx context.Context, service *toolcall.Service, registry too
 	helpView := help.New()
 	helpView.SetWidth(defaultBubbleWidth - 2)
 	helpView.ShortSeparator = glyphSep
-	helpView.Styles.ShortKey = tuistyle.SystemStyle
+	helpView.Styles.ShortKey = tuistyle.FocusStyle
 	helpView.Styles.ShortDesc = tuistyle.MutedStyle
 	helpView.Styles.ShortSeparator = tuistyle.MutedStyle
 	helpView.Styles.Ellipsis = tuistyle.MutedStyle

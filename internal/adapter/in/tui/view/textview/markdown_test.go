@@ -27,8 +27,8 @@ func TestMarkdownHeadingLevelsAreDistinct(t *testing.T) {
 	if reflect.DeepEqual(h1, h2) || reflect.DeepEqual(h2, h3) || reflect.DeepEqual(h1, h3) {
 		t.Fatalf("heading levels share a color: h1=%v h2=%v h3=%v", h1, h2, h3)
 	}
-	if !reflect.DeepEqual(h1, tuistyle.ColorTextPrimary) {
-		t.Fatalf("h1 foreground = %v, want %v", h1, tuistyle.ColorTextPrimary)
+	if !reflect.DeepEqual(h1, tuistyle.ColorPrimary) {
+		t.Fatalf("h1 foreground = %v, want %v", h1, tuistyle.ColorPrimary)
 	}
 	if level := markdownHeadingStyleForLevel(6); !reflect.DeepEqual(level.GetForeground(), tuistyle.ColorTextTertiary) {
 		t.Fatalf("h3+ foreground = %v, want %v", level.GetForeground(), tuistyle.ColorTextTertiary)

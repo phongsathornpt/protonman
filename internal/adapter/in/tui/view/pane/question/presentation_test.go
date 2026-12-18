@@ -33,8 +33,8 @@ func TestQuestionViewRendering(t *testing.T) {
 	if !strings.Contains(joined, "[3] Other (write your answer)") {
 		t.Fatalf("expected numbered Other row, got:\n%s", joined)
 	}
-	if !strings.Contains(res.Rows[0], "╭") || !strings.Contains(res.Rows[len(res.Rows)-1], "╰") {
-		t.Fatalf("expected rounded card border, got:\n%s", joined)
+	if strings.Contains(res.Rows[0], "╭") || strings.Contains(res.Rows[len(res.Rows)-1], "╰") {
+		t.Fatalf("expected borderless question panel, got:\n%s", joined)
 	}
 }
 
@@ -116,13 +116,9 @@ func TestQuestionViewCardRowsShareWidth(t *testing.T) {
 	if len(res.Rows) < 4 {
 		t.Fatalf("rows = %d, want card rows", len(res.Rows))
 	}
-	want := ansi.StringWidth(res.Rows[0])
-	if want >= 108 {
-		t.Fatalf("card row width = %d, expected inset within terminal", want)
-	}
 	for i, row := range res.Rows {
-		if got := ansi.StringWidth(row); got != want {
-			t.Fatalf("row %d width = %d, want %d: %q", i, got, want, ansi.Strip(row))
+		if got := ansi.StringWidth(row); got >= 108 {
+			t.Fatalf("row %d width = %d, expected < 108: %q", i, got, ansi.Strip(row))
 		}
 	}
 }

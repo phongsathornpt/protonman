@@ -577,9 +577,11 @@ func (v *modelSetupPaneView) effortLayout() (string, string) {
 	for i, label := range labels {
 		left := (slotWidth - 1) / 2
 		right := slotWidth - left - 1
-		dot := mutedStyle.Render("●")
-		if i == v.reasoningIndex {
-			dot = brandStyle.Render("●")
+		dot := mutedStyle.Render("○")
+		if i < v.reasoningIndex {
+			dot = errorStyle.Render("●")
+		} else if i == v.reasoningIndex {
+			dot = errorStyle.Bold(true).Render("◉")
 		}
 		dots[i] = strings.Repeat(" ", left) + dot + strings.Repeat(" ", right)
 
@@ -588,18 +590,27 @@ func (v *modelSetupPaneView) effortLayout() (string, string) {
 		labelRight := slotWidth - labelLeft - labelWidth
 		styled := mutedStyle.Render(label)
 		if i == v.reasoningIndex {
-			styled = brandStyle.Render(label)
+			styled = errorStyle.Bold(true).Render(label)
 		}
 		styledLabels[i] = strings.Repeat(" ", labelLeft) + styled + strings.Repeat(" ", labelRight)
 	}
 
-	connector := mutedStyle.Render(strings.Repeat("─", 2))
-	track := strings.Join(dots, connector)
+	var trackBuilder strings.Builder
+	for i, dot := range dots {
+		if i > 0 {
+			conn := mutedStyle.Render("──")
+			if i <= v.reasoningIndex {
+				conn = errorStyle.Render("━━")
+			}
+			trackBuilder.WriteString(conn)
+		}
+		trackBuilder.WriteString(dot)
+	}
 	labelRow := strings.Join(styledLabels, "  ")
 	const effortPrefix = "Effort    "
-	controlPrefix := effortPrefix + userStyle.Render("◀") + " "
+	controlPrefix := effortPrefix + brandStyle.Render("◀") + " "
 	labelPrefix := strings.Repeat(" ", textview.Width(effortPrefix)+2)
-	return controlPrefix + track + " " + userStyle.Render("▶"), labelPrefix + labelRow
+	return controlPrefix + trackBuilder.String() + " " + brandStyle.Render("▶"), labelPrefix + labelRow
 }
 
 func (v *modelSetupPaneView) effortRow() string {

@@ -30,7 +30,7 @@ func TestIdleFooterExposesComposerActions(t *testing.T) {
 	m.resize(80, 24)
 
 	footer := ansi.Strip(m.footerView())
-	for _, want := range []string{"enter send", "ctrl+j new line", "? for shortcuts"} {
+	for _, want := range []string{"? for shortcuts", "auto", "ask"} {
 		if !strings.Contains(footer, want) {
 			t.Fatalf("idle footer missing %q: %q", want, footer)
 		}
@@ -62,11 +62,6 @@ func TestPlanModeKeepsIdleContextFooter(t *testing.T) {
 	for _, want := range []string{"? for shortcuts", "auto", "plan"} {
 		if !strings.Contains(footer, want) {
 			t.Fatalf("plan context footer missing %q: %q", want, footer)
-		}
-	}
-	for _, want := range []string{"enter send", "new line"} {
-		if !strings.Contains(footer, want) {
-			t.Fatalf("plan footer missing composer action %q: %q", want, footer)
 		}
 	}
 }
@@ -174,7 +169,7 @@ func TestMinimalBusyChromeKeepsContextFooterStable(t *testing.T) {
 		t.Fatalf("busy frame leaked persistent pane: top=%q", frame.top)
 	}
 	footer := ansi.Strip(frame.footer)
-	for _, want := range []string{"? for shortcuts", "auto", "ask"} {
+	for _, want := range []string{"ctrl+c cancel turn", "auto", "ask"} {
 		if !strings.Contains(footer, want) {
 			t.Fatalf("busy context footer missing %q: %q", want, footer)
 		}

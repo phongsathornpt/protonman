@@ -146,6 +146,7 @@ type Actions struct {
 	TogglePin       func(agentID, sessionID string)
 	SetFilterMode   func(mode string)
 	RefreshSessions func()
+	OpenSettings    func()
 }
 
 func withDefaultActions(actions Actions) Actions {
@@ -172,6 +173,9 @@ func withDefaultActions(actions Actions) Actions {
 	}
 	if actions.RefreshSessions == nil {
 		actions.RefreshSessions = func() {}
+	}
+	if actions.OpenSettings == nil {
+		actions.OpenSettings = func() {}
 	}
 	return actions
 }
@@ -233,7 +237,7 @@ type Component struct {
 	newSessionButton      widget.Clickable
 	emptyNewSessionButton widget.Clickable
 	homeButton            widget.Clickable
-	automationsButton     widget.Clickable
+	settingsButton        widget.Clickable
 	filterButton          widget.Clickable
 	filterOptionButtons   map[string]*widget.Clickable
 	projectSwitcherButton widget.Clickable
@@ -291,6 +295,15 @@ func New() *Component {
 
 func (c *Component) SearchQuery() string { return c.searchEditor.Text() }
 
+// SearchEditor returns the shared sidebar session filter editor.
+func (c *Component) SearchEditor() *widget.Editor { return &c.searchEditor }
+
+// CloseSearch clears the filter query and collapses the search input.
+func (c *Component) CloseSearch() {
+	c.searchEditor.SetText("")
+	c.searchExpanded = false
+}
+
 func (c *Component) ScrollPosition() layout.Position { return c.list.Position }
 
 func (c *Component) ScrollTo(index int) {
@@ -319,7 +332,7 @@ func (c *Component) NewSessionButton() *widget.Clickable { return &c.newSessionB
 
 func (c *Component) HomeButton() *widget.Clickable { return &c.homeButton }
 
-func (c *Component) AutomationsButton() *widget.Clickable { return &c.automationsButton }
+func (c *Component) SettingsButton() *widget.Clickable { return &c.settingsButton }
 
 func (c *Component) FilterButton() *widget.Clickable { return &c.filterButton }
 
@@ -388,6 +401,15 @@ func (c *Component) BeginRename(gtx layout.Context, agentID, sessionID, title st
 
 // EditingSessionID reports which session row is currently being renamed.
 func (c *Component) EditingSessionID() string { return c.interaction.EditingSessionID }
+
+// EditingAgentID reports the agent owning the session currently being renamed.
+func (c *Component) EditingAgentID() string { return c.interaction.EditingAgentID }
+
+// ClearRename exits inline session rename mode without saving.
+func (c *Component) ClearRename() {
+	c.interaction.EditingSessionID = ""
+	c.interaction.EditingAgentID = ""
+}
 
 // RequestDelete opens the delete confirmation modal for a session row.
 func (c *Component) RequestDelete(agentID, sessionID, title string) {
@@ -1092,16 +1114,16 @@ func SessionSubtitle(row Row, now time.Time) string {
 func ActivityLabel(activity, now time.Time) string {
 	ago := now.Sub(activity)
 	if ago < time.Minute {
-		return "Just now"
+		return "now"
 	}
 	if ago < time.Hour {
-		return fmt.Sprintf("%dm ago", max(1, int(ago.Minutes())))
+		return fmt.Sprintf("%dm", max(1, int(ago.Minutes())))
 	}
 	if ago < 24*time.Hour {
-		return fmt.Sprintf("%dh ago", max(1, int(ago.Hours())))
+		return fmt.Sprintf("%dh", max(1, int(ago.Hours())))
 	}
 	if ago < 7*24*time.Hour {
-		return fmt.Sprintf("%dd ago", max(1, int(ago.Hours()/24)))
+		return fmt.Sprintf("%dd", max(1, int(ago.Hours()/24)))
 	}
 	return activity.Local().Format("Jan 2")
 }

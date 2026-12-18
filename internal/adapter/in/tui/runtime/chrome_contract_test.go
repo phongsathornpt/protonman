@@ -71,8 +71,8 @@ func TestChromeContractBusyStatusUsesStableRegion(t *testing.T) {
 	if got := m.viewport.Height(); got != idleViewportHeight-1 {
 		t.Fatalf("busy viewport height = %d, want idle %d minus one status row", got, idleViewportHeight)
 	}
-	if footer := ansi.Strip(m.layout.frame.footer); !strings.Contains(footer, "?") || !strings.Contains(footer, "ask") {
-		t.Fatalf("busy chrome changed stable footer context: %q", footer)
+	if got := m.layout.frame.footer; !strings.Contains(ansi.Strip(got), "ctrl+c cancel turn") || !strings.Contains(ansi.Strip(got), "ask") {
+		t.Fatalf("busy chrome footer = %q, want cancel hint and ask mode", ansi.Strip(got))
 	}
 	assertRenderedFrameFits(t, m.View().Content, 80, 24)
 }
@@ -96,7 +96,7 @@ func TestChromeContractOrdersIdentityWorkStatusInputContext(t *testing.T) {
 	work := strings.Index(view, "WORK_SENTINEL")
 	status := strings.Index(view, "STATUS_SENTINEL")
 	composer := strings.Index(view, "> ")
-	footer := strings.Index(view, "? for shortcuts")
+	footer := strings.Index(view, "ctrl+c cancel turn")
 	positions := []struct {
 		name string
 		pos  int
@@ -121,5 +121,27 @@ func TestChromeContractComposerAppearsExactlyOnce(t *testing.T) {
 		if got := strings.Count(view, "> "); got != 1 {
 			t.Fatalf("composer count at %dx%d = %d, want 1", size[0], size[1], got)
 		}
+	}
+}
+
+func TestViewSetsWindowTitle(t *testing.T) {
+	m := newTestBubbleModel(t, permission.ModeAsk, emptyTodoItems())
+	m.workDir = "/Users/you/projects/proton"
+	m.resize(80, 24)
+	if got := m.View().WindowTitle; got != "protonman — /Users/you/projects/proton" {
+		t.Fatalf("WindowTitle = %q, want %q", got, "protonman — /Users/you/projects/proton")
+	}
+
+	m.workDir = ""
+	m.sessionHeaderCache.rWorkspace = ""
+	if got := m.View().WindowTitle; got != "protonman" {
+		t.Fatalf("WindowTitle without workspace = %q, want %q", got, "protonman")
+	}
+
+	m.layout.width = 0
+	m.layout.height = 0
+	m.sessionHeaderCache.rWorkspace = "~/projects/proton"
+	if got := m.View().WindowTitle; got != "protonman — ~/projects/proton" {
+		t.Fatalf("startup WindowTitle = %q, want %q", got, "protonman — ~/projects/proton")
 	}
 }

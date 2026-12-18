@@ -323,6 +323,9 @@ func (v *providerSelectPaneView) Render(ctx paneRenderContext) string {
 		innerWidth,
 	)}
 	rows = appendPaneGroup(rows, listRows...)
+	if layoutModeForHeight(ctx.height) == layoutNormal {
+		rows = appendPaneGroup(rows, mutedStyle.Render("API keys live in ~/.protonman/config.json; project config never stores credentials."))
+	}
 	if help != "" {
 		rows = appendPaneGroup(rows, help)
 	}

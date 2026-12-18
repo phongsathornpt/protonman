@@ -33,7 +33,7 @@ func (c *Component) LayoutJumpToBottom(gtx layout.Context, chrome JumpChrome, on
 		background = chrome.SurfaceContainerHighest
 		foreground = chrome.OnSurface
 	}
-	size := gtx.Dp(32)
+	size := gtx.Dp(30)
 	gtx.Constraints.Min = image.Pt(size, size)
 	gtx.Constraints.Max = image.Pt(size, size)
 	semantic.Button.Add(gtx.Ops)
@@ -41,7 +41,7 @@ func (c *Component) LayoutJumpToBottom(gtx layout.Context, chrome JumpChrome, on
 	return button.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		gtx.Constraints.Min = image.Pt(size, size)
 		gtx.Constraints.Max = image.Pt(size, size)
-		return chrome.BorderSurface(gtx, unit.Dp(9999), background, color.NRGBA{}, 0, func(gtx layout.Context) layout.Dimensions {
+		return chrome.BorderSurface(gtx, unit.Dp(15), background, chrome.OutlineVariant, 1, func(gtx layout.Context) layout.Dimensions {
 			return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return chrome.Icon(gtx, foreground)
 			})

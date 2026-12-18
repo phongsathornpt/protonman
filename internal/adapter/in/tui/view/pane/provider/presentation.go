@@ -85,7 +85,11 @@ func providerInputRows(snapshot ProviderEditorSnapshot) []string {
 			"Protocol: "+snapshot.ProtocolLabel+" · Step 1 of 2 · Connection",
 		))
 	}
-	return append(rows, providerInputFields(snapshot, compact)...)
+	rows = append(rows, providerInputFields(snapshot, compact)...)
+	if !compact {
+		rows = append(rows, "", tuistyle.MutedStyle.Render("API keys stay in ~/.protonman/config.json; never in project config."))
+	}
+	return rows
 }
 
 func providerInputTitle(snapshot ProviderEditorSnapshot, compact bool) string {
@@ -109,10 +113,28 @@ func providerInputFields(snapshot ProviderEditorSnapshot, compact bool) []string
 		keyLabel = "API key (optional)"
 	}
 	return []string{
-		providerFieldLabel("Provider name", snapshot.FieldErrors[0], snapshot.FocusField == 0), snapshot.NameInput, "",
-		providerFieldLabel("Endpoint (base URL)", snapshot.FieldErrors[1], snapshot.FocusField == 1), snapshot.EndpointInput, "",
-		providerFieldLabel(keyLabel, snapshot.FieldErrors[2], snapshot.FocusField == 2), snapshot.APIKeyInput,
+		"",
+		providerInlineRow("Provider name", snapshot.NameInput, snapshot.FieldErrors[0], snapshot.FocusField == 0),
+		providerInlineRow("Endpoint (base URL)", snapshot.EndpointInput, snapshot.FieldErrors[1], snapshot.FocusField == 1),
+		providerInlineRow(keyLabel, snapshot.APIKeyInput, snapshot.FieldErrors[2], snapshot.FocusField == 2),
 	}
+}
+
+func providerInlineRow(label, input, fieldError string, focused bool) string {
+	const labelColWidth = 22
+	pad := ""
+	if len(label) < labelColWidth {
+		pad = strings.Repeat(" ", labelColWidth-len(label))
+	}
+	marker := "  "
+	if focused {
+		marker = tuistyle.SelectionStyle.Render("> ")
+	}
+	row := marker + providerFieldStyle(focused).Render(label) + pad + " " + input
+	if fieldError != "" {
+		row += " " + tuistyle.ErrorStyle.Render("("+fieldError+")")
+	}
+	return row
 }
 
 func providerFieldStyle(focused bool) lipgloss.Style {

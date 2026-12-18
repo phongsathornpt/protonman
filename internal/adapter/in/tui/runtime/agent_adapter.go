@@ -106,11 +106,15 @@ func (*agentsPaneView) Render(ctx paneRenderContext) string {
 	if layoutModeForHeight(ctx.height) != layoutTiny {
 		help = paneKeyboardHelp(ctx.width-4, "esc/q", "Go Back")
 	}
-	status := ""
+	title := "Agents"
 	if count := len(ctx.agentSnapshot); count > 0 {
-		status = fmt.Sprintf("%d retained", count)
+		title = fmt.Sprintf("Agents · %d retained", count)
 	}
-	return renderModalRows(ctx, accentAssistant, paneSection("Agents", rows, help, status, ctx.width))
+	status := "subagents enabled"
+	if !ctx.subagentsEnabled {
+		status = "subagents disabled"
+	}
+	return renderModalRows(ctx, accentAssistant, paneSection(title, rows, help, status, ctx.width))
 }
 func agentInspectionRows(ctx paneRenderContext) []string {
 	return agentpane.AgentRows(agentpane.AgentsSnapshot{Width: ctx.width, Height: ctx.height, Retained: ctx.agentSnapshot, SubagentsEnabled: ctx.subagentsEnabled, Activity: ctx.agentActivity})

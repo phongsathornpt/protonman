@@ -5,8 +5,10 @@ package shell
 import (
 	"testing"
 
+	"gioui.org/io/key"
 	"gioui.org/layout"
 
+	conversationcomponent "github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/component/conversation"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/controller"
 	desktopstate "github.com/phongsathornpt/protonman/internal/feature/desktop"
 )
@@ -126,5 +128,72 @@ func TestOpeningPopoverSuspendsTailFollowUntilClosed(t *testing.T) {
 	if !timeline.ScrollToEnd || timeline.Position.First != 0 {
 		t.Fatalf("closing an overlay must resume the tail: ScrollToEnd=%v Position=%v",
 			timeline.ScrollToEnd, timeline.Position)
+	}
+}
+
+func TestComposerOverlayHelperIncludesSkillPopoverAndMention(t *testing.T) {
+	sh := New(NewTheme("light"), Bindings{})
+	if sh.hasRuntimePopoverOpen() || sh.hasComposerOverlayOpen() {
+		t.Fatal("fresh shell must report no overlays open")
+	}
+
+	sh.skillPopoverVisible = true
+	sh.tailFollowBeforeOverlay = true
+	if !sh.hasRuntimePopoverOpen() || !sh.hasComposerOverlayOpen() {
+		t.Fatal("skill popover must be treated as an open runtime/composer overlay")
+	}
+	sh.conversationUI.Timeline().Position = layout.Position{BeforeEnd: true}
+	sh.openModelPopover()
+	if !sh.tailFollowBeforeOverlay {
+		t.Fatal("switching from skill popover to model popover must preserve tail-follow anchor")
+	}
+	sh.closePopovers()
+	if sh.hasRuntimePopoverOpen() {
+		t.Fatal("closePopovers must clear skill and model popovers")
+	}
+
+	sh.mentionActive = true
+	sh.mentionItems = []conversationcomponent.MentionItem{{Name: "main.go"}}
+	if !sh.hasComposerOverlayOpen() {
+		t.Fatal("active mention popup with items must count as an open composer overlay")
+	}
+	if sh.hasRuntimePopoverOpen() {
+		t.Fatal("mention popup must not count as a runtime popover")
+	}
+}
+
+func TestGlobalPopoverShortcutsRequireEditableSession(t *testing.T) {
+	sh := New(NewTheme("dark"), Bindings{})
+	busySession := desktopstate.SessionState{
+		ID:        "session-a",
+		AgentID:   controller.ProtonmanAgentID,
+		ProjectID: "project",
+		Workspace: "/workspace",
+		Status:    desktopstate.TaskRunning,
+	}
+	snapshot := controller.Snapshot{
+		Connection:   controller.ConnectionConnected,
+		HistoryState: controller.HistoryStateLoaded,
+		State: desktopstate.State{
+			ActiveProjectID: "project",
+			ActiveSessionID: busySession.ID,
+			Projects:        []desktopstate.ProjectState{{ID: "project", Name: "Protonman"}},
+			Sessions:        []desktopstate.SessionState{busySession},
+		},
+	}
+	gtx, ops, router := layoutTestContext(1280, 760)
+	render := func() {
+		ops.Reset()
+		gtx.Ops = ops
+		sh.Layout(gtx, snapshot)
+		router.Frame(gtx.Ops)
+	}
+	render()
+	for _, name := range []key.Name{"M", "R", "P"} {
+		router.Queue(key.Event{Name: name, Modifiers: key.ModAlt, State: key.Press})
+		render()
+		if sh.hasRuntimePopoverOpen() {
+			t.Fatalf("Alt+%s opened a popover while session is busy", name)
+		}
 	}
 }

@@ -32,11 +32,11 @@ func TestPanelCountTracksTab(t *testing.T) {
 
 func TestDockedRequiresWholeWindowToFit(t *testing.T) {
 	// Default window (1180dp) with sidebar visible:
-	// 260 + 1 + 420 + 1 + 280 = 962.
+	// 236 + 1 + 420 + 1 + 280 = 938.
 	if !Docked(1180, true) {
 		t.Fatal("Docked(1180, sidebar) = false, want true: default window should dock")
 	}
-	// At 1000dp the panel still fits (260 + 1 + 420 + 1 + 280 = 962),
+	// At 1000dp the panel still fits (236 + 1 + 420 + 1 + 280 = 938),
 	// leaving a usable conversation. Below that the inspector takes over
 	// instead of squeezing the conversation into a sliver.
 	if !Docked(1000, true) {
@@ -49,11 +49,14 @@ func TestDockedRequiresWholeWindowToFit(t *testing.T) {
 	if !Docked(760, false) {
 		t.Fatal("Docked(760, no sidebar) = false, want true: hiding the sidebar should allow docking")
 	}
-	// Just below the 962 boundary the inspector takes over: with the sidebar
+	if !Docked(950, true) {
+		t.Fatal("Docked(950, sidebar) = false, want true: 236 + 1 + 420 + 1 + 280 = 938 fits")
+	}
+	// Just below the boundary the inspector takes over: with the sidebar
 	// visible the compact sidebar (below 900dp) still needs 922, so any
 	// sub-900 window takes over rather than squeezing the conversation.
-	if Docked(950, true) {
-		t.Fatal("Docked(950, sidebar) = true, want false: 260 + 1 + 420 + 1 + 280 = 962 does not fit")
+	if Docked(937, true) {
+		t.Fatal("Docked(937, sidebar) = true, want false: 236 + 1 + 420 + 1 + 280 = 938 does not fit")
 	}
 	if Docked(899, true) {
 		t.Fatal("Docked(899, sidebar) = true, want false: compact sidebar still needs 922")

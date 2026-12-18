@@ -29,7 +29,7 @@ func (c UserCell) RenderWidth(width int) []string {
 		if isAttachmentLine(line) {
 			out = append(out, tuistyle.UserStyle.Render(prefix)+renderAttachmentPill(line, c.Icons))
 		} else {
-			out = append(out, tuistyle.UserStyle.Render(prefix)+tuistyle.BodyStyle.Render(line))
+			out = append(out, tuistyle.UserStyle.Render(prefix)+tuistyle.UserStyle.Bold(true).Render(line))
 		}
 	}
 	return out

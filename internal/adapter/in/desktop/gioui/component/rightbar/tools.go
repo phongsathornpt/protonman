@@ -17,6 +17,8 @@ import (
 	"gioui.org/widget"
 
 	"github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/component/uikit"
+	"github.com/phongsathornpt/protonman/internal/app"
+	"github.com/phongsathornpt/protonman/internal/base/runtimepolicy"
 )
 
 const toolCopiedFeedbackDuration = 1200 * time.Millisecond
@@ -497,6 +499,180 @@ func (c *Component) layoutInlineAction(gtx layout.Context, chrome Chrome, button
 						})
 					}),
 				)
+			})
+		})
+	})
+}
+
+// layoutOverviewToolRow renders a recent tool in the compact Overview form:
+// type + status dot + duration on the first line, target on the second.
+func (c *Component) layoutOverviewToolRow(gtx layout.Context, chrome Chrome, tool ToolItem) layout.Dimensions {
+	key := toolKeyFor(tool)
+	id := tool.ID
+	if id == "" {
+		id = tool.Name + ":" + tool.Target
+	}
+	btn := buttonFor(&c.toolRowButtons, key)
+	if btn.Clicked(gtx) {
+		expanded := !c.state.toolExpanded(id)
+		c.state = c.state.withToolExpanded(id, expanded)
+		c.emitChange()
+		gtx.Execute(op.InvalidateCmd{})
+	}
+	expanded := c.state.toolExpanded(id)
+	statusColor := chrome.Colors.OnSurfaceVariant
+	switch tool.Status {
+	case "running":
+		statusColor = chrome.Colors.OnPrimaryContainer
+	case "failed":
+		statusColor = chrome.Colors.OnErrorContainer
+	case "completed":
+		statusColor = chrome.Colors.OnSuccessContainer
+	}
+	icon := tool.Icon
+	if icon == uikit.KindSidebar {
+		icon = uikit.KindSettings
+	}
+	name := strings.TrimSpace(tool.Name)
+	if name == "" {
+		name = "Tool call"
+	}
+	target := boundedText(tool.Target, 90)
+	row := uikit.Inset{Left: 6, Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return btn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			semantic.Button.Add(gtx.Ops)
+			semantic.DescriptionOp(name + " " + target).Add(gtx.Ops)
+			bg := color.NRGBA{}
+			if expanded {
+				bg = chrome.Colors.SurfaceContainerLow
+			} else if btn.Hovered() || btn.Pressed() {
+				bg = chrome.Colors.SurfaceContainerLow
+			}
+			iconColor := chrome.Colors.OnSurfaceVariant
+			if expanded || btn.Hovered() || btn.Pressed() {
+				iconColor = chrome.Colors.OnSurface
+			}
+			return chrome.RoundedSurface(gtx, uikit.ShapeSmall, bg, func(gtx layout.Context) layout.Dimensions {
+				return uikit.Inset{Top: 7, Bottom: 7, Left: 14, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					children := []layout.FlexChild{
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									return uikit.LayoutActionIcon(gtx, icon, 13, iconColor)
+								}),
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									return uikit.Inset{Left: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+										return centerVertically(gtx, func(gtx layout.Context) layout.Dimensions {
+											return chrome.Label(gtx, name, uikit.TextLabelSmall, font.Medium, chrome.Colors.OnSurface, 1)
+										})
+									})
+								}),
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									return uikit.Inset{Left: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+										return centerVertically(gtx, func(gtx layout.Context) layout.Dimensions {
+											return c.statusDot(gtx, chrome, statusColor, 5)
+										})
+									})
+								}),
+								layout.Flexed(1, flexSpacer),
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									if tool.Duration == "" {
+										return layout.Dimensions{}
+									}
+									return uikit.Inset{Left: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+										return centerVertically(gtx, func(gtx layout.Context) layout.Dimensions {
+											return chrome.Label(gtx, tool.Duration, uikit.TextLabelSmall, font.Normal, chrome.Colors.OnSurfaceVariant, 1)
+										})
+									})
+								}),
+							)
+						}),
+					}
+					if target != "" {
+						children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return uikit.Inset{Top: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
+									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+										return uikit.Inset{Left: 19}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+											return chrome.Label(gtx, target, uikit.TextLabelSmall, font.Normal, chrome.Colors.OnSurfaceVariant, 1)
+										})
+									}),
+								)
+							})
+						}))
+					}
+					return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+				})
+			})
+		})
+	})
+	if !expanded {
+		return row
+	}
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return row }),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return c.layoutToolDetails(gtx, chrome, tool, key)
+		}),
+	)
+}
+
+// layoutOverviewTerminalRow renders the compact Overview terminal line: status
+// dot, terminal title, and right-aligned running/exited status.
+func (c *Component) layoutOverviewTerminalRow(gtx layout.Context, chrome Chrome, term app.TerminalSnapshot) layout.Dimensions {
+	btn := buttonFor(&c.terminalRowButtons, term.ID)
+	if btn.Clicked(gtx) {
+		c.state.ActiveTerminalID = term.ID
+		c.setMode(ModeTerminal)
+		c.emitChange()
+		gtx.Execute(op.InvalidateCmd{})
+	}
+	title := strings.TrimSpace(term.Command)
+	if title == "" {
+		title = app.TerminalDisplayTitle(term, runtimepolicy.TerminalMaxTitleBytes)
+	}
+	status := "running"
+	if !term.Running {
+		status = "exited"
+		if term.HasExitCode {
+			status = "exited " + intString(term.ExitCode)
+		}
+	}
+	dotColor := chrome.Colors.OnSuccessContainer
+	if !term.Running {
+		dotColor = chrome.Colors.Outline
+	}
+	return uikit.Inset{Left: 6, Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return btn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			semantic.Button.Add(gtx.Ops)
+			semantic.DescriptionOp(title + ", " + status).Add(gtx.Ops)
+			bg := color.NRGBA{}
+			if btn.Hovered() || btn.Pressed() {
+				bg = chrome.Colors.SurfaceContainerLow
+			}
+			return chrome.RoundedSurface(gtx, uikit.ShapeSmall, bg, func(gtx layout.Context) layout.Dimensions {
+				return uikit.Inset{Top: 7, Bottom: 7, Left: 14, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return centerVertically(gtx, func(gtx layout.Context) layout.Dimensions {
+								return c.statusDot(gtx, chrome, dotColor, 6)
+							})
+						}),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return uikit.Inset{Left: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return centerVertically(gtx, func(gtx layout.Context) layout.Dimensions {
+									return chrome.Label(gtx, title, uikit.TextLabelSmall, font.Medium, chrome.Colors.OnSurface, 1)
+								})
+							})
+						}),
+						layout.Flexed(1, flexSpacer),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return centerVertically(gtx, func(gtx layout.Context) layout.Dimensions {
+								return chrome.Label(gtx, status, uikit.TextLabelSmall, font.Normal, chrome.Colors.OnSurfaceVariant, 1)
+							})
+						}),
+					)
+				})
 			})
 		})
 	})

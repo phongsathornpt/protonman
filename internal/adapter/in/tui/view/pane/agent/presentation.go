@@ -24,14 +24,59 @@ type AgentsSnapshot struct {
 	Now              time.Time
 }
 
+func agentProfileCatalogRows(width int) []string {
+	entries := []struct {
+		badge, name, role, state string
+		style                    lipgloss.Style
+	}{
+		{"UNI", "universal", "primary software engineer and orchestrator", "root · medium", tuistyle.BrandStyle},
+		{"STR", "strength", "substantial implementation, fixes, and refactors", "routed · medium", tuistyle.WarningStyle},
+		{"AGI", "agility", "fast bounded read-only exploration and tracing", "read-only · medium", tuistyle.InfoStyle},
+		{"INT", "intelligence", "deep reasoning, architecture, high-risk work", "routed · high", tuistyle.FocusStyle},
+	}
+	rows := make([]string, 0, len(entries)+1)
+	rows = append(rows, tuistyle.PaneTitleStyle.Render("Agent profiles"))
+	for i, e := range entries {
+		marker := "  "
+		if i == 0 {
+			marker = tuistyle.SelectionStyle.Render(tuistyle.GlyphPrompt)
+		}
+		nameCol := textview.PadRight(e.name, 14)
+		left := marker + e.style.Bold(true).Render(textview.PadRight(e.badge, 4)) + " " + tuistyle.BodyStyle.Render(nameCol)
+		role := e.role
+		state := e.state
+		leftW := textview.Width(left)
+		stateW := textview.Width(state)
+		roleBudget := width - leftW - stateW - 3
+		if roleBudget >= 12 {
+			roleText := textview.PadRight(textview.TruncateEllipsis(role, roleBudget), roleBudget)
+			rows = append(rows, left+" "+tuistyle.MutedStyle.Render(roleText)+"  "+tuistyle.MutedStyle.Render(state))
+		} else {
+			rows = append(rows, textview.TruncateEllipsis(left+" "+tuistyle.MutedStyle.Render(role), width))
+		}
+	}
+	return rows
+}
+
 func AgentRows(snapshot AgentsSnapshot) []string {
+	contentWidth := panecommon.PaneContentWidth(snapshot.Width)
 	retained := append([]agent.AgentStatus(nil), snapshot.Retained...)
 	if len(retained) == 0 {
 		rows := []string{tuistyle.PaneTitleStyle.Render("Agents")}
+		if panecommon.ModeForHeight(snapshot.Height) == panecommon.LayoutNormal && snapshot.Width >= 60 {
+			rows = append(rows, "")
+			rows = append(rows, agentProfileCatalogRows(contentWidth)...)
+			rows = append(rows, "")
+		}
 		if !snapshot.SubagentsEnabled {
 			rows = append(rows, tuistyle.WarningStyle.Render("Subagents disabled"), tuistyle.MutedStyle.Render("Universal handles work directly."))
 		} else {
 			rows = append(rows, tuistyle.MutedStyle.Render("No subagents in this session."))
+		}
+		if panecommon.ModeForHeight(snapshot.Height) != panecommon.LayoutTiny && snapshot.Width >= 40 {
+			rows = append(rows, "")
+			rows = append(rows, textview.WrapLines(tuistyle.MutedStyle.Render("Status: "+agentuistate.LegendCompact()), contentWidth)...)
+			rows = append(rows, tuistyle.MutedStyle.Render("Disabling subagents stops new admission only; existing children remain inspectable."))
 		}
 		return rows
 	}
@@ -50,11 +95,15 @@ func AgentRows(snapshot AgentsSnapshot) []string {
 	if !snapshot.SubagentsEnabled {
 		rows = append(rows, tuistyle.WarningStyle.Render("New delegation disabled · existing agents remain manageable"))
 	}
+	if panecommon.ModeForHeight(snapshot.Height) == panecommon.LayoutNormal && snapshot.Width >= 60 && len(retained) <= 4 && snapshot.Height >= 30 {
+		rows = append(rows, "")
+		rows = append(rows, agentProfileCatalogRows(contentWidth)...)
+		rows = append(rows, "", tuistyle.PaneTitleStyle.Render("Retained subagents"))
+	}
 	now := snapshot.Now
 	if now.IsZero() {
 		now = time.Now()
 	}
-	contentWidth := panecommon.PaneContentWidth(snapshot.Width)
 	for _, st := range visible {
 		activityLabel := agentuistate.ActivityForState(st.Profile, st.State).String()
 		currentActivity := strings.TrimSpace(snapshot.Activity[st.ID])
@@ -88,7 +137,8 @@ func AgentRows(snapshot AgentsSnapshot) []string {
 		rows = append(rows, tuistyle.MutedStyle.Render(fmt.Sprintf("… %d more retained", hidden)))
 	}
 	if panecommon.ModeForHeight(snapshot.Height) != panecommon.LayoutTiny && snapshot.Width >= 40 {
-		rows = append(rows, "", tuistyle.MutedStyle.Render(textview.TruncateEllipsis("Status: "+agentuistate.LegendCompact(), max(1, snapshot.Width-4))))
+		rows = append(rows, "")
+		rows = append(rows, textview.WrapLines(tuistyle.MutedStyle.Render("Status: "+agentuistate.LegendCompact()), contentWidth)...)
 	}
 	return rows
 }

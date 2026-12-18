@@ -34,9 +34,9 @@ const (
 const (
 	macOSTitleBarHeight           = unit.Dp(44)
 	macOSTrafficLightZone         = unit.Dp(64)
-	macOSTrafficLightLeadingInset = unit.Dp(8)
+	macOSTrafficLightLeadingInset = unit.Dp(12)
 	macOSTrafficLightHitSize      = unit.Dp(20)
-	macOSTrafficLightCircleSize   = unit.Dp(13)
+	macOSTrafficLightCircleSize   = unit.Dp(12)
 	macOSTrafficLightGlyphSize    = unit.Dp(8)
 	macOSTrafficLightGlyphAlpha   = 0xc0
 	macOSTrafficLightPressDarken  = 0.12
@@ -123,10 +123,7 @@ func (s *Shell) layoutMacOSTrafficLightsOverlay(gtx layout.Context) {
 	}
 	width, height := hit*3, hit
 	// Center the traffic lights vertically across the full title-bar strip.
-	// The odd circle diameter inside the even hit box truncates half a pixel
-	// when Gio centers it, so bias the offset by one pixel to keep the visual
-	// center on the title-bar midline.
-	offsetY := (gtx.Dp(macOSTitleBarHeight)-hit)/2 + 1
+	offsetY := (gtx.Dp(macOSTitleBarHeight) - hit) / 2
 	if offsetY < 0 {
 		offsetY = 0
 	}

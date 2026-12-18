@@ -10,8 +10,9 @@ import (
 )
 
 const (
-	markdownBlockText = conversationcomponent.MarkdownBlockText
-	markdownBlockCode = conversationcomponent.MarkdownBlockCode
+	markdownBlockText    = conversationcomponent.MarkdownBlockText
+	markdownBlockCode    = conversationcomponent.MarkdownBlockCode
+	markdownBlockCallout = conversationcomponent.MarkdownBlockCallout
 )
 
 type markdownBlock = conversationcomponent.MarkdownBlock

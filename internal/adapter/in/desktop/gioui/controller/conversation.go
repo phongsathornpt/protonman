@@ -215,8 +215,12 @@ func (c *controller) handleACPEventFrom(source *acpclient.Client, event acpclien
 		agentID = currentAgentID
 	}
 	update.AgentID = agentID
+	childSubagentID := ""
 	if _, exists := SessionByID(c.state, payload.SessionID, agentID); !exists {
 		if parentID := parentSessionIDForSubagent(c.state, agentID, payload.SessionID); parentID != "" {
+			if update.Kind == "tool_call" || update.Kind == "tool_call_update" {
+				childSubagentID = strings.TrimSpace(payload.SessionID)
+			}
 			payload.SessionID = parentID
 			update.SessionID = parentID
 		}
@@ -322,6 +326,15 @@ func (c *controller) handleACPEventFrom(source *acpclient.Client, event acpclien
 	}
 	if payload.SessionID != c.state.ActiveSessionID || c.state.ActiveAgentID != "" && agentID != "" && c.state.ActiveAgentID != agentID {
 		c.mu.Unlock()
+		return
+	}
+	if childSubagentID != "" {
+		if live := desktopstateSessionPointer(&c.state, session.ID, session.AgentID); live != nil {
+			c.upsertSubagentStepLocked(live, childSubagentID, payload.Update, update)
+			c.revision++
+		}
+		c.mu.Unlock()
+		c.notify()
 		return
 	}
 	timelineEvent, ok := c.eventsForSessionUpdateLocked(payload, update)
@@ -911,6 +924,71 @@ func subagentStatusFromACPState(state *sessionUpdateSubagentState) string {
 	default:
 		return strings.TrimSpace(state.State)
 	}
+}
+
+// maxSubagentSteps bounds the per-child progress list projected under a
+// subagent. Bounded step history keeps long child runs from growing snapshots
+// without limit.
+const maxSubagentSteps = 64
+
+// upsertSubagentStepLocked records a child session's tool_call update as a
+// nested step under the owning subagent instead of appending it to the parent
+// transcript. Tool calls in child sessions arrive through standard ACP
+// session/update notifications scoped to the child session id.
+func (c *controller) upsertSubagentStepLocked(session *desktopstate.SessionState, subagentID string, update sessionUpdatePayloadUpdate, event desktopstate.SessionUpdate) {
+	if session == nil || strings.TrimSpace(subagentID) == "" {
+		return
+	}
+	index := -1
+	for i := range session.Subagents {
+		if session.Subagents[i].ID == subagentID {
+			index = i
+			break
+		}
+	}
+	if index < 0 {
+		return
+	}
+	title := strings.TrimSpace(update.Title)
+	if title == "" {
+		title = strings.TrimSpace(update.Description)
+	}
+	stepID := strings.TrimSpace(update.ToolCallID)
+	if stepID == "" {
+		stepID = title
+	}
+	if stepID == "" {
+		return
+	}
+	status := strings.TrimSpace(update.Status)
+	if event.Kind == "tool_call" {
+		status = "running"
+	} else if status == "" {
+		status = "completed"
+	}
+	if status == "in_progress" {
+		status = "running"
+	}
+	steps := session.Subagents[index].Steps
+	for i := range steps {
+		if steps[i].ID != stepID {
+			continue
+		}
+		if title != "" {
+			steps[i].Title = title
+		}
+		steps[i].Status = status
+		session.Subagents[index].Steps = steps
+		return
+	}
+	if title == "" {
+		title = "Tool call"
+	}
+	steps = append(steps, desktopstate.SubagentStepState{ID: stepID, Title: title, Status: status})
+	if len(steps) > maxSubagentSteps {
+		steps = append([]desktopstate.SubagentStepState(nil), steps[len(steps)-maxSubagentSteps:]...)
+	}
+	session.Subagents[index].Steps = steps
 }
 
 func (c *controller) eventsForSessionUpdateLocked(payload sessionUpdatePayload, update desktopstate.SessionUpdate) (desktopstate.Event, bool) {

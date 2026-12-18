@@ -62,7 +62,7 @@ func layoutTestSession() (controller.Snapshot, desktopstate.SessionState) {
 func TestLayoutDocksInspectorAtDefaultWindowSize(t *testing.T) {
 	view := New(NewTheme("dark"), Bindings{})
 	snapshot, session := layoutTestSession()
-	view.inspectorComponent.SetVisible(true)
+	view.rightBarComponent.SetOpen(true)
 
 	const width, height = 1180, 760
 	gtx, _, _ := layoutTestContext(width, height)
@@ -88,7 +88,7 @@ func TestLayoutDocksInspectorAtDefaultWindowSize(t *testing.T) {
 func TestLayoutInspectorTakeoverOnNarrowWindow(t *testing.T) {
 	view := New(NewTheme("dark"), Bindings{})
 	snapshot, _ := layoutTestSession()
-	view.inspectorComponent.SetVisible(true)
+	view.rightBarComponent.SetOpen(true)
 
 	const width, height = 700, 600
 	gtx, _, _ := layoutTestContext(width, height)
@@ -124,21 +124,21 @@ func TestWindowWidthDpRespectsMetric(t *testing.T) {
 	}
 }
 
-// The topbar toggle, the shortcut, and the session reset share one rule: the
-// inspector starts hidden and toggling twice returns it to hidden.
+// The workspace pane starts visible in the reference shell and toggling twice
+// returns it to visible.
 func TestInspectorToggleRoundTripMatchesDefault(t *testing.T) {
 	view := New(NewTheme("dark"), Bindings{})
 	const width = unit.Dp(1180)
+	if !view.inspectorComponent.ShouldShowForWidth(width, true) {
+		t.Fatal("default should show the workspace pane at 1180dp")
+	}
+	view.inspectorComponent.ToggleForWidth(width, true)
 	if view.inspectorComponent.ShouldShowForWidth(width, true) {
-		t.Fatal("default should hide the inspector at 1180dp")
+		t.Fatal("first toggle should hide the workspace pane")
 	}
 	view.inspectorComponent.ToggleForWidth(width, true)
 	if !view.inspectorComponent.ShouldShowForWidth(width, true) {
-		t.Fatal("first toggle should show the inspector")
-	}
-	view.inspectorComponent.ToggleForWidth(width, true)
-	if view.inspectorComponent.ShouldShowForWidth(width, true) {
-		t.Fatal("second toggle should hide the inspector again")
+		t.Fatal("second toggle should show the workspace pane again")
 	}
 }
 

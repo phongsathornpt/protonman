@@ -14,6 +14,9 @@ const (
 
 type SessionHeaderModel struct {
 	Width          int
+	Version        string
+	Profile        string
+	Provider       string
 	Model          string
 	Vision         bool
 	LowConcurrency bool
@@ -41,22 +44,26 @@ func RenderSessionHeader(model SessionHeaderModel) string {
 	if len(logo) != 4 {
 		return renderCompactSessionHeader(model)
 	}
-	context := strings.TrimSpace(model.Branch)
-	if context == "" {
-		context = strings.TrimSpace(model.Workspace)
-	}
+	availableCtx := max(1, width-sessionHeaderTextColumn)
+	context := sessionHeaderContext(model.Workspace, model.Branch, availableCtx)
 	lines := make([]string, len(logo))
 	for i, mark := range logo {
-		lines[i] = tuistyle.BrandMarkStyle.Render(mark)
+		lines[i] = tuistyle.BrandLogoLineStyles[i].Render(mark)
 		gap := max(0, sessionHeaderTextColumn-textview.Width(mark))
 		available := max(1, width-sessionHeaderTextColumn)
 
 		var text string
 		switch i {
 		case 0:
-			text = tuistyle.BrandStyle.Render(textview.Truncate(tuistyle.ProductName, available))
+			title := tuistyle.ProductName
+			if ver := strings.TrimSpace(model.Version); ver != "" {
+				title += " " + ver
+			}
+			text = tuistyle.BrandStyle.Render(textview.Truncate(title, available))
 		case 1:
 			text = renderSessionHeaderMeta(model, available)
+		case 2:
+			text = renderSessionHeaderProvider(model, available)
 		case 3:
 			text = tuistyle.MutedStyle.Render(textview.TruncateEllipsis(context, available))
 		}
@@ -65,6 +72,44 @@ func RenderSessionHeader(model SessionHeaderModel) string {
 		}
 	}
 	return strings.Join(lines, "\n")
+}
+
+func sessionHeaderContext(workspace, branch string, width int) string {
+	ws := strings.TrimSpace(workspace)
+	br := strings.TrimSpace(branch)
+	if ws != "" && br != "" && ws != br {
+		combined := ws + tuistyle.GlyphSep + br
+		if width <= 0 || textview.Width(combined) <= width {
+			return combined
+		}
+		// Keep git branch visible when workspace path is long.
+		brBudget := min(textview.Width(br), max(1, width-textview.Width(tuistyle.GlyphSep)-1))
+		brPart := textview.TruncateEllipsis(br, brBudget)
+		wsBudget := width - textview.Width(tuistyle.GlyphSep) - textview.Width(brPart)
+		if wsBudget <= 1 {
+			return brPart
+		}
+		return textview.TruncateEllipsis(ws, wsBudget) + tuistyle.GlyphSep + brPart
+	}
+	if br != "" {
+		return br
+	}
+	return ws
+}
+
+func renderSessionHeaderProvider(model SessionHeaderModel, width int) string {
+	if width <= 0 {
+		return ""
+	}
+	prov := strings.TrimSpace(model.Provider)
+	if prov == "" {
+		return ""
+	}
+	parts := []string{tuistyle.MutedStyle.Render("provider " + prov)}
+	if model.LowConcurrency {
+		parts = append(parts, tuistyle.MutedStyle.Render("low concurrency"))
+	}
+	return textview.TruncateEllipsis(strings.Join(parts, tuistyle.MutedStyle.Render(tuistyle.GlyphSep)), width)
 }
 
 func renderCompactSessionHeader(model SessionHeaderModel) string {
@@ -82,7 +127,10 @@ func renderSessionHeaderMeta(model SessionHeaderModel, width int) string {
 	if width <= 0 {
 		return ""
 	}
-	parts := make([]string, 0, 4)
+	parts := make([]string, 0, 5)
+	if prof := strings.TrimSpace(model.Profile); prof != "" {
+		parts = append(parts, tuistyle.MutedStyle.Render(prof))
+	}
 	if name := strings.TrimSpace(model.Model); name != "" {
 		parts = append(parts, tuistyle.SystemStyle.Render(name))
 	}
@@ -93,7 +141,7 @@ func renderSessionHeaderMeta(model SessionHeaderModel, width int) string {
 		}
 		parts = append(parts, tuistyle.MutedStyle.Render(strings.TrimSpace(visionGlyph)+" vision"))
 	}
-	if model.LowConcurrency {
+	if model.LowConcurrency && strings.TrimSpace(model.Provider) == "" {
 		parts = append(parts, tuistyle.MutedStyle.Render("low"))
 	}
 	if model.GoalActive {

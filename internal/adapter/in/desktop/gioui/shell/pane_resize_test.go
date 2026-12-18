@@ -15,6 +15,7 @@ import (
 	"gioui.org/op"
 	"gioui.org/unit"
 
+	rightbarcomponent "github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/component/rightbar"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/component/uikit"
 )
 
@@ -26,7 +27,7 @@ func TestResolvePaneLayoutDefaultsAndClamps(t *testing.T) {
 		prefSidebar, prefInspector   unit.Dp
 		wantSidebar, wantInspector   unit.Dp
 	}{
-		{name: "wide defaults", windowWidth: 1360, sidebarVisible: true, show: true, docked: true, wantSidebar: uikit.SidebarWidth, wantInspector: 336},
+		{name: "wide defaults", windowWidth: 1360, sidebarVisible: true, show: true, docked: true, wantSidebar: uikit.SidebarWidth, wantInspector: rightbarcomponent.PanelWidth},
 		{name: "compact default", windowWidth: 800, sidebarVisible: true, wantSidebar: uikit.SidebarWidthCompact},
 		{name: "sidebar max clamp", windowWidth: 1360, sidebarVisible: true, prefSidebar: 500, wantSidebar: uikit.SidebarMaxWidth},
 		{name: "sidebar min clamp", windowWidth: 1360, sidebarVisible: true, prefSidebar: 80, wantSidebar: uikit.SidebarMinWidth},
@@ -97,12 +98,12 @@ func TestDraggingPaneSplittersResizesAndClamps(t *testing.T) {
 	render()
 	// Opening a session resets inspector visibility; show it after session
 	// activation completes, matching the real interaction sequence.
-	view.inspectorComponent.SetVisible(true)
+	view.rightBarComponent.SetOpen(true)
 	render()
 
 	// Drag the sidebar splitter right by 60px.
 	router.Queue(
-		pointer.Event{Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Kind: pointer.Press, Position: f32.Pt(260, 300)},
+		pointer.Event{Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Kind: pointer.Press, Position: f32.Pt(236, 300)},
 		pointer.Event{Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Kind: pointer.Move, Position: f32.Pt(320, 300)},
 		pointer.Event{Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Kind: pointer.Release, Position: f32.Pt(320, 300)},
 	)
@@ -124,22 +125,23 @@ func TestDraggingPaneSplittersResizesAndClamps(t *testing.T) {
 	}
 	render()
 
-	// The right splitter follows the inspector's left edge: dragging left
-	// grows the right pane and clamps at its maximum.
-	inspectorEdge := float32(width - 336)
+	// The right splitter follows the right bar's left edge: dragging left
+	// grows it and clamps at the available maximum.
+	inspectorEdge := float32(width - int(rightbarcomponent.PanelWidth))
 	router.Queue(
 		pointer.Event{Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Kind: pointer.Press, Position: f32.Pt(inspectorEdge, 300)},
 		pointer.Event{Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Kind: pointer.Move, Position: f32.Pt(100, 300)},
 		pointer.Event{Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Kind: pointer.Release, Position: f32.Pt(100, 300)},
 	)
 	render()
-	if view.inspectorWidth != uikit.InspectorMaxWidth {
-		t.Fatalf("inspector width after leftward drag = %v, want %v (startX=%v startWidth=%v)", view.inspectorWidth, uikit.InspectorMaxWidth, view.inspectorResizer.startX, view.inspectorResizer.startWidth)
+	wantMax := min(uikit.InspectorMaxWidth, unit.Dp(width)-2*uikit.InspectorDividerWidth-uikit.ConversationMinWidth-view.sidebarWidth)
+	if view.inspectorWidth != wantMax {
+		t.Fatalf("inspector width after leftward drag = %v, want %v (startX=%v startWidth=%v)", view.inspectorWidth, wantMax, view.inspectorResizer.startX, view.inspectorResizer.startWidth)
 	}
 	render()
 
 	// Dragging right shrinks the inspector and clamps at its minimum.
-	inspectorEdge = float32(width - gtx.Dp(uikit.InspectorMaxWidth))
+	inspectorEdge = float32(width - gtx.Dp(wantMax))
 	router.Queue(
 		pointer.Event{Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Kind: pointer.Press, Position: f32.Pt(inspectorEdge, 300)},
 		pointer.Event{Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Kind: pointer.Move, Position: f32.Pt(1300, 300)},
@@ -156,7 +158,7 @@ func TestDraggingPaneSplittersResizesAndClamps(t *testing.T) {
 func TestInspectorSplitterDoesNotCaptureTopBar(t *testing.T) {
 	view := New(NewTheme("mocha"), Bindings{})
 	snapshot, _ := layoutTestSession()
-	view.inspectorComponent.SetVisible(true)
+	view.rightBarComponent.SetOpen(true)
 	const width, height = 1360, 800
 	var ops op.Ops
 	var router input.Router
@@ -175,7 +177,7 @@ func TestInspectorSplitterDoesNotCaptureTopBar(t *testing.T) {
 	}
 	render()
 	router.Queue(
-		pointer.Event{Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Kind: pointer.Press, Position: f32.Pt(width-336, 8)},
+		pointer.Event{Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Kind: pointer.Press, Position: f32.Pt(float32(width-int(rightbarcomponent.PanelWidth)), 8)},
 		pointer.Event{Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Kind: pointer.Move, Position: f32.Pt(600, 8)},
 		pointer.Event{Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Kind: pointer.Release, Position: f32.Pt(600, 8)},
 	)
@@ -206,9 +208,9 @@ func TestDraggingSidebarSplitterAtHiDPI(t *testing.T) {
 		router.Frame(gtx.Ops)
 	}
 	render()
-	// The 260dp sidebar is 520px wide at 2x; an 80px drag adds 40dp.
+	// The 236dp sidebar is 472px wide at 2x; a 128px drag adds 64dp.
 	router.Queue(
-		pointer.Event{Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Kind: pointer.Press, Position: f32.Pt(520, 300)},
+		pointer.Event{Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Kind: pointer.Press, Position: f32.Pt(472, 300)},
 		pointer.Event{Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Kind: pointer.Move, Position: f32.Pt(600, 300)},
 		pointer.Event{Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Kind: pointer.Release, Position: f32.Pt(600, 300)},
 	)

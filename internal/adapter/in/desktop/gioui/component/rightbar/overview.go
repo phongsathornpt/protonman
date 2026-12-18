@@ -95,10 +95,12 @@ func (c *Component) layoutQuickActions(gtx layout.Context, chrome Chrome, snapsh
 			c.setMode(ModeTools)
 		}},
 		{label: "Terminal", icon: uikit.KindTerminal, run: func() {
-			c.actions.StartTerminal()
+			if len(snapshot.Terminals) == 0 {
+				c.actions.StartTerminal()
+			}
 			c.setMode(ModeTerminal)
 		}},
-		{label: "Plugins", icon: uikit.KindBolt, run: func() {
+		{label: "Plugins", detail: "MCP Integrations", icon: uikit.KindBolt, run: func() {
 			if c.actions.OpenPlugins != nil {
 				c.actions.OpenPlugins()
 			}
@@ -113,7 +115,7 @@ func (c *Component) layoutQuickActions(gtx layout.Context, chrome Chrome, snapsh
 				action.run()
 				gtx.Execute(op.InvalidateCmd{})
 			}
-			return c.layoutFlatActionRow(gtx, chrome, btn, action.icon, action.label, action.detail, true, 36)
+			return c.layoutFlatActionRow(gtx, chrome, btn, action.icon, action.label, action.detail, false, 36)
 		}))
 	}
 	return uikit.Inset{Top: 2, Bottom: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -142,37 +144,33 @@ func (c *Component) layoutFlatActionRow(gtx layout.Context, chrome Chrome, butto
 			}
 			return chrome.RoundedSurface(gtx, uikit.ShapeMedium, bg, func(gtx layout.Context) layout.Dimensions {
 				return uikit.Inset{Top: 4, Bottom: 4, Left: 10, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					iconColor := chrome.Colors.OnSurfaceVariant
+					if button.Hovered() || button.Pressed() {
+						iconColor = chrome.Colors.OnSurface
+					}
 					children := []layout.FlexChild{
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							iconColor := chrome.Colors.OnSurfaceVariant
-							if button.Hovered() || button.Pressed() {
-								iconColor = chrome.Colors.OnSurface
-							}
-							return uikit.LayoutActionIcon(gtx, icon, 15, iconColor)
-						}),
-						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-							return uikit.Inset{Left: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								if detail == "" {
-									return centerVertically(gtx, func(gtx layout.Context) layout.Dimensions {
-										return chrome.Label(gtx, label, uikit.TextLabelMedium, font.Normal, fg, 1)
-									})
-								}
-								return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-										return centerVertically(gtx, func(gtx layout.Context) layout.Dimensions {
-											return chrome.Label(gtx, label, uikit.TextLabelMedium, font.Normal, fg, 1)
-										})
-									}),
-									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-										return uikit.Inset{Left: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-											return centerVertically(gtx, func(gtx layout.Context) layout.Dimensions {
-												return chrome.Label(gtx, detail, uikit.TextLabelSmall, font.Normal, chrome.Colors.OnSurfaceVariant, 1)
-											})
-										})
-									}),
-								)
+							return centerVertically(gtx, func(gtx layout.Context) layout.Dimensions {
+								return uikit.LayoutActionIcon(gtx, icon, 15, iconColor)
 							})
 						}),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return uikit.Inset{Left: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return centerVertically(gtx, func(gtx layout.Context) layout.Dimensions {
+									return chrome.Label(gtx, label, uikit.TextLabelMedium, font.Normal, fg, 1)
+								})
+							})
+						}),
+						layout.Flexed(1, flexSpacer),
+					}
+					if detail != "" {
+						children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return uikit.Inset{Left: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return centerVertically(gtx, func(gtx layout.Context) layout.Dimensions {
+									return chrome.Label(gtx, detail, uikit.TextLabelSmall, font.Normal, chrome.Colors.OnSurfaceVariant, 1)
+								})
+							})
+						}))
 					}
 					if showChevron {
 						chevronColor := chrome.Colors.OnSurfaceVariant
@@ -180,7 +178,11 @@ func (c *Component) layoutFlatActionRow(gtx layout.Context, chrome Chrome, butto
 							chevronColor = chrome.Colors.OnSurface
 						}
 						children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return uikit.LayoutActionIcon(gtx, uikit.KindChevronRight, 12, chevronColor)
+							return uikit.Inset{Left: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return centerVertically(gtx, func(gtx layout.Context) layout.Dimensions {
+									return uikit.LayoutActionIcon(gtx, uikit.KindChevronRight, 12, chevronColor)
+								})
+							})
 						}))
 					}
 					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
@@ -361,35 +363,37 @@ func (c *Component) layoutSectionHeader(gtx layout.Context, chrome Chrome, snaps
 				bg = chrome.Colors.SurfaceContainerLow
 			}
 			return chrome.RoundedSurface(gtx, uikit.ShapeSmall, bg, func(gtx layout.Context) layout.Dimensions {
-				return uikit.Inset{Top: 3, Bottom: 3, Left: 10, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return uikit.Inset{Top: 3, Bottom: 3, Left: 8, Right: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					children := []layout.FlexChild{
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							chevron := uikit.KindChevronDown
+							if collapsed {
+								chevron = uikit.KindChevronRight
+							}
 							return centerVertically(gtx, func(gtx layout.Context) layout.Dimensions {
-								return chrome.Label(gtx, title, uikit.TextLabelSmall, font.Medium, fg, 1)
+								return uikit.LayoutActionIcon(gtx, chevron, 11, fg)
 							})
 						}),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return uikit.Inset{Left: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return centerVertically(gtx, func(gtx layout.Context) layout.Dimensions {
+									return chrome.Label(gtx, title, uikit.TextLabelSmall, font.Medium, fg, 1)
+								})
+							})
+						}),
+						layout.Flexed(1, flexSpacer),
 					}
 					if badge := c.sectionBadge(snapshot, section); badge != "" {
 						children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return uikit.Inset{Left: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								return chrome.RoundedSurface(gtx, uikit.ShapeFull, chrome.Colors.SurfaceContainerHigh, func(gtx layout.Context) layout.Dimensions {
-									return uikit.Inset{Top: 1, Bottom: 1, Left: 6, Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-										return centerVertically(gtx, func(gtx layout.Context) layout.Dimensions {
-											return chrome.Label(gtx, badge, uikit.TextLabelSmall, font.Medium, chrome.Colors.OnSurfaceVariant, 1)
-										})
+							return chrome.RoundedSurface(gtx, uikit.ShapeFull, chrome.Colors.SurfaceContainerHigh, func(gtx layout.Context) layout.Dimensions {
+								return uikit.Inset{Top: 1, Bottom: 1, Left: 6, Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+									return centerVertically(gtx, func(gtx layout.Context) layout.Dimensions {
+										return chrome.Label(gtx, badge, uikit.TextLabelSmall, font.Medium, chrome.Colors.OnSurfaceVariant, 1)
 									})
 								})
 							})
 						}))
 					}
-					children = append(children, layout.Flexed(1, flexSpacer))
-					chevron := uikit.KindChevronDown
-					if collapsed {
-						chevron = uikit.KindChevronRight
-					}
-					children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return uikit.LayoutActionIcon(gtx, chevron, 12, fg)
-					}))
 					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
 				})
 			})
@@ -407,9 +411,9 @@ func (c *Component) layoutOverviewBlock(gtx layout.Context, input ViewInput, blo
 			return chrome.Label(gtx, block.title, uikit.TextLabelSmall, font.Normal, chrome.Colors.OnSurfaceVariant, 2)
 		})
 	case blockTool:
-		return c.layoutToolRow(gtx, chrome, block.tool, false)
+		return c.layoutOverviewToolRow(gtx, chrome, block.tool)
 	case blockTerminal:
-		return c.layoutTerminalRow(gtx, chrome, block.term, false)
+		return c.layoutOverviewTerminalRow(gtx, chrome, block.term)
 	case blockAction:
 		btn := buttonFor(&c.actionButtons, overviewButtonKey{kind: overviewButtonAction, action: block.action, section: block.section, tab: block.tab, title: block.title})
 		if btn.Clicked(gtx) {
@@ -490,9 +494,6 @@ func (c *Component) layoutPreviewRow(gtx layout.Context, chrome Chrome, block ov
 								)
 							})
 						}),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return uikit.LayoutActionIcon(gtx, uikit.KindChevronRight, 12, iconColor)
-						}),
 					)
 				})
 			})
@@ -503,11 +504,15 @@ func (c *Component) layoutPreviewRow(gtx layout.Context, chrome Chrome, block ov
 func (c *Component) layoutTerminalRow(gtx layout.Context, chrome Chrome, term app.TerminalSnapshot, inTerminalView bool) layout.Dimensions {
 	btn := buttonFor(&c.terminalRowButtons, term.ID)
 	if btn.Clicked(gtx) {
+		prevID := c.state.ActiveTerminalID
+		prevMode := c.state.ViewMode
 		c.state.ActiveTerminalID = term.ID
 		if !inTerminalView {
 			c.setMode(ModeTerminal)
 		}
-		c.emitChange()
+		if prevMode == c.state.ViewMode && prevID != term.ID {
+			c.emitChange()
+		}
 		gtx.Execute(op.InvalidateCmd{})
 	}
 	title := app.TerminalDisplayTitle(term, runtimepolicy.TerminalMaxTitleBytes)

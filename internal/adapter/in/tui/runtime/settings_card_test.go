@@ -22,14 +22,11 @@ func TestSettingsCardCentersAndWrapsRows(t *testing.T) {
 	if len(lines) < 4 {
 		t.Fatalf("rendered lines = %d, want card and content", len(lines))
 	}
-	if i := strings.Index(lines[0], "╭"); i <= 0 {
-		t.Fatalf("card is not centered: %q", lines[0])
+	if i := strings.Index(lines[0], "Providers"); i <= 0 {
+		t.Fatalf("panel is not centered: %q", lines[0])
 	}
-	if !strings.Contains(lines[0], "╭") || !strings.Contains(lines[0], "╮") {
-		t.Fatalf("missing top border: %q", lines[0])
-	}
-	if !strings.Contains(lines[len(lines)-1], "╰") || !strings.Contains(lines[len(lines)-1], "╯") {
-		t.Fatalf("missing bottom border: %q", lines[len(lines)-1])
+	if strings.Contains(rendered, "╭") || strings.Contains(rendered, "╰") {
+		t.Fatalf("settings panel should be borderless: %q", rendered)
 	}
 	for i, line := range lines {
 		if got := ansi.StringWidth(line); got > ctx.width {
@@ -78,16 +75,16 @@ func TestWideSettingsCardMatchesTerminalWidthWithoutClipping(t *testing.T) {
 			strings.Repeat("provider row ", 10),
 		}))
 		lines := strings.Split(rendered, "\n")
-		if len(lines) < 3 {
-			t.Fatalf("wide card rendered too few lines at %dx%d: %q", size[0], size[1], rendered)
+		if len(lines) < 2 {
+			t.Fatalf("wide panel rendered too few lines at %dx%d: %q", size[0], size[1], rendered)
 		}
 		for i, line := range lines {
 			if got := ansi.StringWidth(line); got != size[0] {
-				t.Fatalf("wide card line %d width = %d, want %d: %q", i, got, size[0], line)
+				t.Fatalf("wide panel line %d width = %d, want %d: %q", i, got, size[0], line)
 			}
 		}
-		if !strings.HasSuffix(strings.TrimSpace(lines[0]), "╮") || !strings.HasSuffix(strings.TrimSpace(lines[len(lines)-1]), "╯") {
-			t.Fatalf("wide card border clipped at %dx%d: %q", size[0], size[1], rendered)
+		if strings.Contains(rendered, "╭") || strings.Contains(rendered, "╮") || strings.Contains(rendered, "╰") || strings.Contains(rendered, "╯") {
+			t.Fatalf("wide panel should be borderless at %dx%d: %q", size[0], size[1], rendered)
 		}
 	}
 }
@@ -133,9 +130,8 @@ func TestBelowComposerSettingsPaneHasGapAndMatchesComposerWidth(t *testing.T) {
 	plain := strings.Split(ansi.Strip(m.View().Content), "\n")
 	composerBottom := -1
 	for i, line := range plain {
-		if strings.Contains(line, "enter send") && strings.Contains(line, "╰") {
+		if strings.Trim(line, "─") == "" && ansi.StringWidth(line) == 120 {
 			composerBottom = i
-			break
 		}
 	}
 	if composerBottom < 0 {
@@ -145,8 +141,8 @@ func TestBelowComposerSettingsPaneHasGapAndMatchesComposerWidth(t *testing.T) {
 		t.Fatalf("expected one blank gap after composer, got:\n%s", strings.Join(plain[composerBottom:], "\n"))
 	}
 	cardTop := plain[composerBottom+2]
-	if !strings.Contains(cardTop, "╭") || strings.Contains(cardTop, "Providers") {
-		t.Fatalf("expected settings card top border after gap, got %q", cardTop)
+	if !strings.Contains(cardTop, "Providers") || strings.Contains(cardTop, "╭") {
+		t.Fatalf("expected borderless settings header after gap, got %q", cardTop)
 	}
 	if got := ansi.StringWidth(cardTop); got != 120 {
 		t.Fatalf("settings card width = %d, want composer width 120: %q", got, cardTop)
@@ -188,15 +184,18 @@ func TestProviderEditorUsesCenteredCardAndActionFooter(t *testing.T) {
 			t.Fatalf("provider editor missing %q:\n%s", want, plain)
 		}
 	}
+	if strings.Contains(plain, "╭") || strings.Contains(plain, "╰") {
+		t.Fatalf("provider editor should be borderless:\n%s", plain)
+	}
 	lines := strings.Split(plain, "\n")
 	bottom := -1
 	for i, line := range lines {
-		if strings.Contains(line, "╰") && strings.Contains(line, "╯") {
+		if strings.Contains(line, "Connect enter") {
 			bottom = i
 		}
 	}
 	if bottom < 0 {
-		t.Fatalf("provider editor card bottom missing:\n%s", plain)
+		t.Fatalf("provider editor footer missing:\n%s", plain)
 	}
 	trailing := 0
 	for _, line := range lines[bottom+1:] {

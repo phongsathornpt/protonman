@@ -24,7 +24,10 @@ type PermissionSnapshot struct {
 	DiffPreview  []string
 	DiffOmitted  int
 	Options      []string
+	OptionKeys   []string
 	ShortcutHint string
+	ScopeNote    string
+	PolicyNote   string
 }
 
 type PermissionRender struct {
@@ -67,9 +70,16 @@ func PermissionView(snapshot PermissionSnapshot) PermissionRender {
 		}, Tone: snapshot.Tone}
 	}
 	maxWidth := max(1, snapshot.Width-8)
-	rows := make([]string, 0, 8)
-	rows = append(rows, titleStyle.Render(textview.TruncateEllipsis(snapshot.Title, maxWidth)))
-	rows = append(rows, textview.TruncateEllipsis(fmt.Sprintf("%s (%s)", snapshot.ToolName, snapshot.ToolKind), maxWidth))
+	rows := make([]string, 0, 10)
+	titleText := textview.TruncateEllipsis(snapshot.Title, maxWidth)
+	metaRight := fmt.Sprintf("%s (%s)", snapshot.ToolName, snapshot.ToolKind)
+	if mode == panecommon.LayoutNormal && textview.Width(titleText)+textview.Width(metaRight)+2 <= maxWidth {
+		gap := strings.Repeat(" ", max(2, maxWidth-textview.Width(titleText)-textview.Width(metaRight)))
+		rows = append(rows, titleStyle.Render(titleText)+gap+tuistyle.MutedStyle.Render(metaRight))
+	} else {
+		rows = append(rows, titleStyle.Render(titleText))
+		rows = append(rows, textview.TruncateEllipsis(metaRight, maxWidth))
+	}
 	detailLines := textview.WrapLines("Target: "+snapshot.Detail, max(1, maxWidth-6))
 	for _, extra := range snapshot.DetailExtras {
 		detailLines = append(detailLines, textview.WrapLines(extra, max(1, maxWidth-6))...)
@@ -107,15 +117,43 @@ func PermissionView(snapshot PermissionSnapshot) PermissionRender {
 			rows = append(rows, tuistyle.ToolFoldStyle.Render(textview.TruncateEllipsis(fold, maxWidth)))
 		}
 	}
+	if snapshot.ScopeNote != "" && mode == panecommon.LayoutNormal {
+		rows = append(rows, "", tuistyle.MutedStyle.Render(textview.TruncateEllipsis(snapshot.ScopeNote, maxWidth)), "")
+	} else if mode == panecommon.LayoutNormal {
+		rows = append(rows, "")
+	}
 	for i, option := range snapshot.Options {
 		marker := "  "
+		keySuffix := ""
+		keyPlain := ""
+		if i < len(snapshot.OptionKeys) && snapshot.OptionKeys[i] != "" {
+			keyPlain = snapshot.OptionKeys[i]
+			keySuffix = tuistyle.FocusStyle.Bold(true).Render(keyPlain)
+		}
+		keyReserve := 0
+		if keyPlain != "" {
+			keyReserve = textview.Width(keyPlain) + 2
+		}
 		if i == index {
-			option = textview.TruncateEllipsis(option, max(1, maxWidth-textview.Width(tuistyle.GlyphPrompt)))
-			rows = append(rows, tuistyle.SelectionStyle.Render(tuistyle.GlyphPrompt+option))
+			optText := textview.TruncateEllipsis(option, max(1, maxWidth-textview.Width(tuistyle.GlyphPrompt)-keyReserve))
+			line := tuistyle.SelectionStyle.Render(tuistyle.GlyphPrompt + optText)
+			if keySuffix != "" {
+				gap := strings.Repeat(" ", max(2, maxWidth-textview.Width(tuistyle.GlyphPrompt+optText)-textview.Width(keyPlain)))
+				line += gap + keySuffix
+			}
+			rows = append(rows, line)
 			continue
 		}
-		option = textview.TruncateEllipsis(option, max(1, maxWidth-textview.Width(marker)))
-		rows = append(rows, tuistyle.MutedStyle.Render(marker+option))
+		optText := textview.TruncateEllipsis(option, max(1, maxWidth-textview.Width(marker)-keyReserve))
+		line := tuistyle.MutedStyle.Render(marker + optText)
+		if keySuffix != "" {
+			gap := strings.Repeat(" ", max(2, maxWidth-textview.Width(marker+optText)-textview.Width(keyPlain)))
+			line += gap + keySuffix
+		}
+		rows = append(rows, line)
+	}
+	if snapshot.PolicyNote != "" && mode == panecommon.LayoutNormal {
+		rows = append(rows, "", tuistyle.MutedStyle.Render(textview.TruncateEllipsis(snapshot.PolicyNote, maxWidth)))
 	}
 	if mode == panecommon.LayoutCompact {
 		rows = panecommon.CompactRows(rows)

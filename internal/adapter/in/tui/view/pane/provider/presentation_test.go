@@ -117,16 +117,20 @@ func TestProviderEditorHighlightsFocusedFieldLabel(t *testing.T) {
 		APIKeyInput:    "> key",
 	}
 	rows, _ := ProviderEditorRows(snapshot)
-	labels := map[string]string{}
+	var nameRow, endpointRow string
 	for _, row := range rows {
-		if ansi.Strip(row) == "Provider name" || ansi.Strip(row) == "Endpoint (base URL)" {
-			labels[ansi.Strip(row)] = row
+		plain := ansi.Strip(row)
+		if strings.Contains(plain, "Provider name") {
+			nameRow = row
+		}
+		if strings.Contains(plain, "Endpoint (base URL)") {
+			endpointRow = row
 		}
 	}
-	if labels["Provider name"] != tuistyle.SettingsLabelStyle.Render("Provider name") {
-		t.Fatalf("unfocused label style = %q, want settings label", labels["Provider name"])
+	if !strings.Contains(nameRow, tuistyle.SettingsLabelStyle.Render("Provider name")) {
+		t.Fatalf("unfocused label missing settings label style: %q", nameRow)
 	}
-	if labels["Endpoint (base URL)"] != tuistyle.SettingsLabelFocusStyle.Render("Endpoint (base URL)") {
-		t.Fatalf("focused label style = %q, want focused settings label", labels["Endpoint (base URL)"])
+	if !strings.Contains(endpointRow, tuistyle.SettingsLabelFocusStyle.Render("Endpoint (base URL)")) {
+		t.Fatalf("focused label missing focused settings label style: %q", endpointRow)
 	}
 }

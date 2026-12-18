@@ -75,10 +75,14 @@ func (s *Shell) toggleRightBar(windowWidth unit.Dp) {
 }
 
 // syncRightBar loads the per-session right-bar layout on session switch and
-// opens the overview on the first live tool activity of a session.
+// keeps the legacy inspector visibility flag aligned with the right bar.
 func (s *Shell) syncRightBar(snapshot controller.Snapshot) {
 	session, ok := selectedSession(snapshot.State)
 	if !ok {
+		s.rightBarSessionKey = ""
+		s.rightBarAgentID = ""
+		s.rightBarSessionID = ""
+		s.rightBarWidthDirty = false
 		return
 	}
 	storageKey := controller.SessionStorageKey(snapshot.State, session.Ref())
@@ -94,7 +98,15 @@ func (s *Shell) syncRightBar(snapshot controller.Snapshot) {
 		s.rightBarToolCache.Reset()
 		saved := snapshot.RightBarStates[storageKey]
 		state := rightBarStateFromApp(saved)
+		// The reference shell displays the right bar by default unless the
+		// user explicitly closed it for this session. Keeping rightBarComponent
+		// and inspectorComponent in lockstep prevents mode switches (such as
+		// opening Terminal) from emitting Open=false and hiding the panel.
+		if !state.UserClosed {
+			state.Open = true
+		}
 		s.rightBarComponent.LoadState(storageKey, state)
+		s.inspectorComponent.SetVisible(state.Open)
 		s.rightBarSessionKey = storageKey
 		s.rightBarAgentID = session.AgentID
 		s.rightBarSessionID = session.ID
@@ -195,12 +207,16 @@ func (s *Shell) layoutRightBarFixed(gtx layout.Context, session desktopstate.Ses
 		gtx.Constraints.Min.X = gtx.Dp(layoutInspectorWidth(width, gtx.Metric.PxToDp(gtx.Constraints.Max.X)))
 		gtx.Constraints.Max.X = gtx.Dp(layoutInspectorWidth(width, gtx.Metric.PxToDp(gtx.Constraints.Max.X)))
 	}
-	return s.rightBarComponent.Layout(gtx, s.rightBarInput(session, snapshot, width, compact))
+	return s.rightBarComponent.Layout(gtx, s.rightBarInputAt(session, snapshot, width, compact, gtx.Now))
 }
 
 func (s *Shell) rightBarInput(session desktopstate.SessionState, snapshot controller.Snapshot, width unit.Dp, compact bool) rightbarcomponent.ViewInput {
+	return s.rightBarInputAt(session, snapshot, width, compact, time.Now())
+}
+
+func (s *Shell) rightBarInputAt(session desktopstate.SessionState, snapshot controller.Snapshot, width unit.Dp, compact bool, now time.Time) rightbarcomponent.ViewInput {
 	return rightbarcomponent.ViewInput{
-		Snapshot: s.rightBarSnapshot(session, snapshot),
+		Snapshot: s.rightBarSnapshotAt(session, snapshot, now),
 		Chrome:   s.baseChrome(),
 		Width:    width,
 		Compact:  compact,
@@ -280,11 +296,17 @@ type rightBarToolProjection struct {
 }
 
 func (s *Shell) rightBarSnapshot(session desktopstate.SessionState, snapshot controller.Snapshot) rightbarcomponent.Snapshot {
+	return s.rightBarSnapshotAt(session, snapshot, time.Now())
+}
+
+func (s *Shell) rightBarSnapshotAt(session desktopstate.SessionState, snapshot controller.Snapshot, now time.Time) rightbarcomponent.Snapshot {
 	storageKey := controller.SessionStorageKey(snapshot.State, session.Ref())
 	// Most timeline entries are messages, so over-reserving to the whole
 	// timeline wastes memory on tool-light conversations.
 	tools := make([]rightbarcomponent.ToolItem, 0, min(len(session.Timeline), 32))
-	now := time.Now()
+	if now.IsZero() {
+		now = time.Now()
+	}
 	for index, item := range session.Timeline {
 		if item.Kind != desktopstate.TimelineTool {
 			continue
@@ -367,7 +389,11 @@ func (s *Shell) rightBarToolItem(storageKey, id string, item desktopstate.Timeli
 func (s *Shell) buildRightBarToolProjection(id string, item desktopstate.TimelineItem) rightBarToolProjection {
 	status := normalizeRightBarToolStatus(item.Status)
 	diff := s.toolDiffInfoRev(id, item.Text, item.Rev)
-	target := firstMeaningfulLine(item.Text)
+	toolName, titleTarget := rightBarToolIdentity(item.Title)
+	target := titleTarget
+	if target == "" {
+		target = firstMeaningfulLine(item.Text)
+	}
 	output := ""
 	derivedOutput := false
 	if item.Historical {
@@ -394,7 +420,7 @@ func (s *Shell) buildRightBarToolProjection(id string, item desktopstate.Timelin
 		streaming:        item.Streaming,
 		historical:       item.Historical,
 		title:            strings.Clone(item.Title),
-		name:             strings.Clone(boundedToolTitle(item.Title)),
+		name:             strings.Clone(boundedToolTitle(toolName)),
 		target:           strings.Clone(target),
 		icon:             toolCategoryIcon(item.Title),
 		normalizedStatus: status,
@@ -421,6 +447,34 @@ func normalizeRightBarToolStatus(status string) string {
 	default:
 		return "unknown"
 	}
+}
+
+// rightBarToolIdentity splits "edit: path" style titles into the tool type
+// and its target so the Overview row can show the type on the first line and
+// the target beneath it.
+func rightBarToolIdentity(title string) (name, target string) {
+	title = strings.TrimSpace(title)
+	if head, rest, ok := strings.Cut(title, ":"); ok {
+		name = strings.TrimSpace(head)
+		target = strings.TrimSpace(rest)
+	} else {
+		name = title
+	}
+	switch strings.ToLower(name) {
+	case "bash", "shell", "terminal":
+		name = "bash"
+	case "edit", "patch":
+		name = "edit"
+	case "write":
+		name = "write"
+	case "read":
+		name = "read"
+	case "grep", "find", "ls", "search":
+		name = strings.ToLower(name)
+	case "web":
+		name = "web"
+	}
+	return name, target
 }
 
 func boundedToolTitle(title string) string {
