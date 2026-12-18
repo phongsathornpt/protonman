@@ -19,6 +19,8 @@ import (
 	"github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/component/uikit"
 )
 
+const toolCopiedFeedbackDuration = 1200 * time.Millisecond
+
 // setToolsFilter switches the Review filter without treating the resulting
 // list-size change as new tool activity that should auto-scroll the list.
 func (c *Component) setToolsFilter(filter string) {
@@ -372,11 +374,11 @@ func (c *Component) layoutToolDetails(gtx layout.Context, chrome Chrome, tool To
 	copyBtn := buttonFor(&c.toolCopyButtons, key)
 	transcriptBtn := buttonFor(&c.toolTranscriptButtons, key)
 	copied := false
-	if at, ok := c.copiedAt[key]; ok && time.Since(at) < 1200*time.Millisecond {
+	if at, ok := c.copiedAt[key]; ok && time.Since(at) < toolCopiedFeedbackDuration {
 		copied = true
 	}
 	if copied {
-		gtx.Execute(op.InvalidateCmd{At: time.Now().Add(1200 * time.Millisecond)})
+		gtx.Execute(op.InvalidateCmd{At: c.copiedAt[key].Add(toolCopiedFeedbackDuration)})
 	}
 	children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 		return uikit.Inset{Top: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -389,7 +391,7 @@ func (c *Component) layoutToolDetails(gtx layout.Context, chrome Chrome, tool To
 					return c.layoutInlineAction(gtx, chrome, copyBtn, uikit.KindCopy, label, func() {
 						copyToClipboard(gtx, tool.Output)
 						c.copiedAt[key] = time.Now()
-						gtx.Execute(op.InvalidateCmd{At: c.copiedAt[key].Add(1200 * time.Millisecond)})
+						gtx.Execute(op.InvalidateCmd{At: c.copiedAt[key].Add(toolCopiedFeedbackDuration)})
 					})
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {

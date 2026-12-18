@@ -5,12 +5,15 @@ package rightbar
 import (
 	"image"
 	"image/color"
+	"strconv"
 	"testing"
 	"time"
 
+	"gioui.org/f32"
 	"gioui.org/font"
 	"gioui.org/io/input"
 	"gioui.org/io/key"
+	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/unit"
@@ -528,6 +531,47 @@ func TestTerminalFocusedRoutesKeyAndEditEvents(t *testing.T) {
 	}
 }
 
+// An active terminal must not intercept pointer input outside its viewport.
+// Registering the terminal input tags at the panel root without a clip makes
+// Gio's hit test stop on the terminal area and swallows every click in the
+// window, including the panel's own header controls.
+func TestTerminalViewportDoesNotBlockPointerInputOutsideIt(t *testing.T) {
+	chrome := testChrome()
+	component := New()
+	component.LoadState("session-1", State{Open: true, ViewMode: ModeTerminal, ActiveTerminalID: "term-1"})
+	viewInput := ViewInput{Snapshot: testSnapshot(), Chrome: chrome, Width: PanelWidth}
+	gtx, ops, router := testGTX(360, 760)
+	render := func() {
+		ops.Reset()
+		gtx.Ops = ops
+		component.Layout(gtx, viewInput)
+		router.Frame(gtx.Ops)
+	}
+	render()
+	render()
+	// Click inside the terminal viewport first: the terminal should focus.
+	windowClick := func(x, y float32) {
+		router.Queue(
+			pointer.Event{Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Kind: pointer.Press, Position: f32.Pt(x, y)},
+			pointer.Event{Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Kind: pointer.Release, Position: f32.Pt(x, y)},
+		)
+		render()
+		render()
+	}
+	windowClick(180, 300)
+	if !component.TerminalFocused() {
+		t.Fatal("clicking the terminal viewport did not focus the terminal")
+	}
+	// Click the Overview back button in the terminal header.
+	windowClick(14, 16)
+	if component.state.ViewMode != ModeOverview {
+		t.Fatalf("clicking the terminal header left view mode %q, want overview", component.state.ViewMode)
+	}
+	if component.TerminalFocused() {
+		t.Fatal("terminal remained focused after navigating back to overview")
+	}
+}
+
 func layoutForTest(component *Component, chrome Chrome, snapshot Snapshot, width int) layout.Dimensions {
 	gtx, _, _ := testGTX(width, 760)
 	return component.Layout(gtx, ViewInput{
@@ -707,6 +751,46 @@ func TestOverviewLimitsSectionsAndShowsSeeAllOnlyWhenNeeded(t *testing.T) {
 		if block.kind == blockAction && block.action == "see-all-tools" {
 			t.Fatal("three tools should not need See all")
 		}
+	}
+}
+
+func TestRightBarPrunesStaleToolWidgetState(t *testing.T) {
+	component := New()
+	component.LoadState("session-1", State{Open: true, ViewMode: ModeTools})
+	for i := 0; i < 100; i++ {
+		key := toolButtonKey{id: "stale-" + strconv.Itoa(i)}
+		component.toolRowButtons[key] = new(widget.Clickable)
+		component.toolCopyButtons[key] = new(widget.Clickable)
+		component.toolTranscriptButtons[key] = new(widget.Clickable)
+	}
+	component.copiedAt[toolButtonKey{id: "expired"}] = time.Unix(1, 0)
+
+	snapshot := testSnapshot()
+	layoutForTest(component, testChrome(), snapshot, 360)
+
+	if len(component.copiedAt) != 0 {
+		t.Fatalf("expired copied feedback retained: %+v", component.copiedAt)
+	}
+	live := make(map[toolButtonKey]struct{}, len(snapshot.Tools))
+	for _, tool := range snapshot.Tools {
+		live[toolKeyFor(tool)] = struct{}{}
+	}
+	for name, buttons := range map[string]map[toolButtonKey]*widget.Clickable{
+		"row":        component.toolRowButtons,
+		"copy":       component.toolCopyButtons,
+		"transcript": component.toolTranscriptButtons,
+	} {
+		for key := range buttons {
+			if _, ok := live[key]; !ok {
+				t.Fatalf("%s button map retained stale tool %+v", name, key)
+			}
+		}
+	}
+
+	component.LoadState("session-2", State{Open: true})
+	if len(component.toolRowButtons) != 0 || len(component.toolCopyButtons) != 0 || len(component.toolTranscriptButtons) != 0 {
+		t.Fatalf("session switch retained tool widgets: row=%d copy=%d transcript=%d",
+			len(component.toolRowButtons), len(component.toolCopyButtons), len(component.toolTranscriptButtons))
 	}
 }
 
