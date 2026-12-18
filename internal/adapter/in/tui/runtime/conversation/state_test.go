@@ -59,3 +59,22 @@ func TestQueuePreview(t *testing.T) {
 		t.Fatalf("got %q, want 'this is a…'", got)
 	}
 }
+
+func TestStateSetMessagesClonesAndAppliesRetention(t *testing.T) {
+	state := NewState(coreconv.RetentionPolicy{MaxMessages: 2})
+	input := []model.Message{
+		{Role: model.RoleUser, Content: "old"},
+		{Role: model.RoleUser, Content: "middle"},
+		{Role: model.RoleAssistant, Content: "latest"},
+	}
+	state.SetMessages(input)
+	input[len(input)-2].Content = "mutated middle input"
+	input[len(input)-1].Content = "mutated latest input"
+	messages := state.Messages()
+	if len(messages) != 2 {
+		t.Fatalf("retained messages = %d, want 2: %#v", len(messages), messages)
+	}
+	if messages[0].Content != "middle" || messages[1].Content != "latest" {
+		t.Fatalf("retained messages = %#v, want middle/latest", messages)
+	}
+}

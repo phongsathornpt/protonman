@@ -87,16 +87,16 @@ func DefaultMentionAgents() []MentionItem {
 	return items
 }
 
-// fuzzyContains returns true if query characters appear in target in sequence.
-func fuzzyContains(target, query string) bool {
-	target = strings.ToLower(target)
-	query = strings.ToLower(query)
-	if strings.Contains(target, query) {
+// fuzzyContainsLower reports whether query characters appear in target in
+// sequence. Callers that score many items against the same query pass
+// already-lowercased inputs to avoid re-lowercasing per item.
+func fuzzyContainsLower(targetLower, queryLower string) bool {
+	if strings.Contains(targetLower, queryLower) {
 		return true
 	}
-	targetRunes := []rune(target)
+	targetRunes := []rune(targetLower)
 	ti := 0
-	for _, q := range query {
+	for _, q := range queryLower {
 		found := false
 		for ti < len(targetRunes) {
 			if targetRunes[ti] == q {
@@ -118,9 +118,7 @@ type scoredMentionItem struct {
 	score int
 }
 
-func scoreMentionMatch(name, query string) int {
-	nameLower := strings.ToLower(name)
-	queryLower := strings.ToLower(query)
+func scoreMentionMatchLower(nameLower, queryLower string) int {
 	if queryLower == "" {
 		return 100
 	}
@@ -143,10 +141,10 @@ func scoreMentionMatch(name, query string) int {
 	if strings.Contains(nameLower, queryLower) {
 		return 400
 	}
-	if fuzzyContains(base, queryLower) {
+	if fuzzyContainsLower(base, queryLower) {
 		return 200
 	}
-	if fuzzyContains(nameLower, queryLower) {
+	if fuzzyContainsLower(nameLower, queryLower) {
 		return 100
 	}
 	return 0
@@ -157,18 +155,20 @@ const maxMentionResults = 30
 // matchMentionItems filters and ranks agent and workspace items according to the mention context.
 func MatchMentionItems(context MentionContext, agents []MentionItem, workspaceItems []MentionItem) []MentionItem {
 	query := context.Query
+	queryLower := strings.ToLower(query)
 
 	var agentMatches []MentionItem
 	for _, agent := range agents {
-		if query == "" || fuzzyContains(agent.Name, query) {
+		if query == "" || fuzzyContainsLower(strings.ToLower(agent.Name), queryLower) {
 			agentMatches = append(agentMatches, agent)
 		}
 	}
 
 	var scoredFiles []scoredMentionItem
 	for _, item := range workspaceItems {
-		score := scoreMentionMatch(item.Name, query)
-		if score == 0 && query != "" && !fuzzyContains(item.Description, query) {
+		nameLower := strings.ToLower(item.Name)
+		score := scoreMentionMatchLower(nameLower, queryLower)
+		if score == 0 && query != "" && !fuzzyContainsLower(strings.ToLower(item.Description), queryLower) {
 			continue
 		}
 		if score == 0 {

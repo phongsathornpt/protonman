@@ -255,6 +255,35 @@ func TestClonePresentationStateDetachesRenderedAndNavigationData(t *testing.T) {
 	}
 }
 
+func TestClonePresentationStateWithActiveTimelineSharesProvidedTimeline(t *testing.T) {
+	shared := []TimelineItem{{ID: "shared", Text: "timeline"}}
+	original := State{
+		ActiveSessionID: "active",
+		Sessions: []SessionState{
+			{
+				ID:                    "active",
+				Timeline:              []TimelineItem{{ID: "live", Text: "live"}},
+				Subagents:             []SubagentState{{ID: "child"}},
+				AdditionalDirectories: []string{"/shared"},
+			},
+			{ID: "inactive", Timeline: []TimelineItem{{ID: "hidden"}}},
+		},
+	}
+
+	clone := ClonePresentationStateWithActiveTimeline(original, shared)
+	if &clone.Sessions[0].Timeline[0] != &shared[0] {
+		t.Fatal("active timeline did not reuse the provided detached slice")
+	}
+	if len(clone.Sessions[1].Timeline) != 0 {
+		t.Fatalf("inactive timeline retained in presentation clone: %#v", clone.Sessions[1].Timeline)
+	}
+	clone.Sessions[0].Subagents[0].ID = "changed"
+	clone.Sessions[0].AdditionalDirectories[0] = "/changed"
+	if original.Sessions[0].Subagents[0].ID != "child" || original.Sessions[0].AdditionalDirectories[0] != "/shared" {
+		t.Fatal("presentation clone aliased non-timeline active session fields")
+	}
+}
+
 func TestApplyCopiesEventOwnedSlices(t *testing.T) {
 	state := State{Sessions: []SessionState{{ID: "s1"}}}
 	todo := TodoState{Items: []TodoItemState{{ID: "todo", Text: "ship"}}}

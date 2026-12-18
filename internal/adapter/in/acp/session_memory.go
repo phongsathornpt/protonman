@@ -61,7 +61,7 @@ func (s *Server) sessionWorkspaceKey(ctx context.Context, sessionID string) (str
 		}
 	}
 	if s.sessionService != nil {
-		detail, err := s.sessionService.LoadDetail(ctx, sessionID, "")
+		detail, err := s.sessionService.LoadDetailMetadata(ctx, sessionID, "")
 		if err != nil {
 			return "", err
 		}

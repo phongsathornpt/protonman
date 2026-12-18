@@ -2,6 +2,7 @@ package imageprep
 
 import (
 	"bytes"
+	"container/list"
 	"encoding/base64"
 	"image"
 	"image/color"
@@ -83,5 +84,60 @@ func TestPrepareMessagesResizesRequestCopyOnly(t *testing.T) {
 	}
 	if config.Width != 1600 || config.Height != 1600 {
 		t.Fatalf("prepared dimensions = %dx%d, want 1600x1600", config.Width, config.Height)
+	}
+}
+
+func TestPrepareMessagesSharesImmutableToolArguments(t *testing.T) {
+	arguments := []byte(`{"path":"README.md"}`)
+	messages := []domain.Message{{
+		Role:  domain.RoleAssistant,
+		Parts: []domain.ContentPart{{Type: domain.ContentPartText, Text: "reading"}},
+		ToolCalls: []domain.ToolCall{{
+			ID:        "call-1",
+			Name:      "read",
+			Arguments: arguments,
+		}},
+	}}
+	prepared, err := PrepareMessages(messages, DefaultPolicy())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(prepared) != 1 || len(prepared[0].ToolCalls) != 1 {
+		t.Fatalf("prepared messages = %+v", prepared)
+	}
+	if string(prepared[0].ToolCalls[0].Arguments) != string(arguments) {
+		t.Fatalf("prepared tool arguments = %s, want %s", prepared[0].ToolCalls[0].Arguments, arguments)
+	}
+	if &prepared[0].ToolCalls[0].Arguments[0] != &messages[0].ToolCalls[0].Arguments[0] {
+		t.Fatal("PrepareMessages copied immutable tool-call arguments")
+	}
+	if prepared[0].Parts[0].Text != "reading" {
+		t.Fatalf("prepared text part = %+v", prepared[0].Parts[0])
+	}
+}
+
+func TestPrepareMessagesNoImagesReturnsIndependentSlice(t *testing.T) {
+	messages := []domain.Message{{Role: domain.RoleUser, Content: "hi"}}
+	prepared, err := PrepareMessages(messages, DefaultPolicy())
+	if err != nil {
+		t.Fatal(err)
+	}
+	prepared[0].Content = "changed"
+	if messages[0].Content != "hi" {
+		t.Fatal("prepared message slice aliases canonical history")
+	}
+}
+
+func TestImagePrepareCacheEvictsBeyondEntryBudget(t *testing.T) {
+	cache := imagePrepareCache{items: make(map[prepareCacheKey]*list.Element)}
+	for index := 0; index < maxCacheEntries+4; index++ {
+		key := prepareCacheKey{Digest: [32]byte{byte(index + 1)}}
+		cache.put(key, Prepared{Data: "a"})
+	}
+	if len(cache.items) != maxCacheEntries || cache.lru.Len() != maxCacheEntries {
+		t.Fatalf("cache entries = %d/%d, want %d", len(cache.items), cache.lru.Len(), maxCacheEntries)
+	}
+	if cache.bytes > maxCacheBytes {
+		t.Fatalf("cache bytes = %d, want <= %d", cache.bytes, maxCacheBytes)
 	}
 }

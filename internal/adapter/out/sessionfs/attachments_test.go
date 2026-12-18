@@ -154,3 +154,173 @@ func TestFileStoreDeduplicatesRepeatedImageSidecars(t *testing.T) {
 		t.Fatalf("attachment sidecars = %+v, want one deduplicated blob", entries)
 	}
 }
+
+func TestFileStoreLoadMetadataSkipsImageHydration(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "sessions")
+	store, err := NewFileStore(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const sessionID = "image-metadata"
+	raw := []byte("metadata-sidecar-payload")
+	if err := store.Save(context.Background(), sessionID, State{
+		PermissionMode: permission.ModeAsk.String(),
+		Messages:       imageSessionMessages(raw, "metadata"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	resources, err := session.ResolveResources(root, sessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sidecar := filepath.Join(resources.Attachments, attachmentBlobName(raw))
+	if err := os.Remove(sidecar); err != nil {
+		t.Fatal(err)
+	}
+
+	metadata, found, err := store.LoadMetadata(context.Background(), sessionID)
+	if err != nil || !found {
+		t.Fatalf("LoadMetadata() = found %v, err %v", found, err)
+	}
+	part := metadata.Messages[0].Parts[0]
+	if part.Blob != attachmentBlobName(raw) || part.Data != "" {
+		t.Fatalf("metadata image part = %+v, want blob ref without hydrated data", part)
+	}
+	if _, _, err := store.Load(context.Background(), sessionID); err == nil {
+		t.Fatal("Load() succeeded with a missing image sidecar")
+	}
+	// Saving a metadata-loaded state must verify retained sidecars rather than
+	// silently persisting a dangling blob reference.
+	metadata.Title = "renamed"
+	if err := store.Save(context.Background(), sessionID, metadata); err == nil {
+		t.Fatal("Save() succeeded with a missing image sidecar")
+	}
+}
+
+func TestFileStoreMetadataSavePreservesImageSidecars(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "sessions")
+	store, err := NewFileStore(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const sessionID = "image-metadata-save"
+	raw := []byte("preserved-sidecar-payload")
+	data := base64.StdEncoding.EncodeToString(raw)
+	if err := store.Save(context.Background(), sessionID, State{
+		PermissionMode: permission.ModeAsk.String(),
+		Messages:       imageSessionMessages(raw, "preserve"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	metadata, found, err := store.LoadMetadata(context.Background(), sessionID)
+	if err != nil || !found {
+		t.Fatalf("LoadMetadata() = found %v, err %v", found, err)
+	}
+	metadata.Title = "renamed"
+	if err := store.Save(context.Background(), sessionID, metadata); err != nil {
+		t.Fatalf("Save(metadata) error = %v", err)
+	}
+
+	loaded, found, err := store.Load(context.Background(), sessionID)
+	if err != nil || !found {
+		t.Fatalf("Load() = found %v, err %v", found, err)
+	}
+	if loaded.Title != "renamed" {
+		t.Fatalf("Title = %q, want renamed", loaded.Title)
+	}
+	restored := session.ToModelMessages(loaded.Messages)
+	if len(restored) != 1 || len(restored[0].Parts) != 2 || restored[0].Parts[0].Data != data {
+		t.Fatalf("restored messages = %+v", restored)
+	}
+}
+
+func TestHydrateImagePartsEnforcesAggregateBudget(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "sessions")
+	store, err := NewFileStore(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const sessionID = "image-hydrate-budget"
+	first := []byte("first-image-payload")
+	second := []byte("second-image-payload")
+	messages := append(imageSessionMessages(first, "first"), imageSessionMessages(second, "second")...)
+	if err := store.Save(context.Background(), sessionID, State{
+		PermissionMode: permission.ModeAsk.String(),
+		Messages:       messages,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	resources, err := session.ResolveResources(root, sessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	metadata, found, err := store.LoadMetadata(context.Background(), sessionID)
+	if err != nil || !found {
+		t.Fatalf("LoadMetadata() = found %v, err %v", found, err)
+	}
+	if _, err := hydrateImagePartsWithinBudget(resources, metadata, len(first)+len(second)-1); err == nil ||
+		!strings.Contains(err.Error(), "aggregate limit") {
+		t.Fatalf("hydrate error = %v, want aggregate limit failure", err)
+	}
+	hydrated, err := hydrateImagePartsWithinBudget(resources, metadata, len(first)+len(second))
+	if err != nil {
+		t.Fatalf("hydrate within budget error = %v", err)
+	}
+	if hydrated.Messages[0].Parts[0].Data != base64.StdEncoding.EncodeToString(first) ||
+		hydrated.Messages[1].Parts[0].Data != base64.StdEncoding.EncodeToString(second) {
+		t.Fatalf("hydrated messages = %+v", hydrated.Messages)
+	}
+}
+
+func TestHydrateImagePartsCountsDuplicateBlobOnce(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "sessions")
+	store, err := NewFileStore(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const sessionID = "image-hydrate-dedupe"
+	raw := []byte("duplicate-image-payload")
+	message := imageSessionMessages(raw, "duplicate")[0]
+	if err := store.Save(context.Background(), sessionID, State{
+		PermissionMode: permission.ModeAsk.String(),
+		Messages:       []session.Message{message, message},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	resources, err := session.ResolveResources(root, sessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	metadata, found, err := store.LoadMetadata(context.Background(), sessionID)
+	if err != nil || !found {
+		t.Fatalf("LoadMetadata() = found %v, err %v", found, err)
+	}
+	hydrated, err := hydrateImagePartsWithinBudget(resources, metadata, len(raw))
+	if err != nil {
+		t.Fatalf("hydrate duplicate blob error = %v", err)
+	}
+	want := base64.StdEncoding.EncodeToString(raw)
+	if hydrated.Messages[0].Parts[0].Data != want || hydrated.Messages[1].Parts[0].Data != want {
+		t.Fatalf("hydrated duplicate messages = %+v", hydrated.Messages)
+	}
+}
+
+func TestExternalizeImagePartsEnforcesAggregateBudget(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "sessions")
+	store, err := NewFileStore(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resources, err := session.ResolveResources(root, "externalize-budget")
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := []byte("first-externalize-payload")
+	second := []byte("second-externalize-payload")
+	state := State{Messages: append(imageSessionMessages(first, "first"), imageSessionMessages(second, "second")...)}
+	if _, err := store.externalizeImagePartsWithinBudget(resources, state, len(first)+len(second)-1); err == nil ||
+		!strings.Contains(err.Error(), "aggregate limit") {
+		t.Fatalf("externalize error = %v, want aggregate limit failure", err)
+	}
+}

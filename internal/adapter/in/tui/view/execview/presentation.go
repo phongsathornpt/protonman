@@ -43,9 +43,21 @@ type Presentation struct {
 // Present classifies a command and summarizes its output for the TUI.
 func Present(command, stdout, stderr string) Presentation {
 	family, action, title := classifyExecCommand(command)
-	cleanOut := cleanExecOutput(stdout)
-	cleanErr := cleanExecOutput(stderr)
-	combined := strings.TrimSpace(strings.TrimSpace(cleanOut) + "\n" + strings.TrimSpace(cleanErr))
+	combined := cleanExecOutput(stdout)
+	if stderr != "" {
+		cleanErr := cleanExecOutput(stderr)
+		trimmedOut := strings.TrimSpace(combined)
+		trimmedErr := strings.TrimSpace(cleanErr)
+		if trimmedOut == "" {
+			combined = trimmedErr
+		} else if trimmedErr != "" {
+			combined = trimmedOut + "\n" + trimmedErr
+		} else {
+			combined = trimmedOut
+		}
+	} else {
+		combined = strings.TrimSpace(combined)
+	}
 
 	lower := strings.ToLower(combined)
 	if strings.Contains(lower, "next.js") {
@@ -84,9 +96,10 @@ func classifyExecCommand(command string) (Family, string, string) {
 	return FamilyGeneric, "", "$ " + command
 }
 
+var execSegmentReplacer = strings.NewReplacer("&&", "\n", "||", "\n", ";", "\n")
+
 func splitExecSegments(command string) []string {
-	replacer := strings.NewReplacer("&&", "\n", "||", "\n", ";", "\n")
-	return strings.Split(replacer.Replace(command), "\n")
+	return strings.Split(execSegmentReplacer.Replace(command), "\n")
 }
 
 func execWords(segment string) []string {

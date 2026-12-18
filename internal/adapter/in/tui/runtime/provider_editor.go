@@ -139,10 +139,6 @@ func (*providerPaneView) PresentationMode() panePresentationMode {
 	return paneBlocking
 }
 
-func (v *providerPaneView) isOpenCode() bool {
-	return model.IsProvider(model.DefaultOpenCodeName, v.nameInput.Value(), v.endpointInput.Value())
-}
-
 func (v *providerPaneView) applyPreset(preset string) {
 	preset = providerdomain.NormalizePresetID(preset)
 	if p := model.LookupPreset(preset); p != nil {

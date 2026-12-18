@@ -429,9 +429,6 @@ func buildMemoryListItem(entry MemoryEntry) (memoryListItem, bool) {
 		kind = "FACT"
 	}
 	metadata := memoryMetadata(entry)
-	if metadata != "" {
-		metadata = metadata
-	}
 	return memoryListItem{
 		kind:     kind,
 		key:      key,

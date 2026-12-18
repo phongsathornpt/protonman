@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
-	"sync"
 )
 
 const (
@@ -86,22 +85,18 @@ type ProvidersControl struct {
 	Models func(ctx context.Context, params ProtonmanProvidersModelsParams) ([]SessionModelOption, error)
 }
 
-var providersControls sync.Map // map[*Server]ProvidersControl
-
 // WithProvidersControl wires provider management capabilities into the ACP server.
 func WithProvidersControl(control ProvidersControl) Option {
 	return func(server *Server) {
-		providersControls.Store(server, control)
+		server.providersControl = &control
 	}
 }
 
 func providersControlFor(server *Server) (ProvidersControl, bool) {
-	value, ok := providersControls.Load(server)
-	if !ok {
+	if server == nil || server.providersControl == nil {
 		return ProvidersControl{}, false
 	}
-	control, ok := value.(ProvidersControl)
-	return control, ok
+	return *server.providersControl, true
 }
 
 func (s *Server) dispatchProviders(ctx context.Context, request RPCRequest) (any, bool, error) {

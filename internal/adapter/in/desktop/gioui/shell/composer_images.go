@@ -170,7 +170,7 @@ func (s *Shell) addComposerImages(attachments []composerImageAttachment) error {
 	}
 	if len(s.composerImages)+len(toAdd) > maxComposerImages {
 		cleanupComposerImages(toAdd, true)
-		return fmt.Errorf("Attach up to %d images", maxComposerImages)
+		return fmt.Errorf("attach up to %d images", maxComposerImages)
 	}
 	s.composerImages = append(s.composerImages, toAdd...)
 	return nil

@@ -35,11 +35,13 @@ const (
 )
 
 type workspaceMentionCache struct {
-	mu          sync.Mutex
-	workDir     string
-	items       []MentionItem
-	lastIndexed time.Time
-	refreshing  bool
+	mu                sync.Mutex
+	workDir           string
+	items             []MentionItem
+	lastIndexed       time.Time
+	refreshing        bool
+	refreshingWorkDir string
+	generation        uint64
 }
 
 func (c *workspaceMentionCache) get(workDir string) []MentionItem {
@@ -50,33 +52,45 @@ func (c *workspaceMentionCache) get(workDir string) []MentionItem {
 	if c.workDir == workDir && len(c.items) > 0 {
 		items := c.items
 		stale := time.Since(c.lastIndexed) >= workspaceCacheTTL
-		shouldRefresh := stale && !c.refreshing
+		shouldRefresh := stale && !(c.refreshing && c.refreshingWorkDir == workDir)
+		var generation uint64
 		if shouldRefresh {
+			c.generation++
+			generation = c.generation
 			c.refreshing = true
+			c.refreshingWorkDir = workDir
 		}
 		c.mu.Unlock()
 		if shouldRefresh {
-			go c.refresh(workDir)
+			go c.refresh(workDir, generation)
 		}
 		return items
 	}
-	if c.workDir == workDir && c.refreshing {
+	if c.refreshing && c.refreshingWorkDir == workDir {
 		c.mu.Unlock()
 		return nil
 	}
+	c.generation++
+	generation := c.generation
 	c.refreshing = true
+	c.refreshingWorkDir = workDir
 	c.mu.Unlock()
-	go c.refresh(workDir)
+	go c.refresh(workDir, generation)
 	return nil
 }
 
-func (c *workspaceMentionCache) refresh(workDir string) {
+func (c *workspaceMentionCache) refresh(workDir string, generation uint64) {
 	items := scanWorkspaceFiles(workDir)
 	c.mu.Lock()
+	if c.generation != generation || c.refreshingWorkDir != workDir {
+		c.mu.Unlock()
+		return
+	}
 	c.workDir = workDir
 	c.items = items
 	c.lastIndexed = time.Now()
 	c.refreshing = false
+	c.refreshingWorkDir = ""
 	c.mu.Unlock()
 }
 

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	conversationcomponent "github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/component/conversation"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/controller"
@@ -197,4 +198,64 @@ func TestExpandMentions(t *testing.T) {
 			t.Errorf("unexpected error message: %v", err)
 		}
 	})
+}
+
+func TestWorkspaceMentionCacheRejectsStaleRefreshGeneration(t *testing.T) {
+	dirA := t.TempDir()
+	dirB := t.TempDir()
+	cache := workspaceMentionCache{
+		workDir:           dirB,
+		items:             []MentionItem{{Kind: MentionItemKindFile, Name: "keep.go"}},
+		lastIndexed:       time.Now(),
+		refreshing:        true,
+		refreshingWorkDir: dirB,
+		generation:        2,
+	}
+
+	cache.refresh(dirA, 1)
+
+	cache.mu.Lock()
+	if cache.workDir != dirB {
+		cache.mu.Unlock()
+		t.Fatalf("stale refresh changed workDir to %q, want %q", cache.workDir, dirB)
+	}
+	if len(cache.items) != 1 || cache.items[0].Name != "keep.go" {
+		cache.mu.Unlock()
+		t.Fatalf("stale refresh replaced items: %#v", cache.items)
+	}
+	if !cache.refreshing || cache.refreshingWorkDir != dirB || cache.generation != 2 {
+		cache.mu.Unlock()
+		t.Fatalf("stale refresh rewrote cache state: refreshing=%v workDir=%q generation=%d", cache.refreshing, cache.refreshingWorkDir, cache.generation)
+	}
+	cache.mu.Unlock()
+}
+
+func TestWorkspaceMentionCacheAppliesMatchingRefreshGeneration(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "alpha.go"), []byte("package alpha"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cache := workspaceMentionCache{
+		refreshing:        true,
+		refreshingWorkDir: dir,
+		generation:        7,
+	}
+
+	cache.refresh(dir, 7)
+
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
+	if cache.workDir != dir || cache.refreshing || cache.refreshingWorkDir != "" {
+		t.Fatalf("refresh state = workDir %q refreshing %v refreshingWorkDir %q", cache.workDir, cache.refreshing, cache.refreshingWorkDir)
+	}
+	found := false
+	for _, item := range cache.items {
+		if item.Kind == MentionItemKindFile && item.Name == "alpha.go" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("refresh did not index alpha.go: %#v", cache.items)
+	}
 }

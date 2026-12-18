@@ -48,7 +48,7 @@ func (s *Server) sessionContext(ctx context.Context, sessionID string) (Protonma
 	}
 
 	goal := ""
-	detail, err := s.sessionService.LoadDetail(ctx, sessionID, "")
+	detail, err := s.sessionService.LoadDetailMetadata(ctx, sessionID, "")
 	if err != nil {
 		if _, active := s.lookupSession(sessionID); !active {
 			return ProtonmanSessionContextResult{}, err

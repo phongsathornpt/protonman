@@ -131,6 +131,14 @@ func (s *Sessions) Load(ctx context.Context, id string) (session.State, bool, er
 	return s.repository.Load(ctx, id)
 }
 
+// LoadMetadata loads persisted session state without hydrating image sidecars.
+func (s *Sessions) LoadMetadata(ctx context.Context, id string) (session.State, bool, error) {
+	if s == nil || s.repository == nil {
+		return session.State{}, false, fmt.Errorf("session repository is unavailable")
+	}
+	return session.LoadMetadata(ctx, s.repository, id)
+}
+
 // LoadDetail loads a session by ID and validates that it matches the expected workspace.
 func (s *Sessions) LoadDetail(ctx context.Context, id, expectedWorkspaceKey string) (*SessionDetail, error) {
 	if s == nil || s.repository == nil {
@@ -151,6 +159,30 @@ func (s *Sessions) LoadDetail(ctx context.Context, id, expectedWorkspaceKey stri
 		return nil, fmt.Errorf("session %q belongs to another workspace", id)
 	}
 	return stateToDetail(state), nil
+}
+
+// LoadDetailMetadata loads session controls by ID without hydrating image
+// payloads or materializing conversation messages. Callers that need message
+// history must use LoadDetail.
+func (s *Sessions) LoadDetailMetadata(ctx context.Context, id, expectedWorkspaceKey string) (*SessionDetail, error) {
+	if s == nil || s.repository == nil {
+		return nil, fmt.Errorf("session repository is unavailable")
+	}
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return nil, fmt.Errorf("session id cannot be empty")
+	}
+	state, found, err := s.LoadMetadata(ctx, id)
+	if err != nil {
+		return nil, fmt.Errorf("load session %q: %w", id, err)
+	}
+	if !found {
+		return nil, fmt.Errorf("session %q not found", id)
+	}
+	if expectedWorkspaceKey != "" && state.WorkspaceKey != "" && state.WorkspaceKey != expectedWorkspaceKey {
+		return nil, fmt.Errorf("session %q belongs to another workspace", id)
+	}
+	return stateToDetailMetadata(state), nil
 }
 
 // LatestDetail finds the most recent session for the given workspace key.
@@ -248,6 +280,12 @@ func (s *Sessions) List(ctx context.Context, prefix string) ([]string, error) {
 }
 
 func stateToDetail(state session.State) *SessionDetail {
+	detail := stateToDetailMetadata(state)
+	detail.Messages = session.ToModelMessages(state.Messages)
+	return detail
+}
+
+func stateToDetailMetadata(state session.State) *SessionDetail {
 	return &SessionDetail{
 		ID:                 state.SessionID,
 		Revision:           state.Revision,
@@ -260,7 +298,6 @@ func stateToDetail(state session.State) *SessionDetail {
 		AgentProfile:       state.AgentProfile,
 		ReasoningEffort:    state.ReasoningEffort,
 		LowConcurrencyMode: state.LowConcurrencyMode,
-		Messages:           session.ToModelMessages(state.Messages),
 		UpdatedAt:          state.UpdatedAt,
 	}
 }

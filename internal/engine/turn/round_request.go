@@ -102,7 +102,7 @@ func (l *Loop) prepareRoundRequest(
 		dispatch.reason = toolDispatchDisabledSafetyBudget
 		reqMessages = append(reqMessages, model.Message{Role: model.RoleSystem, Content: SafetyBudgetPrompt})
 	} else {
-		tools = l.tools.Definitions()
+		tools = definitions
 		if grounding.pending() {
 			tools = grounding.filterDefinitions(tools)
 		}

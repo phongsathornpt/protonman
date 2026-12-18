@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
-	"sync"
 
 	"github.com/phongsathornpt/protonman/internal/core/modelconfig"
 	"github.com/phongsathornpt/protonman/internal/core/permission"
@@ -132,23 +131,19 @@ type SetSessionConfigOptionResult struct {
 // discovery and caching policy.
 type SessionModelOptionsProvider func(context.Context, SessionRuntimeSettings) ([]SessionConfigSelectOption, error)
 
-var sessionModelOptionsProviders sync.Map // map[*Server]SessionModelOptionsProvider
-
 func WithSessionConfigModelOptions(provider SessionModelOptionsProvider) Option {
 	return func(server *Server) {
 		if provider != nil {
-			sessionModelOptionsProviders.Store(server, provider)
+			server.modelOptionsProvider = provider
 		}
 	}
 }
 
 func sessionModelOptionsProviderFor(server *Server) (SessionModelOptionsProvider, bool) {
-	value, ok := sessionModelOptionsProviders.Load(server)
-	if !ok {
+	if server == nil || server.modelOptionsProvider == nil {
 		return nil, false
 	}
-	provider, ok := value.(SessionModelOptionsProvider)
-	return provider, ok && provider != nil
+	return server.modelOptionsProvider, true
 }
 
 func (s *Server) dispatchSessionConfig(ctx context.Context, request RPCRequest) (any, *RPCNotification, bool, error) {
@@ -234,7 +229,7 @@ func (s *Server) sessionOptions(ctx context.Context, params SessionOptionsParams
 			if s.sessionService == nil {
 				return SessionOptionsResult{}, unknownSessionError(sessionID)
 			}
-			state, found, loadErr := s.sessionService.Load(ctx, sessionID)
+			state, found, loadErr := s.sessionService.LoadMetadata(ctx, sessionID)
 			if loadErr != nil {
 				return SessionOptionsResult{}, fmt.Errorf("load session state %q: %w", sessionID, loadErr)
 			}

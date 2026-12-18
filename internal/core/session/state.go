@@ -396,11 +396,23 @@ func validateReasoningSetting(value string) error {
 
 func validateMessages(messages []Message) error {
 	for _, message := range messages {
+		parts := toModelParts(message.Parts)
+		for index, part := range parts {
+			if part.Type != domain.ContentPartImage || strings.TrimSpace(part.Data) != "" {
+				continue
+			}
+			// Metadata-only loads retain the sidecar reference without
+			// hydrating base64 payload bytes. Use a valid placeholder payload
+			// so the message contract still validates the surrounding fields.
+			if blob := strings.TrimSpace(message.Parts[index].Blob); blob != "" {
+				parts[index].Data = "AA=="
+			}
+		}
 		if err := (domain.Message{
 			ID:         message.ID,
 			Role:       message.Role,
 			Content:    message.Content,
-			Parts:      toModelParts(message.Parts),
+			Parts:      parts,
 			ToolName:   message.ToolName,
 			ToolCallID: message.ToolCallID,
 			ToolCalls:  toModelToolCalls(message.ToolCalls),

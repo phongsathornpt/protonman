@@ -476,7 +476,7 @@ func normalizeSystemPrompt(systemPrompt *SystemPrompt) (string, error) {
 }
 
 func (s *Server) isChildSession(sessionID string) bool {
-	if s == nil || s.agents.Available() == false {
+	if s == nil || !s.agents.Available() {
 		return false
 	}
 	return s.agents.HasAgent(strings.TrimSpace(sessionID))

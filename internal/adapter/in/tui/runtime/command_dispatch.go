@@ -208,6 +208,7 @@ func (m *bubbleModel) clearConversation() {
 		m.conversation.Reset()
 	}
 	m.conversationViewport = conversationViewportState{mode: viewportFollowing}
+	m.agentHistory.Reset()
 	m.ensureHistoryState().Reset()
 	m.panes.showTranscript = false
 	m.refreshTranscriptViewport(true)
@@ -420,10 +421,17 @@ func (m *bubbleModel) rebindSessionAgents(sessionID string) {
 	if m.agents.Available() {
 		m.agents = m.agents.ForSession(sessionID)
 		m.agentSnapshot = m.agents.List()
-		m.agentSnapshotGen++
+	} else {
+		m.agentSnapshot = nil
 	}
+	m.agentSnapshotGen++
+	m.filteredSnapshot = nil
+	m.filteredSnapshotOwner = ""
+	m.filteredSnapshotGen = 0
 	m.agentActivity = make(map[string]AgentActivity)
+	m.agentHistory.Reset()
 	m.activity = runtimeui.ActivityReady
+	m.resetWorkspaceMentionCache()
 }
 
 // reloadSessionConversation replaces retained history and messages with the
@@ -432,7 +440,7 @@ func (m *bubbleModel) reloadSessionConversation(detail *app.SessionDetail) {
 	if m.conversation != nil {
 		m.conversation.Reset()
 		if len(detail.Messages) > 0 {
-			m.conversation.SetMessages(model.SnapshotMessages(detail.Messages))
+			m.conversation.SetMessages(detail.Messages)
 		}
 	}
 	m.ensureHistoryState().Reset()

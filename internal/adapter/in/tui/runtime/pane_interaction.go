@@ -293,7 +293,7 @@ func (m *bubbleModel) paneRenderContextForRender(top bottomPaneView) paneRenderC
 // Model setup and most list panes ignore the context entirely.
 func (m *bubbleModel) paneRenderContextForHandler(top bottomPaneView) paneRenderContext {
 	ctx := m.basePaneRenderContext()
-	switch top.(type) {
+	switch view := top.(type) {
 	case *providerPaneView:
 		if m != nil {
 			ctx.providers = m.providers
@@ -305,16 +305,12 @@ func (m *bubbleModel) paneRenderContextForHandler(top bottomPaneView) paneRender
 			ctx.todos = m.todo
 		}
 	case *slashPaneView:
-		if m != nil {
-			if view, ok := top.(*slashPaneView); ok && !view.ready {
-				ctx.slashMatches = m.slashMatches()
-			}
+		if m != nil && !view.ready {
+			ctx.slashMatches = m.slashMatches()
 		}
 	case *mentionPaneView:
-		if m != nil {
-			if view, ok := top.(*mentionPaneView); ok && !view.ready {
-				ctx.mentionMatches = m.mentionMatches()
-			}
+		if m != nil && !view.ready {
+			ctx.mentionMatches = m.mentionMatches()
 		}
 	}
 	return ctx

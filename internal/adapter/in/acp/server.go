@@ -79,6 +79,10 @@ type Server struct {
 	initialized        bool
 	clientTerminalsMu  sync.Mutex
 	clientTerminals    map[string][]string
+
+	providersControl     *ProvidersControl
+	runtimeControl       *sessionRuntimeControl
+	modelOptionsProvider SessionModelOptionsProvider
 }
 
 func (s *Server) supportsFormElicitation() bool {

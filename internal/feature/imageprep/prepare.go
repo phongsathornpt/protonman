@@ -29,8 +29,10 @@ const (
 	MaxSourcePixels = 12 * 1024 * 1024
 	// MaxSourceDimension also rejects pathological skinny images before decode.
 	MaxSourceDimension = 16384
-	maxCacheEntries    = 32
-	maxCacheBytes      = 64 * 1024 * 1024
+	// Prepared prompt images are expensive to retain; keep a bounded recent
+	// working set and let older session images be recomputed on demand.
+	maxCacheEntries = 16
+	maxCacheBytes   = 32 * 1024 * 1024
 )
 
 // Policy describes the model-visible image budget. It intentionally models
@@ -153,11 +155,47 @@ func (c *imagePrepareCache) put(key prepareCacheKey, value Prepared) {
 	}
 }
 
-// PrepareMessages clones messages and prepares every image part for a model
-// request. Conversation history retains the canonical source-quality snapshot.
+func sha256StringDigest(value string) [32]byte {
+	hasher := sha256.New()
+	var buffer [32 * 1024]byte
+	for len(value) > 0 {
+		chunk := value
+		if len(chunk) > len(buffer) {
+			chunk = chunk[:len(buffer)]
+		}
+		copy(buffer[:], chunk)
+		_, _ = hasher.Write(buffer[:len(chunk)])
+		value = value[len(chunk):]
+	}
+	var digest [32]byte
+	hasher.Sum(digest[:0])
+	return digest
+}
+
+// PrepareMessages clones the message list and creates request-local copies of
+// messages carrying image parts before preparing them for a model request.
+// Conversation history retains the canonical source-quality snapshot.
 func PrepareMessages(messages []domain.Message, policy Policy) ([]domain.Message, error) {
-	prepared := domain.CloneMessages(messages)
+	if len(messages) == 0 {
+		return nil, nil
+	}
+	prepared := make([]domain.Message, len(messages))
+	copy(prepared, messages)
 	for messageIndex := range prepared {
+		sourceParts := messages[messageIndex].Parts
+		hasImage := false
+		for _, part := range sourceParts {
+			if part.Type == domain.ContentPartImage {
+				hasImage = true
+				break
+			}
+		}
+		if !hasImage {
+			// Tool-call arguments are immutable request payloads and can be
+			// shared with the canonical conversation history.
+			continue
+		}
+		prepared[messageIndex].Parts = append([]domain.ContentPart(nil), sourceParts...)
 		for partIndex := range prepared[messageIndex].Parts {
 			part := &prepared[messageIndex].Parts[partIndex]
 			if part.Type != domain.ContentPartImage {
@@ -183,7 +221,7 @@ func Prepare(mimeType, data string, policy Policy) (Prepared, error) {
 	if len(data) > base64.StdEncoding.EncodedLen(MaxSnapshotBytes) {
 		return Prepared{}, fmt.Errorf("image payload exceeds %d byte source limit", MaxSnapshotBytes)
 	}
-	key := prepareCacheKey{Digest: sha256.Sum256([]byte(data)), Policy: policy}
+	key := prepareCacheKey{Digest: sha256StringDigest(data), Policy: policy}
 	if cached, ok := promptImageCache.get(key); ok {
 		return cached, nil
 	}

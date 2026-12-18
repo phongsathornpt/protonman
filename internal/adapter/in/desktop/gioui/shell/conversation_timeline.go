@@ -276,6 +276,7 @@ func (s *Shell) layoutActivityGroup(gtx layout.Context, session desktopstate.Ses
 		if s.activityExpanded == nil {
 			s.activityExpanded = make(map[string]bool)
 		}
+		pruneButtonMap(s.activityExpanded)
 		s.activityExpanded[key] = expanded
 	}
 
@@ -415,6 +416,7 @@ func (s *Shell) layoutActivityGroup(gtx layout.Context, session desktopstate.Ses
 						if s.activityPageAll == nil {
 							s.activityPageAll = make(map[string]bool)
 						}
+						pruneButtonMap(s.activityPageAll)
 						s.activityPageAll[key] = !showAll
 					}
 					body = append(body, layout.Rigid(func(gtx layout.Context) layout.Dimensions {

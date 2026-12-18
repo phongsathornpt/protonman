@@ -8,6 +8,19 @@ import (
 	"github.com/phongsathornpt/protonman/internal/core/tool"
 )
 
+func TestTrackerResetReleasesPendingCallState(t *testing.T) {
+	tracker := Tracker{
+		pendingRuns:    map[string]PendingRun{"call-1": {Task: "inspect"}},
+		pendingOps:     map[string]string{"call-1": "agent-1"},
+		pendingActions: map[string]string{"call-1": "spawn"},
+	}
+	tracker.Reset()
+	if tracker.pendingRuns != nil || tracker.pendingOps != nil || tracker.pendingActions != nil {
+		t.Fatalf("Reset retained pending state: runs=%v ops=%v actions=%v",
+			tracker.pendingRuns, tracker.pendingOps, tracker.pendingActions)
+	}
+}
+
 func TestApplyToolFailureClearsPendingSpawnIntent(t *testing.T) {
 	tracker := Tracker{
 		pendingRuns:    map[string]PendingRun{"call-1": {Task: "inspect"}},
