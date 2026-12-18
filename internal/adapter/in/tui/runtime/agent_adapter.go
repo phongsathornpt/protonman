@@ -1,7 +1,6 @@
 package runtime
 
 import (
-	"fmt"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/paneutil"
 
 	"charm.land/bubbles/v2/key"
@@ -9,6 +8,7 @@ import (
 
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/state/agentui"
 	agentpane "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/pane/agent"
+	tuistyle "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/style"
 	"github.com/phongsathornpt/protonman/internal/adapter/out/config"
 	"github.com/phongsathornpt/protonman/internal/core/tool"
 	"github.com/phongsathornpt/protonman/internal/feature/agent"
@@ -87,38 +87,119 @@ func (m *bubbleModel) applyAgentToolFailure(name string, result tool.Result, err
 	return m.agentHistory.ApplyToolFailure(name, result, err, m.ensureHistoryState())
 }
 
-type agentsPaneView struct{}
+type agentsPaneView struct {
+	selected     int
+	expandedID   string
+	scrollOffset int
+	statusNote   string
+	cancelAgent  func(id string) error
+	refresh      func()
+}
 
 func (*agentsPaneView) ID() string                             { return agentsViewID }
 func (*agentsPaneView) PresentationMode() panePresentationMode { return paneBelowComposer }
-func (*agentsPaneView) HandlePaneKey(_ paneRenderContext, message tea.KeyPressMsg) paneKeyResult {
-	if key.Matches(message, paneutil.Keys.Close, paneutil.Keys.Confirm) {
+
+func orderedAgentsList(snapshot []agent.AgentStatus) []agent.AgentStatus {
+	live, done := agentpane.OrderedAgents(snapshot)
+	all := make([]agent.AgentStatus, 0, len(live)+len(done))
+	all = append(all, live...)
+	all = append(all, done...)
+	return all
+}
+
+func (v *agentsPaneView) HandlePaneKey(ctx paneRenderContext, message tea.KeyPressMsg) paneKeyResult {
+	if key.Matches(message, paneutil.Keys.Close) || message.String() == "q" {
 		return paneKeyResult{handled: true, action: paneAction{kind: paneActionClose, paneID: agentsViewID}}
 	}
-	return paneKeyResult{}
-}
-func (*agentsPaneView) Render(ctx paneRenderContext) string {
-	rows := agentInspectionRows(ctx)
-	if len(rows) > 0 {
-		rows = rows[1:]
+	all := orderedAgentsList(ctx.agentSnapshot)
+	switch message.String() {
+	case "up":
+		if v.selected > 0 {
+			v.selected--
+		}
+		v.statusNote = ""
+		return paneKeyResult{handled: true}
+	case "down":
+		if v.selected < len(all)-1 {
+			v.selected++
+		}
+		v.statusNote = ""
+		return paneKeyResult{handled: true}
+	case "pgup":
+		v.scrollOffset = max(0, v.scrollOffset-max(1, ctx.height/3))
+		return paneKeyResult{handled: true}
+	case "pgdown":
+		v.scrollOffset += max(1, ctx.height/3)
+		return paneKeyResult{handled: true}
+	case "enter":
+		if len(all) == 0 {
+			return paneKeyResult{handled: true, action: paneAction{kind: paneActionClose, paneID: agentsViewID}}
+		}
+		sel := min(max(0, v.selected), len(all)-1)
+		id := all[sel].ID
+		if v.expandedID == id {
+			v.expandedID = ""
+		} else {
+			v.expandedID = id
+		}
+		return paneKeyResult{handled: true}
+	case "k":
+		if len(all) == 0 {
+			return paneKeyResult{handled: true}
+		}
+		sel := min(max(0, v.selected), len(all)-1)
+		target := all[sel]
+		if target.State.Terminal() {
+			v.statusNote = target.ID + " is already finished"
+			return paneKeyResult{handled: true}
+		}
+		if v.cancelAgent != nil {
+			if err := v.cancelAgent(target.ID); err != nil {
+				v.statusNote = "cancel failed: " + err.Error()
+			} else {
+				v.statusNote = "cancel requested for " + target.ID
+				if v.refresh != nil {
+					v.refresh()
+				}
+			}
+		}
+		return paneKeyResult{handled: true}
 	}
-	help := ""
+	return paneKeyResult{handled: true}
+}
+
+func (v *agentsPaneView) Render(ctx paneRenderContext) string {
+	rows := agentpane.AgentRows(agentpane.AgentsSnapshot{
+		Width:            ctx.width,
+		Height:           ctx.height,
+		Retained:         ctx.agentSnapshot,
+		SubagentsEnabled: ctx.subagentsEnabled,
+		Activity:         ctx.agentActivity,
+		Selected:         v.selected,
+		ExpandedID:       v.expandedID,
+		ScrollOffset:     v.scrollOffset,
+		StatusNote:       v.statusNote,
+	})
 	if layoutModeForHeight(ctx.height) != layoutTiny {
-		help = paneKeyboardHelp(ctx.width-4, "esc/q", "Go Back")
+		help := ""
+		if len(ctx.agentSnapshot) > 0 {
+			help = tuistyle.BodyStyle.Bold(true).Render("Keyboard: ") +
+				tuistyle.FocusStyle.Render("↑/↓") + mutedStyle.Render(" navigate  ") +
+				tuistyle.FocusStyle.Render("enter") + mutedStyle.Render(" inspect  ") +
+				tuistyle.FocusStyle.Render("k") + mutedStyle.Render(" cancel  ") +
+				tuistyle.FocusStyle.Render("esc/q") + mutedStyle.Render(" back")
+		} else {
+			help = paneKeyboardHelp(ctx.width-4, "esc/q", "Go Back")
+		}
+		rows = append(rows, "", help)
 	}
-	title := "Agents"
-	if count := len(ctx.agentSnapshot); count > 0 {
-		title = fmt.Sprintf("Agents · %d retained", count)
-	}
-	status := "subagents enabled"
-	if !ctx.subagentsEnabled {
-		status = "subagents disabled"
-	}
-	return renderModalRows(ctx, accentAssistant, paneSection(title, rows, help, status, ctx.width))
+	return renderWideSettingsCard(ctx, accentAssistant, rows)
 }
+
 func agentInspectionRows(ctx paneRenderContext) []string {
 	return agentpane.AgentRows(agentpane.AgentsSnapshot{Width: ctx.width, Height: ctx.height, Retained: ctx.agentSnapshot, SubagentsEnabled: ctx.subagentsEnabled, Activity: ctx.agentActivity})
 }
+
 func (m *bubbleModel) openAgentsPane() tea.Cmd {
 	if m.panes.bottom.has(agentsViewID) {
 		m.panes.bottom.remove(agentsViewID)
@@ -126,7 +207,16 @@ func (m *bubbleModel) openAgentsPane() tea.Cmd {
 		if m.agents.Available() {
 			m.syncAgentSnapshot()
 		}
-		m.panes.bottom.push(&agentsPaneView{})
+		m.panes.bottom.push(&agentsPaneView{
+			cancelAgent: func(id string) error {
+				return m.agents.CancelAgent(id)
+			},
+			refresh: func() {
+				if m.agents.Available() {
+					m.syncAgentSnapshot()
+				}
+			},
+		})
 	}
 	m.requestRelayout()
 	return nil

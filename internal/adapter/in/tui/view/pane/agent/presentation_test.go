@@ -78,3 +78,24 @@ func TestAgentRowsIncludesStatusLegend(t *testing.T) {
 		t.Fatalf("expected legend in normal height pane, got: %s", joined)
 	}
 }
+
+func TestAgentRowsSplitsLiveAndRetainedWithBadges(t *testing.T) {
+	now := time.Now()
+	rows := AgentRows(AgentsSnapshot{
+		Width:            120,
+		Height:           36,
+		SubagentsEnabled: true,
+		Now:              now,
+		Selected:         0,
+		Retained: []featureagent.AgentStatus{
+			{ID: "strength-1", Profile: featureagent.ProfileStrength, Task: "Trace lifecycle", State: featureagent.StateRunning, StartedAt: now.Add(-12 * time.Second)},
+			{ID: "intelligence-2", Profile: featureagent.ProfileIntelligence, Task: "Review plan", State: featureagent.StateCompleted, StartedAt: now.Add(-6 * time.Minute), FinishedAt: now},
+		},
+	})
+	joined := ansi.Strip(strings.Join(rows, "\n"))
+	for _, want := range []string{"Subagents", "background-first · 1 live · 1 retained", "Live", "Retained", "→STR", "○INT", "Trace lifecycle"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("missing %q:\n%s", want, joined)
+		}
+	}
+}

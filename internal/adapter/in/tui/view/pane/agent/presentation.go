@@ -21,7 +21,27 @@ type AgentsSnapshot struct {
 	Retained         []agent.AgentStatus
 	SubagentsEnabled bool
 	Activity         map[string]string
+	Selected         int
+	ExpandedID       string
+	ScrollOffset     int
+	StatusNote       string
 	Now              time.Time
+}
+
+// OrderedAgents partitions subagents into live and retained groups in deterministic display order.
+func OrderedAgents(retained []agent.AgentStatus) (live, done []agent.AgentStatus) {
+	sorted := append([]agent.AgentStatus(nil), retained...)
+	sort.SliceStable(sorted, func(i, j int) bool {
+		return AgentDisplayPriority(sorted[i].State) < AgentDisplayPriority(sorted[j].State)
+	})
+	for _, st := range sorted {
+		if st.State.Terminal() {
+			done = append(done, st)
+		} else {
+			live = append(live, st)
+		}
+	}
+	return live, done
 }
 
 func agentProfileCatalogRows(width int) []string {
@@ -58,10 +78,39 @@ func agentProfileCatalogRows(width int) []string {
 	return rows
 }
 
+func profileBadgeStyle(profile string) lipgloss.Style {
+	switch profile {
+	case "STR":
+		return tuistyle.WarningStyle
+	case "AGI":
+		return tuistyle.InfoStyle
+	case "INT":
+		return tuistyle.FocusStyle
+	default:
+		return tuistyle.BrandStyle
+	}
+}
+
+func joinLeftRight(left, right string, width int) string {
+	if right == "" {
+		return textview.TruncateEllipsis(left, width)
+	}
+	gap := width - textview.Width(left) - textview.Width(right)
+	if gap < 2 {
+		return textview.TruncateEllipsis(left, width)
+	}
+	return left + strings.Repeat(" ", gap) + right
+}
+
 func AgentRows(snapshot AgentsSnapshot) []string {
-	contentWidth := panecommon.PaneContentWidth(snapshot.Width)
-	retained := append([]agent.AgentStatus(nil), snapshot.Retained...)
-	if len(retained) == 0 {
+	contentWidth := max(1, snapshot.Width-4)
+	if snapshot.Width < 40 {
+		contentWidth = panecommon.PaneContentWidth(snapshot.Width)
+	}
+	live, done := OrderedAgents(snapshot.Retained)
+	total := len(live) + len(done)
+
+	if total == 0 {
 		rows := []string{tuistyle.PaneTitleStyle.Render("Agents")}
 		if panecommon.ModeForHeight(snapshot.Height) == panecommon.LayoutNormal && snapshot.Width >= 60 {
 			rows = append(rows, "")
@@ -80,31 +129,42 @@ func AgentRows(snapshot AgentsSnapshot) []string {
 		}
 		return rows
 	}
-	sort.SliceStable(retained, func(i, j int) bool {
-		return AgentDisplayPriority(retained[i].State) < AgentDisplayPriority(retained[j].State)
-	})
-	limit := 8
-	if panecommon.ModeForHeight(snapshot.Height) == panecommon.LayoutCompact {
-		limit = 4
-	}
-	visible := retained
-	if len(visible) > limit {
-		visible = visible[:limit]
-	}
-	rows := []string{tuistyle.PaneTitleStyle.Render(fmt.Sprintf("Agents · %d retained", len(retained)))}
-	if !snapshot.SubagentsEnabled {
-		rows = append(rows, tuistyle.WarningStyle.Render("New delegation disabled · existing agents remain manageable"))
-	}
-	if panecommon.ModeForHeight(snapshot.Height) == panecommon.LayoutNormal && snapshot.Width >= 60 && len(retained) <= 4 && snapshot.Height >= 30 {
-		rows = append(rows, "")
-		rows = append(rows, agentProfileCatalogRows(contentWidth)...)
-		rows = append(rows, "", tuistyle.PaneTitleStyle.Render("Retained subagents"))
-	}
+
 	now := snapshot.Now
 	if now.IsZero() {
 		now = time.Now()
 	}
-	for _, st := range visible {
+	selected := min(max(0, snapshot.Selected), total-1)
+
+	titleLeft := tuistyle.PaneTitleStyle.Render("Subagents")
+	titleRight := fmt.Sprintf("background-first · %d live · %d retained", len(live), len(done))
+	if snapshot.Width < 68 {
+		titleRight = fmt.Sprintf("%d live · %d ret", len(live), len(done))
+	}
+	rows := []string{joinLeftRight(titleLeft, tuistyle.MutedStyle.Render(titleRight), contentWidth)}
+	if !snapshot.SubagentsEnabled {
+		rows = append(rows, tuistyle.WarningStyle.Render("New delegation disabled · existing agents remain manageable"))
+	}
+	if note := strings.TrimSpace(snapshot.StatusNote); note != "" {
+		rows = append(rows, tuistyle.MutedStyle.Render(textview.TruncateEllipsis(note, contentWidth)))
+	}
+
+	renderEntry := func(st agent.AgentStatus, idx int, isLive bool) []string {
+		isSelected := idx == selected
+		marker := "  "
+		nameStyle := tuistyle.BodyStyle
+		if isSelected {
+			marker = tuistyle.SelectionStyle.Render("> ")
+			nameStyle = tuistyle.SelectionStyle
+		}
+		profile := AgentDisplayProfile(st)
+		badgeGlyph := "○"
+		if isLive {
+			badgeGlyph = "→"
+		}
+		badge := profileBadgeStyle(profile).Render(badgeGlyph + profile)
+		idText := textview.TruncateEllipsis(st.ID, min(20, max(6, contentWidth/4)))
+
 		activityLabel := agentuistate.ActivityForState(st.Profile, st.State).String()
 		currentActivity := strings.TrimSpace(snapshot.Activity[st.ID])
 		showCurrentActivity := currentActivity != "" && (!st.State.Terminal() || strings.HasPrefix(currentActivity, agentuistate.ActivityIntegrated.Label()))
@@ -114,31 +174,103 @@ func AgentRows(snapshot AgentsSnapshot) []string {
 		if activityLabel == "" {
 			activityLabel = string(st.State)
 		}
-		header := AgentDisplayProfile(st) + "  " + textview.PadRight(activityLabel, 10) + " " + FormatElapsed(AgentDisplayDuration(st, now))
-		rows = append(rows, agentStateStyle(st.State).Render(textview.TruncateEllipsis(strings.TrimSpace(header), contentWidth)))
-		if task := strings.TrimSpace(st.Task); task != "" {
-			rows = append(rows, textview.TruncateEllipsis("  "+task, contentWidth))
+		detail := activityLabel
+		if task := strings.TrimSpace(st.Task); task != "" && snapshot.ExpandedID != st.ID && contentWidth >= 72 {
+			detail = activityLabel + " · " + task
 		}
-		if len(st.DependsOn) > 0 {
-			deps := "deps · " + strings.Join(st.DependsOn, ", ")
-			rows = append(rows, tuistyle.MutedStyle.Render(textview.TruncateEllipsis("  "+deps, contentWidth)))
+		elapsed := FormatElapsed(AgentDisplayDuration(st, now))
+		elapsedStyle := tuistyle.MutedStyle
+		if isLive && st.State == agent.StateRunning {
+			elapsedStyle = tuistyle.WarningStyle
 		}
-		if label := AgentModelLabel(st); label != "" {
-			rows = append(rows, tuistyle.MutedStyle.Render(textview.TruncateEllipsis("  "+label, contentWidth)))
+		right := elapsedStyle.Render(elapsed)
+
+		nameWidth := min(18, max(8, contentWidth/5))
+		left := marker + badge + "  " + nameStyle.Render(textview.PadRight(idText, nameWidth))
+		var line string
+		if contentWidth >= 52 {
+			budget := max(6, contentWidth-textview.Width(left)-textview.Width(right)-3)
+			summary := textview.TruncateEllipsis(detail, budget)
+			line = joinLeftRight(left+"  "+agentStateStyle(st.State).Render(summary), right, contentWidth)
+		} else {
+			line = textview.TruncateEllipsis(marker+profile+" "+activityLabel+" "+elapsed, contentWidth)
 		}
-		if activity := currentActivity; activity != "" && showCurrentActivity {
-			rows = append(rows, tuistyle.MutedStyle.Render(textview.TruncateEllipsis("  "+activity, contentWidth)))
-		} else if reason := strings.TrimSpace(st.Reason); reason != "" {
-			rows = append(rows, tuistyle.ErrorStyle.Render(textview.TruncateEllipsis("  "+reason, contentWidth)))
+		entryRows := []string{line}
+
+		showDetails := snapshot.ExpandedID == st.ID || (snapshot.ExpandedID == "" && isSelected) || len(st.DependsOn) > 0
+		if showDetails && contentWidth >= 40 {
+			if task := strings.TrimSpace(st.Task); task != "" {
+				entryRows = append(entryRows, textview.TruncateEllipsis("    "+tuistyle.MutedStyle.Render("⎿  Task   ")+tuistyle.BodyStyle.Render(task), contentWidth))
+			}
+			scopeParts := []string{st.ID}
+			if len(st.DependsOn) > 0 {
+				scopeParts = append(scopeParts, "deps · "+strings.Join(st.DependsOn, ", "))
+			}
+			if label := AgentModelLabel(st); label != "" {
+				scopeParts = append(scopeParts, label)
+			}
+			if currentActivity != "" && showCurrentActivity {
+				scopeParts = append(scopeParts, currentActivity)
+			}
+			scopeLabel := "Scope  "
+			if len(st.DependsOn) > 0 && snapshot.ExpandedID != st.ID && !isSelected {
+				entryRows = append(entryRows, textview.TruncateEllipsis("    "+tuistyle.MutedStyle.Render("⎿  deps · "+strings.Join(st.DependsOn, ", ")), contentWidth))
+			} else {
+				entryRows = append(entryRows, textview.TruncateEllipsis("    "+tuistyle.MutedStyle.Render("⎿  "+scopeLabel)+tuistyle.MutedStyle.Render(strings.Join(scopeParts, " · ")), contentWidth))
+			}
+			if reason := strings.TrimSpace(st.Reason); reason != "" {
+				entryRows = append(entryRows, textview.TruncateEllipsis("    "+tuistyle.ErrorStyle.Render("⎿  Error  "+reason), contentWidth))
+			}
+		} else if reason := strings.TrimSpace(st.Reason); reason != "" && contentWidth >= 40 {
+			entryRows = append(entryRows, textview.TruncateEllipsis("    "+tuistyle.ErrorStyle.Render("⎿  Error  "+reason), contentWidth))
+		} else if contentWidth < 40 {
+			if task := strings.TrimSpace(st.Task); task != "" {
+				entryRows = append(entryRows, textview.TruncateEllipsis("  "+task, contentWidth))
+			}
+			if len(st.DependsOn) > 0 {
+				entryRows = append(entryRows, textview.TruncateEllipsis("  deps · "+strings.Join(st.DependsOn, ", "), contentWidth))
+			}
+			entryRows = append(entryRows, textview.TruncateEllipsis("  id: "+st.ID, contentWidth))
 		}
-		rows = append(rows, tuistyle.MutedStyle.Render(textview.TruncateEllipsis("  id: "+st.ID, contentWidth)))
+		return entryRows
 	}
-	if hidden := len(retained) - len(visible); hidden > 0 {
-		rows = append(rows, tuistyle.MutedStyle.Render(fmt.Sprintf("… %d more retained", hidden)))
+
+	var body []string
+	idx := 0
+	if len(live) > 0 {
+		body = append(body, tuistyle.PaneTitleStyle.Render("Live"))
+		for _, st := range live {
+			body = append(body, renderEntry(st, idx, true)...)
+			idx++
+		}
 	}
+	if len(done) > 0 {
+		if len(body) > 0 {
+			body = append(body, "")
+		}
+		body = append(body, tuistyle.PaneTitleStyle.Render("Retained"))
+		for _, st := range done {
+			body = append(body, renderEntry(st, idx, false)...)
+			idx++
+		}
+	}
+
+	// Clamp body height so title, legend, and footer never get pushed off-screen.
+	maxBodyRows := max(3, snapshot.Height-17)
+	maxOffset := max(0, len(body)-maxBodyRows)
+	offset := min(max(0, snapshot.ScrollOffset), maxOffset)
+	visible := body
+	if len(body) > maxBodyRows {
+		end := min(len(body), offset+maxBodyRows)
+		visible = body[offset:end]
+	}
+	rows = append(rows, "")
+	rows = append(rows, visible...)
+
 	if panecommon.ModeForHeight(snapshot.Height) != panecommon.LayoutTiny && snapshot.Width >= 40 {
 		rows = append(rows, "")
 		rows = append(rows, textview.WrapLines(tuistyle.MutedStyle.Render("Status: "+agentuistate.LegendCompact()), contentWidth)...)
+		rows = append(rows, tuistyle.MutedStyle.Render(textview.TruncateEllipsis("Results return automatically as runtime context · disabling stops new admission only.", contentWidth)))
 	}
 	return rows
 }
