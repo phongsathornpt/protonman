@@ -101,21 +101,21 @@ func newProviderPaneViewWithConfig(cfg config.ProviderConfig) *providerPaneView 
 func newProviderPaneViewWithPreset(preset string) *providerPaneView {
 	draft := providerdomain.NewEditorDraft(preset)
 	nameIn := textinput.New()
-	nameIn.Prompt = glyphPrompt
+	nameIn.Prompt = ""
 	nameIn.Placeholder = "provider name…"
 	if draft.Name != "" {
 		nameIn.SetValue(draft.Name)
 	}
 	nameIn.CharLimit = 64
 	endpointIn := textinput.New()
-	endpointIn.Prompt = glyphPrompt
+	endpointIn.Prompt = ""
 	endpointIn.Placeholder = "https://api.example.com/v1"
 	if draft.Endpoint != "" {
 		endpointIn.SetValue(draft.Endpoint)
 	}
 	endpointIn.CharLimit = 2048
 	keyIn := textinput.New()
-	keyIn.Prompt = glyphPrompt
+	keyIn.Prompt = ""
 	keyIn.Placeholder = draft.KeyPlaceholder
 	keyIn.EchoMode = textinput.EchoPassword
 	keyIn.EchoCharacter = '•'

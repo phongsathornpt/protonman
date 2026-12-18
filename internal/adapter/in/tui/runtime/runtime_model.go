@@ -211,8 +211,6 @@ type idleFooterCacheKey struct {
 	reasoning  string
 	model      string
 	showHeader bool
-	submitKey  string
-	newlineKey string
 }
 
 type viewportViewCache struct {

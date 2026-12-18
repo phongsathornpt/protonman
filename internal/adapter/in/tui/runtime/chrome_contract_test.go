@@ -145,3 +145,47 @@ func TestViewSetsWindowTitle(t *testing.T) {
 		t.Fatalf("startup WindowTitle = %q, want %q", got, "protonman — ~/projects/proton")
 	}
 }
+
+func TestIdleContextFooterIsReadOnlyUntilPrimed(t *testing.T) {
+	m := newTestBubbleModel(t, permission.ModeAsk, emptyTodoItems())
+	m.resize(120, 36)
+	m.idleFooterValid = false
+	m.idleFooterVal = ""
+	m.idleFooterKey = idleFooterCacheKey{}
+
+	got := m.idleContextFooter()
+	if got == "" {
+		t.Fatal("idleContextFooter returned empty string")
+	}
+	if m.idleFooterValid || m.idleFooterVal != "" {
+		t.Fatalf("idleContextFooter mutated cache during read-only call: valid=%v val=%q", m.idleFooterValid, m.idleFooterVal)
+	}
+
+	m.primeViewCaches()
+	if !m.idleFooterValid || m.idleFooterVal != got {
+		t.Fatalf("primeViewCaches did not populate idle footer cache: valid=%v val=%q", m.idleFooterValid, m.idleFooterVal)
+	}
+}
+
+func TestBashModeReplacesEmptyWelcomeLines(t *testing.T) {
+	m := newTestBubbleModel(t, permission.ModeAsk, emptyTodoItems())
+	m.resize(120, 36)
+	m.setBashMode(true)
+	m.primeViewCaches()
+
+	got := ansi.Strip(m.View().Content)
+	if !strings.Contains(got, "! toggles workspace shell mode.") {
+		t.Fatalf("bash mode empty viewport missing shell hint:\n%s", got)
+	}
+	if strings.Contains(got, "Quick start") {
+		t.Fatalf("bash mode empty viewport should not show Quick start:\n%s", got)
+	}
+}
+
+func TestProviderEditorInputsHaveNoDuplicatePrompt(t *testing.T) {
+	pv := newProviderPaneViewWithPreset("")
+	if pv.nameInput.Prompt != "" || pv.endpointInput.Prompt != "" || pv.apiKeyInput.Prompt != "" {
+		t.Fatalf("expected empty textinput prompts to avoid duplicate '>', got name=%q endpoint=%q key=%q",
+			pv.nameInput.Prompt, pv.endpointInput.Prompt, pv.apiKeyInput.Prompt)
+	}
+}

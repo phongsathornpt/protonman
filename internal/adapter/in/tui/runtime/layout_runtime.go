@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"strings"
+	"unicode"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -30,9 +31,11 @@ func (m *bubbleModel) View() tea.View {
 		view.WindowTitle = m.windowTitle()
 		return view
 	}
-	base := m.liveView()
+	var base string
 	if m.panes.showTranscript {
-		base = overlayCenter(base, m.transcriptOverlayView(), m.layout.width, m.layout.height)
+		base = m.transcriptOverlayView()
+	} else {
+		base = m.liveView()
 	}
 	view := tea.NewView(base)
 	view.WindowTitle = m.windowTitle()
@@ -70,6 +73,9 @@ func (m *bubbleModel) renderViewportContent() string {
 		return textview.FitLines(m.viewport.View(), width)
 	}
 	if len(lines) == 0 && !m.busy && (m.panes.bottom == nil || m.panes.bottom.top() == nil) && height >= 12 && width >= 44 {
+		if m.panes.bottom != nil && m.panes.bottom.bashMode() {
+			return textview.FitLineGrid(bashModeWelcomeLines(width), width, height)
+		}
 		return textview.FitLineGrid(m.homeWelcomeLines(width), width, height)
 	}
 	start := min(m.viewport.YOffset(), len(lines))
@@ -78,6 +84,14 @@ func (m *bubbleModel) renderViewportContent() string {
 	}
 	end := min(start+height, len(lines))
 	return textview.FitLineGrid(lines[start:end], width, height)
+}
+
+func bashModeWelcomeLines(width int) []string {
+	return []string{
+		"",
+		truncateWithEllipsis("  "+mutedStyle.Render("! toggles workspace shell mode. Backspace on an empty prompt returns to chat."), width),
+		truncateWithEllipsis("  "+mutedStyle.Render("Shell commands still pass through the permission service before execution."), width),
+	}
 }
 
 func (m *bubbleModel) homeWelcomeLines(width int) []string {
@@ -250,6 +264,12 @@ func (m *bubbleModel) primeViewCaches() {
 		cache.lineCount = m.viewport.TotalLineCount()
 		cache.valid = true
 	}
+	if !m.idleFooterValid || m.idleFooterKey != m.idleFooterCacheKeyNow() {
+		key := m.idleFooterCacheKeyNow()
+		m.idleFooterKey = key
+		m.idleFooterVal = m.computeIdleContextFooter(key)
+		m.idleFooterValid = true
+	}
 	if !m.liveViewCacheValid {
 		m.liveViewCache = m.computeLiveView()
 		m.liveViewCacheValid = true
@@ -276,38 +296,39 @@ func (m *bubbleModel) footerView() string {
 	return m.idleContextFooter()
 }
 
-func (m *bubbleModel) idleContextFooter() string {
-	const inset = " "
+func (m *bubbleModel) idleFooterCacheKeyNow() idleFooterCacheKey {
 	width := max(1, m.layoutProfile().ContentWidth(m.layout.width)-1)
-	permission := m.permissionModeLabel()
-	reasoning := reasoningpolicy.EffortLabel(m.reasoningEffort)
-	bashMode := m.panes.bottom != nil && m.panes.bottom.bashMode()
 	busy := m.busy
-	canceling := busy && runtimeui.IsCanceling(m.activity)
-	submitHint := m.keys.Submit.Help().Key + " send"
-	newlineHint := m.keys.Newline.Help().Key + " new line"
-	footerKey := idleFooterCacheKey{
+	return idleFooterCacheKey{
 		width:      width,
 		busy:       busy,
-		canceling:  canceling,
-		bashMode:   bashMode,
-		permission: permission,
-		reasoning:  reasoning,
+		canceling:  busy && runtimeui.IsCanceling(m.activity),
+		bashMode:   m.panes.bottom != nil && m.panes.bottom.bashMode(),
+		permission: m.permissionModeLabel(),
+		reasoning:  reasoningpolicy.EffortLabel(m.reasoningEffort),
 		model:      m.activeModel,
 		showHeader: m.layoutProfile().ShowHeader,
-		submitKey:  submitHint,
-		newlineKey: newlineHint,
 	}
+}
+
+// idleContextFooter is read-only so View() stays side-effect free.
+// primeViewCaches refreshes the memoized footer string on the Update boundary.
+func (m *bubbleModel) idleContextFooter() string {
+	footerKey := m.idleFooterCacheKeyNow()
 	if m.idleFooterValid && m.idleFooterKey == footerKey {
 		return m.idleFooterVal
 	}
-	var footerResult string
-	defer func() {
-		// Cache whichever string the paths below produced via footerResult.
-		m.idleFooterKey = footerKey
-		m.idleFooterVal = footerResult
-		m.idleFooterValid = true
-	}()
+	return m.computeIdleContextFooter(footerKey)
+}
+
+func (m *bubbleModel) computeIdleContextFooter(footerKey idleFooterCacheKey) string {
+	const inset = " "
+	width := footerKey.width
+	permission := footerKey.permission
+	reasoning := footerKey.reasoning
+	bashMode := footerKey.bashMode
+	busy := footerKey.busy
+	canceling := footerKey.canceling
 	rightCandidates := []string{permission}
 	if reasoning != "" && reasoning != permission {
 		rightCandidates = append([]string{reasoning + " · " + permission}, rightCandidates...)
@@ -315,9 +336,8 @@ func (m *bubbleModel) idleContextFooter() string {
 	if bashMode {
 		rightCandidates = []string{"bash · " + rightCandidates[0], "bash · " + permission, "bash"}
 	}
-	profile := m.layoutProfile()
-	if !bashMode && !profile.ShowHeader && width >= 72 && strings.TrimSpace(m.activeModel) != "" {
-		rightCandidates = []string{modelFooterLabel(m.activeModel)}
+	if !bashMode && !footerKey.showHeader && width >= 72 && strings.TrimSpace(footerKey.model) != "" {
+		rightCandidates = []string{modelFooterLabel(footerKey.model)}
 		if reasoning != "" {
 			rightCandidates[0] += " · " + reasoning
 		}
@@ -354,16 +374,13 @@ func (m *bubbleModel) idleContextFooter() string {
 				continue
 			}
 			if left == "" {
-				footerResult = inset + mutedStyle.Render(right)
-				return footerResult
+				return inset + mutedStyle.Render(right)
 			}
 			spaces := strings.Repeat(" ", max(1, width-textview.Width(left)-textview.Width(right)))
-			footerResult = inset + renderIdleFooter(left, spaces, right, bashMode, busy, canceling)
-			return footerResult
+			return inset + renderIdleFooter(left, spaces, right, bashMode, busy, canceling)
 		}
 	}
-	footerResult = inset + mutedStyle.Render(truncateWithEllipsis(permission, width))
-	return footerResult
+	return inset + mutedStyle.Render(truncateWithEllipsis(permission, width))
 }
 
 func renderIdleFooter(left, spaces, right string, bashMode, busy, canceling bool) string {
@@ -401,7 +418,7 @@ func modelFooterLabel(modelID string) string {
 			continue
 		}
 		runes := []rune(part)
-		runes[0] = []rune(strings.ToUpper(string(runes[0])))[0]
+		runes[0] = unicode.ToUpper(runes[0])
 		parts[index] = string(runes)
 	}
 	return strings.Join(parts, " ")
@@ -422,8 +439,8 @@ func (m *bubbleModel) resize(width int, height int) {
 	m.help.SetWidth(profile.ContentWidth(width))
 	prompt := m.panes.bottom.prompt()
 	prompt.SetWidth(composerUsableWidth(width))
-	m.panes.transcript.SetWidth(max(1, width-10))
-	m.panes.transcript.SetHeight(max(1, height-10))
+	m.panes.transcript.SetWidth(max(1, width-4))
+	m.panes.transcript.SetHeight(max(1, height-4))
 	if view, _ := m.panes.bottom.find(modelSetupViewID).(*modelSetupPaneView); view != nil {
 		view.resize(width, height)
 	}
