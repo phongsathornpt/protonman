@@ -14,7 +14,18 @@ import (
 	"github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/component/uikit"
 )
 
+type iconButtonVariant uint8
+
+const (
+	iconButtonDefault iconButtonVariant = iota
+	iconButtonDanger
+)
+
 func (s *Shell) layoutIconActionButton(gtx layout.Context, button *widget.Clickable, kind uikit.IconKind, tooltip string, action func()) layout.Dimensions {
+	return s.layoutIconButton(gtx, button, kind, tooltip, iconButtonDefault, action)
+}
+
+func (s *Shell) layoutIconButton(gtx layout.Context, button *widget.Clickable, kind uikit.IconKind, tooltip string, variant iconButtonVariant, action func()) layout.Dimensions {
 	if button.Clicked(gtx) && action != nil {
 		action()
 		gtx.Execute(op.InvalidateCmd{})
@@ -26,10 +37,14 @@ func (s *Shell) layoutIconActionButton(gtx layout.Context, button *widget.Clicka
 	semantic.DescriptionOp(tooltip).Add(gtx.Ops)
 	background := color.NRGBA{}
 	foreground := s.theme.Colors.OnSurfaceVariant
-	if button.Pressed() {
+	switch {
+	case variant == iconButtonDanger && button.Hovered():
+		background = s.theme.Colors.ErrorContainer
+		foreground = s.theme.Colors.OnErrorContainer
+	case button.Pressed():
 		background = s.theme.Colors.SurfaceContainerHighest
 		foreground = s.theme.Colors.OnSurface
-	} else if button.Hovered() {
+	case button.Hovered():
 		background = s.theme.Colors.SurfaceContainerHigh
 		foreground = s.theme.Colors.OnSurface
 	}

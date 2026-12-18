@@ -52,7 +52,7 @@ func (s *Shell) layoutSidebar(gtx layout.Context, snapshot controller.Snapshot, 
 }
 
 func (s *Shell) sidebarViewInput(snapshot controller.Snapshot, width unit.Dp) sidebarcomponent.ViewInput {
-	return sidebarcomponent.ViewInput{
+	input := sidebarcomponent.ViewInput{
 		Snapshot: sidebarcomponent.Snapshot{
 			State:          snapshot.State,
 			PinnedSessions: snapshot.PinnedSessions, CustomTitles: snapshot.CustomTitles,
@@ -74,6 +74,14 @@ func (s *Shell) sidebarViewInput(snapshot controller.Snapshot, width unit.Dp) si
 		Chrome: s.sidebarChrome(),
 		Width:  width,
 	}
+	if s.windowChrome == WindowChromeMacOS {
+		input.WindowChromeHeight = macOSTitleBarHeight
+		input.WindowControlsWidth = macOSTrafficLightZone
+		input.OnWindowTitleDoubleClick = func() {
+			s.bind.Window.ToggleMaximize(s.maximized)
+		}
+	}
+	return input
 }
 
 func (s *Shell) sidebarChrome() sidebarcomponent.Chrome {

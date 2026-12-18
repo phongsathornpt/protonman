@@ -5,6 +5,7 @@ package gioui
 import (
 	"context"
 	"os"
+	"runtime"
 	"runtime/debug"
 	"sync/atomic"
 	"time"
@@ -33,6 +34,9 @@ func Run(ctx context.Context, mcpIntegrations application.MCPIntegrations, prefe
 	var window app.Window
 	window.Option(
 		app.Title("Protonman"),
+		// The shell draws its own window controls and drag region in the top
+		// bar, so the OS decoration bar stays disabled on every platform.
+		app.Decorated(false),
 		// Default width leaves a usable docked conversation: 260 sidebar + 1
 		// divider + ~660 conversation + 336 inspector. Narrower windows fall
 		// back to the inspector-takeover path instead of squeezing text.
@@ -80,7 +84,22 @@ func Run(ctx context.Context, mcpIntegrations application.MCPIntegrations, prefe
 
 	// The shell owns presentation only: every action below routes into the
 	// controller, and the controller never reaches back into the shell.
+	windowChrome := shell.WindowChromeDefault
+	if runtime.GOOS == "darwin" {
+		windowChrome = shell.WindowChromeMacOS
+	}
 	view = shell.New(shell.NewTheme(currentResolved), shell.Bindings{
+		Window: shell.WindowBindings{
+			Minimize: func() { window.Perform(system.ActionMinimize) },
+			ToggleMaximize: func(maximized bool) {
+				if maximized {
+					window.Perform(system.ActionUnmaximize)
+					return
+				}
+				window.Perform(system.ActionMaximize)
+			},
+			Close: func() { window.Perform(system.ActionClose) },
+		},
 		SetTheme: func(themeMode string) {
 			ctrl.SetTheme(themeMode)
 			applyTheme(themeMode)
@@ -121,6 +140,7 @@ func Run(ctx context.Context, mcpIntegrations application.MCPIntegrations, prefe
 		ClearTerminal:            ctrl.ClearTerminal,
 		CloseTerminal:            ctrl.CloseTerminal,
 	})
+	view.SetWindowChromeStyle(windowChrome)
 
 	view.SetSystemDark(systemDark)
 	systemThemeActive.Store(configuredTheme == "system")
@@ -160,6 +180,9 @@ func Run(ctx context.Context, mcpIntegrations application.MCPIntegrations, prefe
 		case app.DestroyEvent:
 			return event.Err
 		case app.ConfigEvent:
+			if view.SetMaximized(event.Config.Mode == app.Maximized) {
+				window.Invalidate()
+			}
 			if configuredTheme == "system" {
 				lastThemeCheck = time.Now()
 				applyTheme("system")

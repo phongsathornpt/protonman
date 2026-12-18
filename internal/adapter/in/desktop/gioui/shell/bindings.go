@@ -8,12 +8,21 @@ import (
 	desktopstate "github.com/phongsathornpt/protonman/internal/feature/desktop"
 )
 
-// Bindings is the shell's complete set of application actions. The shell renders
+// WindowBindings carries host window-chrome actions supplied by the
+// composition root, separate from controller-backed application actions.
+type WindowBindings struct {
+	Minimize       func()
+	ToggleMaximize func(maximized bool)
+	Close          func()
+}
+
+// Bindings is the shell's complete set of outgoing actions. The shell renders
 // and emits intent; it never reaches into the controller itself. Grouping the
 // callbacks in one exported struct keeps that boundary explicit and makes an
 // unbound action a compile error at wiring time rather than a nil call at click
 // time.
 type Bindings struct {
+	Window                   WindowBindings
 	SetTheme                 func(string)
 	SelectSession            func(string, string)
 	SelectProject            func(string)
@@ -56,6 +65,15 @@ type Bindings struct {
 // by a no-op, so a partially wired shell renders and handles input without
 // panicking. It is the caller's job to supply the actions it actually needs.
 func (b Bindings) withDefaults() Bindings {
+	if b.Window.Minimize == nil {
+		b.Window.Minimize = func() {}
+	}
+	if b.Window.ToggleMaximize == nil {
+		b.Window.ToggleMaximize = func(bool) {}
+	}
+	if b.Window.Close == nil {
+		b.Window.Close = func() {}
+	}
 	if b.SetTheme == nil {
 		b.SetTheme = func(string) {}
 	}

@@ -152,13 +152,9 @@ func desktopIconPath(ops *op.Ops, kind IconKind, size float32) clip.PathSpec {
 		g.circle(10.5, 10.5, 6.5)
 		g.line(15.1, 15.1, 20.5, 20.5)
 	case KindFilter:
-		g.move(4, 5)
-		g.lineTo(20, 5)
-		g.lineTo(14, 12.5)
-		g.lineTo(14, 18.5)
-		g.lineTo(10, 16)
-		g.lineTo(10, 12.5)
-		g.close()
+		g.line(3, 8.6, 21, 8.6)
+		g.line(7, 14.1, 17, 14.1)
+		g.line(10, 17.9, 14, 17.9)
 	case KindImage:
 		g.roundedRect(3.5, 4.5, 20.5, 19.5, 2.4)
 		g.line(4.8, 16.2, 9.4, 11.4)
@@ -381,6 +377,33 @@ func desktopIconPath(ops *op.Ops, kind IconKind, size float32) clip.PathSpec {
 		g.close()
 		g.circle(12, 12, 3)
 		g.line(4, 4, 20, 20)
+	case KindMinimize:
+		g.line(6, 16.5, 18, 16.5)
+	case KindWindowMaximize:
+		g.roundedRect(6, 6, 18, 18, 1.5)
+	case KindWindowRestore:
+		g.roundedRect(7, 9, 18, 20, 1.5)
+		g.move(10, 9)
+		g.lineTo(10, 6)
+		g.lineTo(21, 6)
+		g.lineTo(21, 17)
+		g.lineTo(18, 17)
+	case KindHome:
+		g.move(3.5, 11.2)
+		g.lineTo(12, 4.2)
+		g.lineTo(20.5, 11.2)
+		g.move(5.8, 9.4)
+		g.lineTo(5.8, 19.5)
+		g.lineTo(18.2, 19.5)
+		g.lineTo(18.2, 9.4)
+		g.move(9.8, 19.5)
+		g.lineTo(9.8, 14.2)
+		g.lineTo(14.2, 14.2)
+		g.lineTo(14.2, 19.5)
+	case KindClock:
+		g.circle(12, 12, 8.5)
+		g.line(12, 7.2, 12, 12)
+		g.line(12, 12, 15.4, 14.2)
 	}
 	return path.End()
 }

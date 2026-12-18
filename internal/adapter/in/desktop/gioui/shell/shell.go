@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"gioui.org/font"
+	"gioui.org/gesture"
 	"gioui.org/io/key"
 	"gioui.org/layout"
 	"gioui.org/op/clip"
@@ -33,8 +34,10 @@ import (
 // renders into, and the per-frame caches. It holds no application logic; every
 // user action leaves through Bindings.
 type Shell struct {
-	theme      *theme
-	systemDark bool
+	theme        *theme
+	systemDark   bool
+	windowChrome WindowChromeStyle
+	maximized    bool
 
 	// bind carries the application actions the Shell invokes. It is supplied by
 	// the composition root and defaults to no-ops so a partially wired Shell is
@@ -46,6 +49,10 @@ type Shell struct {
 	onSetThemeNow func(*Theme)
 
 	sidebarData                  *sidebarcomponent.Component
+	windowMinimizeButton         widget.Clickable
+	windowMaximizeButton         widget.Clickable
+	windowCloseButton            widget.Clickable
+	windowTitleClick             gesture.Click
 	emptyNewSessionButton        widget.Clickable
 	conversationUI               *conversationcomponent.Component
 	sessionScrollPositions       uikit.BoundedCache[desktopstate.SessionRef, layout.Position]
@@ -366,6 +373,23 @@ func (s *Shell) SetSystemDark(dark bool) {
 	s.systemDark = dark
 }
 
+// SetWindowChromeStyle selects the platform-specific window chrome layout.
+// It must be set once by the composition root before the first frame.
+func (s *Shell) SetWindowChromeStyle(style WindowChromeStyle) {
+	s.windowChrome = style
+}
+
+// SetMaximized records the OS window mode so the custom title-bar control can
+// switch between maximize and restore glyphs. It reports whether the state
+// changed so the caller can request a repaint. Updated from the Gio event loop.
+func (s *Shell) SetMaximized(maximized bool) bool {
+	if s.maximized == maximized {
+		return false
+	}
+	s.maximized = maximized
+	return true
+}
+
 // SetTheme swaps the resolved palette and discards render state that was
 // measured against the old one, so the next frame is laid out from scratch.
 func (s *Shell) SetTheme(theme *Theme) {
@@ -446,6 +470,9 @@ func (s *Shell) Layout(gtx layout.Context, snapshot controller.Snapshot) layout.
 	}
 	if s.settingsComponent.IsOpen() {
 		s.layoutSettingsModal(gtx, snapshot)
+	}
+	if s.windowChrome == WindowChromeMacOS {
+		s.layoutMacOSTrafficLightsOverlay(gtx)
 	}
 	return dims
 }

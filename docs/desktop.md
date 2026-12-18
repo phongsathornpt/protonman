@@ -78,6 +78,13 @@ identity, and conversation tree; the header owns the active conversation
 title/workspace, agent and connection state, settings, and the activity-bar
 toggle (`Cmd/Ctrl+I`).
 
+The window uses client-side decorations: the OS title bar is disabled and the
+workspace header provides the drag region plus minimize, maximize/restore, and
+close controls. macOS uses left-aligned traffic lights over the sidebar and
+reserves the sidebar/workspace title strips for dragging; other platforms use
+right-aligned header controls. Double-clicking a title drag region toggles
+maximize/restore.
+
 The vertical dividers beside the sidebar and docked right bar are draggable
 splitter handles with a horizontal-resize cursor. Users can widen or narrow the
 left and right panes (sidebar 180–360dp, right bar 280–520dp); the conversation

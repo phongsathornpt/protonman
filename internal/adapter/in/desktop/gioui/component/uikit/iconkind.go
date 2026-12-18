@@ -42,6 +42,11 @@ const (
 	KindWarning
 	KindEye
 	KindEyeOff
+	KindMinimize
+	KindWindowMaximize
+	KindWindowRestore
+	KindHome
+	KindClock
 )
 
 // ResolveIconKind maps a component-requested icon onto its drawing variant. An
@@ -89,4 +94,7 @@ var iconKindByName = map[Icon]IconKind{
 	IconWarning:      KindWarning,
 	IconEye:          KindEye,
 	IconEyeOff:       KindEyeOff,
+	IconMinimize:     KindMinimize,
+	IconHome:         KindHome,
+	IconClock:        KindClock,
 }
