@@ -395,27 +395,36 @@ func (c *Component) layoutSidebarHeader(gtx layout.Context, snapshot Snapshot, r
 				})
 			}),
 		}
-		if c.projectMenuOpen {
-			items = append(items, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+		// Menu and search visibility is evaluated lazily during layout so a
+		// nav-row click that opens them also renders them in the same frame.
+		// This matters for search: Gio drops focus commands whose target was
+		// not laid out in that frame.
+		items = append(items,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				if !c.projectMenuOpen {
+					return layout.Dimensions{}
+				}
 				return uikit.Inset{Top: 4, Left: 12, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					return c.layoutProjectMenu(gtx)
 				})
-			}))
-		}
-		if c.searchExpanded {
-			items = append(items, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				if !c.searchExpanded {
+					return layout.Dimensions{}
+				}
 				return uikit.Inset{Top: 6, Left: 12, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					return c.layoutSidebarSearch(gtx, rows)
 				})
-			}))
-		}
-		if c.filterMenuOpen {
-			items = append(items, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				if !c.filterMenuOpen {
+					return layout.Dimensions{}
+				}
 				return uikit.Inset{Top: 6, Left: 12, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					return c.layoutFilterMenu(gtx, filterMode)
 				})
-			}))
-		}
+			}),
+		)
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, items...)
 	})
 }

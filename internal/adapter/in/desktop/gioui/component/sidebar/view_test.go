@@ -555,6 +555,41 @@ func TestFilterButtonOpensMenuAndAppliesMode(t *testing.T) {
 	}
 }
 
+func TestSearchToggleClickFocusesFieldForTyping(t *testing.T) {
+	component := New()
+	component.view = ViewInput{
+		Actions: withDefaultActions(Actions{}),
+		Chrome:  (&recordingChrome{}).chrome(),
+	}
+	rows := []Row{
+		{Kind: SessionRow, ProjectID: "p1", SessionID: "s1", AgentID: "protonman", Title: "First Session"},
+	}
+
+	var ops op.Ops
+	var router input.Router
+	gtx := layout.Context{
+		Ops:         &ops,
+		Constraints: layout.Exact(image.Pt(260, 760)),
+		Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+		Now:         time.Now(),
+		Source:      router.Source(),
+	}
+
+	component.SearchToggleButton().Click()
+	component.layoutSidebarHeader(gtx, Snapshot{Connection: "connected"}, rows)
+	router.Frame(&ops)
+	if !component.SearchExpanded() {
+		t.Fatal("search icon click did not expand search")
+	}
+
+	ops.Reset()
+	router.Queue(key.EditEvent{Text: "First"})
+	component.layoutSidebarHeader(gtx, Snapshot{Connection: "connected"}, rows)
+	if got := component.SearchQuery(); got != "First" {
+		t.Fatalf("search query after edit = %q, want First", got)
+	}
+}
+
 func TestSearchToggleExpandsFieldAndEnterSelectsResult(t *testing.T) {
 	selected := ""
 	component := New()
