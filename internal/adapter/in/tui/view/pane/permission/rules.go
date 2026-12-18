@@ -21,6 +21,7 @@ type RulesSnapshot struct {
 	Selected     int
 	ScrollOffset int
 	Adding       bool
+	Editing      bool
 	AddDraft     string
 	StatusNote   string
 	ErrorNote    string
@@ -140,8 +141,12 @@ func RenderRulesRows(snap RulesSnapshot) []string {
 	rows = append(rows, visible...)
 
 	if snap.Adding {
+		prompt := "  Add " + activeTab.String() + " rule: "
+		if snap.Editing {
+			prompt = "  Edit " + activeTab.String() + " rule: "
+		}
 		rows = append(rows, "",
-			tuistyle.FocusStyle.Bold(true).Render("  Add "+activeTab.String()+" rule: ")+tuistyle.BodyStyle.Render(snap.AddDraft)+tuistyle.FocusStyle.Render("█"),
+			tuistyle.FocusStyle.Bold(true).Render(prompt)+tuistyle.BodyStyle.Render(snap.AddDraft)+tuistyle.FocusStyle.Render("█"),
 			"  "+tuistyle.MutedStyle.Render("Format: <tool> <pattern>  (e.g. bash go test ./... or read go.mod)  ·  enter save · esc cancel"),
 		)
 	}
@@ -160,6 +165,7 @@ func RenderRulesRows(snap RulesSnapshot) []string {
 		tuistyle.FocusStyle.Render("↑/↓") + tuistyle.MutedStyle.Render(" navigate  ") +
 		tuistyle.FocusStyle.Render("←/→") + tuistyle.MutedStyle.Render(" switch view  ") +
 		tuistyle.FocusStyle.Render("a") + tuistyle.MutedStyle.Render(" add rule  ") +
+		tuistyle.FocusStyle.Render("e") + tuistyle.MutedStyle.Render(" edit rule  ") +
 		tuistyle.FocusStyle.Render("d") + tuistyle.MutedStyle.Render(" delete rule  ") +
 		tuistyle.FocusStyle.Render("esc") + tuistyle.MutedStyle.Render(" close")
 	if snap.Width < 76 {

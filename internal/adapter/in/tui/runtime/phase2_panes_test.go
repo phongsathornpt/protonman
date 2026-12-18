@@ -10,6 +10,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	diffpane "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/pane/diff"
 	"github.com/phongsathornpt/protonman/internal/core/permission"
+	"github.com/phongsathornpt/protonman/internal/feature/agent"
 	tododomain "github.com/phongsathornpt/protonman/internal/feature/todo"
 )
 
@@ -143,5 +144,45 @@ func TestGoalPlanPaneRendersTasksAndActions(t *testing.T) {
 	}
 	if got := m.panes.bottom.prompt().Value(); got != "Revise plan: " {
 		t.Fatalf("composer prompt = %q, want %q", got, "Revise plan: ")
+	}
+}
+
+func TestAgentsPaneMessageActionSendsAsync(t *testing.T) {
+	m := newTestBubbleModel(t, permission.ModeAsk, emptyTodoItems())
+	m.agentSnapshot = []agent.AgentStatus{{ID: "strength-1", Profile: agent.ProfileStrength, State: agent.StateRunning, Task: "trace"}}
+	var gotID, gotText string
+	pv := &agentsPaneView{
+		sendMessage: func(id, text string) tea.Cmd {
+			gotID, gotText = id, text
+			return nil
+		},
+	}
+	ctx := newPaneRenderContext(m)
+	pv.HandlePaneKey(ctx, tea.KeyPressMsg{Text: "m", Code: 'm'})
+	if !pv.messaging {
+		t.Fatal("expected m to enter message input mode")
+	}
+	for _, r := range "focus on tests" {
+		pv.HandlePaneKey(ctx, tea.KeyPressMsg{Text: string(r), Code: r})
+	}
+	pv.HandlePaneKey(ctx, tea.KeyPressMsg{Code: tea.KeyEnter})
+	if gotID != "strength-1" || gotText != "focus on tests" {
+		t.Fatalf("sendMessage got (%q, %q), want (strength-1, focus on tests)", gotID, gotText)
+	}
+}
+
+func TestDiffPaneEnterTogglesFullPatch(t *testing.T) {
+	m := newTestBubbleModel(t, permission.ModeAsk, emptyTodoItems())
+	m.resize(120, 36)
+	pv := &diffPaneView{
+		tab:   diffpane.TabWorkingTree,
+		files: []diffpane.FileSummary{{Status: "M", Path: "a.go", Patch: "short"}},
+		loadFullPatch: func(path string) string {
+			return "full patch for " + path
+		},
+	}
+	pv.HandlePaneKey(newPaneRenderContext(m), tea.KeyPressMsg{Code: tea.KeyEnter})
+	if !pv.expanded || pv.files[0].Patch != "full patch for a.go" {
+		t.Fatalf("expanded=%v patch=%q", pv.expanded, pv.files[0].Patch)
 	}
 }

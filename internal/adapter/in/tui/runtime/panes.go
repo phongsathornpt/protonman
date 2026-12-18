@@ -1179,6 +1179,7 @@ type permissionRulesPaneView struct {
 	selected     int
 	scrollOffset int
 	adding       bool
+	editingRule  *permission.Rule
 	addDraft     string
 	statusNote   string
 	errorNote    string
@@ -1227,6 +1228,7 @@ func (v *permissionRulesPaneView) Render(ctx paneRenderContext) string {
 		Selected:     v.selected,
 		ScrollOffset: v.scrollOffset,
 		Adding:       v.adding,
+		Editing:      v.editingRule != nil,
 		AddDraft:     v.addDraft,
 		StatusNote:   v.statusNote,
 		ErrorNote:    v.errorNote,
@@ -1239,6 +1241,7 @@ func (v *permissionRulesPaneView) HandlePaneKey(ctx paneRenderContext, message t
 		switch message.Code {
 		case tea.KeyEscape:
 			v.adding = false
+			v.editingRule = nil
 			v.addDraft = ""
 			v.errorNote = ""
 			return paneKeyResult{handled: true}
@@ -1248,8 +1251,16 @@ func (v *permissionRulesPaneView) HandlePaneKey(ctx paneRenderContext, message t
 				v.errorNote = err.Error()
 				return paneKeyResult{handled: true}
 			}
+			prev := v.editingRule
 			if v.addRule != nil {
 				if err := v.addRule(rule); err != nil {
+					v.errorNote = err.Error()
+					return paneKeyResult{handled: true}
+				}
+			}
+			// Fail-safe edit: remove the old rule only after saving the replacement succeeds.
+			if prev != nil && *prev != rule && v.deleteRule != nil {
+				if err := v.deleteRule(*prev); err != nil {
 					v.errorNote = err.Error()
 					return paneKeyResult{handled: true}
 				}
@@ -1257,10 +1268,15 @@ func (v *permissionRulesPaneView) HandlePaneKey(ctx paneRenderContext, message t
 			if v.refresh != nil {
 				v.rules = v.refresh()
 			}
+			verb := "Added"
+			if prev != nil {
+				verb = "Updated"
+			}
 			v.adding = false
+			v.editingRule = nil
 			v.addDraft = ""
 			v.errorNote = ""
-			v.statusNote = fmt.Sprintf("Added %s %s %s", rule.Action.String(), rule.Tool, rule.Pattern)
+			v.statusNote = fmt.Sprintf("%s %s %s %s", verb, rule.Action.String(), rule.Tool, rule.Pattern)
 			return paneKeyResult{handled: true}
 		case tea.KeyBackspace:
 			if r := []rune(v.addDraft); len(r) > 0 {
@@ -1313,7 +1329,27 @@ func (v *permissionRulesPaneView) HandlePaneKey(ctx paneRenderContext, message t
 		return paneKeyResult{handled: true}
 	case "a":
 		v.adding = true
+		v.editingRule = nil
 		v.addDraft = ""
+		v.errorNote = ""
+		v.statusNote = ""
+		return paneKeyResult{handled: true}
+	case "e":
+		if len(filtered) == 0 {
+			return paneKeyResult{handled: true}
+		}
+		sel := min(max(0, v.selected), len(filtered)-1)
+		target := filtered[sel]
+		pat := target.Pattern
+		if strings.TrimSpace(pat) == "" {
+			pat = "*"
+		}
+		if target.PatternMode == permission.PatternModeDomain {
+			pat = "domain:" + pat
+		}
+		v.adding = true
+		v.editingRule = &target
+		v.addDraft = string(target.Tool) + " " + pat
 		v.errorNote = ""
 		v.statusNote = ""
 		return paneKeyResult{handled: true}
@@ -1407,16 +1443,18 @@ func (m *bubbleModel) openPermissionRulesPane() {
 const diffViewID = "diff"
 
 type diffPaneView struct {
-	tab          diffpane.Tab
-	files        []diffpane.FileSummary
-	selected     int
-	scrollOffset int
-	commenting   bool
-	commentDraft string
-	statusNote   string
-	errorNote    string
-	loadTab      func(diffpane.Tab) ([]diffpane.FileSummary, error)
-	onComment    func(path, comment string)
+	tab           diffpane.Tab
+	files         []diffpane.FileSummary
+	selected      int
+	scrollOffset  int
+	expanded      bool
+	commenting    bool
+	commentDraft  string
+	statusNote    string
+	errorNote     string
+	loadTab       func(diffpane.Tab) ([]diffpane.FileSummary, error)
+	loadFullPatch func(path string) string
+	onComment     func(path, comment string)
 }
 
 func (*diffPaneView) ID() string                             { return diffViewID }
@@ -1618,6 +1656,21 @@ func (v *diffPaneView) HandlePaneKey(ctx paneRenderContext, message tea.KeyPress
 			v.commentDraft = ""
 		}
 		return paneKeyResult{handled: true}
+	case "enter":
+		if len(v.files) > 0 && v.tab == diffpane.TabWorkingTree && v.loadFullPatch != nil {
+			sel := min(max(0, v.selected), len(v.files)-1)
+			v.expanded = !v.expanded
+			v.scrollOffset = 0
+			if v.expanded {
+				if full := v.loadFullPatch(v.files[sel].Path); full != "" {
+					v.files[sel].Patch = full
+				}
+				v.statusNote = "Showing full diff for " + v.files[sel].Path + " (enter collapses)"
+			} else {
+				v.statusNote = ""
+			}
+		}
+		return paneKeyResult{handled: true}
 	}
 	return paneKeyResult{handled: true}
 }
@@ -1630,6 +1683,17 @@ func (m *bubbleModel) openDiffPane() {
 	}
 	pv := &diffPaneView{
 		loadTab: m.loadDiffTab,
+		loadFullPatch: func(path string) string {
+			raw, err := runReadOnlyGit(m.workDir, "diff", "--no-color", "-U3", "--", path)
+			if err != nil {
+				return ""
+			}
+			lines := strings.Split(strings.TrimSpace(raw), "\n")
+			if len(lines) > 160 {
+				lines = append(lines[:160], "… (diff truncated at 160 lines)")
+			}
+			return strings.Join(lines, "\n")
+		},
 		onComment: func(path, comment string) {
 			if m.panes.bottom != nil && m.panes.bottom.prompt() != nil {
 				m.panes.bottom.prompt().SetValue(fmt.Sprintf("Review feedback on %s: %s", path, comment))
