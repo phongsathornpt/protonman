@@ -28,7 +28,7 @@ import (
 
 const (
 	// PanelWidth is the default activity-bar width.
-	PanelWidth unit.Dp = 336
+	PanelWidth unit.Dp = 360
 	// compactHeaderBreakpoint collapses labeled header actions to icons so the
 	// terminal selector keeps usable width at the 280dp minimum panel size.
 	compactHeaderBreakpoint unit.Dp = 304

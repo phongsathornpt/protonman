@@ -17,6 +17,7 @@ import (
 	"gioui.org/op/paint"
 	"gioui.org/unit"
 	"gioui.org/widget"
+	"gioui.org/x/richtext"
 
 	conversationcomponent "github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/component/conversation"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/component/uikit"
@@ -160,19 +161,29 @@ const (
 	shimmerFrameInterval = 33 * time.Millisecond
 )
 
-// shimmerColor pulses between the quiet muted label tone and the foreground
-// tone. The reference uses a moving gradient clipped to the glyphs; Gio text
-// widgets paint a single brush, so a bounded sinusoidal pulse reproduces the
-// visible "thinking/live" shimmer while keeping shaping cheap.
-func (s *Shell) shimmerColor(now time.Time) color.NRGBA {
-	base := uikit.WithAlpha(s.theme.Colors.OnSurfaceVariant, 0.58)
-	highlight := s.theme.Colors.OnSurface
+// shimmerPhase returns a 0..1 sweep position for the moving gradient.
+func (s *Shell) shimmerPhase(now time.Time) float64 {
 	if now.IsZero() {
-		return highlight
+		return 0.5
 	}
-	phase := float64(now.UnixNano()%int64(shimmerPeriod)) / float64(shimmerPeriod)
-	wave := float32((math.Sin(phase*2*math.Pi) + 1) / 2)
-	return uikit.InterpolateColor(base, highlight, wave)
+	return float64(now.UnixNano()%int64(shimmerPeriod)) / float64(shimmerPeriod)
+}
+
+// shimmerColor returns the highlight color at a normalized string position.
+// The reference uses a moving CSS gradient clipped to glyphs; Gio shapes
+// individual spans, so per-rune span colors reproduce the same sweeping
+// highlight without a shader pass.
+func (s *Shell) shimmerColor(now time.Time, position float64) color.NRGBA {
+	base := uikit.WithAlpha(s.theme.Colors.OnSurfaceVariant, 0.55)
+	highlight := s.theme.Colors.OnSurface
+	center := -0.25 + s.shimmerPhase(now)*1.5
+	dist := math.Abs(position - center)
+	if dist >= 0.30 {
+		return base
+	}
+	t := 1 - dist/0.30
+	weight := t * t * (3 - 2*t)
+	return uikit.InterpolateColor(base, highlight, float32(weight))
 }
 
 func (s *Shell) requestShimmerFrame(gtx layout.Context) {
@@ -182,9 +193,35 @@ func (s *Shell) requestShimmerFrame(gtx layout.Context) {
 	gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(shimmerFrameInterval)})
 }
 
+func (s *Shell) shimmerSpans(now time.Time, value string, size unit.Sp, weight font.Weight) []richtext.SpanStyle {
+	runes := []rune(value)
+	if len(runes) > 72 {
+		runes = append(runes[:71], '…')
+	}
+	spans := make([]richtext.SpanStyle, 0, len(runes))
+	fontFace := s.theme.TextFont(weight)
+	count := len(runes)
+	for index, r := range runes {
+		position := 0.0
+		if count > 1 {
+			position = float64(index) / float64(count-1)
+		}
+		spans = append(spans, richtext.SpanStyle{
+			Font:    fontFace,
+			Size:    size,
+			Color:   s.shimmerColor(now, position),
+			Content: string(r),
+		})
+	}
+	return spans
+}
+
 func (s *Shell) layoutShimmerLabel(gtx layout.Context, value string, size unit.Sp, weight font.Weight, maxLines int) layout.Dimensions {
 	s.requestShimmerFrame(gtx)
-	return s.layoutLabel(gtx, value, size, weight, s.shimmerColor(gtx.Now), maxLines)
+	rich := richtext.Text(nil, s.theme.Material.Shaper, s.shimmerSpans(gtx.Now, value, size, weight)...)
+	rich.LineHeight = unit.Sp(float32(size) * 1.4)
+	rich.LineHeightScale = 1
+	return rich.Layout(gtx)
 }
 
 // layoutLeftBorderBlock renders a quiet 1dp vertical rule beside the given

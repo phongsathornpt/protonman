@@ -250,11 +250,11 @@ func newMarkdownRenderer(theme *Theme) *markdown.Renderer {
 	renderer.Config.DefaultFont = theme.TextFont(font.Normal)
 	renderer.Config.MonospaceFont = theme.MonoFont(font.Normal)
 	renderer.Config.DefaultSize = textChatBody
-	renderer.Config.H1Size = 24
-	renderer.Config.H2Size = 21
-	renderer.Config.H3Size = 19
-	renderer.Config.H4Size = 17
-	renderer.Config.H5Size = 16
+	renderer.Config.H1Size = 18
+	renderer.Config.H2Size = 16
+	renderer.Config.H3Size = 15
+	renderer.Config.H4Size = 15
+	renderer.Config.H5Size = 15
 	renderer.Config.H6Size = textChatBody
 	renderer.Config.DefaultColor = theme.Colors.OnSurface
 	renderer.Config.InteractiveColor = theme.Colors.Secondary
@@ -467,9 +467,6 @@ func (s *Shell) Layout(gtx layout.Context, snapshot controller.Snapshot) layout.
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return s.layoutTopBar(gtx, snapshot, windowWidth)
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return s.layoutGoalStrip(gtx, snapshot)
 			}),
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 				return s.layoutMainWithPanes(gtx, snapshot, windowWidth, panes)

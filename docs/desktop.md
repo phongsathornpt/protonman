@@ -138,9 +138,10 @@ and never persisted; session deletion and app shutdown terminate their process
 trees. The local terminal is separate from ACP reverse-request terminal
 handlers used by the agent.
 
-When the active session has a Goal, a slim goal strip appears below the
-workspace header with the goal text and TODO completion progress. The Goal is
-no longer repeated inside the composer.
+The active session's Goal and TODO progress are shown in the Overview
+inspector previews rather than as a separate strip under the workspace header,
+matching the Phase 1 reference layout. The Goal is not repeated inside the
+composer.
 
 ## Composer context
 

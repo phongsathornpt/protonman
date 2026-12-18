@@ -26,7 +26,7 @@ func TestResolvePaneLayoutDefaultsAndClamps(t *testing.T) {
 		prefSidebar, prefInspector   unit.Dp
 		wantSidebar, wantInspector   unit.Dp
 	}{
-		{name: "wide defaults", windowWidth: 1360, sidebarVisible: true, show: true, docked: true, wantSidebar: uikit.SidebarWidth, wantInspector: 336},
+		{name: "wide defaults", windowWidth: 1360, sidebarVisible: true, show: true, docked: true, wantSidebar: uikit.SidebarWidth, wantInspector: 360},
 		{name: "compact default", windowWidth: 800, sidebarVisible: true, wantSidebar: uikit.SidebarWidthCompact},
 		{name: "sidebar max clamp", windowWidth: 1360, sidebarVisible: true, prefSidebar: 500, wantSidebar: uikit.SidebarMaxWidth},
 		{name: "sidebar min clamp", windowWidth: 1360, sidebarVisible: true, prefSidebar: 80, wantSidebar: uikit.SidebarMinWidth},
@@ -102,7 +102,7 @@ func TestDraggingPaneSplittersResizesAndClamps(t *testing.T) {
 
 	// Drag the sidebar splitter right by 60px.
 	router.Queue(
-		pointer.Event{Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Kind: pointer.Press, Position: f32.Pt(260, 300)},
+		pointer.Event{Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Kind: pointer.Press, Position: f32.Pt(256, 300)},
 		pointer.Event{Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Kind: pointer.Move, Position: f32.Pt(320, 300)},
 		pointer.Event{Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Kind: pointer.Release, Position: f32.Pt(320, 300)},
 	)
@@ -125,7 +125,7 @@ func TestDraggingPaneSplittersResizesAndClamps(t *testing.T) {
 	render()
 
 	// The right splitter follows the inspector's left edge and clamps at its minimum.
-	inspectorEdge := float32(width - 336)
+	inspectorEdge := float32(width - 360)
 	router.Queue(
 		pointer.Event{Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Kind: pointer.Press, Position: f32.Pt(inspectorEdge, 300)},
 		pointer.Event{Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Kind: pointer.Move, Position: f32.Pt(100, 300)},
@@ -158,9 +158,9 @@ func TestDraggingSidebarSplitterAtHiDPI(t *testing.T) {
 		router.Frame(gtx.Ops)
 	}
 	render()
-	// The 260dp sidebar is 520px wide at 2x; an 80px drag adds 40dp.
+	// The 256dp sidebar is 512px wide at 2x; an 88px drag adds 44dp.
 	router.Queue(
-		pointer.Event{Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Kind: pointer.Press, Position: f32.Pt(520, 300)},
+		pointer.Event{Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Kind: pointer.Press, Position: f32.Pt(512, 300)},
 		pointer.Event{Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Kind: pointer.Move, Position: f32.Pt(600, 300)},
 		pointer.Event{Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Kind: pointer.Release, Position: f32.Pt(600, 300)},
 	)

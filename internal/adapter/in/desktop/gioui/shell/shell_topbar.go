@@ -41,7 +41,7 @@ func (s *Shell) layoutTopBar(gtx layout.Context, snapshot controller.Snapshot, w
 			height := gtx.Dp(topBarHeight)
 			gtx.Constraints.Min.Y = height
 			gtx.Constraints.Max.Y = height
-			paint.FillShape(gtx.Ops, s.theme.Colors.Surface, clip.Rect{Max: image.Pt(gtx.Constraints.Max.X, height)}.Op())
+			paint.FillShape(gtx.Ops, s.theme.Colors.SurfaceDim, clip.Rect{Max: image.Pt(gtx.Constraints.Max.X, height)}.Op())
 			return uikit.Inset{Top: topBarVerticalInset, Bottom: topBarVerticalInset, Left: leftInset, Right: topBarHorizontalInset}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				// The bar child has an exact 44dp height, so the inset leaves a
 				// tight 36dp minimum Y constraint. Stack drops the minimum for
@@ -85,22 +85,28 @@ func (s *Shell) layoutTopBar(gtx layout.Context, snapshot controller.Snapshot, w
 								workspace = "Workspace"
 							}
 						}
-						titleRows := []layout.FlexChild{
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return s.layoutFixedLineLabel(gtx, title, textLabelLarge, unit.Sp(18), font.SemiBold, s.theme.Colors.OnSurface, 1)
-							}),
-						}
+						// The reference titlebar uses a single-line breadcrumb:
+						// workspace / conversation title, centered with the trailing
+						// status and controls. Long names truncate rather than wrap.
+						crumbs := make([]layout.FlexChild, 0, 3)
 						if workspace != "" && !strings.EqualFold(strings.TrimSpace(workspace), strings.TrimSpace(title)) {
-							titleRows = append(titleRows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return s.layoutFixedLineLabel(gtx, workspace, textLabelSmall, unit.Sp(15), font.Normal, s.theme.Colors.OnSurfaceVariant, 1)
-							}))
+							workspace = compactInspectorText(workspace, 24)
+							crumbs = append(crumbs,
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									return s.layoutFixedLineLabel(gtx, workspace, textLabelMedium, unit.Sp(17), font.Normal, s.theme.Colors.OnSurfaceVariant, 1)
+								}),
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									return uikit.Inset{Left: 6, Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+										return s.layoutFixedLineLabel(gtx, "/", textLabelMedium, unit.Sp(17), font.Normal, uikit.WithAlpha(s.theme.Colors.OnSurfaceVariant, 0.7), 1)
+									})
+								}),
+							)
 						}
-						// Center the title block vertically as a group. Without the
-						// stack, a session with no workspace subtitle sits at the
-						// top edge of the flexed column instead of aligning with
-						// the connection status and header icons.
+						crumbs = append(crumbs, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+							return s.layoutFixedLineLabel(gtx, title, textLabelMedium, unit.Sp(17), font.Medium, s.theme.Colors.OnSurface, 1)
+						}))
 						return layout.Stack{Alignment: layout.W}.Layout(gtx, layout.Stacked(func(gtx layout.Context) layout.Dimensions {
-							return layout.Flex{Axis: layout.Vertical, Alignment: layout.Start}.Layout(gtx, titleRows...)
+							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, crumbs...)
 						}))
 					}))
 					children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {

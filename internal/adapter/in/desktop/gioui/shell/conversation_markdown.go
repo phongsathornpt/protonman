@@ -43,7 +43,7 @@ func (s *Shell) layoutMarkdown(gtx layout.Context, key conversationCacheKey, sou
 			cached = s.conversationCache[key]
 		} else {
 			monoFace := s.theme.MonoFont(font.Normal).Typeface
-			codeColor := uikit.InterpolateColor(s.theme.Colors.OnSurface, s.theme.Colors.Secondary, 0.55)
+			codeColor := s.theme.Colors.Primary
 			for index := range spans {
 				span := &spans[index]
 				span.Interactive = false
@@ -76,7 +76,7 @@ func (s *Shell) layoutMarkdown(gtx layout.Context, key conversationCacheKey, sou
 		return s.layoutLabel(gtx, source, textChatBody, font.Normal, fallback, 0)
 	}
 	rich := richtext.Text(nil, s.theme.Material.Shaper, cached.spans...)
-	rich.LineHeight = unit.Sp(28)
+	rich.LineHeight = unit.Sp(23)
 	rich.LineHeightScale = 1
 	return rich.Layout(gtx)
 }

@@ -42,7 +42,7 @@ type TranscriptChrome struct {
 func (c *Component) LayoutTranscript(gtx layout.Context, input TranscriptInput) layout.Dimensions {
 	session := input.Session
 	showScrollAffordance := func() bool {
-		return c.timeline.Position.BeforeEnd && len(session.Timeline) > 2 && input.JumpToBottom != nil
+		return c.timeline.Position.BeforeEnd && input.JumpToBottom != nil
 	}
 	return layout.Stack{Alignment: layout.S}.Layout(gtx,
 		layout.Stacked(func(gtx layout.Context) layout.Dimensions {

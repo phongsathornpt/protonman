@@ -297,6 +297,16 @@ func (c *Component) setActiveTabClean(tab int) {
 	c.list.Position = layout.Position{}
 }
 
+// settingsScrimColor matches the reference modal backdrop tone: a cool
+// near-black scrim at 46% for dark themes and a light 24% scrim for Latte.
+func settingsScrimColor(surface color.NRGBA) color.NRGBA {
+	luminance := 0.299*float32(surface.R) + 0.587*float32(surface.G) + 0.114*float32(surface.B)
+	if luminance >= 128 {
+		return color.NRGBA{A: 61}
+	}
+	return color.NRGBA{R: 8, G: 8, B: 16, A: 117}
+}
+
 func (c *Component) Layout(gtx layout.Context, input ViewInput) layout.Dimensions {
 	if !c.open {
 		return layout.Dimensions{}
@@ -316,7 +326,7 @@ func (c *Component) Layout(gtx layout.Context, input ViewInput) layout.Dimension
 
 	return layout.Stack{Alignment: layout.Center}.Layout(gtx,
 		layout.Expanded(func(gtx layout.Context) layout.Dimensions {
-			paint.FillShape(gtx.Ops, color.NRGBA{A: 160}, clip.Rect{Max: gtx.Constraints.Max}.Op())
+			paint.FillShape(gtx.Ops, settingsScrimColor(input.Chrome.Colors.Surface), clip.Rect{Max: gtx.Constraints.Max}.Op())
 			return c.scrim.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Dimensions{Size: gtx.Constraints.Max}
 			})

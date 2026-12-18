@@ -256,10 +256,21 @@ func TestCalloutCardRendersWithReferenceAccent(t *testing.T) {
 
 func TestShimmerPulseChangesOverTime(t *testing.T) {
 	view := New(NewTheme("mocha"), Bindings{})
-	first := view.shimmerColor(time.Unix(1, 0))
-	second := view.shimmerColor(time.Unix(1, 0).Add(800 * time.Millisecond))
+	first := view.shimmerColor(time.Unix(1, 0), 0.10)
+	second := view.shimmerColor(time.Unix(1, 0).Add(800*time.Millisecond), 0.10)
 	if first == second {
 		t.Fatalf("shimmer color did not change over time: %v", first)
+	}
+	spans := view.shimmerSpans(time.Unix(1, 0), "Thinking… 0:12", textLabelSmall, font.Normal)
+	varied := false
+	for i := 1; i < len(spans); i++ {
+		if spans[i].Color != spans[0].Color {
+			varied = true
+			break
+		}
+	}
+	if !varied {
+		t.Fatalf("shimmer spans = %#v, want a moving gradient across the label", spans)
 	}
 	gtx, _, _ := layoutTestContext(300, 40)
 	dims := view.layoutShimmerLabel(gtx, "Thinking… 0:12", textLabelSmall, font.Normal, 1)
