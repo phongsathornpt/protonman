@@ -142,6 +142,79 @@ func TestRightBarToggleAndPersistenceCallback(t *testing.T) {
 	}
 }
 
+func TestRightBarSnapshotPropagatesActiveTerminalID(t *testing.T) {
+	view := New(NewTheme("dark"), Bindings{})
+	session := desktopstate.SessionState{ID: "session-a", AgentID: controller.ProtonmanAgentID, ProjectID: "project"}
+	controllerSnapshot := rightBarTestSnapshot(nil, session)
+	controllerSnapshot.Terminals = []app.TerminalSnapshot{
+		{ID: "term-1", SessionID: session.ID, Title: "Terminal 1", Running: true},
+		{ID: "term-2", SessionID: session.ID, Title: "Terminal 2", Running: true},
+	}
+	controllerSnapshot.TerminalActiveID = "term-2"
+	got := view.rightBarSnapshot(session, controllerSnapshot)
+	if got.ActiveTerminalID != "term-2" {
+		t.Fatalf("snapshot active terminal = %q, want term-2", got.ActiveTerminalID)
+	}
+	if len(got.Terminals) != 2 {
+		t.Fatalf("snapshot terminals = %d, want 2", len(got.Terminals))
+	}
+}
+
+func TestRightBarToolProjectionCacheReusesAndInvalidatesByRevision(t *testing.T) {
+	view := New(NewTheme("dark"), Bindings{})
+	session := desktopstate.SessionState{
+		ID: "session-a", AgentID: controller.ProtonmanAgentID, ProjectID: "project",
+		Timeline: []desktopstate.TimelineItem{
+			{ID: "t1", Kind: desktopstate.TimelineTool, Title: "bash", Text: "first", Status: "in_progress", Rev: 1},
+		},
+	}
+	controllerSnapshot := rightBarTestSnapshot(nil, session)
+	first := view.rightBarSnapshot(session, controllerSnapshot)
+	if len(first.Tools) != 1 || first.Tools[0].Target != "first" || first.Tools[0].Status != "running" {
+		t.Fatalf("first projection = %+v", first.Tools)
+	}
+	if view.rightBarToolCache.Len() != 1 {
+		t.Fatalf("right bar tool cache entries = %d, want 1", view.rightBarToolCache.Len())
+	}
+	// Unchanged revision reuses the cached projection.
+	second := view.rightBarSnapshot(session, controllerSnapshot)
+	if second.Tools[0].Name != "bash" || second.Tools[0].Output != "first" {
+		t.Fatalf("second projection = %+v", second.Tools[0])
+	}
+	// Status change without a revision bump still invalidates.
+	session.Timeline[0].Status = "completed"
+	third := view.rightBarSnapshot(session, controllerSnapshot)
+	if third.Tools[0].Status != "completed" || third.Tools[0].StatusLabel != "Completed" {
+		t.Fatalf("status update projection = %+v", third.Tools[0])
+	}
+	// Content change bumps Rev and must rebuild output/target.
+	session.Timeline[0].Text = "second\nline"
+	session.Timeline[0].Rev = 2
+	fourth := view.rightBarSnapshot(session, controllerSnapshot)
+	if fourth.Tools[0].Target != "second" || fourth.Tools[0].Output != "second\nline" {
+		t.Fatalf("rev update projection = %+v", fourth.Tools[0])
+	}
+	// Unversioned items always rebuild instead of serving stale cached text.
+	unversioned := desktopstate.SessionState{
+		ID: "session-a", AgentID: controller.ProtonmanAgentID, ProjectID: "project",
+		Timeline: []desktopstate.TimelineItem{
+			{ID: "t2", Kind: desktopstate.TimelineTool, Title: "read", Text: "alpha", Status: "completed"},
+		},
+	}
+	before := view.rightBarSnapshot(unversioned, controllerSnapshot)
+	unversioned.Timeline[0].Text = "beta"
+	after := view.rightBarSnapshot(unversioned, controllerSnapshot)
+	if before.Tools[0].Target != "alpha" || after.Tools[0].Target != "beta" || after.Tools[0].Output != "beta" {
+		t.Fatalf("unversioned projection = before %+v after %+v", before.Tools[0], after.Tools[0])
+	}
+	// Switching sessions drops projections that may retain old output.
+	other := desktopstate.SessionState{ID: "session-b", AgentID: controller.ProtonmanAgentID, ProjectID: "project"}
+	view.syncRightBar(rightBarTestSnapshot(nil, other))
+	if view.rightBarToolCache.Len() != 0 {
+		t.Fatalf("session switch retained %d right bar projections", view.rightBarToolCache.Len())
+	}
+}
+
 func TestRightBarToolProjectionBuildsStatusDurationAndDiff(t *testing.T) {
 	view := New(NewTheme("dark"), Bindings{})
 	view.bind.SaveRightBarState = func(string, string, app.DesktopRightBarState) {}

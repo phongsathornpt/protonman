@@ -9,6 +9,7 @@ import (
 	"io"
 	"runtime"
 	"strings"
+	"unicode/utf8"
 
 	"gioui.org/font"
 	"gioui.org/io/clipboard"
@@ -90,6 +91,12 @@ func (c *Component) layoutTerminalView(gtx layout.Context, input ViewInput) layo
 	snapshot := input.Snapshot
 	term, hasTerm := c.activeTerminal(snapshot)
 	activeID := c.effectiveActiveTerminalID(snapshot)
+	if len(snapshot.Terminals) == 0 {
+		c.terminalSelectorOpen = false
+	}
+	if !hasTerm {
+		c.terminalActionsOpen = false
+	}
 	if activeID != c.terminal.viewID {
 		c.terminal.viewID = activeID
 		c.terminal.scrollY = 0
@@ -613,9 +620,6 @@ func rowCells(scrollback, viewport [][]app.TerminalCell, index int) []app.Termin
 
 func cellAt(cells []app.TerminalCell, col int) app.TerminalCell {
 	if col >= 0 && col < len(cells) {
-		if cells[col].Text == "" && cells[col].Wide == 2 {
-			return cells[col]
-		}
 		return cells[col]
 	}
 	return app.TerminalCell{Text: " "}
@@ -768,7 +772,6 @@ func (c *Component) handleTerminalInput(gtx layout.Context, input ViewInput, ter
 		return
 	}
 	filters := c.terminalKeyFilters()
-	allMods := key.ModCtrl | key.ModCommand | key.ModShift | key.ModAlt | key.ModSuper
 	for {
 		evt, ok := gtx.Event(filters...)
 		if !ok {
@@ -778,9 +781,22 @@ func (c *Component) handleTerminalInput(gtx layout.Context, input ViewInput, ter
 		if !ok || ke.State != key.Press {
 			continue
 		}
+		cmd := ke.Modifiers.Contain(key.ModCommand)
 		// App-level copy/paste: Cmd+C/V on macOS, Ctrl+Shift+C/V elsewhere.
-		if (runtime.GOOS == "darwin" && ke.Modifiers.Contain(key.ModCommand)) ||
-			(runtime.GOOS != "darwin" && ke.Modifiers.Contain(key.ModCtrl) && ke.Modifiers.Contain(key.ModShift)) {
+		if runtime.GOOS == "darwin" && cmd {
+			switch ke.Name {
+			case "C":
+				copyTerminalText(gtx, term.Screen)
+				continue
+			case "V":
+				gtx.Execute(clipboard.ReadCmd{Tag: &c.terminal.pasteTag})
+				continue
+			default:
+				// Leave other Cmd shortcuts on macOS to the shell/global actions.
+				continue
+			}
+		}
+		if runtime.GOOS != "darwin" && ke.Modifiers.Contain(key.ModCtrl) && ke.Modifiers.Contain(key.ModShift) {
 			switch ke.Name {
 			case "C":
 				copyTerminalText(gtx, term.Screen)
@@ -789,13 +805,6 @@ func (c *Component) handleTerminalInput(gtx layout.Context, input ViewInput, ter
 				gtx.Execute(clipboard.ReadCmd{Tag: &c.terminal.pasteTag})
 				continue
 			}
-			// Leave Cmd shortcuts on macOS to the shell/global actions.
-			if runtime.GOOS == "darwin" && ke.Modifiers.Contain(key.ModCommand) && ke.Name != "C" && ke.Name != "V" {
-				continue
-			}
-		}
-		if runtime.GOOS == "darwin" && ke.Modifiers.Contain(key.ModCommand) && ke.Name != "C" && ke.Name != "V" {
-			continue
 		}
 		if data, scroll, ok := terminalKeyBytes(ke); ok {
 			if scroll != 0 {
@@ -805,7 +814,6 @@ func (c *Component) handleTerminalInput(gtx layout.Context, input ViewInput, ter
 			}
 		}
 	}
-	_ = allMods
 }
 
 func (c *Component) scrollTerminal(term app.TerminalSnapshot, delta int) {
@@ -923,11 +931,14 @@ func terminalKeyBytes(ev key.Event) (data []byte, scroll int, ok bool) {
 	case key.NameF12:
 		return []byte("\x1b[24~"), 0, true
 	}
-	runes := []rune(string(ev.Name))
-	if len(runes) != 1 {
+	if ev.Name == "" {
 		return nil, 0, false
 	}
-	r := runes[0]
+	name := string(ev.Name)
+	r, size := utf8.DecodeRuneInString(name)
+	if size != len(name) || r == utf8.RuneError {
+		return nil, 0, false
+	}
 	if ctrl {
 		switch {
 		case r >= 'A' && r <= 'Z':
