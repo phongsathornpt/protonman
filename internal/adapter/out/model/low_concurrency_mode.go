@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -33,11 +34,19 @@ type lowConcurrencyRequest struct {
 }
 
 type lowConcurrencyController struct {
-	provider  string
-	policy    runtimepolicy.LowConcurrencyPolicy
-	admission chan struct{}
-	requests  chan *lowConcurrencyRequest
-	done      chan lowConcurrencyCompletion
+	provider   string
+	policy     runtimepolicy.LowConcurrencyPolicy
+	route      string
+	admission  chan struct{}
+	requests   chan *lowConcurrencyRequest
+	done       chan lowConcurrencyCompletion
+	retire     chan struct{}
+	retireOnce sync.Once
+	stopped    chan struct{}
+
+	// owners is the number of live lowConcurrencyModel wrappers sharing this
+	// controller. Guarded by lowConcurrencyControllers.
+	owners int
 }
 
 var lowConcurrencyControllers = struct {
@@ -49,11 +58,33 @@ func lowConcurrencyControllerFor(provider, route string, policy runtimepolicy.Lo
 	lowConcurrencyControllers.Lock()
 	defer lowConcurrencyControllers.Unlock()
 	if controller := lowConcurrencyControllers.byRoute[route]; controller != nil {
+		controller.owners++
 		return controller
 	}
 	controller := newLowConcurrencyController(provider, policy)
+	controller.route = route
+	controller.owners = 1
 	lowConcurrencyControllers.byRoute[route] = controller
 	return controller
+}
+
+func releaseLowConcurrencyController(controller *lowConcurrencyController) {
+	if controller == nil {
+		return
+	}
+	lowConcurrencyControllers.Lock()
+	defer lowConcurrencyControllers.Unlock()
+	if controller.owners <= 0 {
+		return
+	}
+	controller.owners--
+	if controller.owners > 0 {
+		return
+	}
+	if lowConcurrencyControllers.byRoute[controller.route] == controller {
+		delete(lowConcurrencyControllers.byRoute, controller.route)
+	}
+	controller.retireOnce.Do(func() { close(controller.retire) })
 }
 
 func newLowConcurrencyController(provider string, policy runtimepolicy.LowConcurrencyPolicy) *lowConcurrencyController {
@@ -63,6 +94,8 @@ func newLowConcurrencyController(provider string, policy runtimepolicy.LowConcur
 		admission: make(chan struct{}, policy.QueueCapacity),
 		requests:  make(chan *lowConcurrencyRequest),
 		done:      make(chan lowConcurrencyCompletion, policy.MaxConcurrency+1),
+		retire:    make(chan struct{}),
+		stopped:   make(chan struct{}),
 	}
 	go controller.run()
 	return controller
@@ -100,6 +133,7 @@ func (c *lowConcurrencyController) complete(completion lowConcurrencyCompletion)
 }
 
 func (c *lowConcurrencyController) run() {
+	defer close(c.stopped)
 	policy := c.policy
 	interval := policy.InitialInterval
 	limit := policy.MinConcurrency
@@ -108,9 +142,14 @@ func (c *lowConcurrencyController) run() {
 	var pending []*lowConcurrencyRequest
 	var nextDispatch time.Time
 	var blockedUntil time.Time
+	retired := false
+	retireC := c.retire
 
 	for {
 		pending = pruneLowConcurrencyRequests(pending, c.admission)
+		if retired && active == 0 && len(pending) == 0 {
+			return
+		}
 		now := time.Now()
 		readyAt := nextDispatch
 		if blockedUntil.After(readyAt) {
@@ -141,6 +180,9 @@ func (c *lowConcurrencyController) run() {
 		}
 
 		select {
+		case <-retireC:
+			retired = true
+			retireC = nil
 		case request := <-c.requests:
 			pending = append(pending, request)
 		case completion := <-c.done:
@@ -219,7 +261,10 @@ func withLowConcurrencyMode(base port.LanguageModel, provider, route string, pol
 	if base == nil {
 		return nil
 	}
-	return &lowConcurrencyModel{base: base, controller: lowConcurrencyControllerFor(provider, route, policy)}
+	controller := lowConcurrencyControllerFor(provider, route, policy)
+	model := &lowConcurrencyModel{base: base, controller: controller}
+	runtime.AddCleanup(model, releaseLowConcurrencyController, controller)
+	return model
 }
 
 func (m *lowConcurrencyModel) Provider() string { return m.base.Provider() }

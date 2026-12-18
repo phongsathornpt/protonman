@@ -17,6 +17,7 @@ import (
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/unit"
+	"gioui.org/widget"
 	"gioui.org/x/richtext"
 
 	"github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/controller"
@@ -349,6 +350,45 @@ func TestSyncConversationReleasesLargeMessageDisclosureState(t *testing.T) {
 	view.syncConversation(desktopstate.State{ActiveSessionID: "new-session"})
 	if len(view.conversationExpanded) != 0 || len(view.conversationPage) != 0 || len(view.conversationExpandButtons) != 0 {
 		t.Fatalf("session switch retained large-message disclosure state: expanded=%d pages=%d buttons=%d", len(view.conversationExpanded), len(view.conversationPage), len(view.conversationExpandButtons))
+	}
+}
+
+func TestSyncConversationReleasesSessionScopedCaches(t *testing.T) {
+	view := New(NewTheme("light"), Bindings{})
+	view.syncConversation(desktopstate.State{ActiveSessionID: "old-session"})
+	key := conversationCacheKey{sessionID: "old-session", itemID: "assistant", kind: desktopstate.TimelineAssistant}
+	view.conversationResponseCache[key] = conversationResponseCache{source: "response"}
+	view.conversationResponseBytes = 24
+	view.conversationResponseOrder = []conversationCacheKey{key}
+	view.conversationDescriptions.Put(key, descriptionCacheEntry{description: "description"})
+	view.numberedTextCache.Put(key, toolTextCacheEntry{rev: 1, plain: "text"})
+	view.conversationThinkingCache.Put(key, thinkingParseCacheEntry{rev: 1})
+	view.toolDiffCache.Put("tool-1", toolDiffCacheEntry{rev: 1})
+	view.activityExpanded = map[string]bool{"old-session:activity:1": true}
+	view.activityPageAll = map[string]bool{"old-session:activity:1": true}
+	view.activityButtons = map[string]*widget.Clickable{"old-session:activity:1": {}}
+	view.transcriptCache = transcriptRowsCache{
+		valid: true, sessionID: "old-session", rows: []transcriptRow{{kind: transcriptRowAssistant, index: 0}},
+	}
+
+	view.syncConversation(desktopstate.State{ActiveSessionID: "new-session"})
+
+	if len(view.conversationResponseCache) != 0 || view.conversationResponseBytes != 0 || len(view.conversationResponseOrder) != 0 {
+		t.Fatalf("session switch retained response cache: entries=%d bytes=%d order=%d",
+			len(view.conversationResponseCache), view.conversationResponseBytes, len(view.conversationResponseOrder))
+	}
+	if view.conversationDescriptions.Len() != 0 || view.numberedTextCache.Len() != 0 ||
+		view.conversationThinkingCache.Len() != 0 || view.toolDiffCache.Len() != 0 {
+		t.Fatalf("session switch retained bounded caches: descriptions=%d numbered=%d thinking=%d diff=%d",
+			view.conversationDescriptions.Len(), view.numberedTextCache.Len(),
+			view.conversationThinkingCache.Len(), view.toolDiffCache.Len())
+	}
+	if len(view.activityExpanded) != 0 || len(view.activityPageAll) != 0 || len(view.activityButtons) != 0 {
+		t.Fatalf("session switch retained activity state: expanded=%d pageAll=%d buttons=%d",
+			len(view.activityExpanded), len(view.activityPageAll), len(view.activityButtons))
+	}
+	if view.transcriptCache.valid || len(view.transcriptCache.rows) != 0 {
+		t.Fatalf("session switch retained transcript cache: %#v", view.transcriptCache)
 	}
 }
 
@@ -696,12 +736,22 @@ func TestSetThemeInvalidatesPaletteDependentCaches(t *testing.T) {
 	view.conversationResponseCache[responseKey] = conversationResponseCache{source: "response"}
 	view.conversationResponseOrder = []conversationCacheKey{responseKey}
 	view.conversationResponseBytes = 30
+	view.conversationDescriptions.Put(markdownKey, descriptionCacheEntry{description: "description"})
+	view.numberedTextCache.Put(codeKey, toolTextCacheEntry{rev: 1, plain: "text"})
+	view.conversationThinkingCache.Put(responseKey, thinkingParseCacheEntry{rev: 1})
+	view.toolDiffCache.Put("tool-1", toolDiffCacheEntry{rev: 1})
 
 	view.SetTheme(NewTheme("dark"))
 
 	if len(view.conversationCache) != 0 || len(view.conversationCodeCache) != 0 || len(view.conversationResponseCache) != 0 {
 		t.Fatalf("theme change retained palette-dependent cache entries: markdown=%d code=%d response=%d",
 			len(view.conversationCache), len(view.conversationCodeCache), len(view.conversationResponseCache))
+	}
+	if view.conversationDescriptions.Len() != 0 || view.numberedTextCache.Len() != 0 ||
+		view.conversationThinkingCache.Len() != 0 || view.toolDiffCache.Len() != 0 {
+		t.Fatalf("theme change retained derived caches: descriptions=%d numbered=%d thinking=%d diff=%d",
+			view.conversationDescriptions.Len(), view.numberedTextCache.Len(),
+			view.conversationThinkingCache.Len(), view.toolDiffCache.Len())
 	}
 	if view.conversationCacheBytes != 0 || view.conversationCodeCacheBytes != 0 || view.conversationResponseBytes != 0 {
 		t.Fatalf("theme change retained cache accounting: markdown=%d code=%d response=%d",

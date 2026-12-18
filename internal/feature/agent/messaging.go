@@ -46,20 +46,6 @@ func (i *messageInbox) accepts() bool {
 	return !i.closed
 }
 
-func (i *messageInbox) drain() []string {
-	if i == nil {
-		return nil
-	}
-	i.mu.Lock()
-	defer i.mu.Unlock()
-	if len(i.messages) == 0 {
-		return nil
-	}
-	out := append([]string(nil), i.messages...)
-	i.messages = nil
-	return out
-}
-
 func (i *messageInbox) drainOrClose() ([]string, bool) {
 	if i == nil {
 		return nil, true

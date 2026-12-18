@@ -105,6 +105,15 @@ type SnapshotCache struct {
 	value            Snapshot
 }
 
+// presentationTimelineCache retains the detached active-session timeline slice
+// last handed to a snapshot. Revisions that do not touch the timeline reuse it
+// instead of copying the full transcript slice on every snapshot rebuild.
+type presentationTimelineCache struct {
+	valid    bool
+	ref      desktopstate.SessionRef
+	timeline []desktopstate.TimelineItem
+}
+
 type controller struct {
 	ctx      context.Context
 	cancel   context.CancelFunc
@@ -148,7 +157,7 @@ type controller struct {
 	messageSequence         map[string]uint64
 	permissionWait          map[string]chan string
 	questionWait            map[string]chan desktopstate.QuestionResponse
-	compactionSummaries     map[string]string
+	compactionSummaries     map[string]compactionSummaryState
 	servicesMu              sync.Mutex
 	terminals               map[string]*desktopTerminal
 	terminalSeq             atomic.Uint64
@@ -183,8 +192,9 @@ type controller struct {
 	// timelineRevCounter mints unique TimelineItem Rev values (see
 	// TimelineItem.Rev). Unique-per-mutation counters (not per-item +1) keep
 	// history reloads collision-free against render caches.
-	timelineRevCounter uint64
-	snapshotCache      SnapshotCache
+	timelineRevCounter   uint64
+	snapshotCache        SnapshotCache
+	presentationTimeline presentationTimelineCache
 	// lastFreeOSMemoryNano debounces forced heap returns (startup settle and
 	// session-switch evictions): live heap is small (~53MB) but arena pages
 	// touched by startup transients otherwise stay resident for minutes.
@@ -548,6 +558,7 @@ func (c *controller) Close() {
 	}
 	c.closed = true
 	c.lifecycleMu.Unlock()
+	c.closeClientTerminals()
 	if c.userTerminals != nil {
 		c.userTerminals.CloseAll()
 	}
@@ -583,12 +594,34 @@ func (c *controller) Close() {
 		delete(c.historyLoads, sessionID)
 	}
 	for _, buffer := range c.messageStreamBuffers {
-		if buffer.timer != nil {
+		if buffer != nil && buffer.timer != nil {
 			buffer.timer.Stop()
 		}
 	}
 	clear(c.messageStreamBuffers)
 	clear(c.messageStreams)
+	clear(c.histories)
+	clear(c.historyStaging)
+	clear(c.historyStagingBytes)
+	clear(c.historyStagingTruncated)
+	clear(c.timelineBytes)
+	clear(c.messageSequence)
+	clear(c.permissionWait)
+	clear(c.questionWait)
+	clear(c.compactionSummaries)
+	clear(c.pendingElicitations)
+	clear(c.rightBarStates)
+	clear(c.terminalActive)
+	for index := range c.state.Sessions {
+		c.state.Sessions[index].Timeline = nil
+		c.state.Sessions[index].Subagents = nil
+	}
+	c.snapshotCache = SnapshotCache{}
+	c.invalidatePresentationTimelineLocked()
+	c.contextRefresh.reset()
+	c.memoryRefresh.reset()
+	c.runtimeRefresh.reset()
+	c.skillsRefresh.reset()
 	c.mu.Unlock()
 
 	c.bgTasks.Wait()
@@ -607,9 +640,15 @@ func (c *controller) Snapshot() Snapshot {
 		return c.snapshotCache.value
 	}
 	c.snapshotCache = SnapshotCache{}
+	var activeTimeline []desktopstate.TimelineItem
+	if index, ok := sessionIndex(c.state.Sessions, c.state.ActiveSessionID, c.state.ActiveAgentID); ok {
+		activeTimeline = c.presentationTimelineForLocked(&c.state.Sessions[index])
+	} else {
+		c.invalidatePresentationTimelineLocked()
+	}
 	activeStorageKey := desktopSessionStorageKey(c.state, desktopstate.SessionRef{AgentID: c.state.ActiveAgentID, SessionID: c.state.ActiveSessionID})
 	snapshot := Snapshot{
-		State:                 desktopstate.ClonePresentationState(c.state),
+		State:                 desktopstate.ClonePresentationStateWithActiveTimeline(c.state, activeTimeline),
 		Connection:            c.connection,
 		Status:                c.status,
 		CreatingSession:       c.creatingSession,
@@ -686,6 +725,67 @@ func (c *controller) setAgentAvailableModelsLocked(agentID string, models []stri
 	}
 }
 
+// presentationTimelineForLocked returns a detached timeline slice for the
+// active session. When the live timeline still matches the previously
+// detached copy, that immutable slice is shared with the new snapshot so
+// unrelated revisions do not recopy the transcript. Caller must hold c.mu.
+func (c *controller) presentationTimelineForLocked(live *desktopstate.SessionState) []desktopstate.TimelineItem {
+	if live == nil {
+		c.invalidatePresentationTimelineLocked()
+		return nil
+	}
+	ref := live.Ref()
+	if c.presentationTimeline.valid && c.presentationTimeline.ref == ref &&
+		sameTimelineItems(c.presentationTimeline.timeline, live.Timeline) {
+		return c.presentationTimeline.timeline
+	}
+	timeline := slices.Clone(live.Timeline)
+	c.presentationTimeline = presentationTimelineCache{valid: true, ref: ref, timeline: timeline}
+	return timeline
+}
+
+func (c *controller) invalidatePresentationTimelineLocked() {
+	c.presentationTimeline = presentationTimelineCache{}
+}
+
+func (c *controller) invalidatePresentationTimelineForSessionLocked(sessionID string) {
+	if c.presentationTimeline.valid && c.presentationTimeline.ref.SessionID == sessionID {
+		c.invalidatePresentationTimelineLocked()
+	}
+}
+
+// sameTimelineItems reports whether two timeline slices have identical content.
+// Rev-versioned items compare their unique mutation revision plus the fields
+// that do not participate in revision bumps; unversioned items fall back to
+// full structural equality.
+func sameTimelineItems(left, right []desktopstate.TimelineItem) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	for index := range left {
+		if !timelineItemsEqual(left[index], right[index]) {
+			return false
+		}
+	}
+	return true
+}
+
+func timelineItemsEqual(left, right desktopstate.TimelineItem) bool {
+	if left.Rev != 0 && right.Rev != 0 {
+		if left.Rev != right.Rev || left.ID != right.ID || left.Kind != right.Kind {
+			return false
+		}
+		return left.Streaming == right.Streaming &&
+			left.Historical == right.Historical &&
+			left.Title == right.Title &&
+			left.Status == right.Status &&
+			len(left.Text) == len(right.Text) &&
+			left.StartedAt.Equal(right.StartedAt) &&
+			left.FinishedAt.Equal(right.FinishedAt)
+	}
+	return left == right
+}
+
 // advanceSnapshotCacheForTimelineLocked reuses the cached presentation snapshot
 // when every revision bump since it was built was timeline-only for the given
 // session (delta equality between revision and timelineRevision). It
@@ -719,8 +819,10 @@ func (c *controller) advanceSnapshotCacheForTimelineLocked(sessionID string, age
 	// timeline-only bump sites mutate nothing else), so overlay just those
 	// onto the cached session, which was deep-cloned at build time.
 	nextSession := next.State.Sessions[index]
-	nextSession.Timeline = slices.Clone(live.Timeline)
-	nextSession.Subagents = slices.Clone(live.Subagents)
+	nextSession.Timeline = c.presentationTimelineForLocked(live)
+	if !slices.Equal(nextSession.Subagents, live.Subagents) {
+		nextSession.Subagents = slices.Clone(live.Subagents)
+	}
 	nextSession.HistoryTruncated = live.HistoryTruncated
 	next.State.Sessions[index] = nextSession
 	next.Revision = c.revision
@@ -742,7 +844,10 @@ func (c *controller) SelectSession(agentID, sessionID string) {
 }
 
 func (c *controller) SelectSessionForAgent(agentID, sessionID string) {
-	agentID = ProtonmanAgentID
+	agentID = strings.TrimSpace(agentID)
+	if agentID == "" {
+		agentID = ProtonmanAgentID
+	}
 	c.mu.Lock()
 	previousSessionID := c.state.ActiveSessionID
 	previousAgentID := c.state.ActiveAgentID
@@ -760,6 +865,9 @@ func (c *controller) SelectSessionForAgent(agentID, sessionID string) {
 	)
 	if previousSessionID != c.state.ActiveSessionID {
 		c.terminalError = ""
+	}
+	if previousSessionID != c.state.ActiveSessionID || previousAgentID != c.state.ActiveAgentID {
+		c.invalidatePresentationTimelineLocked()
 	}
 	c.revision++
 	c.snapshotCache = SnapshotCache{}
@@ -799,6 +907,9 @@ func (c *controller) SelectProject(projectID string) {
 		desktopstate.SessionRef{AgentID: activeAgentID, SessionID: activeSessionID},
 		desktopstate.SessionRef{AgentID: previousAgentID, SessionID: previousSessionID},
 	)
+	if previousSessionID != activeSessionID || previousAgentID != activeAgentID {
+		c.invalidatePresentationTimelineLocked()
+	}
 	c.revision++
 	c.snapshotCache = SnapshotCache{}
 	c.mu.Unlock()
@@ -905,17 +1016,12 @@ func (c *controller) DeleteSession(sessionID string, agentIDs ...string) {
 		c.state.ActiveAgentID = ProtonmanAgentID
 	}
 
-	if load, ok := c.historyLoads[storageKey]; ok {
-		load.cancel()
-		delete(c.historyLoads, storageKey)
+	c.cleanupDeletedSessionRuntimeLocked(sessionID, "", storageKey)
+	if activeSessionDeleted {
+		c.invalidatePresentationTimelineLocked()
+	} else {
+		c.invalidatePresentationTimelineForSessionLocked(sessionID)
 	}
-	delete(c.histories, storageKey)
-	delete(c.historyStaging, storageKey)
-	delete(c.historyStagingBytes, storageKey)
-	delete(c.historyStagingTruncated, storageKey)
-	delete(c.timelineBytes, storageKey)
-	delete(c.rightBarStates, storageKey)
-	delete(c.terminalActive, storageKey)
 
 	if c.preferences != nil {
 		snap := c.preferences.Snapshot()

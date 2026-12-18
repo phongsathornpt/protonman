@@ -43,11 +43,11 @@ func WrapLines(text string, width int) []string {
 				}
 			}
 			firstChunk = false
-			if widthWith(method, remaining) <= width {
+			cut, truncated := cutPrefixWidth(method, remaining, width)
+			if !truncated {
 				lines = append(lines, remaining)
 				break
 			}
-			cut := cutWith(method, remaining, 0, width)
 			if cut == "" {
 				// A zero-width escape sequence or grapheme should never make the
 				// loop spin forever.
@@ -86,6 +86,35 @@ func SafeWrappedLines(text string, width int) []string {
 		lines = append(lines, WrapLines(Sanitize(line), width)...)
 	}
 	return lines
+}
+
+// cutPrefixWidth measures and slices the longest prefix of text that fits in
+// width cells in a single forward pass. It reports whether the prefix was
+// truncated (that is, text is wider than width).
+func cutPrefixWidth(method ansi.Method, text string, width int) (string, bool) {
+	if width <= 0 {
+		return "", text != ""
+	}
+	if isPrintableASCII(text) {
+		if len(text) <= width {
+			return text, false
+		}
+		return text[:width], true
+	}
+	used := 0
+	keepEnd := 0
+	scanTerminalTokens(method, text, func(token string, tokenWidth int, end int) bool {
+		if tokenWidth > 0 && used+tokenWidth > width {
+			return false
+		}
+		used += tokenWidth
+		keepEnd = end
+		return true
+	})
+	if keepEnd >= len(text) {
+		return text, false
+	}
+	return text[:keepEnd], true
 }
 
 func firstGrapheme(method ansi.Method, text string) string {

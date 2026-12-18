@@ -6,6 +6,7 @@ import (
 	"image/color"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"gioui.org/font"
 	"gioui.org/unit"
@@ -198,9 +199,10 @@ var sqlKeywords = map[string]bool{
 }
 
 func ClassifyWord(word, lang string) TokenType {
-	lowerLang := strings.ToLower(lang)
-	lowerWord := strings.ToLower(word)
+	return classifyWordWithLang(word, strings.ToLower(lang))
+}
 
+func classifyWordWithLang(word, lowerLang string) TokenType {
 	switch lowerLang {
 	case "go", "golang":
 		if goKeywords[word] {
@@ -239,7 +241,7 @@ func ClassifyWord(word, lang string) TokenType {
 			return TokenKeyword
 		}
 	case "sql":
-		if sqlKeywords[lowerWord] {
+		if sqlKeywords[strings.ToLower(word)] {
 			return TokenKeyword
 		}
 	default:
@@ -271,83 +273,139 @@ func HasRunePrefix(runes []rune, index int, prefix []rune) bool {
 
 // TokenizeLine parses a single line of source code into syntax tokens.
 func TokenizeLine(line, lang string) []Token {
-	runes := []rune(line)
-	var tokens []Token
-	idx := 0
-	n := len(runes)
-
+	lowerLang := strings.ToLower(lang)
 	commentPrefix := "//"
-	switch strings.ToLower(lang) {
+	switch lowerLang {
 	case "python", "py", "bash", "sh", "shell", "zsh", "yaml", "yml", "toml", "dockerfile", "ruby", "rb", "perl":
 		commentPrefix = "#"
 	case "sql":
 		commentPrefix = "--"
 	}
-	commentRunes := []rune(commentPrefix)
 
+	tokens := make([]Token, 0, 8)
+	idx := 0
+	n := len(line)
 	for idx < n {
-		if unicode.IsSpace(runes[idx]) {
-			start := idx
-			for idx < n && unicode.IsSpace(runes[idx]) {
-				idx++
+		if line[idx] < utf8.RuneSelf {
+			if line[idx] == ' ' || line[idx] == '\t' || line[idx] == '\r' || line[idx] == '\n' || line[idx] == '\v' || line[idx] == '\f' {
+				start := idx
+				for idx < n {
+					c := line[idx]
+					if c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\v' || c == '\f' {
+						idx++
+						continue
+					}
+					if c < utf8.RuneSelf {
+						break
+					}
+					r, size := utf8.DecodeRuneInString(line[idx:])
+					if !unicode.IsSpace(r) {
+						break
+					}
+					idx += size
+				}
+				tokens = append(tokens, Token{Type: TokenPlain, Text: line[start:idx]})
+				continue
 			}
-			tokens = append(tokens, Token{Type: TokenPlain, Text: string(runes[start:idx])})
+		}
+		r, size := utf8.DecodeRuneInString(line[idx:])
+		if unicode.IsSpace(r) {
+			start := idx
+			for idx < n {
+				next, nextSize := utf8.DecodeRuneInString(line[idx:])
+				if !unicode.IsSpace(next) {
+					break
+				}
+				idx += nextSize
+			}
+			tokens = append(tokens, Token{Type: TokenPlain, Text: line[start:idx]})
 			continue
 		}
 
-		if HasRunePrefix(runes, idx, commentRunes) {
-			tokens = append(tokens, Token{Type: TokenComment, Text: string(runes[idx:])})
+		if strings.HasPrefix(line[idx:], commentPrefix) {
+			tokens = append(tokens, Token{Type: TokenComment, Text: line[idx:]})
 			break
 		}
 
-		if runes[idx] == '"' || runes[idx] == '\'' || runes[idx] == '`' {
-			quote := runes[idx]
+		if line[idx] == '"' || line[idx] == '\'' || line[idx] == '`' {
+			quote := line[idx]
 			start := idx
 			idx++
 			for idx < n {
-				if runes[idx] == '\\' && quote != '`' && idx+1 < n {
+				if line[idx] == '\\' && quote != '`' && idx+1 < n {
 					idx += 2
 					continue
 				}
-				if runes[idx] == quote {
+				if line[idx] == quote {
 					idx++
 					break
 				}
 				idx++
 			}
-			tokens = append(tokens, Token{Type: TokenString, Text: string(runes[start:idx])})
+			tokens = append(tokens, Token{Type: TokenString, Text: line[start:idx]})
 			continue
 		}
 
-		if unicode.IsDigit(runes[idx]) || (runes[idx] == '.' && idx+1 < n && unicode.IsDigit(runes[idx+1])) {
+		nextAfter := byte(0)
+		if idx+1 < n {
+			nextAfter = line[idx+1]
+		}
+		if unicode.IsDigit(r) || (r == '.' && unicode.IsDigit(rune(nextAfter))) {
 			start := idx
-			if runes[idx] == '0' && idx+1 < n && (runes[idx+1] == 'x' || runes[idx+1] == 'X') {
+			if r == '0' && idx+1 < n && (line[idx+1] == 'x' || line[idx+1] == 'X') {
 				idx += 2
-				for idx < n && (unicode.IsDigit(runes[idx]) || (runes[idx] >= 'a' && runes[idx] <= 'f') || (runes[idx] >= 'A' && runes[idx] <= 'F') || runes[idx] == '_') {
-					idx++
+				for idx < n {
+					c := line[idx]
+					if (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F') || c == '_' {
+						idx++
+						continue
+					}
+					break
 				}
 			} else {
-				for idx < n && (unicode.IsDigit(runes[idx]) || runes[idx] == '.' || runes[idx] == '_' || runes[idx] == 'e' || runes[idx] == 'E' || ((runes[idx] == '+' || runes[idx] == '-') && idx > 0 && (runes[idx-1] == 'e' || runes[idx-1] == 'E'))) {
-					idx++
+				for idx < n {
+					c := line[idx]
+					if c >= utf8.RuneSelf {
+						rr, rrSize := utf8.DecodeRuneInString(line[idx:])
+						if !unicode.IsDigit(rr) {
+							break
+						}
+						idx += rrSize
+						continue
+					}
+					if (c >= '0' && c <= '9') || c == '.' || c == '_' || c == 'e' || c == 'E' {
+						idx++
+						continue
+					}
+					if (c == '+' || c == '-') && idx > 0 && (line[idx-1] == 'e' || line[idx-1] == 'E') {
+						idx++
+						continue
+					}
+					break
 				}
 			}
-			tokens = append(tokens, Token{Type: TokenNumber, Text: string(runes[start:idx])})
+			tokens = append(tokens, Token{Type: TokenNumber, Text: line[start:idx]})
 			continue
 		}
 
-		if unicode.IsLetter(runes[idx]) || runes[idx] == '_' {
+		if unicode.IsLetter(r) || r == '_' {
 			start := idx
-			for idx < n && (unicode.IsLetter(runes[idx]) || unicode.IsDigit(runes[idx]) || runes[idx] == '_') {
-				idx++
+			idx += size
+			for idx < n {
+				next, nextSize := utf8.DecodeRuneInString(line[idx:])
+				if !unicode.IsLetter(next) && !unicode.IsDigit(next) && next != '_' {
+					break
+				}
+				idx += nextSize
 			}
-			word := string(runes[start:idx])
-			tokenType := ClassifyWord(word, lang)
+			word := line[start:idx]
+			tokenType := classifyWordWithLang(word, lowerLang)
 			tokens = append(tokens, Token{Type: tokenType, Text: word})
 			continue
 		}
 
 		if idx+1 < n {
-			two := string(runes[idx : idx+2])
+			two := line[idx : idx+2]
 			switch two {
 			case ":=", "==", "!=", "<=", ">=", "&&", "||", "->", "=>", "+=", "-=", "*=", "/=", "::", "??":
 				tokens = append(tokens, Token{Type: TokenOperator, Text: two})
@@ -356,8 +414,8 @@ func TokenizeLine(line, lang string) []Token {
 			}
 		}
 
-		tokens = append(tokens, Token{Type: TokenPlain, Text: string(runes[idx : idx+1])})
-		idx++
+		tokens = append(tokens, Token{Type: TokenPlain, Text: line[idx : idx+size]})
+		idx += size
 	}
 
 	return tokens

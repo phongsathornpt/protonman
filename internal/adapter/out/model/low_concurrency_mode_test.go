@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -205,6 +206,88 @@ func TestLowConcurrencyModeBacksOffAfterRateLimit(t *testing.T) {
 	}
 	if gap := starts[1].Sub(starts[0]); gap < 9*time.Millisecond {
 		t.Fatalf("post-rate-limit gap = %v, want about 10ms or more", gap)
+	}
+}
+
+func TestLowConcurrencyControllerRetiresWhenLastOwnerReleases(t *testing.T) {
+	route := "test|lifecycle|" + t.Name()
+	first := lowConcurrencyControllerFor("test", route, testLowConcurrencyPolicy())
+	second := lowConcurrencyControllerFor("test", route, testLowConcurrencyPolicy())
+	if first != second {
+		t.Fatal("same route did not share one controller")
+	}
+
+	releaseLowConcurrencyController(first)
+	lowConcurrencyControllers.Lock()
+	stillMapped := lowConcurrencyControllers.byRoute[route] == first
+	lowConcurrencyControllers.Unlock()
+	if !stillMapped {
+		t.Fatal("controller retired while another wrapper still owned it")
+	}
+
+	releaseLowConcurrencyController(second)
+	lowConcurrencyControllers.Lock()
+	_, mapped := lowConcurrencyControllers.byRoute[route]
+	lowConcurrencyControllers.Unlock()
+	if mapped {
+		t.Fatal("released controller remained in the route map")
+	}
+	select {
+	case <-first.stopped:
+	case <-time.After(time.Second):
+		t.Fatal("released controller goroutine did not exit")
+	}
+}
+
+func TestLowConcurrencyControllerRetiresAfterActiveStreamCompletes(t *testing.T) {
+	base := &lowConcurrencyBlockingModel{started: make(chan *lowConcurrencyBlockingStream, 1)}
+	controller := lowConcurrencyControllerFor("test", "test|active|"+t.Name(), testLowConcurrencyPolicy())
+	model := &lowConcurrencyModel{base: base, controller: controller}
+	stream, err := model.Stream(context.Background(), domain.Request{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	releaseLowConcurrencyController(controller)
+	select {
+	case <-controller.stopped:
+		t.Fatal("controller exited while a stream was still active")
+	case <-time.After(15 * time.Millisecond):
+	}
+	if err := stream.Close(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-controller.stopped:
+	case <-time.After(time.Second):
+		t.Fatal("controller goroutine did not exit after active stream finished")
+	}
+}
+
+func TestLowConcurrencyWrapperCleanupRetiresUnreferencedController(t *testing.T) {
+	route := "test|wrapper-cleanup|" + t.Name()
+	controller := func() *lowConcurrencyController {
+		model := withLowConcurrencyMode(&lowConcurrencySequenceModel{}, "test", route, testLowConcurrencyPolicy())
+		return model.(*lowConcurrencyModel).controller
+	}()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		runtime.GC()
+		lowConcurrencyControllers.Lock()
+		_, mapped := lowConcurrencyControllers.byRoute[route]
+		lowConcurrencyControllers.Unlock()
+		if !mapped {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("garbage-collected wrapper did not retire its controller route")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	select {
+	case <-controller.stopped:
+	case <-time.After(time.Second):
+		t.Fatal("cleanup did not stop the controller goroutine")
 	}
 }
 

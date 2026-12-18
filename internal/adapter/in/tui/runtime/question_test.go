@@ -536,8 +536,7 @@ func TestBubbleModelQuestionModalRecommendedFirstAndOtherNumber(t *testing.T) {
 		updated, _ = m.Update(testText(string(ch)))
 		m = updated.(*bubbleModel)
 	}
-	updated, _ = m.Update(testKey(tea.KeyEnter))
-	m = updated.(*bubbleModel)
+	_, _ = m.Update(testKey(tea.KeyEnter))
 	select {
 	case res := <-responseCh2:
 		if res.Response.Answer != "custom" {

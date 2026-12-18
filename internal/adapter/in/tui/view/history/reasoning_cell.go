@@ -26,6 +26,11 @@ type ReasoningCell struct {
 	streamText    string
 	streamActive  bool
 	renderCache   reasoningRenderCache
+
+	completedBodyValid   bool
+	completedBodyWidth   int
+	completedBodyContent string
+	completedBody        []string
 }
 
 // reasoningRenderCache memoizes the streaming render: completed content
@@ -72,6 +77,10 @@ func (c *ReasoningCell) releaseRenderCache() {
 		return
 	}
 	c.renderCache = reasoningRenderCache{}
+	c.completedBodyValid = false
+	c.completedBodyWidth = 0
+	c.completedBodyContent = ""
+	c.completedBody = nil
 }
 
 func (ReasoningCell) Kind() HistoryCellKind { return HistoryCellReasoning }
@@ -145,18 +154,28 @@ func (c *ReasoningCell) RenderWidth(width int) []string {
 		return out
 	}
 
+	if c.completedBodyValid && c.completedBodyWidth == width && c.completedBodyContent == c.Content {
+		return append(out, c.completedBody...)
+	}
 	// Render expanded content with subtle border
 	content := strings.TrimSpace(c.Content)
+	body := make([]string, 0, strings.Count(content, "\n")+1)
+	border := tuistyle.DiffFrameStyle.Render("  │ ")
+	emptyBorder := tuistyle.DiffFrameStyle.Render("  │")
 	for _, line := range strings.Split(content, "\n") {
 		if strings.TrimSpace(line) == "" {
-			out = append(out, tuistyle.DiffFrameStyle.Render("  │"))
+			body = append(body, emptyBorder)
 			continue
 		}
 		for _, wrapped := range safeWrappedLines(line, max(1, width-4)) {
-			border := tuistyle.DiffFrameStyle.Render("  │ ")
-			out = append(out, border+tuistyle.ThoughtBodyStyle.Render(wrapped))
+			body = append(body, border+tuistyle.ThoughtBodyStyle.Render(wrapped))
 		}
 	}
+	c.completedBodyValid = true
+	c.completedBodyWidth = width
+	c.completedBodyContent = c.Content
+	c.completedBody = body
+	out = append(out, body...)
 	return out
 }
 

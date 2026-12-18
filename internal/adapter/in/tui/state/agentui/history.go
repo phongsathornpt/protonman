@@ -27,6 +27,14 @@ type Tracker struct {
 	pendingActions map[string]string
 }
 
+// Reset releases pending call state when the owning conversation or session
+// is replaced; those call IDs can no longer be completed in the new context.
+func (t *Tracker) Reset() {
+	t.pendingRuns = nil
+	t.pendingOps = nil
+	t.pendingActions = nil
+}
+
 func (t *Tracker) RememberRun(call tool.Call) {
 	if t.pendingRuns == nil {
 		t.pendingRuns = make(map[string]PendingRun)

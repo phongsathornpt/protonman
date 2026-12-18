@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -361,6 +362,119 @@ func TestSnapshotCacheTimelineAdvanceRejectsUnrelatedRevision(t *testing.T) {
 	controller.mu.Unlock()
 	if advanced {
 		t.Fatal("timeline cache advanced across unrelated controller revisions")
+	}
+}
+
+func TestSnapshotReusesUnchangedActiveTimelineAcrossUnrelatedRevisions(t *testing.T) {
+	controller := newTestController()
+	timeline := make([]desktopstate.TimelineItem, 1024)
+	for index := range timeline {
+		timeline[index] = desktopstate.TimelineItem{
+			Kind: desktopstate.TimelineAssistant,
+			ID:   "item-" + strconv.Itoa(index),
+			Rev:  uint64(index + 1),
+			Text: "payload " + strconv.Itoa(index),
+		}
+	}
+	controller.state.Sessions[0].Timeline = timeline
+	controller.revision = 1
+	first := controller.Snapshot()
+
+	controller.mu.Lock()
+	controller.state.Sessions[0].Title = "Renamed"
+	controller.revision++
+	controller.mu.Unlock()
+	second := controller.Snapshot()
+
+	if second.Revision == first.Revision || second.State.Sessions[0].Title != "Renamed" {
+		t.Fatalf("unrelated revision did not rebuild snapshot: revision=%d title=%q", second.Revision, second.State.Sessions[0].Title)
+	}
+	if len(second.State.Sessions[0].Timeline) != len(timeline) {
+		t.Fatalf("timeline length = %d, want %d", len(second.State.Sessions[0].Timeline), len(timeline))
+	}
+	if &first.State.Sessions[0].Timeline[0] != &second.State.Sessions[0].Timeline[0] {
+		t.Fatal("unchanged active timeline was recopied across unrelated revision")
+	}
+
+	controller.mu.Lock()
+	controller.state.Sessions[0].Timeline[0].Text = "updated"
+	controller.state.Sessions[0].Timeline[0].Rev++
+	controller.revision++
+	controller.timelineRevision++
+	controller.mu.Unlock()
+	third := controller.Snapshot()
+
+	if got := third.State.Sessions[0].Timeline[0].Text; got != "updated" {
+		t.Fatalf("changed timeline snapshot text = %q, want updated", got)
+	}
+	if got := second.State.Sessions[0].Timeline[0].Text; got != "payload 0" {
+		t.Fatalf("prior snapshot was mutated by timeline rebuild: %q", got)
+	}
+	if &third.State.Sessions[0].Timeline[0] == &second.State.Sessions[0].Timeline[0] {
+		t.Fatal("changed timeline reused previous snapshot backing")
+	}
+}
+
+func TestSnapshotCacheTimelineAdvanceSharesUnchangedTimeline(t *testing.T) {
+	controller := newTestController()
+	controller.state.Sessions[0].Timeline = []desktopstate.TimelineItem{{
+		Kind: desktopstate.TimelineAssistant, ID: "item", Rev: 7, Text: "stable",
+	}}
+	controller.revision = 1
+	prior := controller.Snapshot()
+
+	controller.mu.Lock()
+	controller.state.Sessions[0].Subagents = append(controller.state.Sessions[0].Subagents, desktopstate.SubagentState{ID: "child"})
+	controller.state.Sessions[0].HistoryTruncated = true
+	controller.revision++
+	controller.timelineRevision++
+	if !controller.advanceSnapshotCacheForTimelineLocked("session-1") {
+		controller.mu.Unlock()
+		t.Fatal("timeline-only revision did not advance the snapshot cache")
+	}
+	controller.mu.Unlock()
+
+	current := controller.Snapshot()
+	if &prior.State.Sessions[0].Timeline[0] != &current.State.Sessions[0].Timeline[0] {
+		t.Fatal("advance recopied an unchanged timeline")
+	}
+	if len(current.State.Sessions[0].Subagents) != 1 || current.State.Sessions[0].Subagents[0].ID != "child" {
+		t.Fatalf("current subagents = %#v", current.State.Sessions[0].Subagents)
+	}
+	if len(prior.State.Sessions[0].Subagents) != 0 || prior.State.Sessions[0].HistoryTruncated {
+		t.Fatal("advance mutated prior snapshot metadata")
+	}
+}
+
+func TestStreamFlushSnapshotsStayImmutableAcrossSuccessiveFlushes(t *testing.T) {
+	controller := newTestController()
+	controller.state.Sessions[0].Timeline = []desktopstate.TimelineItem{{
+		ID: "assistant-1", Kind: desktopstate.TimelineAssistant, Text: "before",
+	}}
+	controller.revision = 1
+	prior := controller.Snapshot()
+
+	key := messageStreamKey{sessionID: "session-1", kind: "agent_message_chunk"}
+	buffer := &messageStreamBuffer{sessionID: key.sessionID, itemID: "assistant-1", kind: desktopstate.TimelineAssistant}
+	controller.messageStreamBuffers[key] = buffer
+	buffer.text.WriteString("after-1")
+	controller.flushMessageStream(key, buffer)
+	first := controller.Snapshot()
+
+	buffer.text.WriteString("")
+	buffer.text.Reset()
+	buffer.text.WriteString("after-2")
+	controller.flushMessageStream(key, buffer)
+	second := controller.Snapshot()
+
+	if got := first.State.Sessions[0].Timeline[0].Text; got != "after-1" {
+		t.Fatalf("first flush snapshot mutated to %q", got)
+	}
+	if got := prior.State.Sessions[0].Timeline[0].Text; got != "before" {
+		t.Fatalf("initial snapshot mutated to %q", got)
+	}
+	if got := second.State.Sessions[0].Timeline[0].Text; got != "after-2" {
+		t.Fatalf("second flush snapshot text = %q, want after-2", got)
 	}
 }
 

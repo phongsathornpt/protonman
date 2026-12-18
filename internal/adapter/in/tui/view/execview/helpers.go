@@ -8,7 +8,11 @@ import (
 )
 
 func nonEmptyExecLines(value string) []string {
-	raw := strings.Split(strings.TrimSpace(value), "\n")
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" {
+		return nil
+	}
+	raw := strings.Split(trimmed, "\n")
 	out := make([]string, 0, len(raw))
 	for _, line := range raw {
 		line = strings.TrimRight(line, " \t")

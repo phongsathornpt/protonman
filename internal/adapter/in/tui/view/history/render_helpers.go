@@ -8,6 +8,12 @@ import (
 )
 
 func rawTextLines(text string) []string {
+	if strings.IndexByte(text, '\n') < 0 {
+		if text == "" {
+			return nil
+		}
+		return []string{sanitizeBubbleText(text)}
+	}
 	text = strings.TrimRight(text, "\n")
 	if text == "" {
 		return nil
@@ -20,6 +26,12 @@ func rawTextLines(text string) []string {
 }
 
 func safeWrappedLines(text string, width int) []string {
+	if strings.IndexByte(text, '\n') < 0 && strings.IndexByte(text, '\r') < 0 {
+		if text == "" {
+			return nil
+		}
+		return wrapLines(sanitizeBubbleText(text), width)
+	}
 	text = strings.TrimRight(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
 	if text == "" {
 		return nil
@@ -32,6 +44,12 @@ func safeWrappedLines(text string, width int) []string {
 }
 
 func wrapStyledLines(styledText string, width int) []string {
+	if strings.IndexByte(styledText, '\n') < 0 && strings.IndexByte(styledText, '\r') < 0 {
+		if styledText == "" {
+			return nil
+		}
+		return wrapLines(styledText, width)
+	}
 	styledText = strings.TrimRight(strings.ReplaceAll(styledText, "\r\n", "\n"), "\n")
 	if styledText == "" {
 		return nil

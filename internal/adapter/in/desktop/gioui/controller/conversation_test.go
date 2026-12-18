@@ -18,6 +18,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/phongsathornpt/protonman/internal/adapter/out/acpclient"
+	"github.com/phongsathornpt/protonman/internal/app"
 	"github.com/phongsathornpt/protonman/internal/base/envconfig"
 	desktopstate "github.com/phongsathornpt/protonman/internal/feature/desktop"
 )
@@ -1329,5 +1330,268 @@ func TestInspectorRefreshSkipsWhileSessionHistoryLoads(t *testing.T) {
 
 	if controller.contextRefresh != nil || controller.memoryRefresh != nil || controller.runtimeRefresh != nil || controller.skillsRefresh != nil {
 		t.Fatal("inspector refresh trackers were started while session history was still loading")
+	}
+}
+
+func TestControllerCloseReleasesRuntimeStateAndClientTerminals(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	controller := newTestController()
+	controller.ctx = ctx
+	controller.cancel = cancel
+	controller.state.Sessions = append(controller.state.Sessions, desktopstate.SessionState{ID: "session-2", AgentID: ProtonmanAgentID})
+	controller.state.Sessions[0].Timeline = []desktopstate.TimelineItem{{ID: "live", Text: "payload"}}
+	controller.state.Sessions[0].Subagents = []desktopstate.SubagentState{{ID: "sub-1"}}
+	controller.histories["session-1"] = HistoryStateLoaded
+	controller.historyStaging["session-1"] = []desktopstate.Event{{Kind: desktopstate.EventTimelineAppended}}
+	controller.historyStagingBytes["session-1"] = 64
+	controller.historyStagingTruncated["session-1"] = true
+	controller.timelineBytes["session-1"] = 128
+	controller.messageSequence["session-1"] = 7
+	streamKey := messageStreamKey{sessionID: "session-1", kind: "agent_message_chunk"}
+	controller.messageStreams[streamKey] = "item-1"
+	controller.messageStreamBuffers[streamKey] = &messageStreamBuffer{itemID: "item-1", timer: time.NewTimer(time.Hour)}
+	controller.permissionWait["perm-1"] = make(chan string, 1)
+	controller.questionWait = map[string]chan desktopstate.QuestionResponse{"q-1": make(chan desktopstate.QuestionResponse, 1)}
+	controller.compactionSummaries = map[string]compactionSummaryState{"compaction-1": {sessionID: "session-1", text: "summary"}}
+	controller.pendingElicitations = map[string]pendingElicitation{"elicit-1": {sessionID: "session-1", itemID: "item-1"}}
+	controller.rightBarStates = map[string]app.DesktopRightBarState{"session-1": {}}
+	controller.terminalActive = map[string]string{"session-1": "term-1"}
+	controller.terminals = map[string]*desktopTerminal{"term-1": {sessionID: "session-1"}}
+	loadCtx, cancelLoad := context.WithCancel(context.Background())
+	controller.historyLoads = map[string]*sessionHistoryLoad{"session-1": {cancel: cancelLoad}}
+	controller.contextRefresh = newSessionRefreshTracker(time.Minute)
+	controller.contextRefresh.begin("session-1", true, time.Now())
+	controller.snapshotCache = SnapshotCache{valid: true, revision: 1}
+
+	controller.Close()
+
+	controller.servicesMu.Lock()
+	terminals := controller.terminals
+	controller.servicesMu.Unlock()
+	if terminals != nil {
+		t.Fatalf("Close retained client terminals: %#v", terminals)
+	}
+	if len(controller.histories) != 0 || len(controller.historyStaging) != 0 || len(controller.historyStagingBytes) != 0 || len(controller.historyStagingTruncated) != 0 || len(controller.timelineBytes) != 0 {
+		t.Fatal("Close retained session history state")
+	}
+	if len(controller.historyLoads) != 0 {
+		t.Fatal("Close retained history loads")
+	}
+	select {
+	case <-loadCtx.Done():
+	default:
+		t.Fatal("Close did not cancel history load context")
+	}
+	if len(controller.messageStreams) != 0 || len(controller.messageStreamBuffers) != 0 || len(controller.messageSequence) != 0 {
+		t.Fatal("Close retained message stream state")
+	}
+	if len(controller.permissionWait) != 0 || len(controller.questionWait) != 0 || len(controller.compactionSummaries) != 0 || len(controller.pendingElicitations) != 0 {
+		t.Fatal("Close retained pending protocol state")
+	}
+	if len(controller.rightBarStates) != 0 || len(controller.terminalActive) != 0 {
+		t.Fatal("Close retained per-session UI state")
+	}
+	for _, session := range controller.state.Sessions {
+		if len(session.Timeline) != 0 || len(session.Subagents) != 0 {
+			t.Fatalf("Close retained session content for %q", session.ID)
+		}
+	}
+	if controller.snapshotCache.valid {
+		t.Fatal("Close retained snapshot cache")
+	}
+	controller.contextRefresh.mu.Lock()
+	refreshEntries := len(controller.contextRefresh.last) + len(controller.contextRefresh.inFlight)
+	controller.contextRefresh.mu.Unlock()
+	if refreshEntries != 0 {
+		t.Fatal("Close retained refresh tracker state")
+	}
+	if snap := controller.Snapshot(); snap.Status != "Connected" {
+		t.Fatalf("Snapshot after Close status = %q, want Connected", snap.Status)
+	}
+}
+
+func TestDeleteSessionReleasesTransientRuntimeState(t *testing.T) {
+	controller := newTestController()
+	controller.state.Sessions = append(controller.state.Sessions, desktopstate.SessionState{ID: "session-2", AgentID: ProtonmanAgentID, Status: desktopstate.TaskIdle})
+	controller.state.ActiveSessionID = "session-2"
+	controller.histories["session-1"] = HistoryStateLoaded
+	controller.histories["session-2"] = HistoryStateLoaded
+	controller.historyStaging["session-1"] = []desktopstate.Event{{Kind: desktopstate.EventTimelineAppended}}
+	controller.historyStaging["session-2"] = []desktopstate.Event{{Kind: desktopstate.EventTimelineAppended}}
+	controller.historyStagingBytes["session-1"] = 64
+	controller.historyStagingBytes["session-2"] = 32
+	controller.historyStagingTruncated["session-1"] = true
+	controller.historyStagingTruncated["session-2"] = false
+	controller.timelineBytes["session-1"] = 128
+	controller.timelineBytes["session-2"] = 256
+	load1Ctx, cancelLoad1 := context.WithCancel(context.Background())
+	load2Ctx, cancelLoad2 := context.WithCancel(context.Background())
+	defer cancelLoad2()
+	controller.historyLoads = map[string]*sessionHistoryLoad{
+		"session-1": {cancel: cancelLoad1},
+		"session-2": {cancel: cancelLoad2},
+	}
+	controller.messageSequence["session-1"] = 1
+	controller.messageSequence["session-2"] = 2
+	stream1Key := messageStreamKey{sessionID: "session-1", kind: "agent_message_chunk"}
+	stream2Key := messageStreamKey{sessionID: "session-2", kind: "agent_message_chunk"}
+	controller.messageStreams[stream1Key] = "item-1"
+	controller.messageStreams[stream2Key] = "item-2"
+	controller.messageStreamBuffers[stream1Key] = &messageStreamBuffer{itemID: "item-1", timer: time.NewTimer(time.Hour)}
+	controller.messageStreamBuffers[stream2Key] = &messageStreamBuffer{itemID: "item-2"}
+	controller.compactionSummaries = map[string]compactionSummaryState{
+		"compaction-1": {sessionID: "session-1", text: "gone"},
+		"compaction-2": {sessionID: "session-2", text: "kept"},
+	}
+	controller.pendingElicitations = map[string]pendingElicitation{
+		"elicitation-1": {sessionID: "session-1", itemID: "item-1"},
+		"elicitation-2": {sessionID: "session-2", itemID: "item-2"},
+	}
+	controller.rightBarStates = map[string]app.DesktopRightBarState{"session-1": {}, "session-2": {}}
+	controller.terminalActive = map[string]string{"session-1": "term-1", "session-2": "term-2"}
+	controller.servicesMu.Lock()
+	controller.terminals = map[string]*desktopTerminal{
+		"term-1": {sessionID: "session-1"},
+		"term-2": {sessionID: "session-2"},
+	}
+	controller.servicesMu.Unlock()
+	permissionGone := make(chan string, 1)
+	permissionKept := make(chan string, 1)
+	controller.state.PermissionInbox = []desktopstate.PermissionRequest{
+		{RequestID: "perm-1", AgentID: ProtonmanAgentID, SessionID: "session-1"},
+		{RequestID: "perm-2", AgentID: ProtonmanAgentID, SessionID: "session-2"},
+	}
+	controller.permissionWait["perm-1"] = permissionGone
+	controller.permissionWait["perm-2"] = permissionKept
+	questionGone := make(chan desktopstate.QuestionResponse, 1)
+	questionKept := make(chan desktopstate.QuestionResponse, 1)
+	controller.questionWait = map[string]chan desktopstate.QuestionResponse{
+		"q-1": questionGone,
+		"q-2": questionKept,
+	}
+	controller.state.QuestionInbox = []desktopstate.QuestionRequest{
+		{RequestID: "q-1", AgentID: ProtonmanAgentID, SessionID: "session-1"},
+		{RequestID: "q-2", AgentID: ProtonmanAgentID, SessionID: "session-2"},
+	}
+
+	controller.DeleteSession("session-1")
+
+	if len(controller.state.Sessions) != 1 || controller.state.Sessions[0].ID != "session-2" {
+		t.Fatalf("sessions after delete = %#v", controller.state.Sessions)
+	}
+	if _, ok := controller.histories["session-1"]; ok {
+		t.Fatal("deleted session history state was retained")
+	}
+	if controller.histories["session-2"] != HistoryStateLoaded {
+		t.Fatal("live session history state was pruned")
+	}
+	if _, ok := controller.historyStaging["session-1"]; ok {
+		t.Fatal("deleted session staged events were retained")
+	}
+	if _, ok := controller.historyStaging["session-2"]; !ok {
+		t.Fatal("live session staged events were pruned")
+	}
+	for _, m := range []struct {
+		name string
+		m    map[string]int
+	}{
+		{"historyStagingBytes", controller.historyStagingBytes},
+		{"timelineBytes", controller.timelineBytes},
+	} {
+		if _, ok := m.m["session-1"]; ok {
+			t.Fatalf("deleted session %s was retained", m.name)
+		}
+		if _, ok := m.m["session-2"]; !ok {
+			t.Fatalf("live session %s was pruned", m.name)
+		}
+	}
+	if _, ok := controller.historyStagingTruncated["session-1"]; ok {
+		t.Fatal("deleted session truncation flag was retained")
+	}
+	if _, ok := controller.historyLoads["session-1"]; ok {
+		t.Fatal("deleted session history load was retained")
+	}
+	if _, ok := controller.historyLoads["session-2"]; !ok {
+		t.Fatal("live session history load was pruned")
+	}
+	select {
+	case <-load1Ctx.Done():
+	default:
+		t.Fatal("deleted session history load was not cancelled")
+	}
+	select {
+	case <-load2Ctx.Done():
+		t.Fatal("live session history load was cancelled")
+	default:
+	}
+	if _, ok := controller.messageSequence["session-1"]; ok {
+		t.Fatal("deleted session sequence was retained")
+	}
+	if controller.messageSequence["session-2"] != 2 {
+		t.Fatalf("live session sequence = %d, want 2", controller.messageSequence["session-2"])
+	}
+	if _, ok := controller.messageStreams[stream1Key]; ok {
+		t.Fatal("deleted session stream was retained")
+	}
+	if _, ok := controller.messageStreams[stream2Key]; !ok {
+		t.Fatal("live session stream was pruned")
+	}
+	if _, ok := controller.messageStreamBuffers[stream1Key]; ok {
+		t.Fatal("deleted session stream buffer was retained")
+	}
+	if _, ok := controller.messageStreamBuffers[stream2Key]; !ok {
+		t.Fatal("live session stream buffer was pruned")
+	}
+	if _, ok := controller.compactionSummaries["compaction-1"]; ok {
+		t.Fatal("deleted session compaction summary was retained")
+	}
+	if _, ok := controller.compactionSummaries["compaction-2"]; !ok {
+		t.Fatal("live session compaction summary was pruned")
+	}
+	if _, ok := controller.pendingElicitations["elicitation-1"]; ok {
+		t.Fatal("deleted session elicitation was retained")
+	}
+	if _, ok := controller.pendingElicitations["elicitation-2"]; !ok {
+		t.Fatal("live session elicitation was pruned")
+	}
+	if _, ok := controller.rightBarStates["session-1"]; ok {
+		t.Fatal("deleted session right bar state was retained")
+	}
+	if _, ok := controller.rightBarStates["session-2"]; !ok {
+		t.Fatal("live session right bar state was pruned")
+	}
+	if _, ok := controller.terminalActive["session-1"]; ok {
+		t.Fatal("deleted session terminal state was retained")
+	}
+	if _, ok := controller.terminalActive["session-2"]; !ok {
+		t.Fatal("live session terminal state was pruned")
+	}
+	controller.servicesMu.Lock()
+	_, term1Exists := controller.terminals["term-1"]
+	_, term2Exists := controller.terminals["term-2"]
+	controller.servicesMu.Unlock()
+	if term1Exists {
+		t.Fatal("deleted session client terminal was retained")
+	}
+	if !term2Exists {
+		t.Fatal("live session client terminal was pruned")
+	}
+	if len(controller.state.PermissionInbox) != 1 || controller.state.PermissionInbox[0].RequestID != "perm-2" {
+		t.Fatalf("permission inbox after delete = %#v", controller.state.PermissionInbox)
+	}
+	if _, ok := controller.permissionWait["perm-1"]; ok || controller.permissionWait["perm-2"] != permissionKept {
+		t.Fatal("permission waiters not scoped to deleted session")
+	}
+	if outcome := <-permissionGone; outcome != "" {
+		t.Fatalf("deleted session permission outcome = %q, want cancellation", outcome)
+	}
+	if len(controller.state.QuestionInbox) != 1 || controller.state.QuestionInbox[0].RequestID != "q-2" {
+		t.Fatalf("question inbox after delete = %#v", controller.state.QuestionInbox)
+	}
+	if _, ok := controller.questionWait["q-1"]; ok || controller.questionWait["q-2"] != questionKept {
+		t.Fatal("question waiters not scoped to deleted session")
+	}
+	if response := <-questionGone; response.Status != "declined" || response.Answer != "session ended" {
+		t.Fatalf("deleted session question response = %+v", response)
 	}
 }

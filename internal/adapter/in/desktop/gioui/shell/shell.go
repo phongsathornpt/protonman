@@ -385,6 +385,10 @@ func (s *Shell) SetTheme(theme *Theme) {
 	s.conversationCacheBytes = 0
 	s.conversationCodeCacheBytes = 0
 	s.conversationResponseBytes = 0
+	s.conversationThinkingCache.Reset()
+	s.conversationDescriptions.Reset()
+	s.numberedTextCache.Reset()
+	s.toolDiffCache.Reset()
 	s.onSetThemeNow(theme)
 }
 

@@ -365,17 +365,15 @@ func TestACPSessionLoadCanDeferRemoteModelDiscovery(t *testing.T) {
 
 	server := newTestServer(t, permission.ModeAsk)
 	server.sessionService = app.NewSessions(store)
-	sessionRuntimeControls.Store(server, sessionRuntimeControl{
+	server.runtimeControl = &sessionRuntimeControl{
 		defaults: SessionRuntimeSettings{Provider: "runanyware", Model: "mimo-v2.6-pro"},
-	})
-	defer sessionRuntimeControls.Delete(server)
+	}
 
 	discoverCalls := 0
-	sessionModelOptionsProviders.Store(server, SessionModelOptionsProvider(func(context.Context, SessionRuntimeSettings) ([]SessionConfigSelectOption, error) {
+	server.modelOptionsProvider = SessionModelOptionsProvider(func(context.Context, SessionRuntimeSettings) ([]SessionConfigSelectOption, error) {
 		discoverCalls++
 		return []SessionConfigSelectOption{{Value: "remote-model", Name: "Remote Model"}}, nil
-	}))
-	defer sessionModelOptionsProviders.Delete(server)
+	})
 
 	cwd := t.TempDir()
 	deferredParams, err := json.Marshal(SessionLoadParams{
@@ -1048,6 +1046,36 @@ func newTestServerWithRunner(t *testing.T, mode permission.Mode, runner applicat
 		t.Fatalf("New() error = %v", err)
 	}
 	return server
+}
+
+func TestServerOptionsAreScopedPerServer(t *testing.T) {
+	first := newTestServer(t, permission.ModeAsk)
+	second := newTestServer(t, permission.ModeAsk)
+
+	WithProvidersControl(ProvidersControl{})(first)
+	WithSessionRuntimeControls(SessionRuntimeSettings{Provider: "first", Model: "model-first"}, nil)(first)
+	WithSessionConfigModelOptions(func(context.Context, SessionRuntimeSettings) ([]SessionConfigSelectOption, error) {
+		return []SessionConfigSelectOption{{Value: "first-model", Name: "First Model"}}, nil
+	})(first)
+
+	if _, ok := providersControlFor(first); !ok {
+		t.Fatal("first server missing providers control")
+	}
+	if _, ok := providersControlFor(second); ok {
+		t.Fatal("providers control leaked to another server")
+	}
+	if _, ok := sessionRuntimeControlFor(first); !ok {
+		t.Fatal("first server missing runtime control")
+	}
+	if _, ok := sessionRuntimeControlFor(second); ok {
+		t.Fatal("runtime control leaked to another server")
+	}
+	if _, ok := sessionModelOptionsProviderFor(first); !ok {
+		t.Fatal("first server missing model options provider")
+	}
+	if _, ok := sessionModelOptionsProviderFor(second); ok {
+		t.Fatal("model options provider leaked to another server")
+	}
 }
 
 func TestServeCancellationInterruptsClosableInput(t *testing.T) {

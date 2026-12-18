@@ -71,6 +71,12 @@ type messageStreamBuffer struct {
 	timer     *time.Timer
 }
 
+type compactionSummaryState struct {
+	sessionID string
+	agentID   string
+	text      string
+}
+
 type messageStreamKey struct {
 	agentID   string
 	sessionID string
@@ -517,11 +523,9 @@ func (c *controller) flushMessageStream(streamKey messageStreamKey, expected *me
 	if c.flushMessageStreamLocked(expected) {
 		c.revision++
 		c.timelineRevision++
-		// Best-effort eager advance; Snapshot re-validates via delta equality
-		// and falls back to a full build when other state moved. A failed
-		// advance here must not clear the cache: a timeline-only burst in
-		// another session still leaves it advanceable for the active one.
-		c.advanceSnapshotCacheForTimelineLocked(expected.sessionID, expected.agentID)
+		// Snapshot lazily advances the cache when the UI next paints. Doing
+		// no eager copy here batches multiple flushes between frames into one
+		// timeline snapshot update (and does no work while hidden).
 		c.mu.Unlock()
 		c.notify()
 		return
@@ -558,7 +562,10 @@ func (c *controller) flushMessageStreamLocked(buffer *messageStreamBuffer) bool 
 		session.HistoryTruncated = true
 		changed = true
 	}
-	item.Streaming = true
+	if !item.Streaming {
+		item.Streaming = true
+		changed = true
+	}
 	if changed {
 		item.Rev = c.nextItemRev()
 		if grown > 4096 || c.timelineBytes[sessionKey] > maxSessionTimelineBytes || len(session.Timeline) > maxSessionTimelineItems {
@@ -789,6 +796,7 @@ func (c *controller) pruneSessionTimelineTrustedLocked(session *desktopstate.Ses
 				tail := suffixBytes(item.Text, maxText)
 				bytes -= len(item.Text) - len(tail)
 				item.Text = tail
+				item.Rev = c.nextItemRev()
 				break
 			}
 		}
@@ -1016,12 +1024,16 @@ func (c *controller) eventsForSessionUpdateLocked(payload sessionUpdatePayload, 
 			return desktopstate.Event{}, false
 		}
 		if c.compactionSummaries == nil {
-			c.compactionSummaries = make(map[string]string)
+			c.compactionSummaries = make(map[string]compactionSummaryState)
 		}
-		summary := c.compactionSummaries[compactionID]
+		entry := c.compactionSummaries[compactionID]
+		summary := entry.text
 		if update.Kind == "compaction_summary_chunk" {
 			summary += sessionUpdateText(payload.Update.Content)
-			c.compactionSummaries[compactionID] = summary
+			entry.sessionID = update.SessionID
+			entry.agentID = update.AgentID
+			entry.text = summary
+			c.compactionSummaries[compactionID] = entry
 		}
 		status := strings.TrimSpace(payload.Update.Status)
 		text := summary
@@ -2001,8 +2013,118 @@ func (c *controller) pruneSessionRuntimeLocked() {
 			delete(c.questionWait, requestID)
 		}
 	}
+	for key := range c.rightBarStates {
+		if _, ok := live[key]; !ok {
+			delete(c.rightBarStates, key)
+		}
+	}
+	for key := range c.terminalActive {
+		if _, ok := live[key]; !ok {
+			delete(c.terminalActive, key)
+		}
+	}
+	for compactionID, entry := range c.compactionSummaries {
+		if _, ok := live[entry.sessionID]; !ok || entry.agentID != "" && !hasLiveSessionRef(c.state, entry.agentID, entry.sessionID) {
+			delete(c.compactionSummaries, compactionID)
+		}
+	}
+	for elicitationID, record := range c.pendingElicitations {
+		if _, ok := live[record.sessionID]; !ok || record.agentID != "" && !hasLiveSessionRef(c.state, record.agentID, record.sessionID) {
+			delete(c.pendingElicitations, elicitationID)
+		}
+	}
 	if _, ok := live[c.runtimeMutation]; !ok {
 		c.runtimeMutation = ""
+	}
+}
+
+// cleanupDeletedSessionRuntimeLocked drops every per-session map entry and
+// waiter owned by a deleted session. Caller must hold c.mu.
+func (c *controller) cleanupDeletedSessionRuntimeLocked(sessionID, agentID, storageKey string) {
+	if load, ok := c.historyLoads[storageKey]; ok {
+		load.cancel()
+		delete(c.historyLoads, storageKey)
+	}
+	delete(c.histories, storageKey)
+	delete(c.historyStaging, storageKey)
+	delete(c.historyStagingBytes, storageKey)
+	delete(c.historyStagingTruncated, storageKey)
+	delete(c.timelineBytes, storageKey)
+	delete(c.rightBarStates, storageKey)
+	delete(c.terminalActive, storageKey)
+	delete(c.messageSequence, sessionID)
+	if storageKey != "" && storageKey != sessionID {
+		delete(c.messageSequence, storageKey)
+	}
+	streamMatches := func(key messageStreamKey) bool {
+		if key.sessionID != sessionID {
+			return false
+		}
+		return agentID == "" || key.agentID == "" || key.agentID == agentID
+	}
+	for streamKey, buffer := range c.messageStreamBuffers {
+		if !streamMatches(streamKey) {
+			continue
+		}
+		if buffer != nil && buffer.timer != nil {
+			buffer.timer.Stop()
+		}
+		delete(c.messageStreamBuffers, streamKey)
+	}
+	for streamKey := range c.messageStreams {
+		if streamMatches(streamKey) {
+			delete(c.messageStreams, streamKey)
+		}
+	}
+	for compactionID, entry := range c.compactionSummaries {
+		if entry.sessionID == sessionID && (agentID == "" || entry.agentID == "" || entry.agentID == agentID) {
+			delete(c.compactionSummaries, compactionID)
+		}
+	}
+	for elicitationID, record := range c.pendingElicitations {
+		if record.sessionID == sessionID && (agentID == "" || record.agentID == "" || record.agentID == agentID) {
+			delete(c.pendingElicitations, elicitationID)
+		}
+	}
+	permissions := c.state.PermissionInbox[:0]
+	livePermissionRequests := make(map[string]struct{}, len(c.state.PermissionInbox))
+	for _, permission := range c.state.PermissionInbox {
+		if permission.SessionID == sessionID && (agentID == "" || permission.AgentID == "" || permission.AgentID == agentID) {
+			continue
+		}
+		permissions = append(permissions, permission)
+		livePermissionRequests[permission.RequestID] = struct{}{}
+	}
+	c.state.PermissionInbox = permissions
+	for requestID, waiter := range c.permissionWait {
+		if _, live := livePermissionRequests[requestID]; live {
+			continue
+		}
+		select {
+		case waiter <- "":
+		default:
+		}
+		delete(c.permissionWait, requestID)
+	}
+	questions := c.state.QuestionInbox[:0]
+	liveQuestionRequests := make(map[string]struct{}, len(c.state.QuestionInbox))
+	for _, question := range c.state.QuestionInbox {
+		if question.SessionID == sessionID && (agentID == "" || question.AgentID == "" || question.AgentID == agentID) {
+			continue
+		}
+		questions = append(questions, question)
+		liveQuestionRequests[question.RequestID] = struct{}{}
+	}
+	c.state.QuestionInbox = questions
+	for requestID, waiter := range c.questionWait {
+		if _, live := liveQuestionRequests[requestID]; live {
+			continue
+		}
+		select {
+		case waiter <- desktopstate.QuestionResponse{Status: "declined", Answer: "session ended"}:
+		default:
+		}
+		delete(c.questionWait, requestID)
 	}
 }
 
@@ -2147,8 +2269,9 @@ func (c *controller) clearMessageStreamsLocked(sessionID string, agentIDs ...str
 					}
 				}
 			}
-			if index >= 0 {
+			if index >= 0 && session.Timeline[index].Streaming {
 				session.Timeline[index].Streaming = false
+				session.Timeline[index].Rev = c.nextItemRev()
 			}
 		}
 		delete(c.messageStreams, streamKey)

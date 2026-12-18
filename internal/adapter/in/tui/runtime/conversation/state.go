@@ -74,12 +74,14 @@ func (s *State) Messages() []model.Message {
 	return s.messages
 }
 
-// SetMessages sets the conversation messages slice directly.
+// SetMessages replaces the conversation history with a retained deep copy.
+// Callers such as session resume may pass storage-owned slices that must not
+// alias live conversation state.
 func (s *State) SetMessages(messages []model.Message) {
 	if s == nil {
 		return
 	}
-	s.messages = messages
+	s.messages = coreconv.Retain(model.CloneMessages(messages), s.retention)
 }
 
 // SnapshotMessages returns a deep copy of current conversation messages.

@@ -431,6 +431,9 @@ func (m *bubbleModel) syncAgentSnapshot() {
 	m.agentSnapshotGen++
 	if !m.agents.Available() {
 		m.agentSnapshot = nil
+		m.filteredSnapshot = nil
+		m.filteredSnapshotOwner = ""
+		m.filteredSnapshotGen = 0
 		clear(m.agentActivity)
 		return
 	}

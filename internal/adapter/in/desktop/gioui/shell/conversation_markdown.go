@@ -89,21 +89,42 @@ func coalesceMarkdownSpans(spans []richtext.SpanStyle) []richtext.SpanStyle {
 		return spans
 	}
 	out := make([]richtext.SpanStyle, 0, len(spans))
-	for _, span := range spans {
+	for i := 0; i < len(spans); {
+		span := spans[i]
 		if span.Content == "" {
+			i++
 			continue
 		}
-		if n := len(out); n > 0 {
-			last := &out[n-1]
-			if !last.Interactive && !span.Interactive &&
-				last.Font == span.Font && last.Size == span.Size && last.Color == span.Color {
-				last.Content += span.Content
-				continue
+		runEnd := i + 1
+		runBytes := len(span.Content)
+		for runEnd < len(spans) {
+			next := spans[runEnd]
+			if next.Content == "" || !sameMarkdownSpanStyle(span, next) {
+				break
 			}
+			runBytes += len(next.Content)
+			runEnd++
 		}
+		if runEnd == i+1 {
+			out = append(out, span)
+			i = runEnd
+			continue
+		}
+		var b strings.Builder
+		b.Grow(runBytes)
+		for j := i; j < runEnd; j++ {
+			b.WriteString(spans[j].Content)
+		}
+		span.Content = b.String()
 		out = append(out, span)
+		i = runEnd
 	}
 	return out
+}
+
+func sameMarkdownSpanStyle(left, right richtext.SpanStyle) bool {
+	return !left.Interactive && !right.Interactive &&
+		left.Font == right.Font && left.Size == right.Size && left.Color == right.Color
 }
 
 // splitMarkdownLineBreakSpans isolates newline runes into their own spans.

@@ -67,15 +67,22 @@ func (c *ExecCell) CanExpand() bool {
 	}
 	count := 0
 	if c.Stdout != "" {
-		count += len(strings.Split(strings.TrimRight(c.Stdout, "\n"), "\n"))
+		count += countTextLines(c.Stdout)
 	}
 	if c.Stderr != "" {
-		count += len(strings.Split(strings.TrimRight(c.Stderr, "\n"), "\n"))
+		count += countTextLines(c.Stderr)
 	}
 	if count == 0 && c.Body != "" {
-		count += len(strings.Split(strings.TrimRight(c.Body, "\n"), "\n"))
+		count += countTextLines(c.Body)
 	}
 	return count > 3
+}
+
+func countTextLines(text string) int {
+	if text == "" {
+		return 0
+	}
+	return strings.Count(strings.TrimRight(text, "\n"), "\n") + 1
 }
 func (c ExecCell) RenderWidth(width int) []string {
 	icons := tuistyle.OrUnicodeIcons(c.Icons)
@@ -153,7 +160,7 @@ func (c ExecCell) RenderWidth(width int) []string {
 
 	if !c.Running {
 		contentWidth := max(1, width-4)
-		lines := c.renderOutputLines()
+		lines := c.renderOutputLines(presentation)
 		isDiff := isDiffOutput(c.Command, lines)
 		for _, line := range lines {
 			style := tuistyle.BodyStyle
@@ -162,7 +169,7 @@ func (c ExecCell) RenderWidth(width int) []string {
 			}
 			clean := line
 			isFoldIndicator := strings.HasPrefix(clean, "… (")
-			if !isFoldIndicator && textview.Width(clean) > contentWidth {
+			if !isFoldIndicator {
 				clean = textview.TruncateEllipsis(clean, contentWidth)
 			}
 			if isDiff {
@@ -284,12 +291,7 @@ func (c ExecCell) RawLines() []string {
 	out = append(out, c.outputLines(true)...)
 	return out
 }
-func (c ExecCell) renderOutputLines() []string {
-	command := strings.TrimSpace(c.Command)
-	if command == "" {
-		command = c.Name
-	}
-	presentation := c.presentation(command)
+func (c ExecCell) renderOutputLines(presentation execview.Presentation) []string {
 	failed := c.Denied || c.FailureCode != "" || (c.ExitCode != nil && *c.ExitCode != 0)
 	if !failed && presentation.SuppressRaw {
 		return append([]string(nil), presentation.Details...)

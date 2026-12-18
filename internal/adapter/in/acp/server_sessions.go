@@ -452,7 +452,7 @@ func (s *Server) setSessionTitle(ctx context.Context, sessionID, title string) (
 	if s.sessionService == nil {
 		return SessionSetTitleResult{}, nil, unknownSessionError(sessionID)
 	}
-	state, found, err := s.sessionService.Load(ctx, sessionID)
+	state, found, err := s.sessionService.LoadMetadata(ctx, sessionID)
 	if err != nil {
 		return SessionSetTitleResult{}, nil, fmt.Errorf("load session state %q: %w", sessionID, err)
 	}

@@ -24,10 +24,16 @@ type Summary = session.Summary
 type ListOptions = session.ListOptions
 
 var _ session.Repository = (*FileStore)(nil)
+var _ session.MetadataRepository = (*FileStore)(nil)
 
 // FileStore stores each session as an aggregate directory below root:
 // <root>/<session-id>/state.json.
-type FileStore struct{ root string }
+type FileStore struct {
+	root string
+	// attachmentDigests avoids re-decoding unchanged base64 image payloads on
+	// repeated saves. It stores only digests and blob names.
+	attachmentDigests attachmentDigestCache
+}
 
 func NewFileStore(root string) (*FileStore, error) {
 	if strings.TrimSpace(root) == "" {
@@ -36,7 +42,7 @@ func NewFileStore(root string) (*FileStore, error) {
 	return &FileStore{root: root}, nil
 }
 
-func (s *FileStore) Load(ctx context.Context, sessionID string) (State, bool, error) {
+func (s *FileStore) decodeState(ctx context.Context, sessionID string) (State, bool, error) {
 	if err := session.ValidateID(sessionID); err != nil {
 		return State{}, false, err
 	}
@@ -59,6 +65,14 @@ func (s *FileStore) Load(ctx context.Context, sessionID string) (State, bool, er
 	if closeErr != nil {
 		return State{}, false, fmt.Errorf("close session state: %w", closeErr)
 	}
+	return state, true, nil
+}
+
+func (s *FileStore) Load(ctx context.Context, sessionID string) (State, bool, error) {
+	state, found, err := s.decodeState(ctx, sessionID)
+	if err != nil || !found {
+		return state, found, err
+	}
 	resources, err := session.ResolveResources(s.root, sessionID)
 	if err != nil {
 		return State{}, false, err
@@ -66,6 +80,20 @@ func (s *FileStore) Load(ctx context.Context, sessionID string) (State, bool, er
 	state, err = hydrateImageParts(resources, state)
 	if err != nil {
 		return State{}, false, err
+	}
+	state, err = session.NormalizeLoadedState(sessionID, state)
+	if err != nil {
+		return State{}, false, err
+	}
+	return state, true, nil
+}
+
+// LoadMetadata decodes persisted state without reading or base64-encoding image
+// sidecars. Metadata callers keep only blob references on image parts.
+func (s *FileStore) LoadMetadata(ctx context.Context, sessionID string) (State, bool, error) {
+	state, found, err := s.decodeState(ctx, sessionID)
+	if err != nil || !found {
+		return state, found, err
 	}
 	state, err = session.NormalizeLoadedState(sessionID, state)
 	if err != nil {
@@ -217,7 +245,7 @@ func (s *FileStore) Save(ctx context.Context, sessionID string, state State) err
 
 func (s *FileStore) saveLocked(ctx context.Context, sessionID string, state State) (saveErr error) {
 	var existing *State
-	if loaded, found, loadErr := s.Load(ctx, sessionID); loadErr != nil {
+	if loaded, found, loadErr := s.LoadMetadata(ctx, sessionID); loadErr != nil {
 		return loadErr
 	} else if found {
 		existing = &loaded
@@ -236,7 +264,7 @@ func (s *FileStore) saveLocked(ctx context.Context, sessionID string, state Stat
 	if err := os.Chmod(resources.Root, 0o700); err != nil {
 		return fmt.Errorf("protect session directory: %w", err)
 	}
-	prepared, err = externalizeImageParts(resources, prepared)
+	prepared, err = s.externalizeImageParts(resources, prepared)
 	if err != nil {
 		return err
 	}

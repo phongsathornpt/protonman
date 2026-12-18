@@ -68,12 +68,12 @@ func TestRuntimeSessionLoadsUnactivatedSessionFromStorage(t *testing.T) {
 
 	server := newTestServer(t, permission.ModeAlwaysApprove)
 	server.sessionService = app.NewSessions(store)
-	sessionRuntimeControls.Store(server, sessionRuntimeControl{
+	server.runtimeControl = &sessionRuntimeControl{
 		defaults: SessionRuntimeSettings{Provider: "runanyware", Model: "mimo-v2.6-pro"},
 		build: func(ctx context.Context, sID, cwd string, svc *toolcall.Service, a app.Agents, set SessionRuntimeSettings) (app.Conversation, error) {
 			return testMockConversation{}, nil
 		},
-	})
+	}
 
 	sess, err := server.runtimeSession(ctx, sessionID)
 	if err != nil {

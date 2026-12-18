@@ -36,9 +36,14 @@ func SetWidthMethod(method ansi.Method) bool {
 // Wcwidth is the default; grapheme width applies after DEC mode 2027 is
 // enabled. Keeping both in sync prevents rows from exceeding terminal width
 // and wrapping onto following lines.
-func Width(text string) int { return ActiveWidthMethod().StringWidth(text) }
+func Width(text string) int { return widthWith(ActiveWidthMethod(), text) }
 
-func widthWith(method ansi.Method, text string) int { return method.StringWidth(text) }
+func widthWith(method ansi.Method, text string) int {
+	if isPrintableASCII(text) {
+		return len(text)
+	}
+	return method.StringWidth(text)
+}
 
 // Truncate clips text to at most width terminal cells without splitting a
 // grapheme cluster or an ANSI escape sequence.
@@ -47,30 +52,52 @@ func Truncate(text string, width int) string {
 }
 
 func truncateWith(method ansi.Method, text string, width int) string {
+	out, _, _ := truncateWithStatus(method, text, width)
+	return out
+}
+
+// truncateWithStatus clips text in one forward pass and reports the visible
+// width of the result plus whether truncation occurred. Zero-width escape
+// sequences after the cut are retained so styles and hyperlinks still close.
+func truncateWithStatus(method ansi.Method, text string, width int) (out string, visible int, truncated bool) {
 	if width <= 0 || text == "" {
-		return ""
+		return "", 0, text != ""
 	}
-	if widthWith(method, text) <= width {
-		return text
+	if isPrintableASCII(text) {
+		if len(text) <= width {
+			return text, len(text), false
+		}
+		return text[:width], width, true
 	}
-	var out strings.Builder
 	used := 0
-	cut := false
-	for _, token := range tokenizeTerminal(method, text) {
-		if token.width == 0 {
-			// Preserve trailing ANSI escapes so styles and hyperlinks close
-			// even when the visible text was clipped.
-			out.WriteString(token.text)
-			continue
+	keepEnd := 0
+	cutAt := -1
+	scanTerminalTokens(method, text, func(token string, tokenWidth int, end int) bool {
+		if tokenWidth == 0 {
+			keepEnd = end
+			return true
 		}
-		if !cut && used+token.width <= width {
-			out.WriteString(token.text)
-			used += token.width
-			continue
+		if used+tokenWidth > width {
+			cutAt = end
+			return false
 		}
-		cut = true
+		used += tokenWidth
+		keepEnd = end
+		return true
+	})
+	if cutAt < 0 {
+		return text, used, false
 	}
-	return out.String()
+	var trailing strings.Builder
+	appendTrailingZeroWidth(&trailing, method, text, cutAt)
+	if trailing.Len() == 0 {
+		return text[:keepEnd], used, true
+	}
+	var b strings.Builder
+	b.Grow(keepEnd + trailing.Len())
+	b.WriteString(text[:keepEnd])
+	b.WriteString(trailing.String())
+	return b.String(), used, true
 }
 
 // TruncateEllipsis clips text to width terminal cells and appends an ellipsis when truncated.
@@ -82,7 +109,7 @@ func truncateEllipsisWith(method ansi.Method, text string, width int) string {
 	if width <= 0 {
 		return ""
 	}
-	if widthWith(method, text) <= width {
+	if _, _, truncated := truncateWithStatus(method, text, width); !truncated {
 		return text
 	}
 	const ellipsis = "…"
@@ -121,31 +148,44 @@ func cutWith(method ansi.Method, text string, left, right int) string {
 	if right <= left || right <= 0 || text == "" {
 		return ""
 	}
+	if isPrintableASCII(text) {
+		start := max(0, left)
+		end := min(len(text), right)
+		if start >= end {
+			return ""
+		}
+		return text[start:end]
+	}
 	var out strings.Builder
 	used := 0
 	started := left <= 0
-	for _, token := range tokenizeTerminal(method, text) {
-		if token.width == 0 {
+	scanTerminalTokens(method, text, func(token string, tokenWidth int, end int) bool {
+		if tokenWidth == 0 {
 			if started {
-				out.WriteString(token.text)
+				out.WriteString(token)
 			}
-			continue
+			return true
 		}
-		next := used + token.width
+		next := used + tokenWidth
 		if next <= left {
 			used = next
-			continue
+			return true
 		}
 		if used >= right {
-			used = next
-			continue
+			appendTrailingZeroWidth(&out, method, text, end)
+			return false
 		}
 		started = true
 		if used >= left && next <= right {
-			out.WriteString(token.text)
+			out.WriteString(token)
 		}
 		used = next
-	}
+		if used >= right {
+			appendTrailingZeroWidth(&out, method, text, end)
+			return false
+		}
+		return true
+	})
 	return out.String()
 }
 
@@ -191,10 +231,19 @@ func TruncateLines(text string, width int) string {
 	if text == "" {
 		return ""
 	}
+	if !strings.ContainsRune(text, '\n') {
+		return truncateWith(method, text, width)
+	}
 	lines := strings.Split(text, "\n")
 	for i, line := range lines {
-		if widthWith(method, line) > width {
-			lines[i] = truncateWith(method, line, width)
+		if isPrintableASCII(line) {
+			if len(line) > width {
+				lines[i] = line[:width]
+			}
+			continue
+		}
+		if clipped, _, truncated := truncateWithStatus(method, line, width); truncated {
+			lines[i] = clipped
 		}
 	}
 	return strings.Join(lines, "\n")
@@ -205,43 +254,82 @@ type terminalToken struct {
 	width int
 }
 
+// scanTerminalTokens decodes terminal text into grapheme clusters and control
+// sequences without allocating a token slice. Returning false from visit stops
+// the scan early.
+func scanTerminalTokens(method ansi.Method, text string, visit func(token string, width int, end int) bool) {
+	for index := 0; index < len(text); {
+		token, width, next := nextTerminalToken(method, text, index)
+		if !visit(token, width, next) {
+			return
+		}
+		index = next
+	}
+}
+
+func nextTerminalToken(method ansi.Method, text string, index int) (token string, width int, next int) {
+	c := text[index]
+	// Escape sequences and control bytes have no printable width. Parse them
+	// as a unit so their bytes are never mistaken for text boundaries.
+	if c == 0x1b || c < 0x20 || c == 0x7f {
+		seq, seqWidth, n, _ := method.DecodeSequenceInString(text[index:], ansi.NormalState, nil)
+		if n <= 0 {
+			return text[index : index+1], 0, index + 1
+		}
+		return seq, seqWidth, index + n
+	}
+	// Printable ASCII is always one cell and a complete grapheme cluster
+	// unless followed by a combining mark (which is non-ASCII).
+	if c >= 0x20 && c < 0x7f && (index+1 >= len(text) || text[index+1] < 0x80) {
+		return text[index : index+1], 1, index + 1
+	}
+	// Group printable text by grapheme cluster, then measure the cluster
+	// with the active method. This keeps Thai/spacing-mark clusters and
+	// emoji ZWJ sequences intact while matching the Bubble Tea renderer's
+	// cell math.
+	cluster, clusterWidth := ansi.FirstGraphemeCluster(text[index:], method)
+	if cluster == "" {
+		r, size := utf8.DecodeRuneInString(text[index:])
+		if size <= 0 {
+			return "", 0, len(text)
+		}
+		cluster = text[index : index+size]
+		_ = r
+		return cluster, widthWith(method, cluster), index + size
+	}
+	return cluster, clusterWidth, index + len(cluster)
+}
+
+// appendTrailingZeroWidth preserves ANSI/control sequences that follow the
+// visible cut point without decoding the remaining printable text.
+func appendTrailingZeroWidth(out *strings.Builder, method ansi.Method, text string, from int) {
+	for index := from; index < len(text); {
+		c := text[index]
+		if c >= 0x20 && c != 0x7f {
+			index++
+			continue
+		}
+		seq, width, n, _ := method.DecodeSequenceInString(text[index:], ansi.NormalState, nil)
+		if n <= 0 {
+			index++
+			continue
+		}
+		if width == 0 {
+			out.WriteString(seq)
+		}
+		index += n
+	}
+}
+
 func tokenizeTerminal(method ansi.Method, text string) []terminalToken {
 	if text == "" {
 		return nil
 	}
 	tokens := make([]terminalToken, 0, len(text)/2)
-	for index := 0; index < len(text); {
-		// Escape sequences and control bytes have no printable width. Parse
-		// them as a unit so their bytes are never mistaken for text boundaries.
-		if c := text[index]; c == 0x1b || c < 0x20 || c == 0x7f {
-			seq, width, n, _ := method.DecodeSequenceInString(text[index:], ansi.NormalState, nil)
-			if n <= 0 {
-				tokens = append(tokens, terminalToken{text: text[index : index+1], width: 0})
-				index++
-				continue
-			}
-			tokens = append(tokens, terminalToken{text: seq, width: width})
-			index += n
-			continue
-		}
-		// Group printable text by grapheme cluster, then measure the cluster
-		// with the active method. This keeps Thai/spacing-mark clusters and
-		// emoji ZWJ sequences intact while matching the Bubble Tea renderer's
-		// cell math.
-		cluster, width := ansi.FirstGraphemeCluster(text[index:], method)
-		if cluster == "" {
-			r, size := utf8.DecodeRuneInString(text[index:])
-			if size <= 0 {
-				break
-			}
-			cluster = string(r)
-			index += size
-			tokens = append(tokens, terminalToken{text: cluster, width: widthWith(method, cluster)})
-			continue
-		}
-		tokens = append(tokens, terminalToken{text: cluster, width: width})
-		index += len(cluster)
-	}
+	scanTerminalTokens(method, text, func(token string, width int, end int) bool {
+		tokens = append(tokens, terminalToken{text: token, width: width})
+		return true
+	})
 	return tokens
 }
 
@@ -285,12 +373,43 @@ func FitLines(text string, width int) string {
 	if text == "" {
 		return strings.Repeat(" ", width)
 	}
+	if isPrintableASCII(text) && !strings.ContainsRune(text, '\n') {
+		if len(text) > width {
+			return text[:width]
+		}
+		if len(text) < width {
+			return text + strings.Repeat(" ", width-len(text))
+		}
+		return text
+	}
 	lines := strings.Split(text, "\n")
 	for i, line := range lines {
-		if widthWith(method, line) > width {
-			line = truncateWith(method, line, width)
+		if isPrintableASCII(line) {
+			if len(line) > width {
+				lines[i] = line[:width]
+			} else if len(line) < width {
+				lines[i] = line + strings.Repeat(" ", width-len(line))
+			}
+			continue
 		}
-		lines[i] = padRightWith(method, line, width)
+		clipped, visible, truncated := truncateWithStatus(method, line, width)
+		if truncated {
+			line = clipped
+		}
+		if visible < width {
+			line += strings.Repeat(" ", width-visible)
+		}
+		lines[i] = line
 	}
 	return strings.Join(lines, "\n")
+}
+
+func isPrintableASCII(text string) bool {
+	for index := 0; index < len(text); index++ {
+		value := text[index]
+		if value < 0x20 || value >= 0x7f {
+			return false
+		}
+	}
+	return true
 }

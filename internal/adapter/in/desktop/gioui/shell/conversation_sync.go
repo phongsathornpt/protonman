@@ -64,7 +64,11 @@ func (s *Shell) syncConversation(state desktopstate.State) {
 	clear(s.conversationThinkingExpanded)
 	clear(s.conversationThinkingButtons)
 	s.conversationThinkingCache.Reset()
+	s.conversationDescriptions.Reset()
+	s.numberedTextCache.Reset()
+	s.transcriptCache = transcriptRowsCache{}
 	clear(s.activityExpanded)
+	clear(s.activityPageAll)
 	clear(s.activityButtons)
 	s.toolDiffCache.Reset()
 	clear(s.permissionButtons)

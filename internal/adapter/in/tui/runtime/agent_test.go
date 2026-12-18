@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/state/agentui"
+	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/mentionview"
 	"github.com/phongsathornpt/protonman/internal/adapter/out/config"
 	"github.com/phongsathornpt/protonman/internal/adapter/out/model"
 	"github.com/phongsathornpt/protonman/internal/app"
@@ -623,6 +624,47 @@ func TestConsumedResultProjectsIntegratedActivityForCompletedAgent(t *testing.T)
 	}})
 	if got := m.agentActivity[handle.ID].Intent; got != agentui.ActivityIntegrated {
 		t.Fatalf("activity=%q, want integrated", got)
+	}
+}
+
+func TestRebindSessionAgentsResetsPerSessionState(t *testing.T) {
+	m := newTestBubbleModel(t, permission.ModeAsk, nil)
+	m.agentSnapshot = []agent.AgentStatus{{ID: "old-agent"}}
+	m.agentSnapshotGen = 7
+	m.filteredSnapshot = []agent.AgentStatus{{ID: "filtered-agent"}}
+	m.filteredSnapshotOwner = "old-owner"
+	m.filteredSnapshotGen = 7
+	m.agentActivity["old-agent"] = AgentActivity{Intent: agentui.ActivityFarming, Label: "Farming"}
+	m.mentionCache = workspaceFileCache{
+		workDir: "/tmp/proton",
+		items:   []mentionview.Item{{Kind: mentionview.ItemKindFile, Name: "old.go"}},
+	}
+
+	m.rebindSessionAgents("new-session")
+
+	if len(m.agentSnapshot) != 0 || len(m.filteredSnapshot) != 0 || m.filteredSnapshotOwner != "" || m.filteredSnapshotGen != 0 {
+		t.Fatalf("rebind retained agent snapshots: snapshot=%v filtered=%v owner=%q gen=%d",
+			m.agentSnapshot, m.filteredSnapshot, m.filteredSnapshotOwner, m.filteredSnapshotGen)
+	}
+	if len(m.agentActivity) != 0 {
+		t.Fatalf("rebind retained agent activity: %v", m.agentActivity)
+	}
+	if m.mentionCache.workDir != "" || len(m.mentionCache.items) != 0 {
+		t.Fatalf("rebind retained mention cache: %#v", m.mentionCache)
+	}
+}
+
+func TestSyncAgentSnapshotUnavailableClearsFilteredSnapshot(t *testing.T) {
+	m := newTestBubbleModel(t, permission.ModeAsk, nil)
+	m.filteredSnapshot = []agent.AgentStatus{{ID: "old-agent"}}
+	m.filteredSnapshotOwner = "old-owner"
+	m.filteredSnapshotGen = 3
+
+	m.syncAgentSnapshot()
+
+	if len(m.agentSnapshot) != 0 || len(m.filteredSnapshot) != 0 || m.filteredSnapshotOwner != "" || m.filteredSnapshotGen != 0 {
+		t.Fatalf("unavailable snapshot retained state: snapshot=%v filtered=%v owner=%q gen=%d",
+			m.agentSnapshot, m.filteredSnapshot, m.filteredSnapshotOwner, m.filteredSnapshotGen)
 	}
 }
 

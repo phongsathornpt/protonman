@@ -494,6 +494,7 @@ func (c *controller) handleElicitationCompleteNotificationFrom(source *acpclient
 				if session.Timeline[i].ID == record.itemID {
 					session.Timeline[i].Status = "completed"
 					session.Timeline[i].Title = "Action completed"
+					session.Timeline[i].Rev = c.nextItemRev()
 					break
 				}
 			}

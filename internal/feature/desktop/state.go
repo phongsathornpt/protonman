@@ -451,9 +451,22 @@ func CloneState(state State) State {
 // context are rendered; inactive sessions retain only the metadata needed by
 // navigation, avoiding a full-state copy on every streamed update.
 func ClonePresentationState(state State) State {
+	return clonePresentationState(state, nil, false)
+}
+
+// ClonePresentationStateWithActiveTimeline is ClonePresentationState except
+// the active session reuses timeline instead of cloning it. The caller owns
+// timeline and must treat it as immutable for as long as the returned snapshot
+// can be read; callers use this to share an unchanged detached timeline across
+// snapshots without copying the full transcript slice every revision.
+func ClonePresentationStateWithActiveTimeline(state State, timeline []TimelineItem) State {
+	return clonePresentationState(state, timeline, true)
+}
+
+func clonePresentationState(state State, activeTimeline []TimelineItem, useActiveTimeline bool) State {
 	next := state
 	next.Projects = cloneProjects(state.Projects)
-	next.Sessions = cloneSessionMetadata(state.Sessions, state.ActiveSessionID, state.ActiveAgentID)
+	next.Sessions = cloneSessionMetadata(state.Sessions, state.ActiveSessionID, state.ActiveAgentID, activeTimeline, useActiveTimeline)
 	next.PermissionInbox = clonePermissions(state.PermissionInbox)
 	next.QuestionInbox = cloneQuestions(state.QuestionInbox)
 	next.Integrations = cloneIntegrations(state.Integrations)
@@ -497,6 +510,11 @@ func cloneSessions(sessions []SessionState) []SessionState {
 
 func cloneSession(session SessionState) SessionState {
 	session.Timeline = slices.Clone(session.Timeline)
+	return cloneSessionFields(session)
+}
+
+// cloneSessionFields clones every presentation field except Timeline.
+func cloneSessionFields(session SessionState) SessionState {
 	session.Subagents = slices.Clone(session.Subagents)
 	session.AdditionalDirectories = slices.Clone(session.AdditionalDirectories)
 	session.Context = cloneSessionContext(session.Context)
@@ -530,12 +548,18 @@ func cloneSkillStates(skills []SkillState) []SkillState {
 	return out
 }
 
-func cloneSessionMetadata(sessions []SessionState, activeSessionID, activeAgentID string) []SessionState {
+func cloneSessionMetadata(sessions []SessionState, activeSessionID, activeAgentID string, activeTimeline []TimelineItem, useActiveTimeline bool) []SessionState {
 	out := slices.Clone(sessions)
 	for index := range out {
 		session := out[index]
 		if session.ID == activeSessionID && (activeAgentID == "" || session.AgentID == activeAgentID) {
-			out[index] = cloneSession(session)
+			if useActiveTimeline {
+				cloned := cloneSessionFields(session)
+				cloned.Timeline = activeTimeline
+				out[index] = cloned
+			} else {
+				out[index] = cloneSession(session)
+			}
 			continue
 		}
 		out[index] = SessionState{

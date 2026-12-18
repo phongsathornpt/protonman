@@ -722,6 +722,12 @@ func matchesAnyPattern(relPath, baseName string, patterns []string) bool {
 	return false
 }
 
+func (m *bubbleModel) resetWorkspaceMentionCache() {
+	if m != nil {
+		m.mentionCache = workspaceFileCache{}
+	}
+}
+
 func (m *bubbleModel) getWorkspaceMentionItems() []mentionview.Item {
 	if m == nil || m.workDir == "" {
 		return nil
@@ -790,10 +796,6 @@ func (m *bubbleModel) parseMentionContext() (mentionview.Context, bool) {
 	return m.parseMentionContextKnownSlashState(false)
 }
 
-func (m *bubbleModel) parseMentionContextKnownNoSlash() (mentionview.Context, bool) {
-	return m.parseMentionContextKnownSlashState(true)
-}
-
 func (m *bubbleModel) parseMentionContextKnownSlashState(noSlash bool) (mentionview.Context, bool) {
 	if m == nil || m.panes.bottom == nil || m.panes.bottom.bashMode() || m.panes.bottom.has(permissionViewID) || m.panes.bottom.has(skillsViewID) {
 		return mentionview.Context{}, false
@@ -813,10 +815,6 @@ func (m *bubbleModel) parseMentionContextKnownSlashState(noSlash bool) (mentionv
 
 func (m *bubbleModel) mentionMatches() []mentionview.Item {
 	return m.mentionMatchesKnownSlashState(false)
-}
-
-func (m *bubbleModel) mentionMatchesKnownNoSlash() []mentionview.Item {
-	return m.mentionMatchesKnownSlashState(true)
 }
 
 func (m *bubbleModel) mentionMatchesKnownSlashState(noSlash bool) []mentionview.Item {

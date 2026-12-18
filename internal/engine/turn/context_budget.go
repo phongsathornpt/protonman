@@ -51,19 +51,47 @@ func validateContextBudgetWithVisionPolicy(languageModel port.LanguageModel, req
 
 func estimateRequestTokensWithVisionPolicy(request domain.Request, visionPolicy modelprofile.VisionPolicy) (int, error) {
 	visionPolicy = modelprofile.EffectiveVisionPolicy(modelprofile.Resolved{VisionPolicy: visionPolicy})
-	transportNeutral := request
-	transportNeutral.Messages = domain.CloneMessages(request.Messages)
 	imageTokens := 0
-	for messageIndex := range transportNeutral.Messages {
-		for partIndex := range transportNeutral.Messages[messageIndex].Parts {
-			part := &transportNeutral.Messages[messageIndex].Parts[partIndex]
+	hasImage := false
+	for messageIndex := range request.Messages {
+		for partIndex := range request.Messages[messageIndex].Parts {
+			part := &request.Messages[messageIndex].Parts[partIndex]
 			if part.Type != domain.ContentPartImage {
 				continue
 			}
+			hasImage = true
 			imageTokens += estimateImageTokensWithPolicy(part.Data, visionPolicy)
-			// Base64 is a transport representation, not text consumed by the model.
-			// Keep MIME/type framing in the serialized estimate but remove payload bytes.
-			part.Data = ""
+		}
+	}
+	transportNeutral := request
+	if hasImage {
+		// Copy only the message/part structure whose image payloads are
+		// stripped for estimation; tool-call arguments are immutable and can
+		// be shared rather than deep-cloned on every company request.
+		transportNeutral.Messages = make([]domain.Message, len(request.Messages))
+		copy(transportNeutral.Messages, request.Messages)
+		for messageIndex := range transportNeutral.Messages {
+			sourceParts := request.Messages[messageIndex].Parts
+			hasMessageImage := false
+			for _, part := range sourceParts {
+				if part.Type == domain.ContentPartImage {
+					hasMessageImage = true
+					break
+				}
+			}
+			if !hasMessageImage {
+				continue
+			}
+			parts := append([]domain.ContentPart(nil), sourceParts...)
+			for partIndex := range parts {
+				if parts[partIndex].Type != domain.ContentPartImage {
+					continue
+				}
+				// Base64 is a transport representation, not text consumed by the model.
+				// Keep MIME/type framing in the serialized estimate but remove payload bytes.
+				parts[partIndex].Data = ""
+			}
+			transportNeutral.Messages[messageIndex].Parts = parts
 		}
 	}
 

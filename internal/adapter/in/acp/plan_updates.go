@@ -38,7 +38,7 @@ func (s *Session) emitTodoPlan(ctx context.Context, notifier func(RPCNotificatio
 		return nil
 	}
 	goal := ""
-	if detail, err := s.sessionService.LoadDetail(ctx, s.id, ""); err == nil && detail != nil {
+	if detail, err := s.sessionService.LoadDetailMetadata(ctx, s.id, ""); err == nil && detail != nil {
 		goal = strings.TrimSpace(detail.ActiveGoal)
 	}
 	store, err := s.sessionService.OpenTodoStore(ctx, s.id, goal)

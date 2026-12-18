@@ -88,7 +88,7 @@ func (e *Extractor) Run(ctx context.Context) error {
 		if e.policy.ExtractionIdleAge > 0 && !summary.UpdatedAt.IsZero() && now.Sub(summary.UpdatedAt) < e.policy.ExtractionIdleAge {
 			continue
 		}
-		state, found, loadErr := e.sessions.Load(ctx, summary.ID)
+		state, found, loadErr := session.LoadMetadata(ctx, e.sessions, summary.ID)
 		if loadErr != nil {
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return fmt.Errorf("load session %q for memory extraction: %w", summary.ID, ctxErr)

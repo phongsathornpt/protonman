@@ -61,7 +61,6 @@ type sessionRuntimeControl struct {
 	build    SessionRuntimeBuilder
 }
 
-var sessionRuntimeControls sync.Map   // map[*Server]sessionRuntimeControl
 var sessionRuntimeSelections sync.Map // map[weak.Pointer[Session]]SessionRuntimeSettings
 
 // WithSessionRuntimeControls enables typed model/reasoning/low-concurrency
@@ -69,7 +68,7 @@ var sessionRuntimeSelections sync.Map // map[weak.Pointer[Session]]SessionRuntim
 func WithSessionRuntimeControls(defaults SessionRuntimeSettings, build SessionRuntimeBuilder) Option {
 	defaults = normalizeSessionRuntime(defaults)
 	return func(server *Server) {
-		sessionRuntimeControls.Store(server, sessionRuntimeControl{defaults: defaults, build: build})
+		server.runtimeControl = &sessionRuntimeControl{defaults: defaults, build: build}
 	}
 }
 
@@ -404,12 +403,10 @@ func restoreSessionRuntime(ctx context.Context, server *Server, sess *Session, p
 }
 
 func sessionRuntimeControlFor(server *Server) (sessionRuntimeControl, bool) {
-	value, ok := sessionRuntimeControls.Load(server)
-	if !ok {
+	if server == nil || server.runtimeControl == nil {
 		return sessionRuntimeControl{}, false
 	}
-	control, ok := value.(sessionRuntimeControl)
-	return control, ok
+	return *server.runtimeControl, true
 }
 
 func sessionRuntimeFor(sess *Session) SessionRuntimeSettings {
