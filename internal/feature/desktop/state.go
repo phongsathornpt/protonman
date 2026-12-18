@@ -55,6 +55,15 @@ type TimelineItem struct {
 	FinishedAt time.Time
 }
 
+// SubagentStepState is one progress step reported by a delegated agent.
+// Steps are optional; older/runtime updates that only carry Task/Summary keep
+// rendering through the synthesized fallback rows in the desktop shell.
+type SubagentStepState struct {
+	ID     string
+	Title  string
+	Status string
+}
+
 // SubagentState is the desktop projection of a delegated agent participant.
 type SubagentState struct {
 	ID      string
@@ -62,6 +71,7 @@ type SubagentState struct {
 	Task    string
 	Summary string
 	Status  string
+	Steps   []SubagentStepState
 }
 
 // TodoItemState is one revisioned durable task rendered by Desktop.
@@ -515,7 +525,7 @@ func cloneSession(session SessionState) SessionState {
 
 // cloneSessionFields clones every presentation field except Timeline.
 func cloneSessionFields(session SessionState) SessionState {
-	session.Subagents = slices.Clone(session.Subagents)
+	session.Subagents = cloneSubagents(session.Subagents)
 	session.AdditionalDirectories = slices.Clone(session.AdditionalDirectories)
 	session.Context = cloneSessionContext(session.Context)
 	session.Skills = cloneSkillStates(session.Skills)
@@ -695,12 +705,28 @@ func upsertSubagent(session *SessionState, next SubagentState) {
 				if next.Status == "" {
 					next.Status = previous.Status
 				}
+				if next.Steps == nil {
+					next.Steps = previous.Steps
+				}
+				next.Steps = slices.Clone(next.Steps)
 				session.Subagents[i] = next
 				return
 			}
 		}
 	}
+	next.Steps = slices.Clone(next.Steps)
 	session.Subagents = append(session.Subagents, next)
+}
+
+func cloneSubagents(items []SubagentState) []SubagentState {
+	if items == nil {
+		return nil
+	}
+	out := slices.Clone(items)
+	for i := range out {
+		out[i].Steps = slices.Clone(out[i].Steps)
+	}
+	return out
 }
 
 func hasQuestion(items []QuestionRequest, id string, agentIDs ...string) bool {

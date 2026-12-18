@@ -102,3 +102,47 @@ func TestHandleACPChildSessionUpdatesRouteToParent(t *testing.T) {
 		t.Fatalf("parent timeline missing child updates: %q", joined)
 	}
 }
+
+func TestHandleACPChildToolCallsRouteIntoSubagentSteps(t *testing.T) {
+	controller := newTestController()
+	controller.state.ActiveSessionID = "session-1"
+	controller.handleACPEvent(sessionUpdateEvent(t, "session-1", map[string]any{
+		"sessionUpdate": "subagent_update",
+		"sessionId":     "child-1",
+		"title":         "Agility",
+		"description":   "Inspect timeline",
+		"state":         map[string]any{"state": "running"},
+	}))
+	controller.handleACPEvent(sessionUpdateEvent(t, "child-1", map[string]any{
+		"sessionUpdate": "tool_call",
+		"toolCallId":    "call-1",
+		"title":         "Read composer_external_drop.go",
+	}))
+	controller.handleACPEvent(sessionUpdateEvent(t, "child-1", map[string]any{
+		"sessionUpdate": "tool_call_update",
+		"toolCallId":    "call-1",
+		"status":        "completed",
+	}))
+	controller.handleACPEvent(sessionUpdateEvent(t, "child-1", map[string]any{
+		"sessionUpdate": "tool_call",
+		"toolCallId":    "call-2",
+		"title":         "Tracing drag-drop hit targets",
+	}))
+	session := controller.state.Sessions[0]
+	if len(session.Timeline) != 0 {
+		t.Fatalf("parent timeline = %#v, want child tool calls nested under subagent", session.Timeline)
+	}
+	if len(session.Subagents) != 1 {
+		t.Fatalf("subagents = %#v, want 1", session.Subagents)
+	}
+	steps := session.Subagents[0].Steps
+	if len(steps) != 2 {
+		t.Fatalf("steps = %#v, want 2", steps)
+	}
+	if steps[0].ID != "call-1" || steps[0].Title != "Read composer_external_drop.go" || steps[0].Status != "completed" {
+		t.Fatalf("first step = %#v", steps[0])
+	}
+	if steps[1].ID != "call-2" || steps[1].Status != "running" {
+		t.Fatalf("second step = %#v", steps[1])
+	}
+}

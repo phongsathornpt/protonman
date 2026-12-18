@@ -6,12 +6,14 @@ import (
 	"fmt"
 	"image"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"gioui.org/font"
 	"gioui.org/gesture"
 	"gioui.org/io/key"
 	"gioui.org/layout"
+	"gioui.org/op"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 	"gioui.org/unit"
@@ -77,6 +79,8 @@ type Shell struct {
 	activityExpanded             map[string]bool
 	activityButtons              map[string]*widget.Clickable
 	activityPageAll              map[string]bool
+	subagentExpanded             map[string]bool
+	subagentButtons              map[string]*widget.Clickable
 	transcriptCache              transcriptRowsCache
 	conversationThinkingCache    uikit.BoundedCache[conversationCacheKey, thinkingParseCacheEntry]
 	toolDiffCache                uikit.BoundedCache[string, toolDiffCacheEntry]
@@ -118,11 +122,24 @@ type Shell struct {
 	attachImageButton            widget.Clickable
 	composerImageDrafts          map[string][]composerImageAttachment
 	composerImageDraftOrder      []string
+	imageJobs                    []composerImageJob
 	imageTaskPending             bool
 	imageTaskResult              chan composerImageTaskResult
 	pickImageFiles               func() ([]string, error)
 	readClipboardImage           func() (string, bool, error)
+	readClipboardFilePaths       func() ([]string, error)
+	readClipboardText            func() string
+	readClipboardContent         func() composerClipboardContent
 	composerPasteTag             int
+	composerDropTag              int
+	transcriptDropTag            int
+	externalDropEnabled          bool
+	externalDropActive           bool
+	externalDropHoverZone        externalDropZone
+	externalDropTransition       externalDropTransitionState
+	externalDropSnapshot         atomic.Pointer[externalDropZoneSnapshot]
+	dropGlowTheme                *theme
+	dropGlowImage                paint.ImageOp
 	mentionItems                 []conversationcomponent.MentionItem
 	mentionSelectedIndex         int
 	mentionCache                 workspaceMentionCache
@@ -198,7 +215,6 @@ func New(theme *Theme, bind Bindings) *Shell {
 		skillToggleList:              layout.List{Axis: layout.Vertical},
 		composerImageDrafts:          make(map[string][]composerImageAttachment),
 		pickImageFiles:               defaultPickImageFiles,
-		readClipboardImage:           defaultReadClipboardImagePath,
 		conversationExpanded:         make(map[conversationCacheKey]bool),
 		conversationPage:             make(map[conversationCacheKey]int),
 		conversationExpandButtons:    make(map[conversationCacheKey]*conversationDisclosureButtons),
@@ -418,6 +434,7 @@ func (s *Shell) SetTheme(theme *Theme) {
 
 // Layout renders one frame from the controller snapshot.
 func (s *Shell) Layout(gtx layout.Context, snapshot controller.Snapshot) layout.Dimensions {
+	s.externalDropEnabled = false
 	s.syncRevision = snapshot.Revision
 	s.syncSessionButtons(snapshot)
 	s.syncConversation(snapshot.State)
@@ -474,6 +491,7 @@ func (s *Shell) Layout(gtx layout.Context, snapshot controller.Snapshot) layout.
 	if s.windowChrome == WindowChromeMacOS {
 		s.layoutMacOSTrafficLightsOverlay(gtx)
 	}
+	s.RefreshExternalDropZones(gtx.Source)
 	return dims
 }
 
@@ -540,7 +558,14 @@ func (s *Shell) layoutMainWithPanes(gtx layout.Context, snapshot controller.Snap
 }
 
 func (s *Shell) layoutConversationPane(gtx layout.Context, session desktopstate.SessionState, snapshot controller.Snapshot) layout.Dimensions {
+	dropProgress := s.externalDropOverlayProgress(gtx)
 	children := make([]layout.FlexChild, 0, 5)
+	// Resolve drop enablement before laying out the transcript so the timeline
+	// and composer publish consistent hit-test state in the same frame.
+	s.externalDropEnabled = s.composerEditable(session, snapshot)
+	if !s.externalDropEnabled {
+		s.ClearExternalDropHover()
+	}
 
 	if target := backgroundAttentionTarget(snapshot.State, session.AgentID, session.ID); target != nil {
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -593,7 +618,18 @@ func (s *Shell) layoutConversationPane(gtx layout.Context, session desktopstate.
 		return s.layoutComposer(gtx, session, snapshot)
 	}))
 
-	return layout.Flex{Axis: layout.Vertical, Alignment: layout.Middle}.Layout(gtx, children...)
+	// Record and replay the content with the original full-width constraints
+	// instead of wrapping it in layout.Stack: Stack clears Constraints.Min,
+	// which would collapse the Flex to its widest child and left-anchor the
+	// conversation column on wide windows.
+	macro := op.Record(gtx.Ops)
+	dims := layout.Flex{Axis: layout.Vertical, Alignment: layout.Middle}.Layout(gtx, children...)
+	content := macro.Stop()
+	content.Add(gtx.Ops)
+	if dropProgress > 0 {
+		s.layoutUnifiedDropOverlay(gtx, dropProgress)
+	}
+	return dims
 }
 
 // backgroundAttentionTarget resolves which foreign session is waiting for the

@@ -197,3 +197,24 @@ func TestRightBarLayoutRendersEveryViewMode(t *testing.T) {
 		}
 	}
 }
+
+func TestRightBarToolIdentitySplitsTypeAndTarget(t *testing.T) {
+	view := New(NewTheme("dark"), Bindings{})
+	session := desktopstate.SessionState{
+		ID: "session-a", AgentID: controller.ProtonmanAgentID, ProjectID: "project", Workspace: "/workspace",
+		Timeline: []desktopstate.TimelineItem{
+			{ID: "t1", Kind: desktopstate.TimelineTool, Title: "read: internal/shell/view.go", Text: "package shell", Status: "completed"},
+			{ID: "t2", Kind: desktopstate.TimelineTool, Title: "bash: go test ./...", Text: "$ go test ./...\nok", Status: "running"},
+		},
+	}
+	snapshot := view.rightBarSnapshot(session, rightBarTestSnapshot(nil, session))
+	if len(snapshot.Tools) != 2 {
+		t.Fatalf("tools = %d, want 2", len(snapshot.Tools))
+	}
+	if snapshot.Tools[0].Name != "read" || snapshot.Tools[0].Target != "internal/shell/view.go" {
+		t.Fatalf("read tool = %+v, want compact type and path target", snapshot.Tools[0])
+	}
+	if snapshot.Tools[1].Name != "bash" || snapshot.Tools[1].Target != "go test ./..." {
+		t.Fatalf("bash tool = %+v, want compact type and command target", snapshot.Tools[1])
+	}
+}

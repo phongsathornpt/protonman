@@ -61,6 +61,17 @@ func (s *Shell) composerMentions() []controller.AgentMention {
 	return mentions
 }
 
+func (s *Shell) composerEditable(session desktopstate.SessionState, snapshot controller.Snapshot) bool {
+	busy := controller.SessionBusy(session.Status)
+	questionOpen := activeQuestion(snapshot.State, session.ID, session.AgentID) != nil
+	blockingBusy := busy && !questionOpen
+	connected := sessionConnection(snapshot, session.AgentID) == controller.ConnectionConnected
+	// History loading disables Send (the controller queues prompts until load
+	// finishes) but must not freeze the editor: drafting can continue while
+	// the transcript loads.
+	return connected && !blockingBusy && !s.settingsComponent.IsOpen()
+}
+
 func (s *Shell) layoutComposer(gtx layout.Context, session desktopstate.SessionState, snapshot controller.Snapshot) layout.Dimensions {
 	s.pollComposerImageTasks(gtx)
 	busy := controller.SessionBusy(session.Status)
@@ -69,16 +80,17 @@ func (s *Shell) layoutComposer(gtx layout.Context, session desktopstate.SessionS
 	connected := sessionConnection(snapshot, session.AgentID) == controller.ConnectionConnected
 	loading := snapshot.HistoryState == controller.HistoryStateLoading
 	canSend := connected && !blockingBusy && !loading
-	// History loading disables Send (the controller queues prompts until load
-	// finishes) but must not freeze the editor: drafting can continue while
-	// the transcript loads.
-	canEdit := connected && !blockingBusy && !s.settingsComponent.IsOpen()
+	canEdit := s.composerEditable(session, snapshot)
 	compact := gtx.Constraints.Max.X < gtx.Dp(480)
 	helper := composerHelper(compact, blockingBusy, loading, connected)
 	if questionOpen && connected && !loading {
 		helper = "Sending a new message cancels the open question"
 	}
 	s.activeWorkspace = session.Workspace
+	s.externalDropEnabled = canEdit
+	if !canEdit {
+		s.ClearExternalDropHover()
+	}
 	s.conversationUI.Editor().ReadOnly = !canEdit
 	if canEdit {
 		s.handleComposerPasteEvents(gtx, session.Workspace)
@@ -180,14 +192,27 @@ func (s *Shell) layoutComposer(gtx layout.Context, session desktopstate.SessionS
 	}
 
 	// Antigravity-style double ring: a quiet outer hairline, a dark moat, and
-	// a slightly lifted inner surface whose border only hints at focus.
-	outerBorder := uikit.WithAlpha(s.theme.Colors.OutlineVariant, 0.55)
-	innerBorder := s.theme.Colors.OutlineVariant
+	// a slightly lifted inner surface whose border only hints at focus. The
+	// drop-hover state interpolates from this baseline in step with the shared
+	// overlay transition instead of snapping.
+	dropProgress := s.externalDropOverlayProgress(gtx)
+	baseOuterBorder := uikit.WithAlpha(s.theme.Colors.OutlineVariant, 0.55)
+	baseInnerBorder := s.theme.Colors.OutlineVariant
 	if gtx.Focused(s.conversationUI.Editor()) {
-		innerBorder = uikit.InterpolateColor(s.theme.Colors.OutlineVariant, s.theme.Colors.OnSurfaceVariant, 0.28)
+		baseInnerBorder = uikit.InterpolateColor(s.theme.Colors.OutlineVariant, s.theme.Colors.OnSurfaceVariant, 0.28)
 	}
+	// The unified pane frame owns the drop outline. While dragging, the
+	// composer dissolves its own rings into one soft tinted surface so the
+	// timeline and composer never read as two separate framed targets.
+	dropSurface := s.composerDropSurface()
+	clearBorder := uikit.WithAlpha(s.theme.Colors.Primary, 0)
+	outerBackground := uikit.InterpolateColor(s.theme.Colors.SurfaceContainerLowest, dropSurface, dropProgress)
+	innerBackground := uikit.InterpolateColor(s.theme.Colors.SurfaceContainer, dropSurface, dropProgress)
+	outerBorder := uikit.InterpolateColor(baseOuterBorder, clearBorder, dropProgress)
+	innerBorder := uikit.InterpolateColor(baseInnerBorder, clearBorder, dropProgress)
+	outerBorderWidth := 1
 
-	return layout.Stack{Alignment: layout.Center}.Layout(gtx, layout.Stacked(func(gtx layout.Context) layout.Dimensions {
+	dims := layout.Stack{Alignment: layout.Center}.Layout(gtx, layout.Stacked(func(gtx layout.Context) layout.Dimensions {
 		gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(uikit.ComposerMaxWidth))
 		return outerInset.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			containerChildren := make([]layout.FlexChild, 0, 2)
@@ -214,84 +239,91 @@ func (s *Shell) layoutComposer(gtx layout.Context, session desktopstate.SessionS
 			}
 
 			containerChildren = append(containerChildren, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return s.roundedBorderSurface(gtx, shapeComposer, s.theme.Colors.SurfaceContainerLowest, outerBorder, 1, func(gtx layout.Context) layout.Dimensions {
-					return uikit.Inset{Top: 3, Bottom: 3, Left: 3, Right: 3}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return s.roundedBorderSurface(gtx, shapeComposerInner, s.theme.Colors.SurfaceContainer, innerBorder, 1, func(gtx layout.Context) layout.Dimensions {
-							innerInset := uikit.Inset{Top: 12, Bottom: 10, Left: 14, Right: 14}
-							if compact {
-								innerInset = uikit.Inset{Top: 8, Bottom: 7, Left: 9, Right: 9}
-							}
-							return innerInset.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								contentChildren := make([]layout.FlexChild, 0, 5)
-								if len(agentMentions) > 0 {
-									contentChildren = append(contentChildren, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-										return uikit.Inset{Bottom: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-											return s.layoutComposerAgentChipRowMentions(gtx, canSend, composerText, agentMentions)
-										})
-									}))
-								}
-								if len(s.composerImages) > 0 {
-									contentChildren = append(contentChildren, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-										return uikit.Inset{Bottom: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-											return s.layoutComposerImageChips(gtx, canEdit, compact)
-										})
-									}))
-								}
-								if s.composerError != "" {
-									contentChildren = append(contentChildren, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-										return uikit.Inset{Bottom: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-											return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-												layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-													return s.layoutLabel(gtx, s.composerError, textLabelSmall, font.Normal, s.theme.Colors.OnErrorContainer, 3)
+				return layout.Stack{Alignment: layout.Center}.Layout(gtx,
+					layout.Stacked(func(gtx layout.Context) layout.Dimensions {
+						renderPanel := func(gtx layout.Context) layout.Dimensions {
+							return s.roundedBorderSurface(gtx, shapeComposer, outerBackground, outerBorder, outerBorderWidth, func(gtx layout.Context) layout.Dimensions {
+								return uikit.Inset{Top: 3, Bottom: 3, Left: 3, Right: 3}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+									return s.roundedBorderSurface(gtx, shapeComposerInner, innerBackground, innerBorder, 1, func(gtx layout.Context) layout.Dimensions {
+										innerInset := uikit.Inset{Top: 12, Bottom: 10, Left: 14, Right: 14}
+										if compact {
+											innerInset = uikit.Inset{Top: 8, Bottom: 7, Left: 9, Right: 9}
+										}
+										return innerInset.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+											contentChildren := make([]layout.FlexChild, 0, 6)
+											if len(agentMentions) > 0 {
+												contentChildren = append(contentChildren, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+													return uikit.Inset{Bottom: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+														return s.layoutComposerAgentChipRowMentions(gtx, canSend, composerText, agentMentions)
+													})
+												}))
+											}
+											if len(s.composerImages) > 0 {
+												contentChildren = append(contentChildren, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+													return uikit.Inset{Bottom: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+														return s.layoutComposerImageChips(gtx, canEdit, compact)
+													})
+												}))
+											}
+											if s.composerError != "" {
+												contentChildren = append(contentChildren, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+													return uikit.Inset{Bottom: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+														return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+															layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+																return s.layoutLabel(gtx, s.composerError, textLabelSmall, font.Normal, s.theme.Colors.OnErrorContainer, 3)
+															}),
+															layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+																return s.layoutButton(gtx, &s.composerErrorDismiss, "Dismiss", true, func() {
+																	s.composerError = ""
+																})
+															}),
+														)
+													})
+												}))
+											}
+											contentChildren = append(contentChildren,
+												layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+													return s.layoutComposerEditor(gtx, canSend, compact)
 												}),
 												layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-													return s.layoutButton(gtx, &s.composerErrorDismiss, "Dismiss", true, func() {
-														s.composerError = ""
+													return uikit.Inset{Top: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+														toolbar := []layout.FlexChild{
+															layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+																attachEnabled := canEdit && !s.imageTaskPending && len(s.composerImages) < maxComposerImages
+																return s.layoutComposerAttachButton(gtx, attachEnabled, s.imageTaskPending)
+															}),
+															layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+																return s.layoutComposerContextChips(gtx, session, snapshot, canSend, compact)
+															}),
+															layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return layout.Spacer{}.Layout(gtx) }),
+															layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+																if busy && (!questionOpen || !sendable) {
+																	return s.layoutComposerActionButton(gtx, s.conversationUI.StopButton(), "Stop", "Stop prompt", connected, true, s.bind.CancelPrompt)
+																}
+																return s.layoutComposerActionButton(gtx, s.conversationUI.SendButton(), "Send", "Send prompt", canSend && sendable, false, func() {
+																	// Match Enter semantics: an open mention menu
+																	// applies its selection before sending instead
+																	// of submitting the raw partial query.
+																	if s.mentionActive && len(s.mentionItems) > 0 {
+																		s.applySelectedMention()
+																	}
+																	s.submitComposer(s.composerText())
+																})
+															}),
+														}
+														return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, toolbar...)
 													})
 												}),
 											)
+											return layout.Flex{Axis: layout.Vertical}.Layout(gtx, contentChildren...)
 										})
-									}))
-								}
-								contentChildren = append(contentChildren,
-									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-										return s.layoutComposerEditor(gtx, canSend, compact)
-									}),
-									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-										return uikit.Inset{Top: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-											toolbar := []layout.FlexChild{
-												layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-													attachEnabled := canEdit && !s.imageTaskPending && len(s.composerImages) < maxComposerImages
-													return s.layoutComposerAttachButton(gtx, attachEnabled, s.imageTaskPending)
-												}),
-												layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-													return s.layoutComposerContextChips(gtx, session, snapshot, canSend, compact)
-												}),
-												layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return layout.Spacer{}.Layout(gtx) }),
-												layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-													if busy && (!questionOpen || !sendable) {
-														return s.layoutComposerActionButton(gtx, s.conversationUI.StopButton(), "Stop", "Stop prompt", connected, true, s.bind.CancelPrompt)
-													}
-													return s.layoutComposerActionButton(gtx, s.conversationUI.SendButton(), "Send", "Send prompt", canSend && sendable, false, func() {
-														// Match Enter semantics: an open mention menu
-														// applies its selection before sending instead
-														// of submitting the raw partial query.
-														if s.mentionActive && len(s.mentionItems) > 0 {
-															s.applySelectedMention()
-														}
-														s.submitComposer(s.composerText())
-													})
-												}),
-											}
-											return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, toolbar...)
-										})
-									}),
-								)
-								return layout.Flex{Axis: layout.Vertical}.Layout(gtx, contentChildren...)
+									})
+								})
 							})
-						})
-					})
-				})
+						}
+						return renderPanel(gtx)
+					}),
+				)
 			}))
 			if helper != "" && helperImportant {
 				containerChildren = append(containerChildren, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -329,6 +361,18 @@ func (s *Shell) layoutComposer(gtx layout.Context, session desktopstate.SessionS
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, containerChildren...)
 		})
 	}))
+	if dims.Size.X > 0 && dims.Size.Y > 0 {
+		// Publish the composer plus its outer breathing room as the native drop
+		// hit-test area so the timeline and composer targets meet without a
+		// dead gap at the shared edge. The tag is pass-through and placed after
+		// the content ops so it never clips popovers or blocks pointer input.
+		dropClip := clip.Rect(image.Rectangle{Max: dims.Size}).Push(gtx.Ops)
+		passStack := pointer.PassOp{}.Push(gtx.Ops)
+		event.Op(gtx.Ops, &s.composerDropTag)
+		passStack.Pop()
+		dropClip.Pop()
+	}
+	return dims
 }
 
 func (s *Shell) layoutComposerActionButton(gtx layout.Context, button *widget.Clickable, icon, tooltip string, enabled, danger bool, action func()) layout.Dimensions {
@@ -338,17 +382,17 @@ func (s *Shell) layoutComposerActionButton(gtx layout.Context, button *widget.Cl
 	if !enabled {
 		gtx = gtx.Disabled()
 	}
-	size := gtx.Dp(32)
+	size := gtx.Dp(28)
 	gtx.Constraints.Min = image.Pt(size, size)
 	gtx.Constraints.Max = image.Pt(size, size)
 	semantic.Button.Add(gtx.Ops)
 	semantic.EnabledOp(gtx.Enabled()).Add(gtx.Ops)
 	semantic.DescriptionOp(tooltip).Add(gtx.Ops)
-	bg := s.theme.Colors.OnSurface
-	fg := s.theme.Colors.SurfaceContainerLowest
+	bg := s.theme.Colors.Primary
+	fg := s.theme.Colors.OnPrimary
 	if !gtx.Enabled() {
-		bg = s.theme.Colors.SurfaceContainerHigh
-		fg = s.theme.Colors.OnSurfaceVariant
+		bg = s.theme.Colors.PrimaryContainer
+		fg = s.theme.Colors.OnPrimaryContainer
 	} else if button.Pressed() {
 		bg = uikit.Darken(bg, 0.12)
 	} else if button.Hovered() {
@@ -417,7 +461,11 @@ func (s *Shell) layoutComposerEditor(gtx layout.Context, enabled, compact bool) 
 				// Fill the editor's full min-height so clicking anywhere in the
 				// input box (not just the first text line) focuses the editor.
 				gtx.Constraints.Min.Y = min(gtx.Constraints.Max.Y, innerMinHeight)
-				semantic.DescriptionOp("Ask Protonman anything. Press Enter to send; Shift+Enter to insert a new line.").Add(gtx.Ops)
+				editorDescription := "Ask Protonman anything. Press Enter to send; Shift+Enter to insert a new line."
+				if s.externalDropActive {
+					editorDescription += " Image drag active: release anywhere in this chat to attach images to this message."
+				}
+				semantic.DescriptionOp(editorDescription).Add(gtx.Ops)
 				return s.conversationUI.Editor().Layout(gtx, s.theme.Material.Shaper, s.theme.TextFont(font.Normal), textBodyMedium, textCall, selectionCall)
 			}),
 		}
@@ -446,8 +494,15 @@ func (s *Shell) handleComposerPasteEvents(gtx layout.Context, workspace string) 
 			break
 		}
 		if e, ok := evt.(key.Event); ok && e.State == key.Press {
-			gtx.Execute(clipboard.ReadCmd{Tag: &s.composerPasteTag})
-			s.startComposerClipboardImagePaste()
+			// Unified paste classification handles local image files, raw image
+			// data, and plain text so image payloads win mixed clipboard content.
+			s.startComposerClipboardPaste()
+			// Tests that inject readClipboardImage also exercise the legacy Gio
+			// transfer-text path; production classification owns text itself so
+			// an image clipboard can win over mixed text without duplication.
+			if s.readClipboardImage != nil {
+				gtx.Execute(clipboard.ReadCmd{Tag: &s.composerPasteTag})
+			}
 		}
 	}
 	for {

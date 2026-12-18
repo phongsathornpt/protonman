@@ -14,6 +14,7 @@ import (
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 	"gioui.org/unit"
+	"gioui.org/widget"
 
 	settingscomponent "github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/component/settings"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/component/uikit"
@@ -116,6 +117,9 @@ func (s *Shell) layoutTopBar(gtx layout.Context, snapshot controller.Snapshot, w
 							}),
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 								return uikit.Inset{Right: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+									if session, ok := selectedSession(snapshot.State); ok && controller.SessionBusy(session.Status) {
+										return s.layoutWorkingStatus(gtx)
+									}
 									return s.layoutConnectionPill(gtx, snapshot)
 								})
 							}),
@@ -292,6 +296,29 @@ func (s *Shell) layoutConnectionPill(gtx layout.Context, snapshot controller.Sna
 			}),
 		)
 	})
+}
+
+func (s *Shell) layoutWorkingStatus(gtx layout.Context) layout.Dimensions {
+	semantic.DescriptionOp("Agent working").Add(gtx.Ops)
+	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			size := gtx.Dp(12)
+			gtx.Constraints.Min = image.Pt(size, size)
+			gtx.Constraints.Max = image.Pt(size, size)
+			return widget.Border{
+				Color:        uikit.WithAlpha(s.theme.Colors.Primary, 0.85),
+				CornerRadius: unit.Dp(6),
+				Width:        1,
+			}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Dimensions{Size: image.Pt(size, size)}
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return uikit.Inset{Left: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return s.layoutLabel(gtx, "Working", textLabelSmall, font.Medium, s.theme.Colors.OnSurfaceVariant, 1)
+			})
+		}),
+	)
 }
 
 func connectionStatusLabel(status string) string {

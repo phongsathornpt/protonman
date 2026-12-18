@@ -21,6 +21,7 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 
+	"golang.design/x/clipboard"
 	xdraw "golang.org/x/image/draw"
 
 	"github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/component/uikit"
@@ -46,10 +47,50 @@ type composerImageAttachment struct {
 	ThumbOp paint.ImageOp
 }
 
+const maxQueuedComposerImageJobs = 8
+
+type composerImageFailure struct {
+	Name string
+	Err  error
+}
+
 type composerImageTaskResult struct {
 	sessionKey  string
 	attachments []composerImageAttachment
+	failures    []composerImageFailure
 	err         error
+	text        string
+	hasText     bool
+}
+
+type composerImageJob struct {
+	sessionKey string
+	run        func() composerImageTaskResult
+}
+
+type composerImageCandidate struct {
+	Path string
+	Temp bool
+}
+
+type composerClipboardContentKind uint8
+
+const (
+	composerClipboardEmpty composerClipboardContentKind = iota
+	composerClipboardFiles
+	composerClipboardImageTemp
+	composerClipboardText
+	composerClipboardFailures
+)
+
+type composerClipboardContent struct {
+	kind     composerClipboardContentKind
+	paths    []string
+	tempPath string
+	temp     bool
+	text     string
+	failures []composerImageFailure
+	err      error
 }
 
 func cloneComposerImages(items []composerImageAttachment) []composerImageAttachment {
@@ -196,6 +237,68 @@ func (s *Shell) clearComposerImages() {
 	s.composerImages = nil
 }
 
+func prepareComposerCandidates(candidates []composerImageCandidate) composerImageTaskResult {
+	var result composerImageTaskResult
+	seen := make(map[string]bool, len(candidates))
+	for _, candidate := range candidates {
+		path := strings.TrimSpace(candidate.Path)
+		if path == "" {
+			continue
+		}
+		clean := filepath.Clean(path)
+		if seen[clean] {
+			if candidate.Temp {
+				_ = os.Remove(path)
+			}
+			continue
+		}
+		seen[clean] = true
+		attachment, err := prepareComposerImage(path, candidate.Temp)
+		if err != nil {
+			if candidate.Temp {
+				_ = os.Remove(path)
+			}
+			result.failures = append(result.failures, composerImageFailure{
+				Name: filepath.Base(path),
+				Err:  err,
+			})
+			continue
+		}
+		result.attachments = append(result.attachments, attachment)
+	}
+	return result
+}
+
+func prepareComposerImagePathBatch(paths []string, temp bool) composerImageTaskResult {
+	candidates := make([]composerImageCandidate, 0, len(paths))
+	for _, raw := range paths {
+		if path := strings.TrimSpace(raw); path != "" {
+			candidates = append(candidates, composerImageCandidate{Path: path, Temp: temp})
+		}
+	}
+	return prepareComposerCandidates(candidates)
+}
+
+func summarizeComposerImageFailures(added int, failures []composerImageFailure) string {
+	if len(failures) == 0 {
+		return ""
+	}
+	first := "image failed"
+	if err := failures[0].Err; err != nil {
+		first = err.Error()
+	}
+	switch {
+	case len(failures) == 1 && added == 0:
+		return first
+	case len(failures) == 1:
+		return fmt.Sprintf("attached %d; skipped: %s", added, first)
+	case added == 0:
+		return fmt.Sprintf("%d images failed: %s", len(failures), first)
+	default:
+		return fmt.Sprintf("attached %d; %d images failed: %s", added, len(failures), first)
+	}
+}
+
 func (s *Shell) startComposerImagePicker() {
 	if s.imageTaskPending {
 		return
@@ -213,66 +316,162 @@ func (s *Shell) startComposerImagePicker() {
 		if len(paths) == 0 {
 			return composerImageTaskResult{}
 		}
-		attachments := make([]composerImageAttachment, 0, len(paths))
-		for _, path := range paths {
-			attachment, err := prepareComposerImage(path, false)
-			if err != nil {
-				return composerImageTaskResult{err: err}
-			}
-			attachments = append(attachments, attachment)
-		}
-		return composerImageTaskResult{attachments: attachments}
+		return prepareComposerImagePathBatch(paths, false)
 	})
 }
 
-func (s *Shell) startComposerClipboardImagePaste() {
-	if s.imageTaskPending {
-		return
+func (s *Shell) readClipboardImagePath() (string, bool, error) {
+	if s.readClipboardImage != nil {
+		return s.readClipboardImage()
 	}
-	loader := s.readClipboardImage
-	if loader == nil {
-		return
+	return defaultReadClipboardImagePath()
+}
+
+func (s *Shell) readComposerClipboardContent() composerClipboardContent {
+	if s.readClipboardContent != nil {
+		return s.readClipboardContent()
 	}
-	s.startComposerImageTask(func() composerImageTaskResult {
-		path, temp, err := loader()
-		if err != nil {
-			return composerImageTaskResult{err: err}
+	return s.defaultReadComposerClipboardContent()
+}
+
+func (s *Shell) displayClipboardText() string {
+	if s.readClipboardText != nil {
+		return s.readClipboardText()
+	}
+	if err := clipboard.Init(); err != nil {
+		return ""
+	}
+	raw := clipboard.Read(clipboard.FmtText)
+	if len(raw) == 0 {
+		return ""
+	}
+	return string(raw)
+}
+
+func (s *Shell) defaultReadComposerClipboardContent() composerClipboardContent {
+	// Classification precedence for mixed clipboard payloads:
+	// local image files > raw image data > plain text.
+	var paths []string
+	switch {
+	case s.readClipboardFilePaths != nil:
+		paths, _ = s.readClipboardFilePaths()
+	case s.readClipboardImage == nil:
+		// Only probe the host file list when tests have not injected an image
+		// seam; injected seams keep clipboard classification deterministic.
+		paths, _ = readClipboardFilePaths()
+	}
+	if len(paths) > 0 {
+		for _, raw := range paths {
+			if supportedComposerImagePath(strings.TrimSpace(raw)) {
+				return composerClipboardContent{kind: composerClipboardFiles, paths: paths}
+			}
 		}
-		if strings.TrimSpace(path) == "" {
-			return composerImageTaskResult{}
-		}
-		attachment, err := prepareComposerImage(path, temp)
+		// Unsupported file lists are not image candidates; fall through to raw
+		// image data and then plain text.
+	}
+	if s.readClipboardImage != nil || s.readClipboardFilePaths == nil {
+		path, temp, err := s.readClipboardImagePath()
 		if err != nil {
-			if temp {
+			if temp && strings.TrimSpace(path) != "" {
 				_ = os.Remove(path)
 			}
-			return composerImageTaskResult{err: err}
+			return composerClipboardContent{err: err}
 		}
-		return composerImageTaskResult{attachments: []composerImageAttachment{attachment}}
+		if strings.TrimSpace(path) != "" {
+			return composerClipboardContent{kind: composerClipboardImageTemp, tempPath: path, temp: temp}
+		}
+	}
+	if text := s.displayClipboardText(); text != "" {
+		return composerClipboardContent{kind: composerClipboardText, text: text}
+	}
+	return composerClipboardContent{kind: composerClipboardEmpty}
+}
+
+func composerImageTaskFromClipboard(content composerClipboardContent) composerImageTaskResult {
+	if content.err != nil {
+		return composerImageTaskResult{err: content.err}
+	}
+	switch content.kind {
+	case composerClipboardFiles:
+		return prepareComposerImagePathBatch(content.paths, false)
+	case composerClipboardImageTemp:
+		if strings.TrimSpace(content.tempPath) == "" {
+			if content.temp {
+				_ = os.Remove(content.tempPath)
+			}
+			return composerImageTaskResult{}
+		}
+		return prepareComposerCandidates([]composerImageCandidate{{Path: content.tempPath, Temp: content.temp}})
+	case composerClipboardFailures:
+		return composerImageTaskResult{failures: content.failures}
+	case composerClipboardText:
+		return composerImageTaskResult{text: content.text, hasText: true}
+	default:
+		return composerImageTaskResult{}
+	}
+}
+
+func (s *Shell) startComposerClipboardPaste() {
+	s.startComposerImageTask(func() composerImageTaskResult {
+		return composerImageTaskFromClipboard(s.readComposerClipboardContent())
 	})
+}
+
+// startComposerClipboardImagePaste is the paste alias retained for callers that
+// probe clipboard images directly. It now flows through unified paste
+// classification so local image files win over raw image data and text.
+func (s *Shell) startComposerClipboardImagePaste() {
+	s.startComposerClipboardPaste()
 }
 
 func (s *Shell) startComposerImageTask(run func() composerImageTaskResult) {
-	sessionKey := s.activeComposerSessionKey()
-	ch := make(chan composerImageTaskResult, 1)
+	if len(s.imageJobs) >= maxQueuedComposerImageJobs {
+		s.composerError = "too many image operations"
+		return
+	}
+	job := composerImageJob{
+		sessionKey: s.activeComposerSessionKey(),
+		run:        run,
+	}
+	s.imageJobs = append(s.imageJobs, job)
 	s.imageTaskPending = true
+	s.pumpComposerImageJobs()
+}
+
+func (s *Shell) pumpComposerImageJobs() {
+	if s.imageTaskResult != nil {
+		return
+	}
+	if len(s.imageJobs) == 0 {
+		s.imageTaskPending = false
+		return
+	}
+	job := s.imageJobs[0]
+	s.imageJobs[0] = composerImageJob{}
+	s.imageJobs = s.imageJobs[1:]
+	ch := make(chan composerImageTaskResult, 1)
 	s.imageTaskResult = ch
+	s.imageTaskPending = true
 	go func() {
-		result := run()
-		result.sessionKey = sessionKey
+		result := job.run()
+		result.sessionKey = job.sessionKey
 		ch <- result
 	}()
 }
 
 func (s *Shell) pollComposerImageTasks(gtx layout.Context) {
 	if s.imageTaskResult == nil {
+		if s.imageTaskPending {
+			s.pumpComposerImageJobs()
+			gtx.Execute(op.InvalidateCmd{})
+		}
 		return
 	}
 	select {
 	case result := <-s.imageTaskResult:
 		s.imageTaskResult = nil
-		s.imageTaskPending = false
 		s.applyComposerImageTask(result)
+		s.pumpComposerImageJobs()
 		gtx.Execute(op.InvalidateCmd{})
 	default:
 		gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(30 * time.Millisecond)})
@@ -284,18 +483,37 @@ func (s *Shell) applyComposerImageTask(result composerImageTaskResult) {
 		cleanupComposerImages(result.attachments, true)
 		return
 	}
+	if result.hasText {
+		if !s.conversationUI.Editor().ReadOnly && s.conversationUI.Editor().Insert(result.text) > 0 {
+			s.invalidateComposerText()
+			s.mentionStateDirty = true
+			s.refreshMentionState(s.activeWorkspace)
+			s.composerError = ""
+		}
+	}
+	if result.err != nil && len(result.attachments) == 0 {
+		s.composerError = result.err.Error()
+		return
+	}
+	added := 0
+	if len(result.attachments) > 0 {
+		if err := s.addComposerImages(result.attachments); err != nil {
+			s.composerError = err.Error()
+			return
+		}
+		added = len(result.attachments)
+	}
 	if result.err != nil {
 		s.composerError = result.err.Error()
 		return
 	}
-	if len(result.attachments) == 0 {
+	if len(result.failures) > 0 {
+		s.composerError = summarizeComposerImageFailures(added, result.failures)
 		return
 	}
-	if err := s.addComposerImages(result.attachments); err != nil {
-		s.composerError = err.Error()
-		return
+	if added > 0 || result.hasText {
+		s.composerError = ""
 	}
-	s.composerError = ""
 }
 
 func (s *Shell) rememberComposerImageDraft(key string, images []composerImageAttachment) {
@@ -488,18 +706,19 @@ func (s *Shell) layoutComposerAttachButton(gtx layout.Context, enabled, pending 
 	if !enabled {
 		btnGtx = btnGtx.Disabled()
 	}
-	size := btnGtx.Dp(32)
+	size := btnGtx.Dp(28)
 	btnGtx.Constraints.Min = image.Pt(size, size)
 	btnGtx.Constraints.Max = image.Pt(size, size)
-	background := color.NRGBA{}
-	foreground := s.theme.Colors.OnSurfaceVariant
+	background := s.theme.Colors.SurfaceContainerHigh
+	foreground := s.theme.Colors.OnSurface
 	if !enabled {
+		background = s.theme.Colors.SurfaceContainerLow
 		foreground = s.theme.Colors.OutlineVariant
 	} else if button.Pressed() {
 		background = s.theme.Colors.SurfaceContainerHighest
 		foreground = s.theme.Colors.OnSurface
 	} else if button.Hovered() {
-		background = s.theme.Colors.SurfaceContainerHigh
+		background = s.theme.Colors.SurfaceContainerHighest
 		foreground = s.theme.Colors.OnSurface
 	}
 	description := "Attach image (up to 4)"
@@ -516,13 +735,10 @@ func (s *Shell) layoutComposerAttachButton(gtx layout.Context, enabled, pending 
 		gtx.Constraints.Max = image.Pt(size, size)
 		content := func(gtx layout.Context) layout.Dimensions {
 			return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return uikit.LayoutActionIcon(gtx, uikit.KindAdd, 17, foreground)
+				return uikit.LayoutActionIcon(gtx, uikit.KindImage, 15, foreground)
 			})
 		}
-		if background.A > 0 {
-			return s.roundedSurface(gtx, shapeFull, background, content)
-		}
-		return content(gtx)
+		return s.roundedSurface(gtx, shapeFull, background, content)
 	})
 	if enabled && btnGtx.Focused(button) {
 		widget.Border{Color: uikit.WithAlpha(s.theme.Colors.Secondary, 0.65), CornerRadius: shapeFull, Width: 1}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {

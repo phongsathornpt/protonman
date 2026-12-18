@@ -1,4 +1,4 @@
-//go:build (desktop || desktop_gio) && !darwin && !linux
+//go:build (desktop || desktop_gio) && !darwin && !linux && !windows
 
 package shell
 

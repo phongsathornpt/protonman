@@ -70,6 +70,8 @@ func (s *Shell) syncConversation(state desktopstate.State) {
 	clear(s.activityExpanded)
 	clear(s.activityPageAll)
 	clear(s.activityButtons)
+	clear(s.subagentExpanded)
+	clear(s.subagentButtons)
 	s.toolDiffCache.Reset()
 	clear(s.permissionButtons)
 	clear(s.permissionCopiedAt)

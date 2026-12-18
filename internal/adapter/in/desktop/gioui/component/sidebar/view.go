@@ -168,6 +168,9 @@ func (c *Component) layoutSidebar(gtx layout.Context, snapshot Snapshot) layout.
 					}),
 				)
 			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return c.layoutSidebarFooter(gtx, snapshot)
+			}),
 		)
 	}
 
@@ -487,14 +490,75 @@ func (c *Component) layoutSidebarNav(gtx layout.Context, snapshot Snapshot, canC
 					}
 				})
 		}),
+	)
+}
+
+// layoutSidebarFooter renders the quiet bottom utility area: Settings opens
+// the settings modal and the final row reports the active ACP connection.
+func (c *Component) layoutSidebarFooter(gtx layout.Context, snapshot Snapshot) layout.Dimensions {
+	labels := []layout.FlexChild{}
+	for {
+		if c.settingsButton.Clicked(gtx) {
+			if c.view.Actions.OpenSettings != nil {
+				c.view.Actions.OpenSettings()
+			}
+		}
+		break
+	}
+	settingsRow := func(gtx layout.Context) layout.Dimensions {
+		gtx.Constraints.Min.Y = gtx.Dp(32)
+		gtx.Constraints.Min.X = gtx.Constraints.Max.X
+		bg := color.NRGBA{}
+		fg := c.view.Chrome.Colors.OnSurfaceVariant
+		if c.settingsButton.Pressed() {
+			bg = c.view.Chrome.Colors.SurfaceContainerHigh
+			fg = c.view.Chrome.Colors.OnSurface
+		} else if c.settingsButton.Hovered() {
+			bg = c.view.Chrome.Colors.SurfaceContainerHigh
+			fg = c.view.Chrome.Colors.OnSurface
+		}
+		semantic.Button.Add(gtx.Ops)
+		semantic.DescriptionOp("Open Settings").Add(gtx.Ops)
+		return c.settingsButton.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Min.Y = gtx.Dp(32)
+			return c.view.Chrome.RoundedSurface(gtx, uikit.ShapeMedium, bg, func(gtx layout.Context) layout.Dimensions {
+				return uikit.Inset{Left: 10, Right: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return c.view.Chrome.ActionIcon(gtx, uikit.IconSettings, 15, fg)
+						}),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return uikit.Inset{Left: 9}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return c.view.Chrome.Label(gtx, "Settings", uikit.TextBodySmall, font.Normal, fg, 1)
+							})
+						}),
+					)
+				})
+			})
+		})
+	}
+	connection := strings.TrimSpace(snapshot.Connection)
+	connected := strings.EqualFold(connection, "connected") || connection == ""
+	statusLabel := "Connected"
+	statusColor := c.view.Chrome.Colors.OnSurfaceVariant
+	if !connected {
+		statusLabel = "Disconnected"
+		statusColor = c.view.Chrome.Colors.OnErrorContainer
+	}
+	labels = append(labels,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			// Automations has no desktop runtime yet. Keep the row visible so
-			// the navigation rhythm matches the design, but fail closed and do
-			// not present a dead control as active.
-			return c.layoutSidebarNavRow(gtx, c.AutomationsButton(), uikit.IconClock, "Automations", false, false,
-				"Automations are not available yet", nil)
+			return uikit.Inset{Left: 8, Right: 8, Top: 6, Bottom: 2}.Layout(gtx, settingsRow)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return uikit.Inset{Left: 10, Right: 10, Top: 4, Bottom: 4}.Layout(gtx, c.view.Chrome.Divider)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return uikit.Inset{Left: 8, Right: 8, Top: 4, Bottom: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return c.view.Chrome.Label(gtx, statusLabel, uikit.TextLabelSmall, font.Normal, statusColor, 1)
+			})
 		}),
 	)
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, labels...)
 }
 
 func (c *Component) layoutSidebarNavRow(gtx layout.Context, btn *widget.Clickable, icon uikit.Icon, label string, enabled, active bool, description string, action func()) layout.Dimensions {
@@ -1238,7 +1302,7 @@ func (c *Component) layoutSidebarRow(gtx layout.Context, row Row, state desktops
 				}
 				badge := agentBadgeLabel(row)
 				showProject := row.ShowProject && strings.TrimSpace(row.ProjectName) != ""
-				hasMeta := statusLabel != "" || subtitle != "" || badge != "" || showProject
+				hasMeta := statusLabel != "" || badge != "" || showProject
 				return innerInset.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -1304,7 +1368,17 @@ func (c *Component) layoutSidebarRow(gtx layout.Context, row Row, state desktops
 							}
 							if hoverT <= 0 {
 								if !row.Pinned {
-									return layout.Dimensions{Size: image.Pt(slotWidth, slotHeight)}
+									if subtitle == "" {
+										return layout.Dimensions{Size: image.Pt(slotWidth, slotHeight)}
+									}
+									gtx.Constraints.Min.Y = slotHeight
+									return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle, Spacing: layout.SpaceEnd}.Layout(gtx,
+										layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+											return uikit.Inset{Left: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+												return c.view.Chrome.Label(gtx, subtitle, uikit.TextLabelSmall, font.Normal, metaColor, 1)
+											})
+										}),
+									)
 								}
 								gtx.Constraints.Min.Y = slotHeight
 								return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle, Spacing: layout.SpaceEnd}.Layout(gtx,
@@ -1426,7 +1500,7 @@ func (c *Component) computeActionMenuTop(gtx layout.Context, rows []Row, headerH
 	}
 	panelHeight := gtx.Dp(154)
 	minTop := headerHeight + gtx.Dp(4)
-	maxTop := gtx.Constraints.Max.Y - panelHeight - gtx.Dp(44)
+	maxTop := gtx.Constraints.Max.Y - panelHeight - gtx.Dp(78)
 	if top > maxTop {
 		top = maxTop
 	}

@@ -4,11 +4,18 @@ package shell
 
 import (
 	"fmt"
+	"image"
 	"image/color"
+	"math"
 	"strings"
+	"time"
 
 	"gioui.org/font"
 	"gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/op/clip"
+	"gioui.org/op/paint"
+	"gioui.org/unit"
 	"gioui.org/widget"
 
 	conversationcomponent "github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/component/conversation"
@@ -57,7 +64,7 @@ func (s *Shell) parsedThinkingRev(key conversationCacheKey, text string, rev uin
 	return parsed
 }
 
-func (s *Shell) layoutThinkingBlock(gtx layout.Context, key conversationCacheKey, parsed parsedAssistantMessage) layout.Dimensions {
+func (s *Shell) layoutThinkingBlock(gtx layout.Context, key conversationCacheKey, parsed parsedAssistantMessage, item desktopstate.TimelineItem) layout.Dimensions {
 	if s.conversationThinkingButtons == nil {
 		s.conversationThinkingButtons = make(map[conversationCacheKey]*widget.Clickable)
 	}
@@ -86,10 +93,17 @@ func (s *Shell) layoutThinkingBlock(gtx layout.Context, key conversationCacheKey
 	}
 
 	statusLabel := "Thought process"
+	statusColor := s.theme.Colors.OnSurfaceVariant
 	if !parsed.thinkingDone {
-		statusLabel = "Thinking in progress…"
+		statusLabel = "Thinking…"
+		statusColor = s.theme.Colors.OnSurface
+		if elapsed := formatThinkingElapsed(gtx.Now, item); elapsed != "" {
+			statusLabel += " " + elapsed
+		}
+	} else if elapsed := formatThoughtDuration(item); elapsed != "" {
+		statusLabel = "Thought for " + elapsed
 	} else if count := strings.Count(parsed.thinkingText, "\n") + 1; count > 1 {
-		statusLabel = fmt.Sprintf("Thought process (%d lines)", count)
+		statusLabel = "Thought process"
 	}
 
 	chevron := uikit.KindChevronRight
@@ -105,14 +119,17 @@ func (s *Shell) layoutThinkingBlock(gtx layout.Context, key conversationCacheKey
 					hoverBg = s.theme.Colors.SurfaceContainerLow
 				}
 				return s.roundedSurface(gtx, uikit.ShapeSmall, hoverBg, func(gtx layout.Context) layout.Dimensions {
-					return uikit.Inset{Top: 4, Bottom: 4, Left: 6, Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return uikit.Inset{Top: 4, Bottom: 4, Left: 2, Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 								return uikit.LayoutActionIcon(gtx, uikit.KindStar, 12, s.theme.Colors.OnSurfaceVariant)
 							}),
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return uikit.Inset{Left: 7}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-									return s.layoutLabel(gtx, statusLabel, textLabelSmall, font.Normal, s.theme.Colors.OnSurfaceVariant, 1)
+								return uikit.Inset{Left: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+									if !parsed.thinkingDone {
+										return s.layoutShimmerLabel(gtx, statusLabel, textLabelSmall, font.Normal, 1)
+									}
+									return s.layoutLabel(gtx, statusLabel, textLabelSmall, font.Normal, statusColor, 1)
 								})
 							}),
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -129,27 +146,116 @@ func (s *Shell) layoutThinkingBlock(gtx layout.Context, key conversationCacheKey
 			if !expanded || strings.TrimSpace(parsed.thinkingText) == "" {
 				return layout.Dimensions{}
 			}
-			return uikit.Inset{Top: 2, Bottom: 4, Left: 19, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return s.layoutLabel(gtx, thinkingText, textBodySmall, font.Normal, s.theme.Colors.OnSurfaceVariant, 0)
+			return uikit.Inset{Top: 2, Bottom: 4, Left: 2, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return s.layoutLeftBorderBlock(gtx, 14, func(gtx layout.Context) layout.Dimensions {
+					return s.layoutLabel(gtx, thinkingText, textBodySmall, font.Normal, s.theme.Colors.OnSurfaceVariant, 0)
+				})
 			})
 		}),
 	)
 }
 
-func (s *Shell) layoutActiveThinkingIndicator(gtx layout.Context, session desktopstate.SessionState) layout.Dimensions {
-	label := "Protonman is working…"
-	if session.Runtime.Reasoning != "" && session.Runtime.Reasoning != "none" {
-		label = "Thinking and working (reasoning: " + session.Runtime.Reasoning + ")…"
-	}
+const (
+	shimmerPeriod        = 1600 * time.Millisecond
+	shimmerFrameInterval = 33 * time.Millisecond
+)
 
+// shimmerColor pulses between the quiet muted label tone and the foreground
+// tone. The reference uses a moving gradient clipped to the glyphs; Gio text
+// widgets paint a single brush, so a bounded sinusoidal pulse reproduces the
+// visible "thinking/live" shimmer while keeping shaping cheap.
+func (s *Shell) shimmerColor(now time.Time) color.NRGBA {
+	base := uikit.WithAlpha(s.theme.Colors.OnSurfaceVariant, 0.58)
+	highlight := s.theme.Colors.OnSurface
+	if now.IsZero() {
+		return highlight
+	}
+	phase := float64(now.UnixNano()%int64(shimmerPeriod)) / float64(shimmerPeriod)
+	wave := float32((math.Sin(phase*2*math.Pi) + 1) / 2)
+	return uikit.InterpolateColor(base, highlight, wave)
+}
+
+func (s *Shell) requestShimmerFrame(gtx layout.Context) {
+	if gtx.Now.IsZero() {
+		return
+	}
+	gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(shimmerFrameInterval)})
+}
+
+func (s *Shell) layoutShimmerLabel(gtx layout.Context, value string, size unit.Sp, weight font.Weight, maxLines int) layout.Dimensions {
+	s.requestShimmerFrame(gtx)
+	return s.layoutLabel(gtx, value, size, weight, s.shimmerColor(gtx.Now), maxLines)
+}
+
+// layoutLeftBorderBlock renders a quiet 1dp vertical rule beside the given
+// content, used by expanded thinking blocks, nested tool output, and subagent
+// details.
+func (s *Shell) layoutLeftBorderBlock(gtx layout.Context, indent unit.Dp, content layout.Widget) layout.Dimensions {
+	left := gtx.Dp(indent)
+	innerGtx := gtx
+	if innerGtx.Constraints.Max.X > left {
+		innerGtx.Constraints.Max.X -= left
+	} else {
+		innerGtx.Constraints.Max.X = 0
+	}
+	if innerGtx.Constraints.Min.X > innerGtx.Constraints.Max.X {
+		innerGtx.Constraints.Min.X = innerGtx.Constraints.Max.X
+	}
+	innerGtx.Constraints.Min.Y = 0
+	macro := op.Record(gtx.Ops)
+	dims := content(innerGtx)
+	call := macro.Stop()
+	if dims.Size.Y > 0 {
+		width := max(1, gtx.Dp(1))
+		paint.FillShape(gtx.Ops, uikit.WithAlpha(s.theme.Colors.OutlineVariant, 0.8), clip.Rect{
+			Min: image.Pt(0, 0),
+			Max: image.Pt(width, dims.Size.Y),
+		}.Op())
+	}
+	trans := op.Offset(image.Pt(left, 0)).Push(gtx.Ops)
+	call.Add(gtx.Ops)
+	trans.Pop()
+	dims.Size.X = min(gtx.Constraints.Max.X, dims.Size.X+left)
+	return dims
+}
+
+func formatThoughtDuration(item desktopstate.TimelineItem) string {
+	if item.StartedAt.IsZero() || item.FinishedAt.IsZero() || item.FinishedAt.Before(item.StartedAt) {
+		return ""
+	}
+	seconds := int(item.FinishedAt.Sub(item.StartedAt).Round(time.Second) / time.Second)
+	if seconds < 1 {
+		seconds = 1
+	}
+	return fmt.Sprintf("%ds", seconds)
+}
+
+func formatThinkingElapsed(now time.Time, item desktopstate.TimelineItem) string {
+	if item.StartedAt.IsZero() || now.IsZero() || now.Before(item.StartedAt) {
+		return ""
+	}
+	seconds := int(now.Sub(item.StartedAt) / time.Second)
+	if seconds < 0 {
+		seconds = 0
+	}
+	return fmt.Sprintf("%d:%02d", seconds/60, seconds%60)
+}
+
+func (s *Shell) layoutActiveThinkingIndicator(gtx layout.Context, session desktopstate.SessionState) layout.Dimensions {
+	label := "Working…"
 	return uikit.Inset{Top: 6, Bottom: 8, Left: 16, Right: 16}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return uikit.LayoutActionIcon(gtx, uikit.KindStar, 12, s.theme.Colors.Secondary)
+				size := gtx.Dp(13)
+				gtx.Constraints.Min = image.Pt(size, size)
+				gtx.Constraints.Max = image.Pt(size, size)
+				return widget.Border{Color: uikit.WithAlpha(s.theme.Colors.OnSurfaceVariant, 0.7), CornerRadius: unit.Dp(6.5), Width: 1}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return layout.Dimensions{Size: image.Pt(size, size)}
+				})
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return uikit.Inset{Left: 7}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return s.layoutLabel(gtx, label, textLabelSmall, font.Normal, s.theme.Colors.OnSurfaceVariant, 1)
+				return uikit.Inset{Left: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return s.layoutShimmerLabel(gtx, label, textLabelSmall, font.Normal, 1)
 				})
 			}),
 		)

@@ -37,6 +37,9 @@ type MarkdownBlockKind uint8
 const (
 	MarkdownBlockText MarkdownBlockKind = iota
 	MarkdownBlockCode
+	// MarkdownBlockCallout is a contiguous blockquote group rendered as a
+	// primary-tinted callout card in the transcript.
+	MarkdownBlockCallout
 )
 
 type MarkdownBlock struct {
@@ -46,7 +49,9 @@ type MarkdownBlock struct {
 	Text string
 }
 
-// SplitMarkdownCodeBlocks partitions a markdown response into text blocks and fenced code blocks.
+// SplitMarkdownCodeBlocks partitions a markdown response into text blocks,
+// fenced code blocks, and blockquote callouts. Blockquote lines (`> ...`) map
+// to the primary-tinted callout card used by long-context responses.
 func SplitMarkdownCodeBlocks(source string) []MarkdownBlock {
 	lines := strings.Split(source, "\n")
 	var blocks []MarkdownBlock
@@ -56,19 +61,42 @@ func SplitMarkdownCodeBlocks(source string) []MarkdownBlock {
 	inCode := false
 	fenceChar := byte(0)
 
-	for _, line := range lines {
+	flushText := func() {
+		if len(currentText) == 0 {
+			return
+		}
+		blocks = append(blocks, MarkdownBlock{
+			Kind: MarkdownBlockText,
+			Text: strings.Join(currentText, "\n"),
+		})
+		currentText = nil
+	}
+
+	for index := 0; index < len(lines); index++ {
+		line := lines[index]
 		trimmed := strings.TrimSpace(line)
 		if !inCode {
 			if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
 				inCode = true
 				fenceChar = trimmed[0]
 				currentLang = strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(trimmed, "```"), "~~~"))
-				if len(currentText) > 0 {
-					blocks = append(blocks, MarkdownBlock{
-						Kind: MarkdownBlockText,
-						Text: strings.Join(currentText, "\n"),
-					})
-					currentText = nil
+				flushText()
+				continue
+			}
+			if calloutLine, ok := markdownBlockquoteLine(line); ok {
+				flushText()
+				calloutLines := []string{calloutLine}
+				for index+1 < len(lines) {
+					nextLine, nextOK := markdownBlockquoteLine(lines[index+1])
+					if !nextOK {
+						break
+					}
+					index++
+					calloutLines = append(calloutLines, nextLine)
+				}
+				text := strings.TrimSpace(strings.Join(calloutLines, "\n"))
+				if text != "" {
+					blocks = append(blocks, MarkdownBlock{Kind: MarkdownBlockCallout, Text: text})
 				}
 				continue
 			}
@@ -105,6 +133,18 @@ func SplitMarkdownCodeBlocks(source string) []MarkdownBlock {
 	}
 
 	return blocks
+}
+
+func markdownBlockquoteLine(line string) (string, bool) {
+	trimmedLeft := strings.TrimLeft(line, " \t")
+	if !strings.HasPrefix(trimmedLeft, ">") {
+		return "", false
+	}
+	content := strings.TrimPrefix(trimmedLeft, ">")
+	if strings.HasPrefix(content, " ") {
+		content = content[1:]
+	}
+	return content, true
 }
 
 var goKeywords = map[string]bool{

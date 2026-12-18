@@ -820,8 +820,8 @@ func (c *controller) advanceSnapshotCacheForTimelineLocked(sessionID string, age
 	// onto the cached session, which was deep-cloned at build time.
 	nextSession := next.State.Sessions[index]
 	nextSession.Timeline = c.presentationTimelineForLocked(live)
-	if !slices.Equal(nextSession.Subagents, live.Subagents) {
-		nextSession.Subagents = slices.Clone(live.Subagents)
+	if !equalSubagentStates(nextSession.Subagents, live.Subagents) {
+		nextSession.Subagents = cloneSubagentStates(live.Subagents)
 	}
 	nextSession.HistoryTruncated = live.HistoryTruncated
 	next.State.Sessions[index] = nextSession
@@ -2253,4 +2253,28 @@ func (c *controller) clientCurrentCompat(agentID string, client *acpclient.Clien
 
 func (c *controller) clientForSession(sessionID string, agentIDs ...string) (*acpclient.Client, string) {
 	return c.client, ProtonmanAgentID
+}
+
+func equalSubagentStates(a, b []desktopstate.SubagentState) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].ID != b[i].ID || a[i].Profile != b[i].Profile || a[i].Task != b[i].Task ||
+			a[i].Summary != b[i].Summary || a[i].Status != b[i].Status || !slices.Equal(a[i].Steps, b[i].Steps) {
+			return false
+		}
+	}
+	return true
+}
+
+func cloneSubagentStates(items []desktopstate.SubagentState) []desktopstate.SubagentState {
+	if items == nil {
+		return nil
+	}
+	out := slices.Clone(items)
+	for i := range out {
+		out[i].Steps = slices.Clone(out[i].Steps)
+	}
+	return out
 }

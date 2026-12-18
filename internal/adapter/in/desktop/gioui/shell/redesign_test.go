@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"gioui.org/f32"
+	"gioui.org/font"
 	"gioui.org/io/input"
 	"gioui.org/io/pointer"
 	"gioui.org/layout"
@@ -63,17 +64,17 @@ func TestActivityGroupCollapsesWhenHeaderClicked(t *testing.T) {
 		gtx.Constraints = layout.Constraints{Max: image.Pt(700, 500)}
 		return gtx
 	}
-	collapsed := view.layoutActivityGroup(ctx(), session, row)
+	expanded := view.layoutActivityGroup(ctx(), session, row)
 	key := activityGroupKey(session, row)
 	view.activityButton(key).Click()
-	expanded := view.layoutActivityGroup(ctx(), session, row)
-	if expanded.Size.Y <= collapsed.Size.Y {
-		t.Fatalf("expanded activity height = %d, collapsed = %d; clicking the activity header should reveal its body", expanded.Size.Y, collapsed.Size.Y)
+	collapsed := view.layoutActivityGroup(ctx(), session, row)
+	if collapsed.Size.Y >= expanded.Size.Y {
+		t.Fatalf("collapsed activity height = %d, expanded = %d; clicking the activity header should hide its body", collapsed.Size.Y, expanded.Size.Y)
 	}
 	view.activityButton(key).Click()
-	recollapsed := view.layoutActivityGroup(ctx(), session, row)
-	if recollapsed.Size.Y >= expanded.Size.Y {
-		t.Fatalf("recollapsed activity height = %d, expanded = %d; clicking again should hide the body", recollapsed.Size.Y, expanded.Size.Y)
+	reopened := view.layoutActivityGroup(ctx(), session, row)
+	if reopened.Size.Y <= collapsed.Size.Y {
+		t.Fatalf("reopened activity height = %d, collapsed = %d; clicking again should reveal the body", reopened.Size.Y, collapsed.Size.Y)
 	}
 }
 
@@ -178,11 +179,124 @@ func TestSidebarPointerClickReachesSessionWithComposerVisible(t *testing.T) {
 	}
 	render()
 	router.Queue(
-		pointer.Event{Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Kind: pointer.Press, Position: f32.Pt(120, 355)},
-		pointer.Event{Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Kind: pointer.Release, Position: f32.Pt(120, 355)},
+		pointer.Event{Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Kind: pointer.Press, Position: f32.Pt(120, 313)},
+		pointer.Event{Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Kind: pointer.Release, Position: f32.Pt(120, 313)},
 	)
 	render()
 	if selected != "session" {
 		t.Fatalf("sidebar session pointer click selected %q, want session; a full-window input tag or overlay is swallowing clicks", selected)
+	}
+}
+
+func TestActivitySummaryAndElapsedMatchReferenceCopy(t *testing.T) {
+	tools := []desktopstate.TimelineItem{
+		{Title: "read: frontend/src/App.tsx", StartedAt: time.Unix(100, 0), FinishedAt: time.Unix(101, 0)},
+		{Title: "bash: go test ./...", StartedAt: time.Unix(101, 0), FinishedAt: time.Unix(104, 0)},
+		{Title: "edit: backend/main.go", StartedAt: time.Unix(104, 0), FinishedAt: time.Unix(106, 0)},
+	}
+	if got := summarizeActivitySteps(tools, nil); got != "Explored 1 file, ran 1 command, edited 1 file" {
+		t.Fatalf("summarizeActivitySteps = %q, want reference operation summary", got)
+	}
+	if got := activityElapsed(tools, time.Unix(110, 0)); got != "0:06" {
+		t.Fatalf("activityElapsed = %q, want 0:06", got)
+	}
+	done := desktopstate.TimelineItem{StartedAt: time.Unix(100, 0), FinishedAt: time.Unix(107, 0)}
+	if got := formatThoughtDuration(done); got != "7s" {
+		t.Fatalf("formatThoughtDuration = %q, want 7s", got)
+	}
+}
+
+func TestActivityGroupDefaultsExpandedWithLeftBorderSteps(t *testing.T) {
+	view := New(NewTheme("mocha"), Bindings{})
+	session := desktopstate.SessionState{
+		ID: "s1",
+		Timeline: []desktopstate.TimelineItem{
+			{ID: "t1", Kind: desktopstate.TimelineTool, Title: "read: a.go", Status: "completed", StartedAt: time.Unix(10, 0), FinishedAt: time.Unix(11, 0)},
+		},
+	}
+	rows := buildTranscriptRows(session)
+	if len(rows) != 1 || rows[0].kind != transcriptRowActivity {
+		t.Fatalf("rows = %#v, want activity row", rows)
+	}
+	gtx, _, _ := layoutTestContext(700, 500)
+	gtx.Constraints = layout.Constraints{Max: image.Pt(700, 500)}
+	dims := view.layoutActivityGroup(gtx, session, rows[0])
+	if dims.Size.Y < 50 {
+		t.Fatalf("activity height = %d, want expanded default body", dims.Size.Y)
+	}
+	if _, explicit := view.activityExpanded[activityGroupKey(session, rows[0])]; explicit {
+		t.Fatal("default expansion must not require explicit state")
+	}
+}
+
+func TestCalloutCardRendersWithReferenceAccent(t *testing.T) {
+	view := New(NewTheme("mocha"), Bindings{})
+	source := "Before\n\n> **Layout invariant:** the overlay only draws inside the conversation pane.\n\nAfter"
+	blocks := view.responseBlocks(conversationCacheKey{sessionID: "s1", itemID: "a1"}, source)
+	if len(blocks) != 3 || blocks[1].Kind != markdownBlockCallout {
+		t.Fatalf("blocks = %#v, want text + callout + text", blocks)
+	}
+	spans := view.calloutSpans(blocks[1].Text)
+	if len(spans) != 2 {
+		t.Fatalf("callout spans = %#v, want bold lead and muted body", spans)
+	}
+	if spans[0].Font.Weight != font.SemiBold || spans[0].Color != view.theme.Colors.OnSurface {
+		t.Fatalf("bold lead span = %#v, want foreground semibold", spans[0])
+	}
+	if spans[1].Color != view.theme.Colors.OnSurfaceVariant {
+		t.Fatalf("body span color = %v, want muted foreground", spans[1].Color)
+	}
+	gtx, _, _ := layoutTestContext(600, 400)
+	gtx.Constraints = layout.Constraints{Max: image.Pt(600, 400)}
+	dims := view.layoutRichResponse(gtx, conversationCacheKey{sessionID: "s1", itemID: "a1"}, blocks, view.theme.Colors.OnSurface)
+	if dims.Size.Y <= 0 {
+		t.Fatal("callout response layout height should be positive")
+	}
+}
+
+func TestShimmerPulseChangesOverTime(t *testing.T) {
+	view := New(NewTheme("mocha"), Bindings{})
+	first := view.shimmerColor(time.Unix(1, 0))
+	second := view.shimmerColor(time.Unix(1, 0).Add(800 * time.Millisecond))
+	if first == second {
+		t.Fatalf("shimmer color did not change over time: %v", first)
+	}
+	gtx, _, _ := layoutTestContext(300, 40)
+	dims := view.layoutShimmerLabel(gtx, "Thinking… 0:12", textLabelSmall, font.Normal, 1)
+	if dims.Size.X <= 0 || dims.Size.Y <= 0 {
+		t.Fatalf("shimmer label dims = %v, want positive", dims.Size)
+	}
+}
+
+func TestSubagentDetailRendersStepCountAndNestedRows(t *testing.T) {
+	subagent := desktopstate.SubagentState{
+		ID: "sub-1", Profile: "agility", Status: "running",
+		Task: "Read composer_external_drop.go",
+		Steps: []desktopstate.SubagentStepState{
+			{ID: "1", Title: "Read composer_external_drop.go", Status: "completed"},
+			{ID: "2", Title: "Tracing drag-drop hit targets across conversation layouts", Status: "running"},
+		},
+	}
+	steps := subagentStepViews(subagent)
+	if len(steps) != 2 {
+		t.Fatalf("subagent steps = %#v, want 2", steps)
+	}
+	if steps[0].Verb != "Read" || steps[0].Detail != "composer_external_drop.go" || steps[0].Running {
+		t.Fatalf("first step = %#v", steps[0])
+	}
+	if steps[1].Verb != "Tracing" || !steps[1].Running {
+		t.Fatalf("second step = %#v", steps[1])
+	}
+	view := New(NewTheme("mocha"), Bindings{})
+	gtx, _, _ := layoutTestContext(700, 300)
+	gtx.Constraints = layout.Constraints{Max: image.Pt(700, 300)}
+	expanded := view.layoutSubagentItem(gtx, "s1", subagent, true)
+	key := "s1:subagent:sub-1"
+	view.subagentExpanded[key] = false
+	gtx2, _, _ := layoutTestContext(700, 300)
+	gtx2.Constraints = layout.Constraints{Max: image.Pt(700, 300)}
+	collapsed := view.layoutSubagentItem(gtx2, "s1", subagent, true)
+	if collapsed.Size.Y >= expanded.Size.Y {
+		t.Fatalf("collapsed subagent height = %d, expanded = %d; nested steps should collapse", collapsed.Size.Y, expanded.Size.Y)
 	}
 }

@@ -264,7 +264,11 @@ func (s *Shell) rightBarSnapshot(session desktopstate.SessionState, snapshot con
 		status := normalizeRightBarToolStatus(item.Status)
 		diff := s.toolDiffInfoRev(id, item.Text, item.Rev)
 		output := item.Text
-		target := firstMeaningfulLine(item.Text)
+		toolName, titleTarget := rightBarToolIdentity(item.Title)
+		target := titleTarget
+		if target == "" {
+			target = firstMeaningfulLine(item.Text)
+		}
 		if item.Historical {
 			output = historicalToolPreview(item.Text)
 		}
@@ -279,7 +283,7 @@ func (s *Shell) rightBarSnapshot(session desktopstate.SessionState, snapshot con
 		}
 		tools = append(tools, rightbarcomponent.ToolItem{
 			ID:          id,
-			Name:        boundedToolTitle(item.Title),
+			Name:        boundedToolTitle(toolName),
 			Target:      target,
 			Icon:        toolCategoryIcon(item.Title),
 			Status:      status,
@@ -337,6 +341,34 @@ func normalizeRightBarToolStatus(status string) string {
 	default:
 		return "unknown"
 	}
+}
+
+// rightBarToolIdentity splits "edit: path" style titles into the tool type
+// and its target so the Overview row can show the type on the first line and
+// the target beneath it.
+func rightBarToolIdentity(title string) (name, target string) {
+	title = strings.TrimSpace(title)
+	if head, rest, ok := strings.Cut(title, ":"); ok {
+		name = strings.TrimSpace(head)
+		target = strings.TrimSpace(rest)
+	} else {
+		name = title
+	}
+	switch strings.ToLower(name) {
+	case "bash", "shell", "terminal":
+		name = "bash"
+	case "edit", "patch":
+		name = "edit"
+	case "write":
+		name = "write"
+	case "read":
+		name = "read"
+	case "grep", "find", "ls", "search":
+		name = strings.ToLower(name)
+	case "web":
+		name = "web"
+	}
+	return name, target
 }
 
 func boundedToolTitle(title string) string {

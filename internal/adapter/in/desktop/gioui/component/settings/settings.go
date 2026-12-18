@@ -36,10 +36,10 @@ const (
 )
 
 const (
-	modalMaxWidthDp       = 920
-	modalMaxHeightDp      = 660
+	modalMaxWidthDp       = 1024
+	modalMaxHeightDp      = 760
 	modalViewportMarginDp = 24
-	navWidthDp            = 188
+	navWidthDp            = 200
 	modalCompactWidthDp   = 820
 )
 
@@ -676,8 +676,8 @@ func (c *Component) layoutThemeTile(gtx layout.Context, in themeChoiceInput) lay
 	background := uikit.InterpolateColor(chrome.Colors.SurfaceContainerHigh, chrome.Colors.SurfaceContainerLow, 0.65)
 	border := uikit.WithAlpha(chrome.Colors.OutlineVariant, 0.65)
 	if selected {
-		background = uikit.InterpolateColor(chrome.Colors.SurfaceContainerHigh, chrome.Colors.SurfaceContainerHighest, 0.78)
-		border = uikit.WithAlpha(chrome.Colors.Primary, 0.34)
+		background = uikit.InterpolateColor(chrome.Colors.SurfaceContainerHigh, chrome.Colors.PrimaryContainer, 0.55)
+		border = uikit.WithAlpha(chrome.Colors.Primary, 0.62)
 	} else if button.Hovered() {
 		background = uikit.InterpolateColor(chrome.Colors.SurfaceContainerHigh, chrome.Colors.SurfaceContainerHighest, 0.38)
 	}

@@ -13,10 +13,13 @@ import (
 
 	"gioui.org/font"
 	"gioui.org/io/clipboard"
+	"gioui.org/io/event"
 	"gioui.org/io/key"
+	"gioui.org/io/pointer"
 	"gioui.org/io/semantic"
 	"gioui.org/layout"
 	"gioui.org/op"
+	"gioui.org/op/clip"
 	"gioui.org/unit"
 	"gioui.org/widget"
 
@@ -187,6 +190,29 @@ func (s *Shell) layoutConversation(gtx layout.Context, session desktopstate.Sess
 }
 
 func (s *Shell) layoutConversationWithSnapshot(gtx layout.Context, session desktopstate.SessionState, snapshot controller.Snapshot) layout.Dimensions {
+	region := image.Rectangle{Max: gtx.Constraints.Max}
+	dims := layout.Stack{Alignment: layout.Center}.Layout(gtx,
+		layout.Stacked(func(gtx layout.Context) layout.Dimensions {
+			return s.layoutTranscriptContent(gtx, session, snapshot)
+		}),
+	)
+	if region.Empty() {
+		region = image.Rectangle{Max: dims.Size}
+	}
+	if !region.Empty() {
+		// Publish the transcript region as a native drop target. The input tag
+		// is pass-through so it never blocks timeline scrolling, selection, or
+		// per-message controls.
+		dropClip := clip.Rect(region).Push(gtx.Ops)
+		passStack := pointer.PassOp{}.Push(gtx.Ops)
+		event.Op(gtx.Ops, &s.transcriptDropTag)
+		passStack.Pop()
+		dropClip.Pop()
+	}
+	return dims
+}
+
+func (s *Shell) layoutTranscriptContent(gtx layout.Context, session desktopstate.SessionState, snapshot controller.Snapshot) layout.Dimensions {
 	history := snapshot.HistoryState
 	rows := s.transcriptRows(session)
 	return s.conversationUI.LayoutTranscript(gtx, conversationcomponent.TranscriptInput{
@@ -196,7 +222,7 @@ func (s *Shell) layoutConversationWithSnapshot(gtx layout.Context, session deskt
 		},
 		MaxTextWidth: maxConversationTextWidth,
 		Chrome: conversationcomponent.TranscriptChrome{
-			SurfaceContainerLow: s.theme.Colors.SurfaceContainerLow, OnSurfaceVariant: s.theme.Colors.OnSurfaceVariant,
+			Background: s.theme.Colors.Surface, SurfaceContainerLow: s.theme.Colors.SurfaceContainerLow, OnSurfaceVariant: s.theme.Colors.OnSurfaceVariant,
 			Label: s.layoutLabel, RoundedSurface: s.roundedSurface,
 		},
 		Empty: func(gtx layout.Context) layout.Dimensions {
@@ -267,7 +293,7 @@ func (s *Shell) activityButton(key string) *widget.Clickable {
 func (s *Shell) layoutActivityGroup(gtx layout.Context, session desktopstate.SessionState, row transcriptRow) layout.Dimensions {
 	key := activityGroupKey(session, row)
 	btn := s.activityButton(key)
-	expanded := false
+	expanded := true
 	if value, ok := s.activityExpanded[key]; ok {
 		expanded = value
 	}
@@ -288,41 +314,19 @@ func (s *Shell) layoutActivityGroup(gtx layout.Context, session desktopstate.Ses
 	if row.hasSubagents {
 		agents = session.Subagents
 	}
-	summary := row.summary
-	if summary == "" {
-		summary = activitySummary(len(tools), len(agents))
-	}
-	statusLabel := ""
-	failedCount := 0
-	runningCount := 0
+	summary := summarizeActivitySteps(tools, agents)
+	running := false
 	for _, tool := range tools {
-		status := strings.TrimSpace(tool.Status)
-		switch {
-		case strings.EqualFold(status, "failed"), strings.EqualFold(status, "error"):
-			failedCount++
-		case strings.EqualFold(status, "running"), strings.EqualFold(status, "in_progress"), strings.EqualFold(status, "queued"):
-			runningCount++
+		if isRunningToolStatus(tool.Status) {
+			running = true
 		}
 	}
 	for _, agent := range agents {
-		status := strings.TrimSpace(agent.Status)
-		switch {
-		case strings.EqualFold(status, "failed"), strings.EqualFold(status, "error"), strings.EqualFold(status, "b"):
-			failedCount++
-		case strings.EqualFold(status, "running"), strings.EqualFold(status, "farming"), strings.EqualFold(status, "roaming"), strings.EqualFold(status, "sticking"), strings.EqualFold(status, "queued"):
-			runningCount++
+		if isRunningAgentStatus(agent.Status) {
+			running = true
 		}
 	}
-	statusColor := s.theme.Colors.OnSurfaceVariant
-	rowLabel := "Worked · " + summary
-	if failedCount > 0 {
-		statusLabel = fmt.Sprintf("%d failed", failedCount)
-		statusColor = s.theme.Colors.OnErrorContainer
-	} else if runningCount > 0 {
-		statusLabel = fmt.Sprintf("%d running", runningCount)
-		statusColor = s.theme.Colors.Primary
-		rowLabel = "Working · " + summary
-	}
+	elapsed := activityElapsed(tools, gtx.Now)
 
 	chevron := uikit.KindChevronDown
 	if !expanded {
@@ -333,7 +337,7 @@ func (s *Shell) layoutActivityGroup(gtx layout.Context, session desktopstate.Ses
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return btn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					gtx.Constraints.Min.Y = gtx.Dp(30)
+					gtx.Constraints.Min.Y = gtx.Dp(28)
 					semantic.Button.Add(gtx.Ops)
 					semantic.DescriptionOp("Activity: " + summary).Add(gtx.Ops)
 					hoverBg := color.NRGBA{}
@@ -343,34 +347,27 @@ func (s *Shell) layoutActivityGroup(gtx layout.Context, session desktopstate.Ses
 						hoverBg = s.theme.Colors.SurfaceContainerLow
 					}
 					return s.roundedSurface(gtx, shapeSmall, hoverBg, func(gtx layout.Context) layout.Dimensions {
-						return uikit.Inset{Top: 4, Bottom: 4, Left: 8, Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+						return uikit.Inset{Top: 4, Bottom: 4, Left: 2, Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							children := []layout.FlexChild{
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return s.layoutLabel(gtx, rowLabel, textLabelSmall, font.Normal, s.theme.Colors.OnSurfaceVariant, 1)
+									return uikit.LayoutActionIcon(gtx, chevron, 11, s.theme.Colors.OnSurfaceVariant)
 								}),
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return uikit.Inset{Left: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-										return uikit.LayoutActionIcon(gtx, chevron, 11, s.theme.Colors.OnSurfaceVariant)
+									return uikit.Inset{Left: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+										if running {
+											return s.layoutShimmerLabel(gtx, summary, textLabelSmall, font.Normal, 1)
+										}
+										return s.layoutLabel(gtx, summary, textLabelSmall, font.Normal, s.theme.Colors.OnSurfaceVariant, 1)
 									})
 								}),
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									if statusLabel == "" {
-										return layout.Dimensions{}
-									}
-									return uikit.Inset{Left: 9}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-										return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-											layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-												return s.statusDot(gtx, statusColor, 5)
-											}),
-											layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-												return uikit.Inset{Left: 5}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-													return s.layoutLabel(gtx, statusLabel, textLabelSmall, font.Normal, statusColor, 1)
-												})
-											}),
-										)
-									})
-								}),
-							)
+								layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return layout.Spacer{}.Layout(gtx) }),
+							}
+							if elapsed != "" {
+								children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									return s.layoutLabel(gtx, elapsed, textLabelSmall, font.Normal, s.theme.Colors.OnSurfaceVariant, 1)
+								}))
+							}
+							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
 						})
 					})
 				})
@@ -403,7 +400,7 @@ func (s *Shell) layoutActivityGroup(gtx layout.Context, session desktopstate.Ses
 					}
 					rendered++
 					body = append(body, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return s.layoutSubagentItem(gtx, agent, true)
+						return s.layoutSubagentItem(gtx, session.ID, agent, true)
 					}))
 				}
 				if steps > activityGroupPageSize {
@@ -428,12 +425,92 @@ func (s *Shell) layoutActivityGroup(gtx layout.Context, session desktopstate.Ses
 						})
 					}))
 				}
-				return uikit.Inset{Top: 2, Bottom: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Vertical}.Layout(gtx, body...)
+				return uikit.Inset{Top: 2, Bottom: 6, Left: 2, Right: 0}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return s.layoutLeftBorderBlock(gtx, 14, func(gtx layout.Context) layout.Dimensions {
+						return layout.Flex{Axis: layout.Vertical}.Layout(gtx, body...)
+					})
 				})
 			}),
 		)
 	})
+}
+
+func isRunningToolStatus(status string) bool {
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case "running", "in_progress", "queued":
+		return true
+	}
+	return false
+}
+
+func isRunningAgentStatus(status string) bool {
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case "running", "farming", "roaming", "sticking", "queued":
+		return true
+	}
+	return false
+}
+
+func summarizeActivitySteps(tools []desktopstate.TimelineItem, agents []desktopstate.SubagentState) string {
+	explored, commands, edits := 0, 0, 0
+	for _, tool := range tools {
+		verb, _ := splitToolAction(tool.Title)
+		switch strings.ToLower(verb) {
+		case "read", "searched", "found", "listed":
+			explored++
+		case "ran":
+			commands++
+		case "edited", "wrote":
+			edits++
+		}
+	}
+	parts := make([]string, 0, 4)
+	if explored > 0 {
+		parts = append(parts, fmt.Sprintf("Explored %d file%s", explored, pluralSuffix(explored)))
+	}
+	if commands > 0 {
+		parts = append(parts, fmt.Sprintf("ran %d command%s", commands, pluralSuffix(commands)))
+	}
+	if edits > 0 {
+		parts = append(parts, fmt.Sprintf("edited %d file%s", edits, pluralSuffix(edits)))
+	}
+	if len(agents) > 0 && len(tools) == 0 {
+		parts = append(parts, fmt.Sprintf("%d subagent%s", len(agents), pluralSuffix(len(agents))))
+	}
+	if len(parts) == 0 {
+		return activitySummary(len(tools), len(agents))
+	}
+	return strings.Join(parts, ", ")
+}
+
+func activityElapsed(tools []desktopstate.TimelineItem, now time.Time) string {
+	var earliest, latest time.Time
+	running := false
+	for _, tool := range tools {
+		if !tool.StartedAt.IsZero() && (earliest.IsZero() || tool.StartedAt.Before(earliest)) {
+			earliest = tool.StartedAt
+		}
+		if !tool.FinishedAt.IsZero() && (latest.IsZero() || tool.FinishedAt.After(latest)) {
+			latest = tool.FinishedAt
+		}
+		if isRunningToolStatus(tool.Status) {
+			running = true
+		}
+	}
+	if earliest.IsZero() {
+		return ""
+	}
+	if running && !now.IsZero() && (latest.IsZero() || latest.Before(now)) {
+		latest = now
+	}
+	if latest.IsZero() || latest.Before(earliest) {
+		return ""
+	}
+	seconds := int(latest.Sub(earliest) / time.Second)
+	if seconds < 0 {
+		seconds = 0
+	}
+	return fmt.Sprintf("%d:%02d", seconds/60, seconds%60)
 }
 
 func pluralSuffix(count int) string {
@@ -599,7 +676,7 @@ func (s *Shell) layoutTimelineItem(gtx layout.Context, sessionID string, index i
 
 		if parsed.hasThinking {
 			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return s.layoutThinkingBlock(gtx, key, parsed)
+				return s.layoutThinkingBlock(gtx, key, parsed, item)
 			}))
 		}
 
@@ -617,12 +694,6 @@ func (s *Shell) layoutTimelineItem(gtx layout.Context, sessionID string, index i
 						return s.layoutLargeMessage(gtx, key, parsed.responseText, foreground)
 					}
 					return s.layoutRichResponse(gtx, key, s.responseBlocks(key, parsed.responseText), foreground)
-				})
-			}))
-		} else if parsed.hasThinking && !parsed.thinkingDone {
-			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return uikit.Inset{Top: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return s.layoutLabel(gtx, "Thinking and reasoning…", textLabelSmall, font.Normal, s.theme.Colors.OnSurfaceVariant, 1)
 				})
 			}))
 		}
