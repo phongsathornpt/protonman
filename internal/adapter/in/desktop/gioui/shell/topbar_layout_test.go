@@ -39,7 +39,7 @@ func TestTopBarLongSessionAndProjectStaySingleRowAtMinimumWidth(t *testing.T) {
 	const mainWidth = 539 // 760dp window with the compact 220dp sidebar and divider.
 	gtx, _, _ := layoutTestContext(mainWidth, 180)
 	gtx.Constraints.Min.Y = 0
-	dims := view.layoutTopBar(gtx, snapshot, 760)
+	dims := view.layoutMainTitleBar(gtx, snapshot, 760)
 	if dims.Size.X != mainWidth {
 		t.Fatalf("topbar width = %d, want %d", dims.Size.X, mainWidth)
 	}
@@ -67,7 +67,7 @@ func TestConnectedStatusOpticallyCentersDotAndLabel(t *testing.T) {
 		Source:      router.Source(),
 	}
 	gtx.Constraints.Min.Y = 0
-	if dims := view.layoutTopBar(gtx, snapshot, width); dims.Size.Y != 45 {
+	if dims := view.layoutMainTitleBar(gtx, snapshot, width); dims.Size.Y != 45 {
 		t.Fatalf("topbar height = %d, want 45", dims.Size.Y)
 	}
 	if err := win.Frame(gtx.Ops); err != nil {

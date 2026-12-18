@@ -98,7 +98,7 @@ func TestDraggingPaneSplittersResizesAndClamps(t *testing.T) {
 	render()
 	// Opening a session resets inspector visibility; show it after session
 	// activation completes, matching the real interaction sequence.
-	view.inspectorComponent.SetVisible(true)
+	view.rightBarComponent.SetOpen(true)
 	render()
 
 	// Drag the sidebar splitter right by 60px.

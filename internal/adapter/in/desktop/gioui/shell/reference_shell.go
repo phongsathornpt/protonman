@@ -8,12 +8,14 @@ import (
 	"strings"
 
 	"gioui.org/font"
+	"gioui.org/io/key"
 	"gioui.org/io/semantic"
 	"gioui.org/layout"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 	"gioui.org/unit"
 	"gioui.org/widget"
+	"gioui.org/widget/material"
 
 	settingscomponent "github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/component/settings"
 	sidebarcomponent "github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/component/sidebar"
@@ -278,38 +280,68 @@ func (s *Shell) layoutReferenceSidebar(gtx layout.Context, snapshot controller.S
 				s.openSettingsModalAt(settingscomponent.MCPTab)
 			})
 		}))
-		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return s.layoutShellSectionLabel(gtx, "Projects")
-		}))
-		activeProject := selectedProjectID(snapshot.State)
-		projects := snapshot.State.Projects
-		if len(projects) > 6 {
-			projects = projects[:6]
-		}
-		for _, project := range projects {
-			project := project
+		if s.sidebarData.SearchExpanded() {
 			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return s.layoutShellProjectRow(gtx, project, project.ID == activeProject)
+				return s.layoutShellSidebarSearch(gtx)
 			}))
 		}
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return s.layoutShellSectionLabel(gtx, "Sessions")
-		}))
-		rows := s.sidebarRows(snapshot)
-		sessions := make([]sidebarRow, 0, len(rows))
-		for _, row := range rows {
-			if row.Kind == sidebarcomponent.SessionRow {
-				sessions = append(sessions, row)
-			}
-		}
-		children = append(children, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			if len(sessions) == 0 {
-				return layout.Dimensions{}
-			}
-			return s.shellSessionList.Layout(gtx, len(sessions), func(gtx layout.Context, index int) layout.Dimensions {
-				return s.layoutShellSessionRow(gtx, sessions[index], snapshot.State)
+			return s.layoutShellSectionLabel(gtx, "Projects", &s.shellProjectsToggle, s.shellProjectsCollapsed, func() {
+				s.shellProjectsCollapsed = !s.shellProjectsCollapsed
 			})
 		}))
+		if !s.shellProjectsCollapsed {
+			activeProject := selectedProjectID(snapshot.State)
+			projects := snapshot.State.Projects
+			if len(projects) > 6 {
+				projects = projects[:6]
+			}
+			for _, project := range projects {
+				project := project
+				children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return s.layoutShellProjectRow(gtx, project, project.ID == activeProject)
+				}))
+			}
+		}
+		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return s.layoutShellSectionLabel(gtx, "Sessions", &s.shellSessionsToggle, s.shellSessionsCollapsed, func() {
+				s.shellSessionsCollapsed = !s.shellSessionsCollapsed
+			})
+		}))
+		if !s.shellSessionsCollapsed {
+			rows := s.sidebarRows(snapshot)
+			query := strings.ToLower(strings.TrimSpace(s.sidebarData.SearchQuery()))
+			sessions := make([]sidebarRow, 0, len(rows))
+			for _, row := range rows {
+				switch row.Kind {
+				case sidebarcomponent.PinnedHeaderRow:
+					if query == "" {
+						sessions = append(sessions, row)
+					}
+				case sidebarcomponent.SessionRow:
+					if query != "" && !strings.Contains(strings.ToLower(row.Title), query) {
+						continue
+					}
+					sessions = append(sessions, row)
+				}
+			}
+			children = append(children, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				if len(sessions) == 0 {
+					return layout.Dimensions{}
+				}
+				return s.shellSessionList.Layout(gtx, len(sessions), func(gtx layout.Context, index int) layout.Dimensions {
+					row := sessions[index]
+					if row.Kind == sidebarcomponent.PinnedHeaderRow {
+						return s.layoutShellPinnedLabel(gtx)
+					}
+					return s.layoutShellSessionRow(gtx, row, snapshot.State)
+				})
+			}))
+		} else {
+			children = append(children, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				return layout.Dimensions{Size: gtx.Constraints.Min}
+			}))
+		}
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return s.layoutShellSidebarSettings(gtx)
 		}))
@@ -354,23 +386,113 @@ func (s *Shell) layoutShellNavRow(gtx layout.Context, btn *widget.Clickable, ico
 	})
 }
 
-func (s *Shell) layoutShellSectionLabel(gtx layout.Context, label string) layout.Dimensions {
+func (s *Shell) layoutShellSidebarSearch(gtx layout.Context) layout.Dimensions {
+	editor := s.sidebarData.SearchEditor()
+	for {
+		evt, ok := gtx.Event(key.Filter{Focus: editor, Name: key.NameEscape})
+		if !ok {
+			break
+		}
+		if ev, ok := evt.(key.Event); ok && ev.State == key.Press {
+			s.sidebarData.CloseSearch()
+			gtx.Execute(key.FocusCmd{Tag: s.conversationUI.Editor()})
+		}
+	}
+	clearBtn := s.sidebarData.SearchClearButton()
+	if clearBtn.Clicked(gtx) {
+		s.sidebarData.CloseSearch()
+		gtx.Execute(key.FocusCmd{Tag: s.conversationUI.Editor()})
+	}
+	return uikit.Inset{Top: 6, Bottom: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		height := gtx.Dp(30)
+		gtx.Constraints.Min.Y = height
+		gtx.Constraints.Max.Y = height
+		return s.roundedBorderSurface(gtx, shapeSmall, s.theme.Colors.SurfaceContainerLow, uikit.WithAlpha(s.theme.Colors.OutlineVariant, 0.85), 1, func(gtx layout.Context) layout.Dimensions {
+			return uikit.Inset{Left: 8, Right: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return centerRowVertically(gtx, func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return uikit.LayoutActionIcon(gtx, uikit.KindSearch, 13, s.theme.Colors.OnSurfaceVariant)
+						}),
+						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+							return uikit.Inset{Left: 6, Right: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								ed := material.Editor(s.theme.Material, editor, "Search sessions…")
+								ed.Font = s.theme.TextFont(font.Normal)
+								ed.TextSize = textBodySmall
+								ed.Color = s.theme.Colors.OnSurface
+								ed.HintColor = s.theme.Colors.OnSurfaceVariant
+								return ed.Layout(gtx)
+							})
+						}),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							size := gtx.Dp(20)
+							gtx.Constraints.Min = image.Pt(size, size)
+							gtx.Constraints.Max = image.Pt(size, size)
+							semantic.Button.Add(gtx.Ops)
+							semantic.DescriptionOp("Clear and close search").Add(gtx.Ops)
+							return clearBtn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+									return uikit.LayoutActionIcon(gtx, uikit.KindClose, 11, s.theme.Colors.OnSurfaceVariant)
+								})
+							})
+						}),
+					)
+				})
+			})
+		})
+	})
+}
+
+func (s *Shell) layoutShellPinnedLabel(gtx layout.Context) layout.Dimensions {
+	height := gtx.Dp(22)
+	gtx.Constraints.Min.Y = height
+	gtx.Constraints.Max.Y = height
+	return uikit.Inset{Left: 8, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return centerRowVertically(gtx, func(gtx layout.Context) layout.Dimensions {
+			return s.layoutLabel(gtx, "Pinned", textLabelSmall, font.Normal, uikit.WithAlpha(s.theme.Colors.OnSurfaceVariant, 0.8), 1)
+		})
+	})
+}
+
+func (s *Shell) layoutShellSectionLabel(gtx layout.Context, label string, btn *widget.Clickable, collapsed bool, onToggle func()) layout.Dimensions {
+	if btn.Clicked(gtx) && onToggle != nil {
+		onToggle()
+	}
 	height := gtx.Dp(28)
 	gtx.Constraints.Min.Y = height
 	gtx.Constraints.Max.Y = height
-	return centerRowVertically(gtx, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				return uikit.Inset{Left: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return s.layoutLabel(gtx, label, textLabelSmall, font.Normal, s.theme.Colors.OnSurfaceVariant, 1)
-				})
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return uikit.Inset{Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return uikit.LayoutActionIcon(gtx, uikit.KindChevronDown, 11, s.theme.Colors.OnSurfaceVariant)
-				})
-			}),
-		)
+	chevron := uikit.KindChevronDown
+	desc := "Collapse " + label
+	if collapsed {
+		chevron = uikit.KindChevronRight
+		desc = "Expand " + label
+	}
+	semantic.Button.Add(gtx.Ops)
+	semantic.DescriptionOp(desc).Add(gtx.Ops)
+	fg := s.theme.Colors.OnSurfaceVariant
+	bg := color.NRGBA{}
+	if btn.Hovered() || btn.Pressed() {
+		bg = s.theme.Colors.SurfaceContainerLow
+		fg = s.theme.Colors.OnSurface
+	}
+	return btn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		gtx.Constraints.Min.Y = height
+		return s.roundedSurface(gtx, shapeSmall, bg, func(gtx layout.Context) layout.Dimensions {
+			return centerRowVertically(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						return uikit.Inset{Left: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return s.layoutLabel(gtx, label, textLabelSmall, font.Normal, fg, 1)
+						})
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return uikit.Inset{Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return uikit.LayoutActionIcon(gtx, chevron, 11, fg)
+						})
+					}),
+				)
+			})
+		})
 	})
 }
 
@@ -420,6 +542,9 @@ func (s *Shell) layoutShellProjectRow(gtx layout.Context, project desktopstate.P
 }
 
 func (s *Shell) layoutShellSessionRow(gtx layout.Context, row sidebarRow, state desktopstate.State) layout.Dimensions {
+	if s.sidebarData.EditingSessionID() == row.SessionID && s.sidebarData.EditingAgentID() == row.AgentID {
+		return s.layoutShellSessionRenameRow(gtx, row)
+	}
 	widgetKey := row.SessionKey
 	if widgetKey == "" {
 		widgetKey = sidebarcomponent.SessionWidgetKey(row.SessionID, row.AgentID)
@@ -486,39 +611,91 @@ func (s *Shell) layoutShellSessionRow(gtx layout.Context, row sidebarRow, state 
 	})
 }
 
+func (s *Shell) layoutShellSessionRenameRow(gtx layout.Context, row sidebarRow) layout.Dimensions {
+	editor := s.sidebarData.RenameEditor()
+	for {
+		evt, ok := gtx.Event(
+			key.Filter{Focus: editor, Name: key.NameReturn},
+			key.Filter{Focus: editor, Name: key.NameEnter},
+			key.Filter{Focus: editor, Name: key.NameEscape},
+		)
+		if !ok {
+			break
+		}
+		ev, ok := evt.(key.Event)
+		if !ok || ev.State != key.Press {
+			continue
+		}
+		if ev.Name == key.NameEscape {
+			s.sidebarData.ClearRename()
+			gtx.Execute(key.FocusCmd{Tag: s.conversationUI.Editor()})
+			break
+		}
+		newTitle := strings.TrimSpace(editor.Text())
+		s.sidebarData.ClearRename()
+		if newTitle != "" && s.bind.RenameSession != nil {
+			s.bind.RenameSession(row.AgentID, row.SessionID, newTitle)
+		}
+		gtx.Execute(key.FocusCmd{Tag: s.conversationUI.Editor()})
+		break
+	}
+	height := gtx.Dp(32)
+	gtx.Constraints.Min.Y = height
+	gtx.Constraints.Max.Y = height
+	return s.roundedBorderSurface(gtx, shapeSmall, s.theme.Colors.SurfaceContainerLow, s.theme.Colors.Primary, 1, func(gtx layout.Context) layout.Dimensions {
+		return uikit.Inset{Left: 8, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return centerRowVertically(gtx, func(gtx layout.Context) layout.Dimensions {
+				ed := material.Editor(s.theme.Material, editor, "Session title…")
+				ed.Font = s.theme.TextFont(font.Normal)
+				ed.TextSize = textBodySmall
+				ed.Color = s.theme.Colors.OnSurface
+				ed.HintColor = s.theme.Colors.OnSurfaceVariant
+				return ed.Layout(gtx)
+			})
+		})
+	})
+}
+
 func (s *Shell) layoutShellSidebarSettings(gtx layout.Context) layout.Dimensions {
 	btn := s.sidebarData.SettingsButton()
 	if btn.Clicked(gtx) {
 		s.openSettingsModal()
 	}
 	height := gtx.Dp(34)
-	gtx.Constraints.Min.Y = height
-	gtx.Constraints.Max.Y = height
-	semantic.Button.Add(gtx.Ops)
-	semantic.DescriptionOp("Open Settings").Add(gtx.Ops)
 	bg := color.NRGBA{}
 	fg := s.theme.Colors.OnSurfaceVariant
 	if btn.Hovered() || btn.Pressed() {
 		bg = s.theme.Colors.SurfaceContainerHigh
 		fg = s.theme.Colors.OnSurface
 	}
-	return btn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		gtx.Constraints.Min.Y = height
-		return s.roundedSurface(gtx, shapeSmall, bg, func(gtx layout.Context) layout.Dimensions {
-			return uikit.Inset{Left: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return centerRowVertically(gtx, func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return uikit.LayoutActionIcon(gtx, uikit.KindSettings, 15, fg)
-						}),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return uikit.Inset{Left: 9}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								return s.layoutLabel(gtx, "Settings", textLabelMedium, font.Normal, fg, 1)
-							})
-						}),
-					)
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return uikit.Inset{Top: 6, Bottom: 4}.Layout(gtx, s.layoutHorizontalDivider)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Min.Y = height
+			gtx.Constraints.Max.Y = height
+			semantic.Button.Add(gtx.Ops)
+			semantic.DescriptionOp("Open Settings").Add(gtx.Ops)
+			return btn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				gtx.Constraints.Min.Y = height
+				return s.roundedSurface(gtx, shapeSmall, bg, func(gtx layout.Context) layout.Dimensions {
+					return uikit.Inset{Left: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return centerRowVertically(gtx, func(gtx layout.Context) layout.Dimensions {
+							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									return uikit.LayoutActionIcon(gtx, uikit.KindSettings, 15, fg)
+								}),
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									return uikit.Inset{Left: 9}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+										return s.layoutLabel(gtx, "Settings", textLabelMedium, font.Normal, fg, 1)
+									})
+								}),
+							)
+						})
+					})
 				})
 			})
-		})
-	})
+		}),
+	)
 }

@@ -30,7 +30,7 @@ func TestTopBarWindowControlsInvokeBindings(t *testing.T) {
 
 	gtx, _, _ := layoutTestContext(760, 180)
 	gtx.Constraints.Min.Y = 0
-	view.layoutTopBar(gtx, controller.Snapshot{}, 760)
+	view.layoutMainTitleBar(gtx, controller.Snapshot{}, 760)
 
 	if minimized != 1 || toggled != 1 || closed != 1 {
 		t.Fatalf("window control bindings called minimize=%d toggle=%d close=%d, want 1 each", minimized, toggled, closed)
@@ -48,7 +48,7 @@ func TestTopBarWindowControlsInvokeBindings(t *testing.T) {
 	view.windowMaximizeButton.Click()
 	gtx2, _, _ := layoutTestContext(760, 180)
 	gtx2.Constraints.Min.Y = 0
-	view.layoutTopBar(gtx2, controller.Snapshot{}, 760)
+	view.layoutMainTitleBar(gtx2, controller.Snapshot{}, 760)
 	if toggled != 2 || !lastMaximized {
 		t.Fatalf("maximize toggle state = (called %d, maximized %t), want (2, true)", toggled, lastMaximized)
 	}
@@ -58,7 +58,7 @@ func TestTopBarDefaultDragRegionExcludesWindowControls(t *testing.T) {
 	view := New(NewTheme("dark"), Bindings{})
 	gtx, ops, router := layoutTestContext(760, 180)
 	gtx.Constraints.Min.Y = 0
-	view.layoutTopBar(gtx, controller.Snapshot{}, 760)
+	view.layoutMainTitleBar(gtx, controller.Snapshot{}, 760)
 	router.Frame(ops)
 
 	if action, ok := router.ActionAt(f32.Pt(300, 22)); !ok || action != system.ActionMove {
@@ -228,5 +228,33 @@ func TestMacOSDoubleClickTitleTogglesMaximize(t *testing.T) {
 	}
 	if toggles[0] || toggles[1] {
 		t.Fatalf("double-click toggles = %v, want false state for both", toggles)
+	}
+}
+
+func TestCtrlCmdFTogglesFullscreen(t *testing.T) {
+	var toggles []bool
+	view := New(NewTheme("dark"), Bindings{
+		Window: WindowBindings{ToggleMaximize: func(maximized bool) { toggles = append(toggles, maximized) }},
+	})
+	view.SetWindowChromeStyle(WindowChromeMacOS)
+	snapshot := desktopCaptureSnapshot()
+	gtx, ops, router := layoutTestContext(1360, 800)
+	render := func() {
+		ops.Reset()
+		view.Layout(gtx, snapshot)
+		router.Frame(gtx.Ops)
+	}
+	render()
+
+	router.Queue(key.Event{Name: "F", Modifiers: key.ModShortcut | key.ModCtrl, State: key.Press})
+	render()
+	view.SetMaximized(true)
+	router.Queue(key.Event{Name: "F", Modifiers: key.ModShortcut | key.ModCtrl, State: key.Press})
+	render()
+	if len(toggles) != 2 || toggles[0] || !toggles[1] {
+		t.Fatalf("Ctrl+Cmd+F toggles = %v, want [false true]", toggles)
+	}
+	if view.sidebarData.SearchExpanded() {
+		t.Fatal("Ctrl+Cmd+F must not open sidebar search")
 	}
 }

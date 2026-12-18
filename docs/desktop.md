@@ -79,22 +79,27 @@ connection status (`Connected` or `Working`). The OS title bar is disabled.
 
 Below the titlebar the workspace is split into three panes:
 
-- **Sidebar (236dp)**: `New Conversation`, `Automations`, `Plugins`, a
-  `Projects` list, a `Sessions` list with compact relative timestamps
-  (`now`, `1h`, `2d`), and a Settings-only footer. The ACP connection status
-  lives in the titlebar rather than the sidebar footer.
+- **Sidebar (236dp)**: `New Conversation`, `Plugins`, a collapsible
+  `Projects` list, a collapsible `Sessions` list with compact relative
+  timestamps (`now`, `1h`, `2d`) and pinned grouping, and a Settings-only
+  footer. Pressing `Cmd/Ctrl+K` or `Cmd/Ctrl+F` opens inline session search,
+  and `F2` starts inline rename for the active session. The ACP connection
+  status lives in the titlebar rather than the sidebar footer.
 - **Conversation pane**: a 48dp header with the `project / session` breadcrumb,
-  a Working pill while busy, a kebab action button, and a pane toggle, followed
-  by the transcript and composer.
-- **Workspace pane (608dp default)**: a split editor-like workspace pane with
-  tabs for files touched/read by session tools, path breadcrumbs, line-numbered
-  syntax-highlighted content, an active-line highlight, and a status bar
-  (`Ln 18, Col 13 · UTF-8 · language`).
+  a Working pill while busy, and a workspace pane toggle (`Cmd/Ctrl+I`),
+  followed by the transcript and composer.
+- **Right activity bar (360dp default)**: an Overview panel with `Review`,
+  `Terminal` (reuses an existing session terminal or starts one when none is
+  open), and `Plugins` quick actions, recent tool rows, collapsible Terminal
+  and Inspector sections, and focused Review / Terminal / Inspector views.
+  State is persisted per session; sessions open by default unless explicitly
+  closed (`UserClosed`).
 
 The vertical dividers beside the sidebar and workspace pane are draggable
 splitter handles with a horizontal-resize cursor. Users can widen or narrow
-the left and right panes (sidebar 180–360dp, workspace pane 280–640dp); the
-conversation column takes the remaining space and always keeps at least 420dp.
+the left and right panes (sidebar 180–360dp, right activity bar 280–640dp);
+the conversation column takes the remaining space and always keeps at least
+420dp.
 
 The active session's Goal and TODO progress are shown in the inspector previews
 rather than as a separate strip under the workspace header. The Goal is not

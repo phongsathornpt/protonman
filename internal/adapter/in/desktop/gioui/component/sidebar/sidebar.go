@@ -295,6 +295,15 @@ func New() *Component {
 
 func (c *Component) SearchQuery() string { return c.searchEditor.Text() }
 
+// SearchEditor returns the shared sidebar session filter editor.
+func (c *Component) SearchEditor() *widget.Editor { return &c.searchEditor }
+
+// CloseSearch clears the filter query and collapses the search input.
+func (c *Component) CloseSearch() {
+	c.searchEditor.SetText("")
+	c.searchExpanded = false
+}
+
 func (c *Component) ScrollPosition() layout.Position { return c.list.Position }
 
 func (c *Component) ScrollTo(index int) {
@@ -392,6 +401,15 @@ func (c *Component) BeginRename(gtx layout.Context, agentID, sessionID, title st
 
 // EditingSessionID reports which session row is currently being renamed.
 func (c *Component) EditingSessionID() string { return c.interaction.EditingSessionID }
+
+// EditingAgentID reports the agent owning the session currently being renamed.
+func (c *Component) EditingAgentID() string { return c.interaction.EditingAgentID }
+
+// ClearRename exits inline session rename mode without saving.
+func (c *Component) ClearRename() {
+	c.interaction.EditingSessionID = ""
+	c.interaction.EditingAgentID = ""
+}
 
 // RequestDelete opens the delete confirmation modal for a session row.
 func (c *Component) RequestDelete(agentID, sessionID, title string) {

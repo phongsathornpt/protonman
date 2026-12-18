@@ -107,7 +107,7 @@ func TestResponsiveLayoutMatrix(t *testing.T) {
 			}
 			render()
 			if tc.inspector {
-				view.inspectorComponent.SetVisible(true)
+				view.rightBarComponent.SetOpen(true)
 				render()
 			}
 		})

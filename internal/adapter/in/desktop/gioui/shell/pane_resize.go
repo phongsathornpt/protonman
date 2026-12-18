@@ -125,7 +125,7 @@ func resolvePaneLayout(windowWidth unit.Dp, sidebarVisible, showInspector, inspe
 
 func (s *Shell) resolvePanes(windowWidth unit.Dp) paneLayoutState {
 	sidebarVisible := s.sidebarData.Visible()
-	showInspector := s.rightBarComponent.Open() || s.inspectorComponent.ShouldShowForWidth(windowWidth, sidebarVisible)
+	showInspector := s.rightBarComponent.Open()
 	docked := showInspector && !s.rightBarComponent.Expanded() && inspectorcomponent.Docked(windowWidth, sidebarVisible)
 	panes := resolvePaneLayout(windowWidth, sidebarVisible, showInspector, docked, s.sidebarWidth, s.inspectorWidth)
 	return panes

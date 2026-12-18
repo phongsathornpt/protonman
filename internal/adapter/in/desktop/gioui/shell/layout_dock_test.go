@@ -62,7 +62,7 @@ func layoutTestSession() (controller.Snapshot, desktopstate.SessionState) {
 func TestLayoutDocksInspectorAtDefaultWindowSize(t *testing.T) {
 	view := New(NewTheme("dark"), Bindings{})
 	snapshot, session := layoutTestSession()
-	view.inspectorComponent.SetVisible(true)
+	view.rightBarComponent.SetOpen(true)
 
 	const width, height = 1180, 760
 	gtx, _, _ := layoutTestContext(width, height)
@@ -88,7 +88,7 @@ func TestLayoutDocksInspectorAtDefaultWindowSize(t *testing.T) {
 func TestLayoutInspectorTakeoverOnNarrowWindow(t *testing.T) {
 	view := New(NewTheme("dark"), Bindings{})
 	snapshot, _ := layoutTestSession()
-	view.inspectorComponent.SetVisible(true)
+	view.rightBarComponent.SetOpen(true)
 
 	const width, height = 700, 600
 	gtx, _, _ := layoutTestContext(width, height)

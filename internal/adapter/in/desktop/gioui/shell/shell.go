@@ -93,8 +93,6 @@ type Shell struct {
 	rightBarToolCount            map[string]int
 	rightBarWidthDirty           bool
 	rightBarWidthDirtyAt         time.Time
-	inspectorToggle              widget.Clickable
-	settingsActionButton         widget.Clickable
 	authSignInButton             widget.Clickable
 	communityActionButton        widget.Clickable
 	composerError                string
@@ -189,11 +187,12 @@ type Shell struct {
 	// Shell chrome state
 	shellProjectButtons      map[string]*widget.Clickable
 	shellPluginsButton       widget.Clickable
+	shellProjectsToggle      widget.Clickable
+	shellSessionsToggle      widget.Clickable
+	shellProjectsCollapsed   bool
+	shellSessionsCollapsed   bool
 	shellSessionList         layout.List
 	conversationLayoutButton widget.Clickable
-	editorTabButtons         map[string]*widget.Clickable
-	editorActivePath         string
-	editorCodeList           layout.List
 
 	// Settings Providers tab widgets
 	backgroundAttentionButton widget.Clickable
@@ -244,9 +243,7 @@ func New(theme *Theme, bind Bindings) *Shell {
 		codeCopyButtons:              make(map[string]*widget.Clickable),
 		codeCopiedAt:                 make(map[string]time.Time),
 		shellProjectButtons:          make(map[string]*widget.Clickable),
-		editorTabButtons:             make(map[string]*widget.Clickable),
 		shellSessionList:             layout.List{Axis: layout.Vertical},
-		editorCodeList:               layout.List{Axis: layout.Vertical},
 	}
 	shell.inspectorComponent.SetVisible(true)
 	shell.rightBarComponent.SetChangeHandler(shell.handleRightBarStateChange)
@@ -286,6 +283,7 @@ func (s *Shell) handleGlobalShortcuts(gtx layout.Context, snapshot controller.Sn
 			key.Filter{Name: "N", Required: key.ModShortcut},
 			key.Filter{Name: "K", Required: key.ModShortcut},
 			key.Filter{Name: "F", Required: key.ModShortcut},
+			key.Filter{Name: "F", Required: key.ModShortcut | key.ModCtrl},
 			key.Filter{Name: ",", Required: key.ModShortcut},
 			key.Filter{Name: "M", Required: key.ModAlt},
 			key.Filter{Name: "R", Required: key.ModAlt},
@@ -313,6 +311,10 @@ func (s *Shell) handleGlobalShortcuts(gtx layout.Context, snapshot controller.Sn
 					s.bind.NewSession()
 				}
 			case "K", "F":
+				if ev.Name == "F" && ev.Modifiers.Contain(key.ModShortcut) && ev.Modifiers.Contain(key.ModCtrl) {
+					s.bind.Window.ToggleMaximize(s.maximized)
+					break
+				}
 				s.sidebarData.SetVisible(true)
 				s.sidebarData.FocusSearch(gtx)
 			case ",":
@@ -377,6 +379,16 @@ func (s *Shell) handleGlobalShortcuts(gtx layout.Context, snapshot controller.Sn
 				}
 				if s.hasRuntimePopoverOpen() {
 					s.closePopovers()
+					gtx.Execute(key.FocusCmd{Tag: s.conversationUI.Editor()})
+					break
+				}
+				if s.sidebarData.EditingSessionID() != "" {
+					s.sidebarData.ClearRename()
+					gtx.Execute(key.FocusCmd{Tag: s.conversationUI.Editor()})
+					break
+				}
+				if s.sidebarData.SearchExpanded() {
+					s.sidebarData.CloseSearch()
 					gtx.Execute(key.FocusCmd{Tag: s.conversationUI.Editor()})
 				}
 			}

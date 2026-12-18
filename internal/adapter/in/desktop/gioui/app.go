@@ -97,6 +97,10 @@ func Run(ctx context.Context, mcpIntegrations application.MCPIntegrations, prefe
 					window.Perform(system.ActionUnmaximize)
 					return
 				}
+				if runtime.GOOS == "darwin" {
+					window.Perform(system.ActionFullscreen)
+					return
+				}
 				window.Perform(system.ActionMaximize)
 			},
 			Close: func() { window.Perform(system.ActionClose) },
@@ -184,7 +188,7 @@ func Run(ctx context.Context, mcpIntegrations application.MCPIntegrations, prefe
 		case app.DestroyEvent:
 			return event.Err
 		case app.ConfigEvent:
-			if view.SetMaximized(event.Config.Mode == app.Maximized) {
+			if view.SetMaximized(event.Config.Mode == app.Maximized || event.Config.Mode == app.Fullscreen) {
 				window.Invalidate()
 			}
 			if configuredTheme == "system" {
