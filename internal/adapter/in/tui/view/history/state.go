@@ -19,35 +19,50 @@ type runningHistoryTool interface {
 // Their sum is committedLines, so trim/complete/discard never re-render a
 // cell just to count it.
 type HistoryState struct {
-	committed         []HistoryCell
-	committedCounts   []int
-	countsWidth       int
-	active            HistoryCell
-	maxLines          int
-	renderWidth       int
-	cachedRender      []string
-	cachedAnchors     []ScrollAnchor
-	cachedCells       []renderedCellIndex
-	cachedRenderText  string
-	renderTextValid   bool
-	cachedRawText     string
-	rawTextValid      bool
-	cacheValid        bool
-	cachedWidth       int
-	cachePrefixCells  int
-	cacheSafeCells    int
-	cacheDirtyFrom    int
-	altRender         []string
-	altRenderValid    bool
-	altRenderWidth    int
-	committedLines    int
-	committedRevision uint64
-	activeRevision    uint64
-	activeCount       int
-	activeCountRev    uint64
-	activeCountWidth  int
-	activeCountCell   HistoryCell
-	activeCountValid  bool
+	committed               []HistoryCell
+	committedCounts         []int
+	countsWidth             int
+	active                  HistoryCell
+	maxLines                int
+	renderWidth             int
+	cachedRender            []string
+	cachedAnchors           []ScrollAnchor
+	cachedCells             []renderedCellIndex
+	cachedRenderText        string
+	renderTextValid         bool
+	cachedRawText           string
+	rawTextValid            bool
+	cacheValid              bool
+	cachedWidth             int
+	cachePrefixCells        int
+	cacheSafeCells          int
+	cacheDirtyFrom          int
+	altRender               []string
+	altRenderValid          bool
+	altRenderWidth          int
+	committedLines          int
+	committedLinesValid     bool
+	committedRevision       uint64
+	committedRenderRevision uint64
+	activeRevision          uint64
+	activeCount             int
+	activeCountRev          uint64
+	activeCountWidth        int
+	activeCountCell         HistoryCell
+	activeCountValid        bool
+	tailRender              committedTailCache
+}
+
+// committedTailCache memoizes a bounded rendered suffix of committed cells.
+// It lets tail-only rendering avoid rebuilding the complete scrollback cache
+// after width changes while repeated streaming refreshes reuse the same lines.
+type committedTailCache struct {
+	valid    bool
+	width    int
+	revision uint64
+	capacity int
+	lines    []string
+	omitted  bool
 }
 
 func NewHistoryState(maxLines int) *HistoryState {
@@ -55,11 +70,14 @@ func NewHistoryState(maxLines int) *HistoryState {
 		maxLines = defaultHistoryMaxLines
 	}
 	return &HistoryState{
-		committed:      make([]HistoryCell, 0),
-		maxLines:       maxLines,
-		renderWidth:    defaultHistoryWidth,
-		countsWidth:    defaultHistoryWidth,
-		cacheDirtyFrom: -1,
+		committed:           make([]HistoryCell, 0),
+		maxLines:            maxLines,
+		renderWidth:         defaultHistoryWidth,
+		countsWidth:         defaultHistoryWidth,
+		cachedWidth:         defaultHistoryWidth,
+		cacheValid:          true,
+		committedLinesValid: true,
+		cacheDirtyFrom:      -1,
 	}
 }
 
@@ -73,8 +91,12 @@ func (s *HistoryState) Revisions() (committed uint64, active uint64) {
 	return s.committedRevision, s.activeRevision
 }
 
-func (s *HistoryState) touchCommitted() { s.committedRevision++ }
-func (s *HistoryState) touchActive()    { s.activeRevision++ }
+func (s *HistoryState) touchCommitted() {
+	s.committedRevision++
+	s.committedRenderRevision++
+	s.tailRender = committedTailCache{}
+}
+func (s *HistoryState) touchActive() { s.activeRevision++ }
 
 // SetWidth updates the rich transcript width and invalidates visual caches.
 // Raw transcript consumers remain independent of terminal dimensions.
@@ -91,10 +113,21 @@ func (s *HistoryState) SetWidth(width int) {
 	s.renderWidth = width
 	s.touchCommitted()
 	s.touchActive()
-	s.cacheValid = false
+	// Rendering is deferred until a caller needs the new width. Tail-only
+	// streaming views can then rebuild just the visible suffix instead of the
+	// complete scrollback cache on every resize event.
+	s.resetCommittedCache()
+	for _, cell := range s.committed {
+		releaseCommittedCellRenderCache(cell)
+	}
+	releaseCommittedCellRenderCache(s.active)
 	s.invalidateCounts()
 	s.activeCountValid = false
-	s.buildCommittedCache()
+	s.committedLinesValid = len(s.committed) == 0
+	if s.committedLinesValid {
+		s.cacheValid = true
+		s.cachedWidth = s.renderWidth
+	}
 }
 
 // invalidateCounts marks every per-cell line count unknown at the current
@@ -137,11 +170,22 @@ func (s *HistoryState) effectiveCount(cell HistoryCell) int {
 // ensureCount returns the cached effective count for committed[i], rendering
 // the cell only when the count is unknown (-1).
 func (s *HistoryState) ensureCount(i int) int {
+	s.ensureCommittedLines()
 	s.ensureCounts()
 	if s.committedCounts[i] < 0 {
 		s.committedCounts[i] = s.effectiveCount(s.committed[i])
 	}
 	return s.committedCounts[i]
+}
+
+// ensureCommittedLines guarantees committedLines reflects the current width.
+// Width changes invalidate the cumulative total until either a full render or
+// a mutation that needs an exact count rebuilds it.
+func (s *HistoryState) ensureCommittedLines() {
+	if s == nil || s.committedLinesValid {
+		return
+	}
+	s.buildCommittedCache()
 }
 
 // markCacheDirtyFrom invalidates the committed cache from cell index idx
@@ -156,6 +200,8 @@ func (s *HistoryState) markCacheDirtyFrom(idx int) {
 	s.cacheValid = false
 	s.renderTextValid = false
 	s.rawTextValid = false
+	s.committedRenderRevision++
+	s.tailRender = committedTailCache{}
 	s.invalidateAlternateRenderCache()
 }
 
@@ -173,6 +219,8 @@ func (s *HistoryState) resetCommittedCache() {
 	s.cachePrefixCells = 0
 	s.cacheSafeCells = 0
 	s.cacheDirtyFrom = -1
+	s.committedRenderRevision++
+	s.tailRender = committedTailCache{}
 	s.invalidateAlternateRenderCache()
 }
 
@@ -224,16 +272,80 @@ func (s *HistoryState) Append(cell HistoryCell) {
 }
 
 // appendCommitted appends a finalized cell, recording its effective line
-// count with a single render. The committed cache prefix stays valid; the
-// new cell is picked up by the next incremental build.
+// count with a single render. When the committed cache is warm and the new
+// cell cannot change the previous routine-tool aggregation unit, the render
+// is appended to the cache directly so the cell is not rendered twice.
 func (s *HistoryState) appendCommitted(cell HistoryCell) {
-	count := s.effectiveCount(cell)
+	s.ensureCommittedLines()
 	s.ensureCounts()
+	index := len(s.committed)
+	extendCache := !joinsRoutineToolGroup(s.committed, cell) && s.canExtendCommittedCache(index)
+	cellLines := renderHistoryCell(cell, s.renderWidth)
 	s.committed = append(s.committed, cell)
-	s.committedCounts = append(s.committedCounts, count)
-	s.committedLines += count
+	s.committedCounts = append(s.committedCounts, len(cellLines))
+	s.committedLines += len(cellLines)
+	s.committedLinesValid = true
 	s.touchCommitted()
+	if extendCache {
+		s.extendCommittedCache(index, cell, cellLines)
+		return
+	}
 	s.cacheValid = false
+	s.invalidateAlternateRenderCache()
+}
+
+func joinsRoutineToolGroup(committed []HistoryCell, cell HistoryCell) bool {
+	key := routineToolAggregationKey(cell)
+	if key == "" || len(committed) == 0 {
+		return false
+	}
+	return routineToolAggregationKey(committed[len(committed)-1]) == key
+}
+
+// canExtendCommittedCache reports whether the committed cache already holds a
+// complete rendered prefix for cells [0, index). A warm cache qualifies
+// directly; a trimmed-but-rebased prefix qualifies when the incremental
+// rebuild would resume exactly at index.
+func (s *HistoryState) canExtendCommittedCache(index int) bool {
+	if s.cachedWidth != s.renderWidth ||
+		s.cachePrefixCells != index ||
+		len(s.cachedRender) != len(s.cachedAnchors) ||
+		len(s.cachedCells) != index {
+		return false
+	}
+	if s.cacheValid {
+		return true
+	}
+	return s.incrementalStart() == index
+}
+
+// extendCommittedCache appends one non-group-merging cell to a warm committed
+// render cache using the lines already rendered for its effective count.
+func (s *HistoryState) extendCommittedCache(index int, cell HistoryCell, cellLines []string) {
+	if index > 0 {
+		s.cachedRender = append(s.cachedRender, "")
+		s.cachedAnchors = append(s.cachedAnchors, ScrollAnchor{cell: cell, cellIndex: index, line: 0, valid: true})
+	}
+	startLine := len(s.cachedRender)
+	for line := range cellLines {
+		s.cachedAnchors = append(s.cachedAnchors, ScrollAnchor{cell: cell, cellIndex: index, line: line, valid: true})
+	}
+	s.cachedRender = append(s.cachedRender, cellLines...)
+	releaseCommittedCellRenderCache(cell)
+	s.cachedCells = append(s.cachedCells, renderedCellIndex{cell: cell, startLine: startLine, lineCount: len(cellLines)})
+	s.cachePrefixCells = index + 1
+	if routineToolAggregationKey(cell) != "" {
+		s.cacheSafeCells = index
+	} else {
+		s.cacheSafeCells = index + 1
+	}
+	s.cacheDirtyFrom = -1
+	s.cachedWidth = s.renderWidth
+	s.cacheValid = true
+	s.cachedRenderText = ""
+	s.renderTextValid = false
+	s.cachedRawText = ""
+	s.rawTextValid = false
 	s.invalidateAlternateRenderCache()
 }
 
@@ -280,6 +392,9 @@ func (s *HistoryState) Reset() {
 	s.resetCommittedCache()
 	s.altRender = nil
 	s.committedLines = 0
+	s.committedLinesValid = true
+	s.cacheValid = true
+	s.cachedWidth = s.renderWidth
 	s.activeCountValid = false
 }
 
@@ -311,6 +426,7 @@ func (s *HistoryState) InvalidateTextMetrics() {
 // re-rendering). When over the cap it trims to 90% headroom so steady-state
 // appends at the cap do not force a full cache reset on every cell.
 func (s *HistoryState) trim() {
+	s.ensureCommittedLines()
 	activeCount := s.activeLineCount()
 	if s.committedLines+activeCount <= s.maxLines {
 		return
@@ -362,23 +478,31 @@ func (s *HistoryState) trimCommittedCachePrefix(popped int) bool {
 	if removedLines <= 0 || removedLines > len(s.cachedRender) || removedLines > len(s.cachedAnchors) {
 		return false
 	}
+	wasComplete := s.cacheValid && s.cacheDirtyFrom < 0 && s.cachePrefixCells == len(s.committed)+popped
 
-	render := make([]string, len(s.cachedRender)-removedLines)
-	copy(render, s.cachedRender[removedLines:])
-	anchors := make([]ScrollAnchor, len(s.cachedAnchors)-removedLines)
-	copy(anchors, s.cachedAnchors[removedLines:])
+	renderLen := len(s.cachedRender) - removedLines
+	copy(s.cachedRender, s.cachedRender[removedLines:])
+	clear(s.cachedRender[renderLen:])
+	s.cachedRender = s.cachedRender[:renderLen]
+
+	anchorLen := len(s.cachedAnchors) - removedLines
+	copy(s.cachedAnchors, s.cachedAnchors[removedLines:])
+	anchors := s.cachedAnchors[:anchorLen]
 	for i := range anchors {
 		anchors[i].cellIndex -= popped
 	}
-	cells := make([]renderedCellIndex, len(s.cachedCells)-popped)
-	copy(cells, s.cachedCells[popped:])
+	clear(s.cachedAnchors[anchorLen:])
+	s.cachedAnchors = anchors
+
+	cellLen := len(s.cachedCells) - popped
+	copy(s.cachedCells, s.cachedCells[popped:])
+	cells := s.cachedCells[:cellLen]
 	for i := range cells {
 		cells[i].startLine -= removedLines
 	}
-
-	s.cachedRender = render
-	s.cachedAnchors = anchors
+	clear(s.cachedCells[cellLen:])
 	s.cachedCells = cells
+
 	s.cachePrefixCells -= popped
 	s.cacheSafeCells -= popped
 	if s.cacheSafeCells < 0 {
@@ -390,11 +514,13 @@ func (s *HistoryState) trimCommittedCachePrefix(popped int) bool {
 			s.cacheDirtyFrom = 0
 		}
 	}
-	s.cacheValid = false
+	s.cacheValid = wasComplete
 	s.cachedRenderText = ""
 	s.renderTextValid = false
 	s.cachedRawText = ""
 	s.rawTextValid = false
+	s.committedRenderRevision++
+	s.tailRender = committedTailCache{}
 	s.invalidateAlternateRenderCache()
 	return true
 }
@@ -436,5 +562,6 @@ func (s *HistoryState) activeLineCount() int {
 func (s *HistoryState) LineCount() int { return s.lineCount() }
 
 func (s *HistoryState) lineCount() int {
+	s.ensureCommittedLines()
 	return s.committedLines + s.activeLineCount()
 }

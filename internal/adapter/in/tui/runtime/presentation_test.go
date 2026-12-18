@@ -14,6 +14,7 @@ import (
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/transcriptutil"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/state/runtimeui"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/execview"
+	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/textview"
 	"github.com/phongsathornpt/protonman/internal/adapter/out/model"
 	"github.com/phongsathornpt/protonman/internal/core/permission"
 	"github.com/phongsathornpt/protonman/internal/core/tool"
@@ -1593,6 +1594,41 @@ func TestSessionHeaderOwnsActiveGoalState(t *testing.T) {
 // TestViewRenderingStaysSideEffectFree pins the rendering contract: View and
 // its helpers may only read presentation state. Memoization caches are
 // refreshed exclusively at the Update boundary (primeViewCaches).
+func TestFastViewportRenderMatchesViewportFitLines(t *testing.T) {
+	m := newTestBubbleModel(t, permission.ModeAsk, emptyTodoItems())
+	lines := []string{
+		"short",
+		"",
+		"\x1b[31mred\x1b[0m plain",
+		strings.Repeat("wide 東京 ภาษาไทย ", 5),
+		strings.Repeat("long-ascii-", 20),
+		"tail line",
+	}
+	for _, size := range [][2]int{{80, 24}, {40, 12}, {101, 9}} {
+		m.resize(size[0], size[1])
+		m.setViewportContentLines(append([]string(nil), lines...), true)
+		total := m.viewport.TotalLineCount()
+		for _, offset := range []int{-1, 0, 1, 3, total / 2, total, total + 5} {
+			m.viewport.SetYOffset(offset)
+			want := textview.FitLines(m.viewport.View(), m.viewport.Width())
+			got := m.renderViewportContent()
+			if got != want {
+				t.Fatalf("size=%v offset=%d fast viewport render mismatch\n got: %q\nwant: %q", size, offset, got, want)
+			}
+		}
+	}
+	m.resize(37, 9)
+	for _, content := range []string{"", "one line\r\ntwo\nthree", "tab\tseparated\tline", "\x1b[32mgreen\x1b[0m\n"} {
+		m.setViewportContent(content, true)
+		m.viewport.SetYOffset(0)
+		want := textview.FitLines(m.viewport.View(), m.viewport.Width())
+		got := m.renderViewportContent()
+		if got != want {
+			t.Fatalf("content=%q fast viewport render mismatch\n got: %q\nwant: %q", content, got, want)
+		}
+	}
+}
+
 func TestViewRenderingStaysSideEffectFree(t *testing.T) {
 	m := newTestBubbleModel(t, permission.ModeAsk, emptyTodoItems())
 	m.resize(80, 24)

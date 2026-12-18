@@ -404,6 +404,47 @@ func FitLines(text string, width int) string {
 	return strings.Join(lines, "\n")
 }
 
+// FitLineGrid formats exactly height rows of width terminal cells from lines.
+// Rows are clipped/padded with the same width accounting as FitLines, missing
+// rows are filled with blank rows, and the result is built in one pass to
+// avoid the per-line render/wrap allocations of a generic layout pass.
+func FitLineGrid(lines []string, width, height int) string {
+	if width <= 0 || height <= 0 {
+		return ""
+	}
+	method := ActiveWidthMethod()
+	spaces := strings.Repeat(" ", width)
+	var out strings.Builder
+	out.Grow(height * (width + 1))
+	for row := 0; row < height; row++ {
+		if row > 0 {
+			out.WriteByte('\n')
+		}
+		var line string
+		if row < len(lines) {
+			line = lines[row]
+		}
+		if isPrintableASCII(line) {
+			if len(line) > width {
+				out.WriteString(line[:width])
+			} else {
+				out.WriteString(line)
+				out.WriteString(spaces[len(line):])
+			}
+			continue
+		}
+		clipped, visible, truncated := truncateWithStatus(method, line, width)
+		if truncated {
+			line = clipped
+		}
+		out.WriteString(line)
+		if visible < width {
+			out.WriteString(spaces[visible:])
+		}
+	}
+	return out.String()
+}
+
 func isPrintableASCII(text string) bool {
 	for index := 0; index < len(text); index++ {
 		value := text[index]

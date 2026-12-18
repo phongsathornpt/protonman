@@ -60,6 +60,15 @@ func (r blockingAgentViewRunner) Run(ctx context.Context, _ []model.Message, _ t
 	}
 }
 
+// delayedCancelAgentViewRunner models a child that is still cleaning up after
+// cancellation, keeping its lifecycle state in canceling until released.
+type delayedCancelAgentViewRunner struct{ release <-chan struct{} }
+
+func (r delayedCancelAgentViewRunner) Run(_ context.Context, _ []model.Message, _ turn.Sink) (turn.Result, error) {
+	<-r.release
+	return turn.Result{Message: model.Message{Role: model.RoleAssistant, Content: "done"}}, nil
+}
+
 func TestDisabledSubagentsAppearInFooterAndAgentsPane(t *testing.T) {
 	m := newTestBubbleModel(t, permission.ModeAsk, nil)
 	m.resize(100, 30)
@@ -163,7 +172,7 @@ func TestStatusViewAvoidsDuplicatingAgentPaneDetail(t *testing.T) {
 func TestCancelActiveTurnCancelsOnlyOwnedSubagents(t *testing.T) {
 	release := make(chan struct{})
 	coord := agent.NewCoordinator(nil, nil, nil, nil, agent.WithMaxConcurrency(2), agent.WithRunnerFactory(func(agent.Profile, *toolcall.Service) (turn.Runner, error) {
-		return blockingAgentViewRunner{release: release}, nil
+		return delayedCancelAgentViewRunner{release: release}, nil
 	}))
 	defer func() {
 		close(release)
@@ -176,6 +185,18 @@ func TestCancelActiveTurnCancelsOnlyOwnedSubagents(t *testing.T) {
 	other, err := coord.Spawn(context.Background(), agent.Request{ParentID: "turn-other", Profile: agent.ProfileAgility, Task: "other"})
 	if err != nil {
 		t.Fatal(err)
+	}
+	deadline := time.Now().Add(time.Second)
+	for {
+		ownedStatus, ownedOK := coord.Get(owned.ID)
+		otherStatus, otherOK := coord.Get(other.ID)
+		if ownedOK && otherOK && ownedStatus.State == agent.StateRunning && otherStatus.State == agent.StateRunning {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("agents did not start: owned=%+v (%v), other=%+v (%v)", ownedStatus, ownedOK, otherStatus, otherOK)
+		}
+		time.Sleep(time.Millisecond)
 	}
 	m := newTestBubbleModel(t, permission.ModeAsk, nil)
 	m.agents = app.NewAgents(coord)
@@ -197,8 +218,8 @@ func TestCancelActiveTurnCancelsOnlyOwnedSubagents(t *testing.T) {
 		t.Fatalf("activity=%q, want canceling", m.activity)
 	}
 	ownedStatus, _ := coord.Get(owned.ID)
-	if ownedStatus.State != agent.StateCanceling && ownedStatus.State != agent.StateCanceled {
-		t.Fatalf("owned state=%s", ownedStatus.State)
+	if ownedStatus.State != agent.StateCanceling {
+		t.Fatalf("owned state=%s, want canceling", ownedStatus.State)
 	}
 	otherStatus, _ := coord.Get(other.ID)
 	if otherStatus.State == agent.StateCanceling || otherStatus.State == agent.StateCanceled {

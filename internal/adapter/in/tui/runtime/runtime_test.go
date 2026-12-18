@@ -885,6 +885,47 @@ func TestRefreshViewportDoesNotRenderHiddenTranscriptOverlay(t *testing.T) {
 	}
 }
 
+func TestResizeDoesNotMaterializeHiddenTranscriptOverlay(t *testing.T) {
+	m := newTestBubbleModel(t, permission.ModeAsk, emptyTodoItems())
+	m.resize(80, 24)
+	m.appendAssistant("hidden resize transcript sentinel")
+	m.resize(100, 30)
+	if got := m.panes.transcript.GetContent(); got != "" {
+		t.Fatalf("hidden transcript overlay materialized on resize: %q", got)
+	}
+	if got := m.panes.transcript.View(); strings.Contains(got, "hidden resize transcript sentinel") {
+		t.Fatalf("hidden transcript overlay view materialized on resize: %q", got)
+	}
+}
+
+func TestResetTranscriptClearsHiddenTranscriptContent(t *testing.T) {
+	m := newTestBubbleModel(t, permission.ModeAsk, emptyTodoItems())
+	m.resize(80, 24)
+	m.appendAssistant("retained transcript sentinel")
+	m.panes.showTranscript = true
+	m.refreshTranscriptViewport(true)
+	m.panes.showTranscript = false
+	m.resetTranscript()
+	if got := m.panes.transcript.GetContent(); got != "" {
+		t.Fatalf("reset transcript retained hidden viewport content: %q", got)
+	}
+}
+
+func TestClearConversationClearsHiddenTranscriptContent(t *testing.T) {
+	m := newTestBubbleModel(t, permission.ModeAsk, emptyTodoItems())
+	m.resize(80, 24)
+	m.appendAssistant("retained transcript sentinel")
+	m.panes.showTranscript = true
+	m.refreshTranscriptViewport(true)
+	m.clearConversation()
+	if m.panes.showTranscript {
+		t.Fatal("clear conversation left transcript overlay open")
+	}
+	if got := m.panes.transcript.GetContent(); got != "" {
+		t.Fatalf("clear conversation retained hidden viewport content: %q", got)
+	}
+}
+
 func TestMouseWheelOnlyScrollsInsideTranscriptViewport(t *testing.T) {
 	m := newTestBubbleModel(t, permission.ModeAsk, emptyTodoItems())
 	m.resize(80, 20)

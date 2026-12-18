@@ -33,9 +33,20 @@ func promptPlaceholder(hasRunner bool) string {
 }
 
 func (m *bubbleModel) resetTranscript() {
-	m.ensureHistoryState().Reset()
+	history := m.ensureHistoryState()
+	history.Reset()
 	m.conversationViewport.setFollowing(true)
-	m.refreshTranscriptViewport(true)
+	if m.panes.showTranscript {
+		m.refreshTranscriptViewport(true)
+		return
+	}
+	// A hidden transcript overlay must not materialize the full rendered
+	// transcript or hold a stale copy of the cleared conversation.
+	m.panes.transcriptTailOnly = false
+	m.panes.transcriptTailStale = false
+	m.panes.transcript.SetContent("")
+	history.ReleaseAlternateRenderCache()
+	history.ReleaseRawTextCache()
 }
 
 func composerUsableWidth(terminalWidth int) int {

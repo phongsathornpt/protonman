@@ -1,7 +1,11 @@
 package runtime
 
 import (
+	"slices"
+	"strings"
+
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 	tuihistory "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/history"
 )
 
@@ -18,6 +22,7 @@ type conversationViewportState struct {
 	staleTail         bool
 	committedRevision uint64
 	activeRevision    uint64
+	lines             []string
 	lineAnchors       []tuihistory.ScrollAnchor
 }
 
@@ -69,13 +74,40 @@ func (m *bubbleModel) refreshViewportWithScroll(scroll viewportScrollSnapshot) {
 }
 
 func (m *bubbleModel) setViewportContent(content string, fullHistory bool) {
-	m.viewport.SetContent(content)
-	m.finishSetViewportContent(fullHistory)
+	m.setViewportContentLines(strings.Split(content, "\n"), fullHistory)
 }
 
 func (m *bubbleModel) setViewportContentLines(lines []string, fullHistory bool) {
+	lines = normalizeViewportLines(lines)
 	m.viewport.SetContentLines(lines)
+	m.conversationViewport.lines = lines
 	m.finishSetViewportContent(fullHistory)
+}
+
+// normalizeViewportLines mirrors bubbles/viewport SetContentLines and the
+// control-character normalization lipgloss applies when rendering, so the
+// runtime's cached line snapshot matches the viewport's rendered rows.
+func normalizeViewportLines(lines []string) []string {
+	if len(lines) == 1 && ansi.StringWidth(lines[0]) == 0 {
+		return nil
+	}
+	for i := len(lines) - 1; i >= 0; i-- {
+		line := lines[i]
+		if strings.ContainsRune(line, '\t') {
+			line = strings.ReplaceAll(line, "\t", "    ")
+		}
+		if strings.ContainsAny(line, "\r\n") {
+			line = strings.ReplaceAll(line, "\r\n", "\n")
+			line = strings.ReplaceAll(line, "\r", "")
+			subLines := strings.Split(line, "\n")
+			if len(subLines) > 1 {
+				lines = slices.Insert(lines, i+1, subLines[1:]...)
+				line = subLines[0]
+			}
+		}
+		lines[i] = line
+	}
+	return lines
 }
 
 func (m *bubbleModel) finishSetViewportContent(fullHistory bool) {

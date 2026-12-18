@@ -156,6 +156,35 @@ func TestFitLinesPadsAndClampsThaiRows(t *testing.T) {
 	}
 }
 
+func TestFitLineGridPadsToHeightAndClampsWidth(t *testing.T) {
+	if got := FitLineGrid([]string{"x"}, 0, 4); got != "" {
+		t.Fatalf("zero width grid = %q, want empty", got)
+	}
+	if got := FitLineGrid([]string{"x"}, 4, 0); got != "" {
+		t.Fatalf("zero height grid = %q, want empty", got)
+	}
+	rows := strings.Split(FitLineGrid([]string{"น้ำใจ", "too long line here", "mid"}, 8, 5), "\n")
+	if len(rows) != 5 {
+		t.Fatalf("FitLineGrid returned %d rows, want 5: %q", len(rows), rows)
+	}
+	for i, row := range rows {
+		if width := Width(row); width != 8 {
+			t.Fatalf("row %d width=%d want 8: %q", i, width, row)
+		}
+	}
+	if plain := strings.TrimRight(ansi.Strip(rows[0]), " "); plain != "น้ำใจ" {
+		t.Fatalf("short Thai row altered: %q", plain)
+	}
+	if rows[2] != "mid     " {
+		t.Fatalf("padded row = %q, want %q", rows[2], "mid     ")
+	}
+	for i := 3; i < len(rows); i++ {
+		if rows[i] != "        " {
+			t.Fatalf("blank row %d = %q, want 8 spaces", i, rows[i])
+		}
+	}
+}
+
 func useWidthMethod(t *testing.T, method ansi.Method) {
 	t.Helper()
 	previous := ActiveWidthMethod()

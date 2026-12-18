@@ -116,6 +116,7 @@ func (s *HistoryState) buildCommittedCache() {
 		index++
 	}
 	s.committedLines = committedLines
+	s.committedLinesValid = true
 	s.cachedRender = render
 	s.cachedAnchors = anchors
 	s.cachedCells = cells
@@ -284,9 +285,9 @@ func (s *HistoryState) RenderTailContentAt(width, maxLines int) (string, bool) {
 		return strings.Join(s.RenderLinesAt(width), "\n"), false
 	}
 	var committed []string
+	committedOmitted := false
 	if width == s.renderWidth {
-		s.buildCommittedCache()
-		committed = s.cachedRender
+		committed, committedOmitted = s.committedTailLines(width, maxLines)
 	} else {
 		s.buildAlternateRenderCache(width)
 		committed = s.altRender
@@ -309,7 +310,7 @@ func (s *HistoryState) RenderTailContentAt(width, maxLines int) (string, bool) {
 	if separator {
 		totalLines++
 	}
-	if totalLines <= maxLines {
+	if !committedOmitted && totalLines <= maxLines {
 		return joinRenderedTail(committed, separator, activeLines), false
 	}
 
@@ -331,6 +332,118 @@ func (s *HistoryState) RenderTailContentAt(width, maxLines int) (string, bool) {
 		committedStart -= take
 	}
 	return joinRenderedTail(committed[committedStart:], includeSeparator, activeLines[activeStart:]), true
+}
+
+// committedTailLines returns the newest up to maxLines rendered committed
+// lines and reports whether older committed lines were omitted. It renders
+// cells from the tail and memoizes the bounded suffix, so tail-only streaming
+// views can refresh after a width change without building the full scrollback
+// cache. It must only be called at the state's render width.
+func (s *HistoryState) committedTailLines(width, maxLines int) ([]string, bool) {
+	if maxLines <= 0 {
+		return nil, len(s.committed) > 0
+	}
+	if s.cacheValid && s.cachedWidth == width && s.cachePrefixCells == len(s.committed) &&
+		len(s.cachedRender) == len(s.cachedAnchors) {
+		lines := s.cachedRender
+		if len(lines) > maxLines {
+			return lines[len(lines)-maxLines:], true
+		}
+		return lines, false
+	}
+	cache := &s.tailRender
+	if cache.valid && cache.width == width && cache.revision == s.committedRenderRevision &&
+		(cache.capacity >= maxLines || !cache.omitted) {
+		lines := cache.lines
+		if len(lines) > maxLines {
+			return lines[len(lines)-maxLines:], true
+		}
+		return lines, cache.omitted
+	}
+	lines, omitted := s.buildCommittedTail(width, maxLines)
+	s.tailRender = committedTailCache{
+		valid:    true,
+		width:    width,
+		revision: s.committedRenderRevision,
+		capacity: maxLines,
+		lines:    lines,
+		omitted:  omitted,
+	}
+	return lines, omitted
+}
+
+type committedTailBlock struct {
+	lines []string
+}
+
+func (s *HistoryState) buildCommittedTail(width, maxLines int) ([]string, bool) {
+	// Walk aggregation units from the tail until enough rendered lines are
+	// collected. Blocks are stored newest-first; each block carries the blank
+	// separator preceding its unit when the unit is not the first cell.
+	blocks := make([]committedTailBlock, 0, 8)
+	total := 0
+	end := len(s.committed)
+	for end > 0 && total < maxLines {
+		index := end - 1
+		key := routineToolAggregationKey(s.committed[index])
+		start := index
+		if key != "" {
+			for start > 0 && routineToolAggregationKey(s.committed[start-1]) == key {
+				start--
+			}
+		}
+		count := end - start
+		var unitLines []string
+		if key != "" && count >= 2 {
+			unitLines = renderRoutineToolAggregate(key, count, width)
+			for member := start; member < end; member++ {
+				releaseCommittedCellRenderCache(s.committed[member])
+			}
+		} else {
+			unitLines = renderHistoryCell(s.committed[index], width)
+			releaseCommittedCellRenderCache(s.committed[index])
+		}
+		block := make([]string, 0, len(unitLines)+1)
+		if start > 0 {
+			block = append(block, "")
+		}
+		block = append(block, unitLines...)
+		blocks = append(blocks, committedTailBlock{lines: block})
+		total += len(block)
+		end = start
+	}
+	omitted := total > maxLines
+	if !omitted && total == maxLines && end > 0 {
+		// The only way earlier cells add no lines is a single empty first
+		// unit, because every later unit emits a blank separator line.
+		if end == 1 {
+			firstLines := renderHistoryCell(s.committed[0], width)
+			releaseCommittedCellRenderCache(s.committed[0])
+			omitted = len(firstLines) > 0
+		} else {
+			omitted = true
+		}
+	}
+	if total <= maxLines {
+		if len(blocks) == 0 {
+			return nil, false
+		}
+		lines := make([]string, 0, total)
+		for i := len(blocks) - 1; i >= 0; i-- {
+			lines = append(lines, blocks[i].lines...)
+		}
+		return lines, omitted
+	}
+	// Fill from the end so only the newest maxLines lines are copied.
+	lines := make([]string, maxLines)
+	pos := maxLines
+	for i := 0; i < len(blocks) && pos > 0; i++ {
+		block := blocks[i].lines
+		take := min(len(block), pos)
+		pos -= take
+		copy(lines[pos:], block[len(block)-take:])
+	}
+	return lines, true
 }
 
 func joinRenderedTail(committed []string, blankSeparator bool, active []string) string {

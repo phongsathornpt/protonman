@@ -210,8 +210,7 @@ func (m *bubbleModel) clearConversation() {
 	m.conversationViewport = conversationViewportState{mode: viewportFollowing}
 	m.agentHistory.Reset()
 	m.ensureHistoryState().Reset()
-	m.panes.showTranscript = false
-	m.refreshTranscriptViewport(true)
+	m.closeTranscriptOverlay()
 	m.refreshViewport()
 	m.appendMuted("conversation cleared")
 }
@@ -446,8 +445,7 @@ func (m *bubbleModel) reloadSessionConversation(detail *app.SessionDetail) {
 	m.ensureHistoryState().Reset()
 	m.loadInitialMessages(detail.Messages)
 	m.conversationViewport = conversationViewportState{mode: viewportFollowing}
-	m.panes.showTranscript = false
-	m.refreshTranscriptViewport(true)
+	m.closeTranscriptOverlay()
 }
 
 // Low concurrency command (/low)
