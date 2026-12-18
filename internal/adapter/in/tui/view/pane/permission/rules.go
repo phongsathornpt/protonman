@@ -8,6 +8,7 @@ import (
 	tuistyle "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/style"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/textview"
 	coreperm "github.com/phongsathornpt/protonman/internal/core/permission"
+	"github.com/phongsathornpt/protonman/internal/platform/appdirs"
 )
 
 type RulesSnapshot struct {
@@ -65,7 +66,7 @@ func RenderRulesRows(snap RulesSnapshot) []string {
 	}
 	detail := strings.TrimSpace(snap.ScopeDetail)
 	if detail == "" {
-		detail = "~/.protonman/config.json"
+		detail = appdirs.UserConfigDisplay()
 	}
 	titleLeft := tuistyle.PaneTitleStyle.Render("Permission rules · " + scope)
 	titleRow := joinRuleHeader(titleLeft, tuistyle.MutedStyle.Render(detail), contentWidth)

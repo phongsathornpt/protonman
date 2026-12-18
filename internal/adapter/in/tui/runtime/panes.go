@@ -967,11 +967,12 @@ func (m *bubbleModel) discoverSystemContextItems() []string {
 		if info, err := os.Stat(filepath.Join(wd, "AGENTS.md")); err == nil && !info.IsDir() {
 			items = append(items, "AGENTS.md")
 		}
-		if info, err := os.Stat(filepath.Join(wd, ".protonman", "config.json")); err == nil && !info.IsDir() {
+		if info, err := os.Stat(appdirs.ProjectConfig(wd)); err == nil && !info.IsDir() {
+			cfgLabel := filepath.Join(appdirs.RootDirName, appdirs.ConfigFileName)
 			if m.projectTrusted {
-				items = append(items, ".protonman/config.json")
+				items = append(items, cfgLabel)
 			} else {
-				items = append(items, ".protonman/config.json (untrusted)")
+				items = append(items, cfgLabel+" (untrusted)")
 			}
 		}
 	}
@@ -983,7 +984,7 @@ func (m *bubbleModel) discoverSystemContextItems() []string {
 	}
 	if m.skills != nil {
 		if active := len(m.skills.ActiveSkills()); active > 0 {
-			items = append(items, fmt.Sprintf("~/.protonman/skills/ (%d active)", active))
+			items = append(items, fmt.Sprintf("%s/ (%d active)", appdirs.UserSkillsDisplay(), active))
 		}
 	}
 	if goal := strings.TrimSpace(m.activeGoal); goal != "" {
