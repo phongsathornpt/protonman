@@ -342,10 +342,21 @@ func (v *permissionPaneView) card(ctx paneRenderContext) string {
 	request := v.pending.Request
 	options := permissionpolicy.Options(v.pending.Request, ctx.projectTrusted, ctx.hasWorkDir)
 	labels := make([]string, 0, len(options))
+	optKeys := make([]string, 0, len(options))
+	hasSessionOption := false
 	for _, option := range options {
 		labels = append(labels, option.Label)
+		optKeys = append(optKeys, option.Shortcut)
+		if option.Option == optionAllowSession {
+			hasSessionOption = true
+		}
 	}
 	shortcutHint := shortcutHintFor(options)
+	scopeNote := ""
+	if !hasSessionOption && !permission.SessionGrantEligible(request) {
+		scopeNote = "This call is not eligible for allow-for-session reuse."
+	}
+	policyNote := "Rule precedence is deny › ask › allow."
 
 	result := permissionpane.PermissionView(permissionpane.PermissionSnapshot{
 		Width:        ctx.width,
@@ -361,7 +372,10 @@ func (v *permissionPaneView) card(ctx paneRenderContext) string {
 		DiffPreview:  v.diffPreview,
 		DiffOmitted:  v.diffOmitted,
 		Options:      labels,
+		OptionKeys:   optKeys,
 		ShortcutHint: shortcutHint,
+		ScopeNote:    scopeNote,
+		PolicyNote:   policyNote,
 	})
 	if result.Inline != "" {
 		return result.Inline

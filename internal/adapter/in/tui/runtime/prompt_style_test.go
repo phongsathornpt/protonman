@@ -28,8 +28,8 @@ func TestFocusedComposerCardTopRail(t *testing.T) {
 	m := newTestBubbleModel(t, permission.ModeAsk, emptyTodoItems())
 	line := composerTopRailLine(t, m)
 	plain := ansi.Strip(line)
-	if !strings.HasPrefix(plain, "╭─") || !strings.HasSuffix(plain, "─╮") {
-		t.Fatalf("focused card top rail missing frame glyphs: %q", plain)
+	if strings.Contains(plain, "╭") || strings.Contains(plain, "╮") || !strings.Contains(plain, "─") {
+		t.Fatalf("focused composer top rail unexpected format: %q", plain)
 	}
 	if !strings.Contains(plain, "universal") {
 		t.Fatalf("focused card top rail missing profile badge: %q", plain)

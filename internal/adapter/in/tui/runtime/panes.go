@@ -35,7 +35,7 @@ func shortcutRow(binding key.Binding) string {
 	if desc != "" {
 		desc = strings.ToUpper(desc[:1]) + desc[1:]
 	}
-	return userStyle.Render(help.Key) + mutedStyle.Render("  "+desc)
+	return tuistyle.FocusStyle.Render(textview.PadRight(help.Key, 12)) + mutedStyle.Render(" "+desc)
 }
 
 func (*shortcutsPaneView) Render(ctx paneRenderContext) string {
@@ -51,12 +51,35 @@ func (*shortcutsPaneView) Render(ctx paneRenderContext) string {
 		shortcutRow(keys.CyclePermission),
 		shortcutRow(keys.Quit),
 	}
-	if layoutModeForHeight(ctx.height) == layoutNormal && ctx.subagentsEnabled {
-		legend := truncateWithEllipsis("Status: "+agentui.LegendCompact(), panecommon.PaneContentWidth(ctx.width))
-		rows = append(rows, "", mutedStyle.Render(legend))
+	count := len(rows)
+	if ctx.height >= 26 {
+		rows = []string{
+			tuistyle.FocusStyle.Render(textview.PadRight("/", 12)) + mutedStyle.Render(" Open slash commands"),
+			tuistyle.FocusStyle.Render(textview.PadRight("?", 12)) + mutedStyle.Render(" Keyboard shortcuts"),
+			shortcutRow(keys.Submit),
+			shortcutRow(keys.Newline),
+			tuistyle.FocusStyle.Render(textview.PadRight("!", 12)) + mutedStyle.Render(" Workspace shell command"),
+			tuistyle.FocusStyle.Render(textview.PadRight("@", 12)) + mutedStyle.Render(" Mention workspace files"),
+			tuistyle.FocusStyle.Render(textview.PadRight("tab", 12)) + mutedStyle.Render(" Complete"),
+			shortcutRow(keys.CyclePermission),
+			shortcutRow(keys.ToggleModel),
+			shortcutRow(keys.ToggleSkills),
+			shortcutRow(keys.ToggleTodo),
+			shortcutRow(keys.Transcript),
+			tuistyle.FocusStyle.Render(textview.PadRight("esc", 12)) + mutedStyle.Render(" Go back / close"),
+			shortcutRow(keys.Quit),
+			tuistyle.FocusStyle.Render(textview.PadRight("pgup/pgdn", 12)) + mutedStyle.Render(" Scroll"),
+		}
+		count = len(rows)
+	}
+	if ctx.height >= 26 && layoutModeForHeight(ctx.height) == layoutNormal && ctx.subagentsEnabled {
+		rows = append(rows, "")
+		for _, line := range textview.WrapLines("Status: "+agentui.LegendCompact(), panecommon.PaneContentWidth(ctx.width)) {
+			rows = append(rows, mutedStyle.Render(line))
+		}
 	}
 	help := paneKeyboardHelp(ctx.width-4, "esc/?", "Go Back")
-	return renderModalRows(ctx, panecommon.ToneColor(panecommon.ToneAssistant), paneSection("Shortcuts", rows, help, "", ctx.width))
+	return renderModalRows(ctx, panecommon.ToneColor(panecommon.ToneAssistant), paneSection("Shortcuts", rows, help, fmt.Sprintf("%d shortcuts", count), ctx.width))
 }
 
 func (*shortcutsPaneView) HandlePaneKey(_ paneRenderContext, message tea.KeyPressMsg) paneKeyResult {
@@ -106,7 +129,7 @@ func (v *lowConcurrencyPaneView) Render(ctx paneRenderContext) string {
 			marker = tuistyle.SelectionStyle.Render(glyphPrompt)
 			style = tuistyle.SelectionStyle
 		}
-		rows = append(rows, marker+style.Render(choice.label)+"  "+mutedStyle.Render(choice.desc))
+		rows = append(rows, marker+style.Render(textview.PadRight(choice.label, 6))+" "+mutedStyle.Render(choice.desc))
 	}
 	state := "off"
 	if v.effective {
@@ -117,8 +140,11 @@ func (v *lowConcurrencyPaneView) Render(ctx paneRenderContext) string {
 	} else {
 		rows = append(rows, "", mutedStyle.Render("Effective  off · no active model"))
 	}
+	if layoutModeForHeight(ctx.height) == layoutNormal {
+		rows = append(rows, mutedStyle.Render("Setting is session-scoped and cannot change while a turn is running."))
+	}
 	help := paneKeyboardHelp(ctx.width-4, "↑/↓", "Navigate", "enter", "Apply", "esc/q", "Go Back")
-	return renderModalRows(ctx, panecommon.ToneColor(panecommon.ToneAssistant), paneSection("Low Concurrency", rows, help, "", ctx.width))
+	return renderModalRows(ctx, panecommon.ToneColor(panecommon.ToneAssistant), paneSection("Low Concurrency", rows, help, v.modelID, ctx.width))
 }
 
 func (v *lowConcurrencyPaneView) HandlePaneKey(_ paneRenderContext, message tea.KeyPressMsg) paneKeyResult {
@@ -170,19 +196,27 @@ func (*permissionModePaneView) ID() string                             { return 
 func (*permissionModePaneView) PresentationMode() panePresentationMode { return paneBelowComposer }
 
 func (v *permissionModePaneView) Render(ctx paneRenderContext) string {
-	labels := []string{"Ask", "Plan", "Always Approve"}
-	rows := make([]string, 0, len(labels))
-	for i, label := range labels {
+	choices := []struct{ label, desc string }{
+		{"Ask", "prompt before guarded calls"},
+		{"Plan", "temporary read-only guard · research and plan only"},
+		{"Always Approve", "skip interactive prompts; fail-closed policy still applies"},
+	}
+	rows := make([]string, 0, len(choices)+2)
+	for i, choice := range choices {
 		marker := "  "
 		style := mutedStyle
 		if i == v.index {
 			marker = tuistyle.SelectionStyle.Render(glyphPrompt)
 			style = tuistyle.SelectionStyle
 		}
-		rows = append(rows, marker+style.Render(label))
+		label := textview.PadRight(choice.label, 16)
+		rows = append(rows, marker+style.Render(label)+" "+mutedStyle.Render(choice.desc))
+	}
+	if layoutModeForHeight(ctx.height) == layoutNormal {
+		rows = append(rows, "", mutedStyle.Render("Static rule precedence is deny › ask › allow. Plan mode blocks mutating tools with a read-only CallGuard."))
 	}
 	help := paneKeyboardHelp(ctx.width-4, "↑/↓", "Navigate", "enter", "Select", "esc/q", "Go Back")
-	return renderModalRows(ctx, panecommon.ToneColor(panecommon.ToneAssistant), paneSection("Permission Mode", rows, help, "", ctx.width))
+	return renderModalRows(ctx, panecommon.ToneColor(panecommon.ToneAssistant), paneSection("Permission Mode", rows, help, "shift+tab cycles", ctx.width))
 }
 
 func (v *permissionModePaneView) HandlePaneKey(_ paneRenderContext, message tea.KeyPressMsg) paneKeyResult {
@@ -675,6 +709,12 @@ func (v *sessionResumePaneView) Render(ctx paneRenderContext) string {
 		listRows = append(listRows, line.String())
 	}
 
+	if v.picker.IsFiltered() && len(items) == 0 {
+		listRows = append(listRows,
+			mutedStyle.Render("No sessions found."),
+			mutedStyle.Render("Clear the search with esc, then filter by title, workspace, profile, or preview."),
+		)
+	}
 	status := fmt.Sprintf("%d sessions", len(v.items))
 	if len(items) > end-start {
 		status = fmt.Sprintf("%d-%d of %d · %s", start+1, end, len(items), status)
@@ -684,7 +724,8 @@ func (v *sessionResumePaneView) Render(ctx paneRenderContext) string {
 		if detail == "" {
 			detail = sessionListItemPrimary(selected)
 		}
-		status = selected.summary.ID + " · " + truncateWithEllipsis(detail, 40)
+		shortID := truncateWithEllipsis(selected.summary.ID, 32)
+		status = shortID + " · " + truncateWithEllipsis(detail, 36)
 	}
 	rows := paneSection("Sessions", listRows, help, status, ctx.width)
 	return renderModalRows(ctx, panecommon.ToneColor(panecommon.ToneAssistant), rows)

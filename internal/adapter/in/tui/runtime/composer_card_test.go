@@ -26,11 +26,11 @@ func TestComposerCardDimensionsAndCorners(t *testing.T) {
 	top := ansi.Strip(lines[0])
 	bottom := ansi.Strip(lines[len(lines)-1])
 
-	if !strings.HasPrefix(top, "╭─") || !strings.HasSuffix(top, "─╮") {
-		t.Fatalf("top rail corners missing: %q", top)
+	if !strings.Contains(top, "universal") || !strings.Contains(top, "─") || strings.Contains(top, "╭") || strings.Contains(top, "╮") {
+		t.Fatalf("top rail unexpected format: %q", top)
 	}
-	if !strings.HasPrefix(bottom, "╰─") || !strings.HasSuffix(bottom, "─╯") {
-		t.Fatalf("bottom rail corners missing: %q", bottom)
+	if strings.Contains(bottom, "╰") || strings.Contains(bottom, "╯") || strings.Trim(bottom, "─") != "" {
+		t.Fatalf("bottom rail should be a plain horizontal rule: %q", bottom)
 	}
 
 	for i, line := range lines {
@@ -39,8 +39,8 @@ func TestComposerCardDimensionsAndCorners(t *testing.T) {
 		}
 		if i > 0 && i < len(lines)-1 {
 			stripped := ansi.Strip(line)
-			if !strings.HasPrefix(stripped, "│ ") || !strings.HasSuffix(stripped, " │") {
-				t.Fatalf("middle line %d missing vertical borders: %q", i, stripped)
+			if strings.HasPrefix(stripped, "│ ") || strings.HasSuffix(stripped, " │") {
+				t.Fatalf("middle line %d should not have vertical box borders: %q", i, stripped)
 			}
 		}
 	}
@@ -64,8 +64,8 @@ func TestComposerCardAdaptiveModeStyles(t *testing.T) {
 		if strings.Contains(plain, "ask") {
 			t.Fatalf("top rail should not carry the permission badge: %q", plain)
 		}
-		if bottom := ansi.Strip(lines[len(lines)-1]); !strings.Contains(bottom, "ask") {
-			t.Fatalf("bottom rail should carry the permission metric: %q", bottom)
+		if footer := ansi.Strip(m.footerView()); !strings.Contains(footer, "ask") {
+			t.Fatalf("external footer should carry the permission metric: %q", footer)
 		}
 	})
 
@@ -229,9 +229,12 @@ func TestComposerCardResponsiveBreakpoints(t *testing.T) {
 				t.Fatalf("tiny terminal %d should not have card corners: %q", width, plain)
 			}
 		} else {
-			// Enclosed card
-			if !strings.Contains(plain, "╭") || !strings.Contains(plain, "╰") {
-				t.Fatalf("terminal width %d missing card corners: %q", width, plain)
+			// Two-rule borderless composer
+			if strings.Contains(plain, "╭") || strings.Contains(plain, "╰") {
+				t.Fatalf("terminal width %d should not have rounded box corners: %q", width, plain)
+			}
+			if !strings.Contains(plain, "─") {
+				t.Fatalf("terminal width %d missing composer rule: %q", width, plain)
 			}
 			lines := strings.Split(view, "\n")
 			for i, line := range lines {
@@ -292,8 +295,8 @@ func TestComposerCardBottomMetricOwnsPermission(t *testing.T) {
 	m := newTestBubbleModel(t, permission.ModeAsk, emptyTodoItems())
 	m.resize(80, 24)
 	lines := strings.Split(m.promptView(), "\n")
-	if bottom := ansi.Strip(lines[len(lines)-1]); !strings.Contains(bottom, "ask") {
-		t.Fatalf("bottom rail should carry the permission mode: %q", bottom)
+	if footer := ansi.Strip(m.footerView()); !strings.Contains(footer, "ask") {
+		t.Fatalf("external footer should carry the permission mode: %q", footer)
 	}
 
 	m.setPlanEnabled(true)
@@ -304,7 +307,7 @@ func TestComposerCardBottomMetricOwnsPermission(t *testing.T) {
 		t.Fatalf("plan badge missing from the top rail: %q", top)
 	}
 	if strings.Contains(bottom, "plan") {
-		t.Fatalf("bottom metric should not repeat the plan badge: %q", bottom)
+		t.Fatalf("bottom rule should stay plain: %q", bottom)
 	}
 }
 

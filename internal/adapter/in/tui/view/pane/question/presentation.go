@@ -58,28 +58,18 @@ func QuestionView(snapshot QuestionSnapshot) QuestionRender {
 		return QuestionRender{Rows: rows, Tone: snapshot.Tone}
 	}
 
-	borderStyle := tuistyle.QuestionBorderStyle
-	top := borderStyle.Render("╭" + strings.Repeat("─", max(0, cardWidth-2)) + "╮")
-	bottom := borderStyle.Render("╰" + strings.Repeat("─", max(0, cardWidth-2)) + "╯")
-	card := make([]string, 0, len(rows)+2)
-	card = append(card, top)
+	out := make([]string, 0, len(rows))
+	pad := ""
+	if leftPad > 0 {
+		pad = strings.Repeat(" ", leftPad)
+	}
 	for _, row := range rows {
 		if textview.Width(row) > innerWidth {
 			row = textview.Truncate(row, innerWidth)
 		}
-		if pad := innerWidth - textview.Width(row); pad > 0 {
-			row += strings.Repeat(" ", pad)
-		}
-		card = append(card, borderStyle.Render("│")+" "+row+" "+borderStyle.Render("│"))
+		out = append(out, pad+row)
 	}
-	card = append(card, bottom)
-	if leftPad > 0 {
-		pad := strings.Repeat(" ", leftPad)
-		for i := range card {
-			card[i] = pad + card[i]
-		}
-	}
-	return QuestionRender{Rows: card, Tone: snapshot.Tone}
+	return QuestionRender{Rows: out, Tone: snapshot.Tone}
 }
 
 func renderQuestionRows(snapshot QuestionSnapshot, width int, tiny bool, mode panecommon.LayoutMode) []string {

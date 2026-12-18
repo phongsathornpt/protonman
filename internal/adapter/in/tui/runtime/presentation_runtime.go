@@ -7,8 +7,8 @@ import (
 
 	"charm.land/bubbles/v2/key"
 	"charm.land/lipgloss/v2"
+	tuiconv "github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/conversation"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/permissionpolicy"
-	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/reasoningpolicy"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/transcriptutil"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/state/agentui"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/state/runtimeui"
@@ -18,6 +18,7 @@ import (
 	tuistyle "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/style"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/textview"
 	"github.com/phongsathornpt/protonman/internal/adapter/out/model"
+	"github.com/phongsathornpt/protonman/internal/base/buildinfo"
 	"github.com/phongsathornpt/protonman/internal/core/agentprofile"
 	"github.com/phongsathornpt/protonman/internal/core/modelprofile"
 	"github.com/phongsathornpt/protonman/internal/core/permission"
@@ -50,10 +51,7 @@ func (m *bubbleModel) resetTranscript() {
 }
 
 func composerUsableWidth(terminalWidth int) int {
-	if terminalWidth < 24 {
-		return max(1, terminalWidth)
-	}
-	return max(1, terminalWidth-4)
+	return max(1, terminalWidth)
 }
 
 func (m *bubbleModel) promptView() string {
@@ -170,33 +168,28 @@ func normalizePromptLines(view string, width int) []string {
 	return lines
 }
 
-func (m *bubbleModel) formatComposerCardRow(content string, innerWidth int, borderStyle lipgloss.Style, icons tuistyle.IconSet) string {
+func (m *bubbleModel) formatComposerCardRow(content string, innerWidth int, _ lipgloss.Style, _ tuistyle.IconSet) string {
 	contentWidth := textview.Width(content)
 	if contentWidth < innerWidth {
 		content += strings.Repeat(" ", innerWidth-contentWidth)
 	} else if contentWidth > innerWidth {
 		content = textview.Truncate(content, innerWidth)
 	}
-	left := borderStyle.Render(icons.CardVertical) + " "
-	right := " " + borderStyle.Render(icons.CardVertical)
-	return left + content + right
+	return content
 }
 
 func (m *bubbleModel) buildComposerTopRail(totalWidth int, borderStyle lipgloss.Style, icons tuistyle.IconSet) string {
-	cornerLeft := borderStyle.Render(icons.CardTopLeft)
-	cornerRight := borderStyle.Render(icons.CardTopRight)
-	avail := totalWidth - 2
-	if avail <= 0 {
-		return cornerLeft + cornerRight
+	if totalWidth <= 0 {
+		return ""
 	}
 
 	bashMode := m.panes.bottom.bashMode()
 	var leftBadge string
 	switch {
 	case bashMode:
-		leftBadge = borderStyle.Render(icons.CardHorizontal) + " " + tuistyle.ComposerBadgeBashStyle.Render(icons.Bash+"bash direct") + " "
+		leftBadge = tuistyle.ComposerBadgeBashStyle.Render(icons.Bash+"bash direct") + " "
 	case m.planMode:
-		leftBadge = borderStyle.Render(icons.CardHorizontal) + " " + tuistyle.ComposerBadgePlanStyle.Render(icons.Plan+"plan · read-only") + " "
+		leftBadge = tuistyle.ComposerBadgePlanStyle.Render(icons.Plan+"plan · read-only") + " "
 	default:
 		prof, err := agentprofile.ParseProfile(strings.TrimSpace(m.agentProfile))
 		if err != nil || !prof.Valid() {
@@ -207,26 +200,26 @@ func (m *bubbleModel) buildComposerTopRail(totalWidth int, borderStyle lipgloss.
 			brandGlyph += " "
 		}
 		profBadge := tuistyle.ComposerBadgeActiveStyle.Render(fmt.Sprintf("%s%s", brandGlyph, string(prof)))
-		leftBadge = borderStyle.Render(icons.CardHorizontal) + " " + profBadge + " "
+		leftBadge = profBadge + " "
 	}
 
 	modelName := modelFooterLabel(m.activeModel)
 	var rightBadge string
 	if totalWidth >= 70 && strings.TrimSpace(modelName) != "" && !bashMode && !m.layoutProfile().ShowHeader {
-		rightBadge = " " + tuistyle.ComposerBadgeStyle.Render(modelName) + " " + borderStyle.Render(icons.CardHorizontal)
+		rightBadge = " " + tuistyle.ComposerBadgeStyle.Render(modelName)
 	}
 
 	leftW := textview.Width(leftBadge)
 	rightW := textview.Width(rightBadge)
-	fillWidth := avail - leftW - rightW
+	fillWidth := totalWidth - leftW - rightW
 
 	if fillWidth < 1 && rightBadge != "" {
 		rightBadge = ""
-		fillWidth = avail - leftW
+		fillWidth = totalWidth - leftW
 	}
 	if fillWidth < 1 && leftBadge != "" {
 		leftBadge = ""
-		fillWidth = avail
+		fillWidth = totalWidth
 	}
 
 	var middleRail string
@@ -234,77 +227,14 @@ func (m *bubbleModel) buildComposerTopRail(totalWidth int, borderStyle lipgloss.
 		middleRail = borderStyle.Render(strings.Repeat(icons.CardHorizontal, fillWidth))
 	}
 
-	return cornerLeft + leftBadge + middleRail + rightBadge + cornerRight
+	return leftBadge + middleRail + rightBadge
 }
 
 func (m *bubbleModel) buildComposerBottomRail(totalWidth int, borderStyle lipgloss.Style, icons tuistyle.IconSet) string {
-	cornerLeft := borderStyle.Render(icons.CardBottomLeft)
-	cornerRight := borderStyle.Render(icons.CardBottomRight)
-	avail := totalWidth - 2
-	if avail <= 0 {
-		return cornerLeft + cornerRight
+	if totalWidth <= 0 {
+		return ""
 	}
-
-	mode := ""
-	if !m.planMode {
-		mode = m.permissionModeLabel()
-	}
-	reasoning := reasoningpolicy.EffortLabel(m.reasoningEffort)
-	var rightText string
-	switch {
-	case reasoning != "" && mode != "":
-		rightText = reasoning + " · " + mode
-	case reasoning != "":
-		rightText = reasoning
-	default:
-		rightText = mode
-	}
-	rightBadge := tuistyle.ComposerContextMetricStyle.Render(rightText)
-	var rightPart string
-	if strings.TrimSpace(rightText) != "" {
-		rightPart = " " + rightBadge + " " + borderStyle.Render(icons.CardHorizontal)
-	}
-	rightW := textview.Width(rightPart)
-
-	submitKey := m.keys.Submit.Help().Key
-	newlineKey := m.keys.Newline.Help().Key
-	if submitKey == "" {
-		submitKey = "↵"
-	}
-	if newlineKey == "" {
-		newlineKey = "shift+↵"
-	}
-
-	cand1 := submitKey + " send · " + newlineKey + " newline · ? for shortcuts"
-	cand2 := submitKey + " send · " + newlineKey + " newline"
-	cand3 := submitKey + " send"
-
-	var leftPart string
-	var leftW int
-	for _, cand := range []string{cand1, cand2, cand3, ""} {
-		if cand == "" {
-			leftPart = ""
-			leftW = 0
-		} else {
-			leftPart = borderStyle.Render(icons.CardHorizontal) + " " + tuistyle.ComposerKeyHintStyle.Render(cand) + " "
-			leftW = textview.Width(leftPart)
-		}
-		if avail-leftW-rightW >= 1 {
-			break
-		}
-	}
-
-	if avail-leftW-rightW < 1 {
-		rightPart = ""
-		rightW = 0
-		leftPart = ""
-		leftW = 0
-	}
-
-	fillWidth := avail - leftW - rightW
-	middleRail := borderStyle.Render(strings.Repeat(icons.CardHorizontal, max(1, fillWidth)))
-
-	return cornerLeft + leftPart + middleRail + rightPart + cornerRight
+	return borderStyle.Render(strings.Repeat(icons.CardHorizontal, totalWidth))
 }
 
 func (m *bubbleModel) modeChip() string {
@@ -508,7 +438,94 @@ func (m *bubbleModel) statusView() string {
 	}
 	contentWidth := max(1, maxWidth-prefixWidth-textview.Width(suffix))
 	activity := truncateWithEllipsis(activityText, contentWidth)
-	return prefix + systemStyle.Render(activity) + mutedStyle.Render(suffix)
+	activityStyle := systemStyle
+	if state.Phase == runtimeui.PhaseRetryWaiting || state.Phase == runtimeui.PhaseCanceling {
+		activityStyle = warningStyle
+		if spin := m.spinnerIndicator(); spin != "" {
+			prefix = warningStyle.Render(spin) + " "
+		} else {
+			prefix = warningStyle.Render(icons.Status) + " "
+		}
+	}
+	return prefix + activityStyle.Render(activity) + mutedStyle.Render(suffix)
+}
+
+// busyTipView renders one muted contextual hint directly below the live status
+// row on roomy terminals (height >= 26) when no pane owns the bottom region.
+func (m *bubbleModel) busyTipView() string {
+	if m == nil || !m.busy || m.layout.height < 26 {
+		return ""
+	}
+	if m.conversation != nil && m.conversation.QueueLen() > 0 {
+		return ""
+	}
+	if m.panes.bottom != nil && m.panes.bottom.top() != nil {
+		return ""
+	}
+	state := m.runtimeStatusState(time.Now())
+	if state.Phase == runtimeui.PhaseIdle || state.Phase == runtimeui.PhaseWaitingForInput {
+		return ""
+	}
+	var tip string
+	switch state.Phase {
+	case runtimeui.PhaseRetryWaiting:
+		tip = "Retry backoff is bounded; press ctrl+c to cancel the turn instead of waiting."
+	case runtimeui.PhaseCanceling:
+		tip = "Cancellation stops live children owned by this turn; retained results stay inspectable."
+	case runtimeui.PhaseStreaming:
+		tip = "Tokens stream in place; press ctrl+c to cancel the turn."
+	case runtimeui.PhaseDelegating:
+		tip = "ctrl+t expands tool output · background results arrive automatically."
+	default:
+		tip = "ctrl+t expands tool output · ctrl+c cancels the turn."
+	}
+	maxWidth := m.layoutProfile().ContentWidth(m.layout.width)
+	return mutedStyle.Render(truncateWithEllipsis("└ Tip: "+tip, max(1, maxWidth)))
+}
+
+// queueBarView pins a persistent 1-row queued-input indicator directly above
+// the composer whenever follow-up prompts wait behind an active turn.
+func (m *bubbleModel) queueBarView() string {
+	if m == nil || !m.busy || m.conversation == nil {
+		return ""
+	}
+	count := m.conversation.QueueLen()
+	if count == 0 {
+		return ""
+	}
+	inputs := m.conversation.QueuedInputs()
+	preview := ""
+	if len(inputs) > 0 {
+		preview = tuiconv.QueuePreview(submissionDisplayText(inputs[0]), tuiconv.DefaultMaxQueuePreviewRunes)
+	}
+	width := max(1, m.layoutProfile().ContentWidth(m.layout.width))
+	chipPlain := fmt.Sprintf("%d queued", count)
+	chip := brandStyle.Bold(true).Render(chipPlain)
+	rightPlain := "enter queues for next turn"
+	right := brandStyle.Bold(true).Render("enter") + mutedStyle.Render(" queues for next turn")
+	rightW := textview.Width(rightPlain)
+	if width < textview.Width(chipPlain)+rightW+4 {
+		line := chip
+		if preview != "" {
+			avail := max(0, width-textview.Width(chipPlain)-3)
+			if avail > 3 {
+				line += " " + systemStyle.Render(`"`+truncateWithEllipsis(preview, avail)+`"`)
+			}
+		}
+		return line
+	}
+	left := chip
+	leftPlain := chipPlain
+	if preview != "" {
+		avail := max(0, width-textview.Width(chipPlain)-rightW-4)
+		if avail > 3 {
+			quoted := `"` + truncateWithEllipsis(preview, avail) + `"`
+			left += " " + systemStyle.Render(quoted)
+			leftPlain += " " + quoted
+		}
+	}
+	gap := max(1, width-textview.Width(leftPlain)-rightW)
+	return left + strings.Repeat(" ", gap) + right
 }
 
 type sessionHeaderCache struct {
@@ -525,6 +542,9 @@ type sessionHeaderCache struct {
 	rendered      string
 	renderedValid bool
 	rWidth        int
+	rVersion      string
+	rProfile      string
+	rProvider     string
 	rModel        string
 	rBranch       string
 	rWorkspace    string
@@ -544,8 +564,15 @@ func (m *bubbleModel) sessionHeaderView() string {
 	if !profile.ShowHeader {
 		return ""
 	}
+	agentProf := strings.TrimSpace(m.agentProfile)
+	if agentProf == "" {
+		agentProf = string(agentprofile.ProfileUniversal)
+	}
 	hdr := sessionHeaderModel{
 		Width:          profile.ContentWidth(m.layout.width),
+		Version:        buildinfo.Version(),
+		Profile:        agentProf,
+		Provider:       strings.TrimSpace(m.activeProvider),
 		Model:          m.activeModel,
 		Vision:         m.activeModelSupportsVision(),
 		LowConcurrency: m.lowConcurrencyEffective(),
@@ -557,7 +584,9 @@ func (m *bubbleModel) sessionHeaderView() string {
 		Icons:          m.icons,
 	}
 	cache := &m.sessionHeaderCache
-	if cache.renderedValid && cache.rWidth == hdr.Width && cache.rModel == hdr.Model &&
+	if cache.renderedValid && cache.rWidth == hdr.Width &&
+		cache.rVersion == hdr.Version && cache.rProfile == hdr.Profile && cache.rProvider == hdr.Provider &&
+		cache.rModel == hdr.Model &&
 		cache.rBranch == hdr.Branch && cache.rWorkspace == hdr.Workspace &&
 		cache.rVision == hdr.Vision && cache.rLow == hdr.LowConcurrency &&
 		cache.rGoal == hdr.GoalActive && cache.rCompact == hdr.Compact &&
@@ -568,6 +597,9 @@ func (m *bubbleModel) sessionHeaderView() string {
 	cache.rendered = rendered
 	cache.renderedValid = true
 	cache.rWidth = hdr.Width
+	cache.rVersion = hdr.Version
+	cache.rProfile = hdr.Profile
+	cache.rProvider = hdr.Provider
 	cache.rModel = hdr.Model
 	cache.rBranch = hdr.Branch
 	cache.rWorkspace = hdr.Workspace

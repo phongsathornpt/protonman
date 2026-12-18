@@ -212,6 +212,8 @@ type paneRenderContext struct {
 	workDir            string
 	skillItems         []skillListItem
 	todos              []tododomain.Item
+	todoRevision       uint64
+	activeGoal         string
 	slashMatches       []slashCommand
 	mentionMatches     []mentionview.Item
 	agentSnapshot      []agent.AgentStatus
@@ -232,6 +234,8 @@ func (m *bubbleModel) basePaneRenderContext() paneRenderContext {
 	ctx.width = m.layout.width
 	ctx.height = m.layout.height
 	ctx.activeModel = m.activeModel
+	ctx.activeGoal = strings.TrimSpace(m.activeGoal)
+	ctx.todoRevision = m.todoRevision
 	ctx.spinner = m.spinnerIndicator()
 	ctx.projectTrusted = m.projectTrusted
 	ctx.hasWorkDir = m.workDir != ""

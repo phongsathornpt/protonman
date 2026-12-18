@@ -36,8 +36,15 @@ const MeasureProse = 100
 // styling here and palette decisions in palette.go so changing the product
 // palette does not require touching renderers.
 var (
-	BrandStyle              = lipgloss.NewStyle().Bold(true).Foreground(AccentAssistant)
-	BrandMarkStyle          = lipgloss.NewStyle().Foreground(AccentAssistant)
+	BrandStyle     = lipgloss.NewStyle().Bold(true).Foreground(AccentAssistant)
+	BrandMarkStyle = lipgloss.NewStyle().Foreground(AccentAssistant)
+	// BrandLogoLineStyles matches the four-line header mark gradient in the Phase 1 reference.
+	BrandLogoLineStyles = [4]lipgloss.Style{
+		lipgloss.NewStyle().Bold(true).Foreground(DefaultDarkPalette.Brand),
+		lipgloss.NewStyle().Bold(true).Foreground(DefaultDarkPalette.BrandAccent),
+		lipgloss.NewStyle().Bold(true).Foreground(DefaultDarkPalette.BrandHover),
+		lipgloss.NewStyle().Bold(true).Foreground(DefaultDarkPalette.BrandStrong),
+	}
 	UserStyle               = lipgloss.NewStyle().Foreground(AccentUser)
 	AssistantStyle          = lipgloss.NewStyle().Foreground(ColorTextPrimary)
 	ToolStyle               = lipgloss.NewStyle().Foreground(AccentTool)
@@ -66,7 +73,7 @@ var (
 	DiffDeleteStyle         = lipgloss.NewStyle().Foreground(AccentError)
 	DiffHunkStyle           = lipgloss.NewStyle().Foreground(ColorTextSecondary)
 	BodyStyle               = lipgloss.NewStyle().Foreground(ColorTextPrimary)
-	MarkdownHeadingStyle    = lipgloss.NewStyle().Bold(true).Foreground(ColorTextPrimary)
+	MarkdownHeadingStyle    = lipgloss.NewStyle().Bold(true).Foreground(ColorPrimary)
 	MarkdownCodeStyle       = lipgloss.NewStyle().Foreground(CommandColor)
 	MarkdownCodeGutterStyle = lipgloss.NewStyle().Foreground(ColorTextMuted)
 	MarkdownCodeHeaderStyle = lipgloss.NewStyle().Foreground(ColorTextMuted)
@@ -123,7 +130,7 @@ var (
 // weight plus the text-color ladder: MarkdownHeadingStyle is the level-one
 // heading, and levels two and three step down that ladder.
 var (
-	MarkdownH2Style     = lipgloss.NewStyle().Bold(true).Foreground(ColorTextSecondary)
+	MarkdownH2Style     = lipgloss.NewStyle().Bold(true).Foreground(DefaultDarkPalette.BrandStrong)
 	MarkdownH3Style     = lipgloss.NewStyle().Bold(true).Foreground(ColorTextMuted)
 	MarkdownItalicStyle = lipgloss.NewStyle().Italic(true).Foreground(ColorTextSecondary)
 )

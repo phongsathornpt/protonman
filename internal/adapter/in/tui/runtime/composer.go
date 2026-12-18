@@ -321,6 +321,7 @@ func applyPromptChrome(prompt *textarea.Model, bash bool, icons tuistyle.IconSet
 func (m *bubbleModel) setBashMode(on bool) {
 	m.panes.bottom.setBashMode(on)
 	m.syncSlashView()
+	m.requestRelayout()
 }
 
 func (m *bubbleModel) resetPrompt() {

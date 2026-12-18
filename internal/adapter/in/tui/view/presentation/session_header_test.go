@@ -125,3 +125,40 @@ func TestRenderSessionHeaderFullTruncatesWithEllipsis(t *testing.T) {
 		t.Fatalf("full header context line 3 missing ellipsis: %q", lines[3])
 	}
 }
+
+func TestRenderSessionHeaderAllFourRowsPopulated(t *testing.T) {
+	got := ansi.Strip(RenderSessionHeader(SessionHeaderModel{
+		Width:          80,
+		Version:        "0.0.11",
+		Profile:        "universal",
+		Provider:       "protonman",
+		Model:          "claude-sonnet-4",
+		LowConcurrency: true,
+		Workspace:      "~/projects/proton",
+		Branch:         "main",
+	}))
+	lines := strings.Split(got, "\n")
+	if len(lines) != 4 {
+		t.Fatalf("lines = %d, want 4: %q", len(lines), got)
+	}
+	for i, want := range []string{"protonMAN 0.0.11", "universal · claude-sonnet-4", "provider protonman · low concurrency", "~/projects/proton · main"} {
+		if !strings.Contains(lines[i], want) {
+			t.Fatalf("line %d = %q, want substring %q", i, lines[i], want)
+		}
+	}
+}
+
+func TestRenderSessionHeaderLogoUsesFourLineGradient(t *testing.T) {
+	got := RenderSessionHeader(SessionHeaderModel{Width: 80, Model: "claude-sonnet-4"})
+	lines := strings.Split(got, "\n")
+	if len(lines) != 4 {
+		t.Fatalf("lines = %d, want 4", len(lines))
+	}
+	logo := tuistyle.CompactLogoLines()
+	for i, mark := range logo {
+		want := tuistyle.BrandLogoLineStyles[i].Render(mark)
+		if !strings.HasPrefix(lines[i], want) {
+			t.Fatalf("line %d missing expected gradient logo prefix:\n got: %q\nwant prefix: %q", i, lines[i], want)
+		}
+	}
+}

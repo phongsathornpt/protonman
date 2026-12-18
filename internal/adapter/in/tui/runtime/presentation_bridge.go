@@ -204,7 +204,7 @@ func paneKeyboardHelp(width int, bindings ...string) string {
 	}
 	parts := make([]string, 0, len(bindings)/2)
 	for i := 0; i+1 < len(bindings); i += 2 {
-		parts = append(parts, systemStyle.Render(bindings[i])+mutedStyle.Render(" "+strings.ToLower(bindings[i+1])))
+		parts = append(parts, tuistyle.FocusStyle.Render(bindings[i])+mutedStyle.Render(" "+strings.ToLower(bindings[i+1])))
 	}
 	var line string
 	for _, sep := range []string{"   ", "  ", " "} {
@@ -215,7 +215,7 @@ func paneKeyboardHelp(width int, bindings ...string) string {
 	}
 	compact := make([]string, 0, len(bindings)/2)
 	for i := 0; i+1 < len(bindings); i += 2 {
-		compact = append(compact, systemStyle.Render(bindings[i]))
+		compact = append(compact, tuistyle.FocusStyle.Render(bindings[i]))
 	}
 	line = strings.Join(compact, mutedStyle.Render(" · "))
 	if textview.Width(line) <= width {
@@ -337,13 +337,15 @@ func appendPaneGroup(out []string, group ...string) []string {
 }
 
 func paneSection(title string, rows []string, help string, status string, width int) []string {
-	out := []string{tuistyle.PaneTitleStyle.Render(title)}
+	titleLine := tuistyle.PaneTitleStyle.Render(title)
+	if status != "" {
+		headerWidth := max(1, panecommon.PaneContentWidth(width))
+		titleLine = alignSettingsLine(titleLine, mutedStyle.Render(status), headerWidth)
+	}
+	out := []string{titleLine}
 	out = appendPaneGroup(out, rows...)
 	if help != "" {
 		out = appendPaneGroup(out, help)
-	}
-	if status != "" {
-		out = append(out, paneRightStatus(width, status))
 	}
 	return out
 }

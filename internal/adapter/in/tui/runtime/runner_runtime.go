@@ -9,6 +9,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/state/runtimeui"
 	"github.com/phongsathornpt/protonman/internal/adapter/out/config"
 	"github.com/phongsathornpt/protonman/internal/adapter/out/model"
 	"github.com/phongsathornpt/protonman/internal/app"
@@ -137,6 +138,18 @@ func (m *bubbleModel) setPermissionMode(mode permission.Mode) error {
 
 func (m *bubbleModel) syncPromptPlaceholder() {
 	if m == nil || m.panes.bottom == nil {
+		return
+	}
+	if m.panes.bottom.bashMode() {
+		m.panes.bottom.setPlaceholder("Run workspace shell command…")
+		return
+	}
+	if m.busy {
+		if runtimeui.IsCanceling(m.activity) {
+			m.panes.bottom.setPlaceholder("Canceling active turn…")
+			return
+		}
+		m.panes.bottom.setPlaceholder("Type to queue for the next turn…")
 		return
 	}
 	m.panes.bottom.setPlaceholder(promptPlaceholder(m.runner != nil))

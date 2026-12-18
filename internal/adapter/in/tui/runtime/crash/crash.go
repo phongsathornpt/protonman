@@ -169,7 +169,7 @@ func (m *CrashModel) View() tea.View {
 	for _, line := range bodyLines {
 		stackContent = append(stackContent, tuistyle.MutedStyle.Render(line))
 	}
-	parts = append(parts, renderRoundedBox(stackContent, contentWidth, tuistyle.ColorBorderSubtle))
+	parts = append(parts, renderRoundedBox(stackContent, contentWidth, tuistyle.ColorBorder))
 	footer := tuistyle.MutedStyle.Render(fmt.Sprintf("Protonman %s · %s/%s", buildinfo.Version(), runtime.GOOS, runtime.GOARCH))
 	parts = append(parts, footer)
 	mainContent := strings.Join(parts, "\n")

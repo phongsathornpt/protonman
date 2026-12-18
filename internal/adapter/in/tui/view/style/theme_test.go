@@ -26,7 +26,7 @@ func TestSemanticStylesUseThemePalette(t *testing.T) {
 		{"todo selected", TodoSelectedStyle.GetForeground(), ColorTextPrimary},
 		{"tool target", ToolTargetStyle.GetForeground(), ColorTextSecondary},
 		{"diff hunk", DiffHunkStyle.GetForeground(), ColorTextSecondary},
-		{"markdown heading", MarkdownHeadingStyle.GetForeground(), ColorTextPrimary},
+		{"markdown heading", MarkdownHeadingStyle.GetForeground(), ColorPrimary},
 		{"markdown bullet", MarkdownBulletStyle.GetForeground(), ColorTextSecondary},
 	}
 	for _, tt := range tests {

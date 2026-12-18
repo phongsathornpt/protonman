@@ -16,11 +16,11 @@ func TestFinalVisualPolishUsesEnclosedComposerCard(t *testing.T) {
 
 	frame := m.layout.frame
 	composer := ansi.Strip(frame.composer)
-	if !strings.HasPrefix(composer, "╭") {
-		t.Fatalf("composer card missing rounded top-left corner: %q", composer)
+	if strings.Contains(composer, "╭") || strings.Contains(composer, "╯") {
+		t.Fatalf("composer should use borderless horizontal rules: %q", composer)
 	}
-	if !strings.HasSuffix(composer, "╯") {
-		t.Fatalf("composer card missing rounded bottom-right corner: %q", composer)
+	if !strings.Contains(composer, "─") {
+		t.Fatalf("composer missing horizontal rule: %q", composer)
 	}
 	if got := strings.Count(composer, "> "); got != 1 {
 		t.Fatalf("composer prompt count = %d, want 1", got)
@@ -40,8 +40,8 @@ func TestFinalVisualPolishHasCardAndSectionChrome(t *testing.T) {
 	m.resize(80, 24)
 
 	view := ansi.Strip(m.View().Content)
-	if !strings.Contains(view, "╭") || !strings.Contains(view, "╰") {
-		t.Fatalf("view missing enclosed card corners; view=%q", view)
+	if strings.Contains(view, "╭") || strings.Contains(view, "╰") {
+		t.Fatalf("idle view should not contain rounded composer corners; view=%q", view)
 	}
 	rule := strings.Repeat("─", 80)
 	if !strings.Contains(view, rule) {
@@ -65,7 +65,7 @@ func TestFinalVisualPolishOrdersStatusBeforeComposer(t *testing.T) {
 	view := ansi.Strip(m.View().Content)
 	work := strings.Index(view, "WORK_SENTINEL")
 	status := strings.Index(view, "STATUS_SENTINEL")
-	composer := strings.Index(view, "╭")
+	composer := strings.Index(view, "◆ universal")
 	if work < 0 || status < 0 || composer < 0 {
 		t.Fatalf("final chrome markers missing: %q", view)
 	}

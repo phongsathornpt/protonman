@@ -6,20 +6,36 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/reasoningpolicy"
+	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/state/runtimeui"
 	tuihistory "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/history"
 	panecommon "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/pane/common"
+	tuistyle "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/style"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/textview"
 )
 
+func (m *bubbleModel) windowTitle() string {
+	ws := strings.TrimSpace(m.sessionHeaderCache.rWorkspace)
+	if ws == "" {
+		ws = strings.TrimSpace(m.workDir)
+	}
+	if ws == "" {
+		return "protonman"
+	}
+	return "protonman — " + ws
+}
+
 func (m *bubbleModel) View() tea.View {
 	if m.layout.width == 0 || m.layout.height == 0 {
-		return tea.NewView("Starting Protonman…")
+		view := tea.NewView("Starting Protonman…")
+		view.WindowTitle = m.windowTitle()
+		return view
 	}
 	base := m.liveView()
 	if m.panes.showTranscript {
 		base = overlayCenter(base, m.transcriptOverlayView(), m.layout.width, m.layout.height)
 	}
 	view := tea.NewView(base)
+	view.WindowTitle = m.windowTitle()
 	view.AltScreen = true
 	view.MouseMode = tea.MouseModeCellMotion
 	return view
@@ -53,6 +69,9 @@ func (m *bubbleModel) renderViewportContent() string {
 		// Fallback for callers that populated bubbles/viewport directly.
 		return textview.FitLines(m.viewport.View(), width)
 	}
+	if len(lines) == 0 && !m.busy && (m.panes.bottom == nil || m.panes.bottom.top() == nil) && height >= 12 && width >= 44 {
+		return textview.FitLineGrid(m.homeWelcomeLines(width), width, height)
+	}
 	start := min(m.viewport.YOffset(), len(lines))
 	if start < 0 {
 		start = 0
@@ -61,7 +80,50 @@ func (m *bubbleModel) renderViewportContent() string {
 	return textview.FitLineGrid(lines[start:end], width, height)
 }
 
+func (m *bubbleModel) homeWelcomeLines(width int) []string {
+	icons := tuistyle.OrUnicodeIcons(m.icons)
+	trust := "Workspace untrusted"
+	if m.projectTrusted {
+		trust = "Workspace trusted"
+	}
+	prof := strings.TrimSpace(m.agentProfile)
+	if prof == "" {
+		prof = "universal"
+	}
+	perm := m.permissionModeLabel()
+	brand := strings.TrimSpace(icons.Brand)
+	if brand == "" {
+		brand = "◆"
+	}
+	lines := []string{
+		"",
+		"  " + brandStyle.Bold(true).Render(brand+" Ready"),
+		"  " + brandStyle.Render("└") + "  " + mutedStyle.Render(trust+" · permission ") + warningStyle.Render(perm),
+		"  " + brandStyle.Render("└") + "  " + mutedStyle.Render("New session · ") + systemStyle.Render(prof) + mutedStyle.Render(" profile · goal and task state stay session-owned"),
+		"",
+		"  " + tuistyle.PaneTitleStyle.Render("Quick start"),
+	}
+	entries := [][2]string{
+		{"/model", "open model setup or select active model"},
+		{"/provider", "select or configure model providers"},
+		{"/permission", "select permission mode"},
+		{"/goal", "show, set, and execute the active goal"},
+		{"/todo", "show the task pane"},
+		{"/resume", "resume a previous session or open session picker"},
+		{"?", "keyboard shortcuts"},
+	}
+	for _, entry := range entries {
+		keyText := textview.PadRight(entry[0], 14)
+		row := "  " + tuistyle.FocusStyle.Bold(true).Render(keyText) + mutedStyle.Render(entry[1])
+		lines = append(lines, truncateWithEllipsis(row, width))
+	}
+	return lines
+}
+
 func (m *bubbleModel) viewportViewCacheFresh() bool {
+	if len(m.conversationViewport.lines) == 0 && m.viewport.TotalLineCount() == 0 {
+		return false
+	}
 	cache := &m.viewportViewCache
 	return cache.valid && cache.width == m.viewport.Width() && cache.height == m.viewport.Height() &&
 		cache.yOffset == m.viewport.YOffset() && cache.lineCount == m.viewport.TotalLineCount()
@@ -87,7 +149,58 @@ func (m *bubbleModel) computeLiveView() string {
 	if frame.status != "" {
 		parts = append(parts, frame.status)
 	}
+	if frame.tip != "" {
+		parts = append(parts, frame.tip)
+	}
+	if frame.queueBar != "" {
+		parts = append(parts, frame.queueBar)
+	}
 	top := m.panes.bottom.top()
+	topAnchored := top != nil && top.PresentationMode() == paneBelowComposer && top.ID() != slashViewID && top.ID() != mentionViewID
+	if topAnchored {
+		// Pin non-completion panels directly below the header/composer so
+		// pickers and settings use the full lower canvas instead of sitting
+		// compressed under blank transcript rows.
+		parts = make([]string, 0, 8)
+		if frame.header != "" {
+			parts = append(parts, frame.header)
+		}
+		if frame.divider != "" {
+			parts = append(parts, frame.divider)
+		}
+		if frame.status != "" {
+			parts = append(parts, frame.status)
+		}
+		if frame.composer != "" {
+			parts = append(parts, frame.composer)
+		}
+		if frame.top != "" {
+			if frame.paneGap {
+				parts = append(parts, "")
+			}
+			parts = append(parts, frame.top)
+		}
+		if frame.footer != "" {
+			parts = append(parts, frame.footer)
+		}
+		result := strings.Join(parts, "\n")
+		if m.layout.height > 0 && m.layout.width > 0 {
+			lines := strings.Split(result, "\n")
+			if len(lines) > m.layout.height {
+				// Keep the header/composer top and footer bottom when clamping short terminals.
+				if frame.footer != "" && m.layout.height >= 2 {
+					footerLines := strings.Split(frame.footer, "\n")
+					keepTop := max(0, m.layout.height-len(footerLines))
+					lines = append(lines[:keepTop], footerLines...)
+				} else {
+					lines = lines[:m.layout.height]
+				}
+			}
+			// Normalize width and fill height so stale cells from prior frames are cleared.
+			return textview.FitLineGrid(lines, m.layout.width, m.layout.height)
+		}
+		return result
+	}
 	if top != nil && top.PresentationMode() == paneBelowComposer {
 		if frame.composer != "" {
 			parts = append(parts, frame.composer)
@@ -105,7 +218,7 @@ func (m *bubbleModel) computeLiveView() string {
 			}
 		}
 	}
-	if frame.footer != "" && (m.layoutProfile().Mode == panecommon.LayoutTiny || m.layout.width < 24 || !m.panes.bottom.composerVisible()) {
+	if frame.footer != "" {
 		parts = append(parts, frame.footer)
 	}
 	return strings.Join(parts, "\n")
@@ -168,10 +281,16 @@ func (m *bubbleModel) idleContextFooter() string {
 	width := max(1, m.layoutProfile().ContentWidth(m.layout.width)-1)
 	permission := m.permissionModeLabel()
 	reasoning := reasoningpolicy.EffortLabel(m.reasoningEffort)
+	bashMode := m.panes.bottom != nil && m.panes.bottom.bashMode()
+	busy := m.busy
+	canceling := busy && runtimeui.IsCanceling(m.activity)
 	submitHint := m.keys.Submit.Help().Key + " send"
 	newlineHint := m.keys.Newline.Help().Key + " new line"
 	footerKey := idleFooterCacheKey{
 		width:      width,
+		busy:       busy,
+		canceling:  canceling,
+		bashMode:   bashMode,
 		permission: permission,
 		reasoning:  reasoning,
 		model:      m.activeModel,
@@ -193,25 +312,37 @@ func (m *bubbleModel) idleContextFooter() string {
 	if reasoning != "" && reasoning != permission {
 		rightCandidates = append([]string{reasoning + " · " + permission}, rightCandidates...)
 	}
+	if bashMode {
+		rightCandidates = []string{"bash · " + rightCandidates[0], "bash · " + permission, "bash"}
+	}
 	profile := m.layoutProfile()
-	if !profile.ShowHeader && width >= 72 && strings.TrimSpace(m.activeModel) != "" {
+	if !bashMode && !profile.ShowHeader && width >= 72 && strings.TrimSpace(m.activeModel) != "" {
 		rightCandidates = []string{modelFooterLabel(m.activeModel)}
 		if reasoning != "" {
 			rightCandidates[0] += " · " + reasoning
 		}
 	}
 
-	leftCandidates := []string{"? for shortcuts", "? shortcuts", "?", ""}
-	if width >= 72 {
+	var leftCandidates []string
+	switch {
+	case bashMode:
 		leftCandidates = []string{
-			submitHint + " · " + newlineHint + " · ? for shortcuts",
-			submitHint + " · " + newlineHint,
-			submitHint,
-			"? for shortcuts",
-			"? shortcuts",
-			"?",
+			"enter run command · ! back to chat",
+			"enter run · ! chat",
+			"! chat",
 			"",
 		}
+	case canceling:
+		leftCandidates = []string{"canceling…", ""}
+	case busy:
+		leftCandidates = []string{
+			"ctrl+c cancel turn",
+			"ctrl+c cancel",
+			"ctrl+c",
+			"",
+		}
+	default:
+		leftCandidates = []string{"? for shortcuts", "? shortcuts", "?", ""}
 	}
 	for _, left := range leftCandidates {
 		for _, right := range rightCandidates {
@@ -227,7 +358,7 @@ func (m *bubbleModel) idleContextFooter() string {
 				return footerResult
 			}
 			spaces := strings.Repeat(" ", max(1, width-textview.Width(left)-textview.Width(right)))
-			footerResult = inset + renderIdleFooter(left, spaces, right, submitHint, newlineHint)
+			footerResult = inset + renderIdleFooter(left, spaces, right, bashMode, busy, canceling)
 			return footerResult
 		}
 	}
@@ -235,14 +366,30 @@ func (m *bubbleModel) idleContextFooter() string {
 	return footerResult
 }
 
-func renderIdleFooter(left, spaces, right, submitHint, newlineHint string) string {
-	if strings.HasPrefix(left, submitHint) {
-		leftView := strings.Replace(left, submitHint, userStyle.Bold(true).Render(submitHint), 1)
-		leftView = strings.Replace(leftView, newlineHint, userStyle.Bold(true).Render(newlineHint), 1)
-		leftView = mutedStyle.Render(leftView)
-		return leftView + spaces + mutedStyle.Render(right)
+func renderIdleFooter(left, spaces, right string, bashMode, busy, canceling bool) string {
+	keyStyle := brandStyle.Bold(true)
+	var leftView string
+	switch {
+	case bashMode && left == "enter run command · ! back to chat":
+		leftView = keyStyle.Render("enter") + mutedStyle.Render(" run command · ") + keyStyle.Render("!") + mutedStyle.Render(" back to chat")
+	case bashMode && left == "enter run · ! chat":
+		leftView = keyStyle.Render("enter") + mutedStyle.Render(" run · ") + keyStyle.Render("!") + mutedStyle.Render(" chat")
+	case canceling:
+		leftView = warningStyle.Render(left)
+	case busy && strings.HasPrefix(left, "ctrl+c"):
+		leftView = keyStyle.Render("ctrl+c") + mutedStyle.Render(strings.TrimPrefix(left, "ctrl+c"))
+	case strings.HasPrefix(left, "?"):
+		leftView = keyStyle.Render("?") + mutedStyle.Render(strings.TrimPrefix(left, "?"))
+	default:
+		leftView = mutedStyle.Render(left)
 	}
-	return mutedStyle.Render(left + spaces + right)
+	modeSuffix := right
+	if idx := strings.LastIndex(right, " · "); idx >= 0 {
+		modeSuffix = mutedStyle.Render(right[:idx+3]) + brandStyle.Render(right[idx+3:])
+	} else if right != "" {
+		modeSuffix = brandStyle.Render(right)
+	}
+	return leftView + spaces + modeSuffix
 }
 
 func modelFooterLabel(modelID string) string {
@@ -324,6 +471,8 @@ type frameLayout struct {
 	header     string
 	divider    string
 	status     string
+	tip        string
+	queueBar   string
 	top        string
 	composer   string
 	footer     string
@@ -362,9 +511,12 @@ func (m *bubbleModel) buildFrameLayout() frameLayout {
 		}
 	}
 	frame.status = m.statusView()
+	frame.tip = m.busyTipView()
+	frame.queueBar = m.queueBarView()
 	frame.top = m.panes.bottom.renderTop(m)
 	frame.footer = m.footerView()
 	if m.panes.bottom.composerVisible() {
+		m.syncPromptPlaceholder()
 		if profile.Mode == panecommon.LayoutTiny || m.layout.width < 24 {
 			frame.divider = m.divider()
 			frame.composer = m.promptView()
@@ -379,7 +531,7 @@ func (m *bubbleModel) buildFrameLayout() frameLayout {
 			frame.composer = m.promptView()
 		}
 	}
-	for _, part := range []string{frame.header, frame.divider, frame.status, frame.top, frame.composer} {
+	for _, part := range []string{frame.header, frame.divider, frame.status, frame.tip, frame.queueBar, frame.top, frame.composer} {
 		if part != "" {
 			frame.height += lipgloss.Height(part)
 		}
@@ -390,10 +542,8 @@ func (m *bubbleModel) buildFrameLayout() frameLayout {
 		frame.paneGap = true
 		frame.height++
 	}
-	if profile.Mode == panecommon.LayoutTiny || m.layout.width < 24 || !m.panes.bottom.composerVisible() {
-		if frame.footer != "" {
-			frame.height += lipgloss.Height(frame.footer)
-		}
+	if frame.footer != "" {
+		frame.height += lipgloss.Height(frame.footer)
 	}
 	return frame
 }
@@ -627,6 +777,7 @@ func (m *bubbleModel) refreshComposerFrame() {
 	if !m.panes.bottom.composerVisible() {
 		return
 	}
+	m.syncPromptPlaceholder()
 	newComposer := m.promptView()
 	oldComposerHeight := 0
 	if m.layout.frame.composer != "" {
