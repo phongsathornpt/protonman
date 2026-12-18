@@ -453,14 +453,23 @@ func (c *Component) Expanded() bool { return c.state.Expanded }
 // TerminalFocused reports whether keyboard input is currently routed to a
 // terminal viewport. The shell uses this to keep global shortcuts from
 // stealing terminal keys.
-func (c *Component) TerminalFocused() bool { return c.terminal.focused }
+func (c *Component) TerminalFocused() bool {
+	return c.state.Open && c.state.ViewMode == ModeTerminal && c.terminal.focused
+}
 
 // LoadState replaces the panel state, e.g. when switching sessions or restoring
 // persisted layout. It never invokes the persistence callback.
 func (c *Component) LoadState(sessionKey string, state State) {
 	c.sessionKey = strings.TrimSpace(sessionKey)
 	c.state = NormalizeState(state)
+	// Widget maps are keyed by session-scoped tool/terminal identities; drop
+	// them so a new session does not inherit stale click state or retain maps
+	// from the previous session.
 	clear(c.copiedAt)
+	clear(c.toolRowButtons)
+	clear(c.toolCopyButtons)
+	clear(c.toolTranscriptButtons)
+	clear(c.terminalRowButtons)
 	c.overviewList.Position = layout.Position{}
 	c.toolsList.Position = layout.Position{}
 	c.inspectorList.Position = layout.Position{}
@@ -606,12 +615,60 @@ func (c *Component) compactHeader() bool {
 	return c.width > 0 && c.width < compactHeaderBreakpoint
 }
 
+func (c *Component) pruneSnapshotWidgets(snapshot Snapshot) {
+	if len(c.copiedAt) > 0 {
+		now := time.Now()
+		for key, at := range c.copiedAt {
+			if now.Sub(at) >= toolCopiedFeedbackDuration {
+				delete(c.copiedAt, key)
+			}
+		}
+	}
+	liveTools := len(snapshot.Tools)
+	if len(c.toolRowButtons) > liveTools+64 ||
+		len(c.toolCopyButtons) > liveTools+64 ||
+		len(c.toolTranscriptButtons) > liveTools+64 {
+		live := make(map[toolButtonKey]struct{}, liveTools)
+		for _, tool := range snapshot.Tools {
+			live[toolKeyFor(tool)] = struct{}{}
+		}
+		for key := range c.toolRowButtons {
+			if _, ok := live[key]; !ok {
+				delete(c.toolRowButtons, key)
+			}
+		}
+		for key := range c.toolCopyButtons {
+			if _, ok := live[key]; !ok {
+				delete(c.toolCopyButtons, key)
+			}
+		}
+		for key := range c.toolTranscriptButtons {
+			if _, ok := live[key]; !ok {
+				delete(c.toolTranscriptButtons, key)
+			}
+		}
+	}
+	liveTerminals := len(snapshot.Terminals)
+	if len(c.terminalRowButtons) > liveTerminals+16 {
+		live := make(map[string]struct{}, liveTerminals)
+		for _, term := range snapshot.Terminals {
+			live[term.ID] = struct{}{}
+		}
+		for id := range c.terminalRowButtons {
+			if _, ok := live[id]; !ok {
+				delete(c.terminalRowButtons, id)
+			}
+		}
+	}
+}
+
 func (c *Component) Layout(gtx layout.Context, input ViewInput) layout.Dimensions {
 	input.Actions = withDefaultActions(input.Actions)
 	c.actions = input.Actions
 	c.onChange = input.Actions.OnStateChange
 	c.chrome = input.Chrome
 	c.snapshot = input.Snapshot
+	c.pruneSnapshotWidgets(input.Snapshot)
 	c.width = input.Width
 	if c.width <= 0 {
 		c.width = PanelWidth

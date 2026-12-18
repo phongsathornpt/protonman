@@ -14,6 +14,7 @@ import (
 	"gioui.org/io/clipboard"
 	"gioui.org/io/event"
 	"gioui.org/io/key"
+	"gioui.org/io/pointer"
 	"gioui.org/io/semantic"
 	"gioui.org/io/transfer"
 	"gioui.org/layout"
@@ -179,6 +180,13 @@ func (c *Component) layoutTerminalView(gtx layout.Context, input ViewInput) layo
 		}))
 	}
 	children = append(children, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+		// A header action can switch modes or close the panel during this
+		// frame's header layout; do not rebuild the viewport or restore focus
+		// after that transition.
+		if !c.state.Open || c.state.ViewMode != ModeTerminal {
+			c.terminal.focused = false
+			return layout.Dimensions{}
+		}
 		if snapshot.TerminalError != "" && !hasTerm {
 			return uikit.Inset{Top: 22, Left: 16, Right: 16}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
@@ -400,12 +408,6 @@ func (c *Component) layoutSmallPrimaryButton(gtx layout.Context, chrome Chrome, 
 
 func (c *Component) layoutTerminalViewport(gtx layout.Context, input ViewInput, term app.TerminalSnapshot) layout.Dimensions {
 	chrome := input.Chrome
-	// Register the terminal as a focusable input target and process focused
-	// clipboard/keyboard events before drawing.
-	event.Op(gtx.Ops, &c.terminal.focusTag)
-	event.Op(gtx.Ops, &c.terminal.pasteTag)
-	c.handleTerminalInput(gtx, input, term)
-
 	return uikit.Inset{Top: 0, Bottom: 2, Left: 8, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		borderColor := chrome.Colors.OutlineVariant
 		borderWidth := 1
@@ -420,6 +422,17 @@ func (c *Component) layoutTerminalViewport(gtx layout.Context, input ViewInput, 
 				if viewportDims.X <= 0 || viewportDims.Y <= 0 {
 					return layout.Dimensions{Size: viewportDims}
 				}
+				// Scope the focus/paste tags to the viewport and keep them
+				// pointer pass-through. Registering them at the panel root
+				// without a clip creates a non-pass hit region covering the
+				// window and swallows clicks outside the terminal.
+				viewportClip := clip.Rect{Max: viewportDims}.Push(gtx.Ops)
+				pass := pointer.PassOp{}.Push(gtx.Ops)
+				event.Op(gtx.Ops, &c.terminal.focusTag)
+				event.Op(gtx.Ops, &c.terminal.pasteTag)
+				pass.Pop()
+				// Process focused clipboard/keyboard events before drawing.
+				c.handleTerminalInput(gtx, input, term)
 				// Focus on click and draw the terminal grid.
 				if c.terminalClick.Clicked(gtx) {
 					gtx.Execute(key.FocusCmd{Tag: &c.terminal.focusTag})
@@ -429,6 +442,7 @@ func (c *Component) layoutTerminalViewport(gtx layout.Context, input ViewInput, 
 					c.drawTerminal(gtx, input, term, viewportDims)
 					return layout.Dimensions{Size: viewportDims}
 				})
+				viewportClip.Pop()
 				if clickDims.Size.X <= 0 || clickDims.Size.Y <= 0 {
 					return layout.Dimensions{Size: viewportDims}
 				}
@@ -490,7 +504,8 @@ func (c *Component) drawTerminal(gtx layout.Context, input ViewInput, term app.T
 	}
 	start := max(0, total-rows-c.terminal.scrollY)
 	cursorLine := len(scrollback) + screen.CursorY
-	focused := gtx.Focused(&c.terminal.focusTag) || c.terminal.focused
+	focused := c.state.Open && c.state.ViewMode == ModeTerminal &&
+		(gtx.Focused(&c.terminal.focusTag) || c.terminal.focused)
 	c.terminal.focused = focused
 
 	// Clip all drawing to the viewport.

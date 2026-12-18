@@ -348,7 +348,14 @@ func boundedToolTitle(title string) string {
 }
 
 func firstMeaningfulLine(text string) string {
-	for _, line := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
+	for len(text) > 0 {
+		line := text
+		if idx := strings.IndexByte(text, '\n'); idx >= 0 {
+			line = text[:idx]
+			text = text[idx+1:]
+		} else {
+			text = ""
+		}
 		line = strings.TrimSpace(line)
 		if line == "" {
 			continue
