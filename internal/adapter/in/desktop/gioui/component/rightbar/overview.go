@@ -227,12 +227,13 @@ func (c *Component) overviewBlocks(snapshot Snapshot) []overviewBlock {
 	// Inspector section surfaces the conversation's goal, task plan, memory,
 	// and skills; each row opens the matching Inspector tab.
 	inspector := snapshot.Inspector
-	hasInspector := strings.TrimSpace(inspector.Goal) != "" || inspector.TodoTotal > 0 ||
+	goal := strings.TrimSpace(inspector.Goal)
+	hasInspector := goal != "" || inspector.TodoTotal > 0 ||
 		inspector.MemoryWorkspace+inspector.MemoryGlobal > 0 || inspector.SkillsTotal > 0
 	if !c.state.InspectorHidden && hasInspector {
 		blocks = append(blocks, overviewBlock{kind: blockSectionHeader, section: SectionInspector})
 		if !c.state.InspectorCollapsed {
-			if goal := strings.TrimSpace(inspector.Goal); goal != "" {
+			if goal != "" {
 				blocks = append(blocks, overviewBlock{kind: blockPreview, title: "Goal", detail: boundedText(goal, 160), icon: uikit.KindStar, action: "open-inspector", tab: InspectorPlan})
 			}
 			if inspector.TodoTotal > 0 {
@@ -275,7 +276,7 @@ func pluralCount(count int, noun string) string {
 	if noun == "memory" {
 		return intString(count) + " memories"
 	}
-	return strings.TrimSpace(strings.Join([]string{intString(count), noun + "s"}, " "))
+	return intString(count) + " " + noun + "s"
 }
 
 func intString(value int) string {

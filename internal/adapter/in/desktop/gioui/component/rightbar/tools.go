@@ -32,10 +32,17 @@ func (c *Component) setToolsFilter(filter string) {
 	c.emitChange()
 }
 
-func (c *Component) filteredTools(snapshot Snapshot) []ToolItem {
+func (c *Component) filteredToolsWithCounts(snapshot Snapshot) ([]ToolItem, toolFilterCounts) {
 	filter := c.state.ToolsFilter
+	counts := toolFilterCounts{all: len(snapshot.Tools)}
 	out := c.toolScratch[:0]
 	for _, tool := range snapshot.Tools {
+		switch tool.Status {
+		case "running":
+			counts.running++
+		case "failed":
+			counts.failed++
+		}
 		switch filter {
 		case FilterRunning:
 			if tool.Status != "running" {
@@ -49,18 +56,25 @@ func (c *Component) filteredTools(snapshot Snapshot) []ToolItem {
 		out = append(out, tool)
 	}
 	c.toolScratch = out
+	return out, counts
+}
+
+func (c *Component) filteredTools(snapshot Snapshot) []ToolItem {
+	out, _ := c.filteredToolsWithCounts(snapshot)
 	return out
 }
 
 func (c *Component) layoutToolsView(gtx layout.Context, input ViewInput) layout.Dimensions {
 	chrome := input.Chrome
 	snapshot := input.Snapshot
-	tools := c.filteredTools(snapshot)
-	counts := countToolStatuses(snapshot.Tools)
+	tools, counts := c.filteredToolsWithCounts(snapshot)
 	// Follow the live tool tail when new tools arrive; user scroll still works.
-	if len(tools) > c.lastToolCount && c.lastToolCount > 0 {
+	// The baseline frame (entry, filter change) establishes the count without
+	// jumping, including when the view first opened empty.
+	if c.toolsFollowSet && len(tools) > c.lastToolCount {
 		c.toolsList.ScrollToEnd = true
 	}
+	c.toolsFollowSet = true
 	c.lastToolCount = len(tools)
 	children := make([]layout.FlexChild, 0, 4)
 	children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {

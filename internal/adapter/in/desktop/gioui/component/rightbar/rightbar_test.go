@@ -794,6 +794,133 @@ func TestRightBarPrunesStaleToolWidgetState(t *testing.T) {
 	}
 }
 
+func TestEffectiveActiveTerminalIDPrefersValidStateThenSnapshot(t *testing.T) {
+	component := New()
+	component.LoadState("session-1", State{Open: true, ViewMode: ModeTerminal})
+	snapshot := testSnapshot()
+	snapshot.Terminals = append(snapshot.Terminals, app.TerminalSnapshot{ID: "term-2", SessionID: "session-1", Title: "Terminal 2", Running: true})
+	snapshot.ActiveTerminalID = "term-2"
+	if got := component.effectiveActiveTerminalID(snapshot); got != "term-2" {
+		t.Fatalf("snapshot active terminal = %q, want term-2", got)
+	}
+	component.state.ActiveTerminalID = "term-1"
+	if got := component.effectiveActiveTerminalID(snapshot); got != "term-1" {
+		t.Fatalf("state active terminal = %q, want term-1", got)
+	}
+	// A persisted selection that no longer exists falls back to the snapshot.
+	component.state.ActiveTerminalID = "missing"
+	if got := component.effectiveActiveTerminalID(snapshot); got != "term-2" {
+		t.Fatalf("stale state fallback = %q, want term-2", got)
+	}
+	term, ok := component.activeTerminal(snapshot)
+	if !ok || term.ID != "term-2" {
+		t.Fatalf("activeTerminal = %+v ok=%v, want term-2", term, ok)
+	}
+}
+
+func TestLoadStateClearsSessionScopedWidgetsAndScrollPositions(t *testing.T) {
+	component := New()
+	component.LoadState("session-1", State{Open: true})
+	component.terminalButtons["header-new"] = new(widget.Clickable)
+	component.terminalButtons["empty-new"] = new(widget.Clickable)
+	component.menuButtons[menuButtonKey{kind: menuButtonTerminalSelect, target: "term-1"}] = new(widget.Clickable)
+	component.actionButtons[overviewButtonKey{kind: overviewButtonPreview, title: "Goal"}] = new(widget.Clickable)
+	component.inspectorMemoryList.Position = layout.Position{First: 3}
+	component.inspectorSkillsList.Position = layout.Position{First: 2}
+
+	component.LoadState("session-2", State{Open: true})
+	if len(component.terminalButtons) != 0 || len(component.menuButtons) != 0 || len(component.actionButtons) != 0 {
+		t.Fatalf("session switch retained widgets: terminal=%d menu=%d action=%d",
+			len(component.terminalButtons), len(component.menuButtons), len(component.actionButtons))
+	}
+	if component.inspectorMemoryList.Position != (layout.Position{}) || component.inspectorSkillsList.Position != (layout.Position{}) {
+		t.Fatalf("session switch retained inspector scroll positions: memory=%+v skills=%+v",
+			component.inspectorMemoryList.Position, component.inspectorSkillsList.Position)
+	}
+}
+
+func TestPruneSnapshotWidgetsDropsStaleTerminalMenusAndBoundsActions(t *testing.T) {
+	component := New()
+	component.LoadState("session-1", State{Open: true, ViewMode: ModeTerminal, ActiveTerminalID: "term-1"})
+	component.menuButtons[menuButtonKey{kind: menuButtonTerminalSelect, target: "term-1"}] = new(widget.Clickable)
+	for i := 0; i < 40; i++ {
+		id := "stale-" + strconv.Itoa(i)
+		component.menuButtons[menuButtonKey{kind: menuButtonTerminalSelect, target: id}] = new(widget.Clickable)
+		component.menuButtons[menuButtonKey{kind: menuButtonTerminalAction, target: id, action: "clear"}] = new(widget.Clickable)
+	}
+	for i := 0; i < 200; i++ {
+		component.actionButtons[overviewButtonKey{kind: overviewButtonAction, action: strconv.Itoa(i)}] = new(widget.Clickable)
+	}
+	layoutForTest(component, testChrome(), testSnapshot(), 360)
+	if _, ok := component.menuButtons[menuButtonKey{kind: menuButtonTerminalSelect, target: "term-1"}]; !ok {
+		t.Fatal("live terminal menu widget was pruned")
+	}
+	for key := range component.menuButtons {
+		if key.target != "term-1" {
+			t.Fatalf("stale terminal menu widget retained: %+v", key)
+		}
+	}
+	if len(component.actionButtons) != 0 {
+		t.Fatalf("oversized action button map was not bounded: %d", len(component.actionButtons))
+	}
+}
+
+func TestToolsLiveTailFollowsFirstBatchAfterEmptyBaseline(t *testing.T) {
+	component := New()
+	component.LoadState("session-1", State{Open: true, ViewMode: ModeTools})
+	empty := testSnapshot()
+	empty.Tools = nil
+	layoutForTest(component, testChrome(), empty, 336)
+	if component.toolsList.ScrollToEnd || !component.toolsFollowSet || component.lastToolCount != 0 {
+		t.Fatalf("empty baseline = scroll=%v set=%v count=%d", component.toolsList.ScrollToEnd, component.toolsFollowSet, component.lastToolCount)
+	}
+	live := testSnapshot()
+	live.Tools = make([]ToolItem, 0, 20)
+	for i := 0; i < 20; i++ {
+		live.Tools = append(live.Tools, ToolItem{ID: "live-" + strconv.Itoa(i), Name: "bash", Target: "step", Status: "running", StatusLabel: "Running"})
+	}
+	layoutForTest(component, testChrome(), live, 336)
+	if !component.toolsList.ScrollToEnd || component.lastToolCount != 20 {
+		t.Fatalf("first live batch = scroll=%v count=%d, want tail follow", component.toolsList.ScrollToEnd, component.lastToolCount)
+	}
+}
+
+func TestTerminalMenusCloseWhenTerminalDisappears(t *testing.T) {
+	component := New()
+	component.LoadState("session-1", State{Open: true, ViewMode: ModeTerminal, ActiveTerminalID: "term-1"})
+	component.terminalSelectorOpen = true
+	component.terminalActionsOpen = true
+	snapshot := testSnapshot()
+	snapshot.Terminals = nil
+	snapshot.TerminalError = "terminal process exited"
+	layoutForTest(component, testChrome(), snapshot, 360)
+	if component.terminalSelectorOpen || component.terminalActionsOpen {
+		t.Fatalf("terminal menus stayed open with no terminals: selector=%v actions=%v",
+			component.terminalSelectorOpen, component.terminalActionsOpen)
+	}
+}
+
+func TestBoundedTextNormalizationAndPluralCount(t *testing.T) {
+	if got := boundedText("a\r\nb\tc", 0); got != "a\nb    c" {
+		t.Fatalf("boundedText = %q, want normalized text", got)
+	}
+	if got := boundedText("abcdef", 4); got != "abcd…" {
+		t.Fatalf("boundedText truncation = %q, want abcd…", got)
+	}
+	if got := boundedText("plain", 10); got != "plain" {
+		t.Fatalf("boundedText passthrough = %q, want plain", got)
+	}
+	if got := pluralCount(1, "tool"); got != "1 tool" {
+		t.Fatalf("pluralCount singular = %q", got)
+	}
+	if got := pluralCount(0, "memory"); got != "0 memories" {
+		t.Fatalf("pluralCount irregular = %q, want 0 memories", got)
+	}
+	if got := pluralCount(2, "tool"); got != "2 tools" {
+		t.Fatalf("pluralCount plural = %q, want 2 tools", got)
+	}
+}
+
 func TestCustomizeMenuRendersAndTogglesSectionVisibility(t *testing.T) {
 	component := New()
 	component.LoadState("session-1", State{Open: true})

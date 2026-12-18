@@ -147,6 +147,8 @@ func (r *paneResizer) handleDrag(gtx layout.Context, current unit.Dp, invert boo
 			r.startWidth = current
 		case pointer.Drag:
 			delta := unit.Dp((evt.Position.X - r.startX) / pxPerDp)
+			// Left panes grow when dragging right; the right pane's divider
+			// sits on its left edge, so dragging left grows it.
 			if invert {
 				delta = -delta
 			}
@@ -176,10 +178,50 @@ func (s *Shell) layoutPaneResizeHandle(gtx layout.Context, resizer *paneResizer,
 	}
 }
 
-// layoutPaneResizers overlays the invisible splitter hit targets and drag
-// feedback on the layout dividers without changing the 1dp visual geometry.
-func (s *Shell) layoutPaneResizers(gtx layout.Context, panes paneLayoutState, windowWidth unit.Dp, height int) {
-	if !panes.sidebarVisible && !panes.inspectorDocked {
+// layoutSidebarResizer overlays the invisible sidebar splitter hit target and
+// drag feedback on the layout divider without changing the 1dp geometry.
+func (s *Shell) layoutSidebarResizer(gtx layout.Context, panes paneLayoutState, windowWidth unit.Dp, height int) {
+	if !panes.sidebarVisible {
+		return
+	}
+	if height <= 0 {
+		height = gtx.Constraints.Max.Y
+	}
+	dividerPx := max(1, gtx.Dp(uikit.InspectorDividerWidth))
+	dividers := uikit.InspectorDividerWidth
+	if panes.inspectorDocked {
+		dividers += uikit.InspectorDividerWidth
+	}
+	sidebarPx := gtx.Dp(panes.sidebarWidth)
+	centerX := sidebarPx + dividerPx/2
+	topY := gtx.Dp(mainTitleBarHeight) + dividerPx
+	s.layoutPaneResizeHandle(gtx, &s.sidebarResizer, centerX, topY, height, panes.sidebarWidth, false, func(target unit.Dp) {
+		other := unit.Dp(0)
+		if panes.inspectorDocked {
+			other = panes.inspectorWidth
+		}
+		maxWidth := min(uikit.SidebarMaxWidth, windowWidth-dividers-uikit.ConversationMinWidth-other)
+		target = clampPaneWidth(target, uikit.SidebarMinWidth, maxWidth)
+		if target == s.sidebarWidth && target == panes.sidebarWidth {
+			return
+		}
+		// Freeze the other pane at its resolved width so window clamping does
+		// not rebalance it unexpectedly while this splitter is dragged.
+		if panes.inspectorDocked && s.inspectorWidth != panes.inspectorWidth {
+			s.inspectorWidth = panes.inspectorWidth
+			s.queueRightBarWidth()
+		}
+		if target != s.sidebarWidth {
+			s.sidebarWidth = target
+		}
+		gtx.Execute(op.InvalidateCmd{})
+	})
+}
+
+// layoutInspectorResizer overlays the right-bar splitter inside the main pane
+// so its hit target and drag feedback never extend into the top bar.
+func (s *Shell) layoutInspectorResizer(gtx layout.Context, panes paneLayoutState, windowWidth unit.Dp, height int) {
+	if !panes.inspectorDocked {
 		return
 	}
 	if height <= 0 {
@@ -190,46 +232,31 @@ func (s *Shell) layoutPaneResizers(gtx layout.Context, panes paneLayoutState, wi
 	if totalPx <= 0 {
 		totalPx = gtx.Dp(windowWidth)
 	}
-	dividers := unit.Dp(0)
+	dividers := uikit.InspectorDividerWidth
 	if panes.sidebarVisible {
 		dividers += uikit.InspectorDividerWidth
 	}
-	if panes.inspectorDocked {
-		dividers += uikit.InspectorDividerWidth
-	}
-	topY := gtx.Dp(mainTitleBarHeight) + dividerPx
-	if panes.sidebarVisible {
-		sidebarPx := gtx.Dp(panes.sidebarWidth)
-		centerX := sidebarPx + dividerPx/2
-		s.layoutPaneResizeHandle(gtx, &s.sidebarResizer, centerX, topY, height, panes.sidebarWidth, false, func(target unit.Dp) {
-			other := unit.Dp(0)
-			if panes.inspectorDocked {
-				other = panes.inspectorWidth
-			}
-			maxWidth := min(uikit.SidebarMaxWidth, windowWidth-dividers-uikit.ConversationMinWidth-other)
-			target = clampPaneWidth(target, uikit.SidebarMinWidth, maxWidth)
-			if target != s.sidebarWidth {
-				s.sidebarWidth = target
-				gtx.Execute(op.InvalidateCmd{})
-			}
-		})
-	}
-	if panes.inspectorDocked {
-		inspectorPx := gtx.Dp(panes.inspectorWidth)
-		inspectorX := totalPx - inspectorPx
-		centerX := inspectorX - dividerPx/2
-		s.layoutPaneResizeHandle(gtx, &s.inspectorResizer, centerX, topY, height, panes.inspectorWidth, true, func(target unit.Dp) {
-			other := unit.Dp(0)
-			if panes.sidebarVisible {
-				other = panes.sidebarWidth
-			}
-			maxWidth := min(uikit.InspectorMaxWidth, windowWidth-dividers-uikit.ConversationMinWidth-other)
-			target = clampPaneWidth(target, uikit.InspectorMinWidth, maxWidth)
-			if target != s.inspectorWidth {
-				s.inspectorWidth = target
-				s.queueRightBarWidth()
-				gtx.Execute(op.InvalidateCmd{})
-			}
-		})
-	}
+	inspectorPx := gtx.Dp(panes.inspectorWidth)
+	centerX := totalPx - inspectorPx - dividerPx/2
+	s.layoutPaneResizeHandle(gtx, &s.inspectorResizer, centerX, 0, height, panes.inspectorWidth, true, func(target unit.Dp) {
+		other := unit.Dp(0)
+		if panes.sidebarVisible {
+			other = panes.sidebarWidth
+		}
+		maxWidth := min(uikit.InspectorMaxWidth, windowWidth-dividers-uikit.ConversationMinWidth-other)
+		target = clampPaneWidth(target, uikit.InspectorMinWidth, maxWidth)
+		if target == s.inspectorWidth && target == panes.inspectorWidth {
+			return
+		}
+		// Freeze the sidebar at its resolved width so constrained layouts do
+		// not rebalance it into the dragged inspector's space.
+		if panes.sidebarVisible && s.sidebarWidth != panes.sidebarWidth {
+			s.sidebarWidth = panes.sidebarWidth
+		}
+		if target != s.inspectorWidth {
+			s.inspectorWidth = target
+			s.queueRightBarWidth()
+		}
+		gtx.Execute(op.InvalidateCmd{})
+	})
 }
