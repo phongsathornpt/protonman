@@ -18,9 +18,8 @@ func totalRenders(cells []*countingCell) int {
 	return total
 }
 
-// A single append after a warm cache must render only the new cell (once
-// for its eager line count, once for the cache build), not the whole
-// scrollback.
+// A single append after a warm cache must render only the new cell, once,
+// and not re-render any previously committed scrollback.
 func TestIncrementalCacheAppendRendersOnlyNewCell(t *testing.T) {
 	state := NewHistoryState(10000)
 	var cells []*countingCell
@@ -41,8 +40,332 @@ func TestIncrementalCacheAppendRendersOnlyNewCell(t *testing.T) {
 	if delta := totalRenders(cells) - before; delta != 0 {
 		t.Fatalf("append re-rendered %d previously-committed cells, want 0", delta)
 	}
-	if extra.renders == 0 {
-		t.Fatal("expected the new cell to be rendered by the cache build")
+	if extra.renders != 1 {
+		t.Fatalf("new cell rendered %d times, want 1", extra.renders)
+	}
+}
+
+func tailTestState() *HistoryState {
+	state := NewHistoryState(1000)
+	for i := 0; i < 12; i++ {
+		state.Append(&UserCell{Text: fmt.Sprintf("question %d with enough words to wrap across a couple of lines", i)})
+		state.Append(&AssistantCell{Text: fmt.Sprintf("answer %d with **markdown** and `code`\nsecond line", i)})
+	}
+	state.Append(&ToolCell{Name: "read", ToolKind: tool.KindRead, Target: "a.go"})
+	state.Append(&ToolCell{Name: "read", ToolKind: tool.KindRead, Target: "b.go"})
+	state.Append(&SystemCell{Text: "tail system"})
+	state.AppendAssistantDelta(strings.Repeat("live streamed **answer** line\n", 6))
+	return state
+}
+
+func TestRenderTailContentMatchesFullSuffixAtMainWidth(t *testing.T) {
+	for _, maxLines := range []int{1, 2, 3, 5, 9, 17, 50, 500} {
+		state := tailTestState()
+		state.SetWidth(64)
+		got, truncated := state.RenderTailContentAt(64, maxLines)
+		full := state.RenderLines()
+		want := strings.Join(full, "\n")
+		wantTruncated := false
+		if len(full) > maxLines {
+			want = strings.Join(full[len(full)-maxLines:], "\n")
+			wantTruncated = true
+		}
+		if truncated != wantTruncated {
+			t.Fatalf("maxLines=%d truncated=%v, want %v", maxLines, truncated, wantTruncated)
+		}
+		if got != want {
+			t.Fatalf("maxLines=%d tail mismatch\n got: %q\nwant: %q", maxLines, got, want)
+		}
+	}
+}
+
+func TestRenderTailContentMatchesFullSuffixWithRoutineGroupsAndEmptyCells(t *testing.T) {
+	build := func() *HistoryState {
+		state := NewHistoryState(1000)
+		state.Append(&SystemCell{Text: "first"})
+		for i := 0; i < 4; i++ {
+			state.Append(&ToolCell{Name: "read", ToolKind: tool.KindRead, Target: fmt.Sprintf("%d.go", i)})
+		}
+		state.Append(&SystemCell{Text: "middle"})
+		state.Append(&ToolCell{Name: "grep", ToolKind: tool.KindGrep, Target: "pattern"})
+		state.Append(&AssistantCell{Text: "tail answer\nwith lines"})
+		return state
+	}
+	full := build().RenderLines()
+	for _, maxLines := range []int{1, 2, 3, 4, 5, 8, len(full)} {
+		state := build()
+		got, truncated := state.RenderTailContentAt(state.renderWidth, maxLines)
+		wantLines := full
+		wantTruncated := false
+		if len(full) > maxLines {
+			wantLines = full[len(full)-maxLines:]
+			wantTruncated = true
+		}
+		if truncated != wantTruncated {
+			t.Fatalf("maxLines=%d truncated=%v, want %v", maxLines, truncated, wantTruncated)
+		}
+		if want := strings.Join(wantLines, "\n"); got != want {
+			t.Fatalf("maxLines=%d tail mismatch\n got: %q\nwant: %q", maxLines, got, want)
+		}
+	}
+}
+
+func TestTailRenderMatchesFullSuffixAcrossCachedRequests(t *testing.T) {
+	build := func() *HistoryState {
+		state := NewHistoryState(1000)
+		state.Append(&UserCell{Text: "question with enough words to wrap across lines at narrow widths"})
+		state.Append(&AssistantCell{Text: "answer with **markdown** and `code`\nsecond line"})
+		state.Append(&ToolCell{Name: "read", ToolKind: tool.KindRead, Target: "a.go"})
+		state.Append(&ToolCell{Name: "read", ToolKind: tool.KindRead, Target: "b.go"})
+		state.Append(&ToolCell{Name: "read", ToolKind: tool.KindRead, Target: "c.go"})
+		state.Append(zeroLineCell{})
+		state.Append(&SystemCell{Text: "middle"})
+		state.Append(&ToolCell{Name: "grep", ToolKind: tool.KindGrep, Target: "pattern"})
+		state.Append(&ToolCell{Name: "grep", ToolKind: tool.KindGrep, Target: "other"})
+		state.AppendAssistantDelta(strings.Repeat("streamed **tail** line with details\n", 4))
+		return state
+	}
+	for _, width := range []int{80, 41} {
+		fullState := build()
+		fullState.SetWidth(width)
+		full := fullState.RenderLines()
+		state := build()
+		state.SetWidth(width)
+		requests := []int{3, 1, 5, len(full) + 2, len(full), len(full) - 1, 2, 7, 4, 9, 6, len(full) + 1, 1}
+		for _, maxLines := range requests {
+			got, truncated := state.RenderTailContentAt(width, maxLines)
+			wantLines := full
+			wantTruncated := false
+			if len(full) > maxLines {
+				wantLines = full[len(full)-maxLines:]
+				wantTruncated = true
+			}
+			if truncated != wantTruncated || got != strings.Join(wantLines, "\n") {
+				t.Fatalf("width=%d maxLines=%d mismatch\n got (%q, %v)\nwant (%q, %v)",
+					width, maxLines, got, truncated, strings.Join(wantLines, "\n"), wantTruncated)
+			}
+		}
+	}
+}
+
+func TestTailRenderAfterWidthChangeAvoidsFullCommittedCacheBuild(t *testing.T) {
+	state := NewHistoryState(1000)
+	cells := make([]*countingCell, 60)
+	for i := range cells {
+		cells[i] = &countingCell{text: fmt.Sprintf("cell-%02d", i)}
+		state.Append(cells[i])
+	}
+	_ = state.RenderContent()
+	state.SetWidth(48)
+	before := make([]int, len(cells))
+	for i, cell := range cells {
+		before[i] = cell.renders
+	}
+
+	tail, truncated := state.RenderTailContent(5)
+	want := "cell-57\n\ncell-58\n\ncell-59"
+	if !truncated || tail != want {
+		t.Fatalf("tail=(%q, %v), want (%q, true)", tail, truncated, want)
+	}
+	if state.cacheValid {
+		t.Fatal("tail render built the full committed cache after a width change")
+	}
+	if state.committedLinesValid {
+		t.Fatal("tail render computed the full committed line total")
+	}
+	rendered := 0
+	rendersAfterTail := 0
+	for i, cell := range cells {
+		if cell.renders > before[i] {
+			rendered++
+		}
+		rendersAfterTail += cell.renders
+	}
+	if rendered > 3 {
+		t.Fatalf("tail render touched %d cells, want at most the 3 newest", rendered)
+	}
+	if tail2, truncated2 := state.RenderTailContent(5); tail2 != want || !truncated2 {
+		t.Fatalf("cached tail=(%q, %v), want (%q, true)", tail2, truncated2, want)
+	}
+	totalRenders := 0
+	for _, cell := range cells {
+		totalRenders += cell.renders
+	}
+	if totalRenders != rendersAfterTail {
+		t.Fatalf("second tail render re-rendered committed cells: before=%d after=%d", rendersAfterTail, totalRenders)
+	}
+}
+
+func TestTailRenderUsesWarmCommittedCacheWithoutRerendering(t *testing.T) {
+	state := NewHistoryState(1000)
+	cells := make([]*countingCell, 30)
+	for i := range cells {
+		cells[i] = &countingCell{text: fmt.Sprintf("cell-%02d", i)}
+		state.Append(cells[i])
+	}
+	_ = state.RenderContent()
+	before := totalRenders(cells)
+
+	tail, truncated := state.RenderTailContent(5)
+	want := "cell-27\n\ncell-28\n\ncell-29"
+	if !truncated || tail != want {
+		t.Fatalf("tail=(%q, %v), want (%q, true)", tail, truncated, want)
+	}
+	tail, truncated = state.RenderTailContent(3)
+	want = "cell-28\n\ncell-29"
+	if !truncated || tail != want {
+		t.Fatalf("tail=(%q, %v), want (%q, true)", tail, truncated, want)
+	}
+	if delta := totalRenders(cells) - before; delta != 0 {
+		t.Fatalf("tail render re-rendered warm committed cache %d times, want 0", delta)
+	}
+}
+
+func TestTailRenderReusesCacheAcrossMaxLinesAndActiveDeltas(t *testing.T) {
+	state := tailTestState()
+	state.SetWidth(64)
+	type tailResult struct {
+		content   string
+		truncated bool
+	}
+	collected := make(map[int]tailResult)
+	for _, maxLines := range []int{5, 12, 5, 40} {
+		got, truncated := state.RenderTailContent(maxLines)
+		collected[maxLines] = tailResult{content: got, truncated: truncated}
+	}
+	fullBefore := state.RenderLines()
+	for maxLines, got := range collected {
+		wantLines := fullBefore
+		wantTruncated := false
+		if len(wantLines) > maxLines {
+			wantLines = wantLines[len(wantLines)-maxLines:]
+			wantTruncated = true
+		}
+		if got.truncated != wantTruncated || got.content != strings.Join(wantLines, "\n") {
+			t.Fatalf("maxLines=%d tail mismatch: got (%q, %v), want (%q, %v)",
+				maxLines, got.content, got.truncated, strings.Join(wantLines, "\n"), wantTruncated)
+		}
+	}
+
+	state.AppendAssistantDelta("brand new live line\n")
+	tail, truncated := state.RenderTailContent(17)
+	fullAfter := state.RenderLines()
+	want := strings.Join(fullAfter[len(fullAfter)-17:], "\n")
+	if !truncated || tail != want {
+		t.Fatalf("tail after active delta mismatch\n got: %q\nwant: %q", tail, want)
+	}
+}
+
+func TestTailRenderInvalidatesOnCommittedMutation(t *testing.T) {
+	state := NewHistoryState(1000)
+	state.Append(&SystemCell{Text: "first"})
+	state.Append(&ToolCell{CallID: "call-1", Name: "read", ToolKind: tool.KindRead, Target: "a.go", Running: true})
+	_ = state.RenderContent()
+	before, _ := state.RenderTailContent(100)
+	state.CompleteToolCall("call-1", "read", &ToolCell{
+		CallID: "call-1", Name: "read", ToolKind: tool.KindRead, Target: "a.go", Summary: "42 lines",
+	})
+	after, truncated := state.RenderTailContent(100)
+	full := strings.Join(state.RenderLines(), "\n")
+	if truncated || after != full {
+		t.Fatalf("tail after mutation did not match full render\n got: %q\nwant: %q", after, full)
+	}
+	if after == before {
+		t.Fatal("tail render reused stale committed content after in-place completion")
+	}
+}
+
+type zeroLineCell struct{}
+
+func (zeroLineCell) Kind() HistoryCellKind    { return HistoryCellSystem }
+func (zeroLineCell) RenderWidth(int) []string { return nil }
+func (zeroLineCell) RawLines() []string       { return nil }
+func (zeroLineCell) LineCount() int           { return 0 }
+
+func TestRenderTailContentMatchesFullSuffixWithEmptyLeadingCell(t *testing.T) {
+	build := func() *HistoryState {
+		state := NewHistoryState(1000)
+		state.Append(zeroLineCell{})
+		state.Append(&SystemCell{Text: "after empty"})
+		state.Append(&SystemCell{Text: "tail"})
+		return state
+	}
+	full := build().RenderLines()
+	for maxLines := 1; maxLines <= len(full)+1; maxLines++ {
+		state := build()
+		got, truncated := state.RenderTailContent(maxLines)
+		wantLines := full
+		wantTruncated := false
+		if len(full) > maxLines {
+			wantLines = full[len(full)-maxLines:]
+			wantTruncated = true
+		}
+		if truncated != wantTruncated || got != strings.Join(wantLines, "\n") {
+			t.Fatalf("maxLines=%d tail=(%q, %v), want (%q, %v)",
+				maxLines, got, truncated, strings.Join(wantLines, "\n"), wantTruncated)
+		}
+	}
+}
+
+func TestSetWidthDefersCommittedRenderUntilNeeded(t *testing.T) {
+	build := func() *HistoryState {
+		state := NewHistoryState(1000)
+		for i := 0; i < 8; i++ {
+			state.Append(&UserCell{Text: fmt.Sprintf("question %d with enough words to wrap at narrow widths", i)})
+			state.Append(&AssistantCell{Text: fmt.Sprintf("answer %d with **markdown** and `code` and a longer line", i)})
+		}
+		state.Append(&ToolCell{Name: "read", ToolKind: tool.KindRead, Target: "a.go"})
+		state.Append(&ToolCell{Name: "read", ToolKind: tool.KindRead, Target: "b.go"})
+		return state
+	}
+	lazy := build()
+	_ = lazy.RenderContent()
+	lazy.SetWidth(42)
+	if lazy.committedLinesValid {
+		t.Fatal("SetWidth eagerly rebuilt the committed line total")
+	}
+	fresh := build()
+	fresh.SetWidth(42)
+	if got, want := lazy.LineCount(), fresh.LineCount(); got != want {
+		t.Fatalf("LineCount after lazy resize = %d, want %d", got, want)
+	}
+	if !lazy.committedLinesValid {
+		t.Fatal("LineCount did not establish a valid committed line total")
+	}
+	if got, want := lazy.RenderContent(), fresh.RenderContent(); got != want {
+		t.Fatalf("render after lazy resize mismatch\n got: %q\nwant: %q", got, want)
+	}
+}
+
+func TestAppendAfterTrimRendersNewCellOnce(t *testing.T) {
+	state := NewHistoryState(10)
+	for i := 0; i < 10; i++ {
+		state.Append(&countingCell{text: fmt.Sprintf("cell-%d", i)})
+	}
+	_ = state.RenderContent()
+	state.Append(&countingCell{text: "overflow"}) // trims the oldest cell
+	survivors := state.Committed()
+	renderCount := func() int {
+		total := 0
+		for _, cell := range survivors {
+			if counted, ok := cell.(*countingCell); ok {
+				total += counted.renders
+			}
+		}
+		return total
+	}
+	survivorRenders := renderCount()
+	next := &countingCell{text: "next"}
+	state.Append(next)
+	got := state.RenderContent()
+	if !strings.Contains(got, "next") || !strings.Contains(got, "overflow") {
+		t.Fatalf("render after trim/append missing content: %q", got)
+	}
+	if next.renders != 1 {
+		t.Fatalf("new cell rendered %d times after trim, want 1", next.renders)
+	}
+	if delta := renderCount() - survivorRenders; delta != 0 {
+		t.Fatalf("append after trim re-rendered surviving cells %d times, want 0", delta)
 	}
 }
 

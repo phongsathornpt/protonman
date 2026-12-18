@@ -33,9 +33,32 @@ func (m *bubbleModel) renderedViewport() string {
 		return ""
 	}
 	if !m.viewportViewCacheFresh() {
-		return textview.FitLines(m.viewport.View(), m.viewport.Width())
+		return m.renderViewportContent()
 	}
 	return m.viewportViewCache.content
+}
+
+// renderViewportContent renders the visible viewport rows from the cached
+// content lines instead of asking bubbles/viewport to wrap and pad the whole
+// visible block through lipgloss. Lines are already laid out to the viewport
+// width, so this only slices the visible window and normalizes each row.
+func (m *bubbleModel) renderViewportContent() string {
+	width := m.viewport.Width()
+	height := m.viewport.Height()
+	if width <= 0 || height <= 0 {
+		return textview.FitLines(m.viewport.View(), width)
+	}
+	lines := m.conversationViewport.lines
+	if len(lines) == 0 && m.viewport.TotalLineCount() > 0 {
+		// Fallback for callers that populated bubbles/viewport directly.
+		return textview.FitLines(m.viewport.View(), width)
+	}
+	start := min(m.viewport.YOffset(), len(lines))
+	if start < 0 {
+		start = 0
+	}
+	end := min(start+height, len(lines))
+	return textview.FitLineGrid(lines[start:end], width, height)
 }
 
 func (m *bubbleModel) viewportViewCacheFresh() bool {
@@ -107,7 +130,7 @@ func (m *bubbleModel) primeViewCaches() {
 	}
 	if !m.viewportViewCacheFresh() {
 		cache := &m.viewportViewCache
-		cache.content = textview.FitLines(m.viewport.View(), m.viewport.Width())
+		cache.content = m.renderViewportContent()
 		cache.width = m.viewport.Width()
 		cache.height = m.viewport.Height()
 		cache.yOffset = m.viewport.YOffset()
@@ -278,7 +301,9 @@ func (m *bubbleModel) resize(width int, height int) {
 	}
 	m.requestRelayout()
 	m.reconcileLayout()
-	m.refreshTranscriptViewport(false)
+	if m.panes.showTranscript {
+		m.refreshTranscriptViewport(false)
+	}
 }
 
 type layoutState struct {
