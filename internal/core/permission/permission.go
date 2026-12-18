@@ -644,6 +644,41 @@ func (p *Policy) AddRule(rule Rule) error {
 	return nil
 }
 
+// RemoveRule removes a matching static rule from the policy and reports whether it was present.
+func (p *Policy) RemoveRule(rule Rule) bool {
+	if !validAction(rule.Action) {
+		return false
+	}
+	if rule.Tool == "" {
+		rule.Tool = ToolAny
+	}
+	if !validToolKind(rule.Tool) {
+		return false
+	}
+	patternMode := rule.PatternMode
+	if patternMode == PatternModeUnknown {
+		patternMode = PatternModeGlob
+	}
+	if !patternMode.Valid() {
+		return false
+	}
+	rule.PatternMode = patternMode
+	rule.Pattern = NormalizePattern(rule.Tool, rule.PatternMode, rule.Pattern)
+
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for i, existing := range p.rules {
+		if existing.Action == rule.Action &&
+			existing.Tool == rule.Tool &&
+			existing.Pattern == rule.Pattern &&
+			existing.PatternMode == rule.PatternMode {
+			p.rules = append(p.rules[:i], p.rules[i+1:]...)
+			return true
+		}
+	}
+	return false
+}
+
 // Rules returns a defensive copy of the current policy rules.
 func (p *Policy) Rules() []Rule {
 	p.mu.RLock()

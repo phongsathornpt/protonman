@@ -18,6 +18,10 @@ const (
 	KindModel
 	KindProvider
 	KindAgents
+	KindContext
+	KindMCP
+	KindDiff
+	KindArtifact
 	KindCall
 	KindResume
 	KindQuit
@@ -49,6 +53,10 @@ var kindsByName = map[string]Kind{
 	"model":      KindModel,
 	"provider":   KindProvider,
 	"agents":     KindAgents,
+	"context":    KindContext,
+	"mcp":        KindMCP,
+	"diff":       KindDiff,
+	"artifact":   KindArtifact,
 	"call":       KindCall,
 	"resume":     KindResume,
 	"quit":       KindQuit,

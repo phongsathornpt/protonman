@@ -7,8 +7,7 @@ import (
 
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
-	panecommon "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/pane/common"
+	"github.com/charmbracelet/x/ansi"
 	tuistyle "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/style"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/textview"
 )
@@ -88,26 +87,51 @@ func (m *bubbleModel) refreshTranscriptViewportMode(forceTail, forceRefresh bool
 }
 
 func (m *bubbleModel) transcriptOverlayView() string {
+	width := max(1, m.layout.width)
+	height := max(1, m.layout.height)
 	mode := "rich"
 	if m.panes.rawTranscript {
 		mode = "raw"
 	}
-	header := tuistyle.PaneTitleStyle.Render("Transcript") + mutedStyle.Render(" · "+mode)
-	footer := mutedStyle.Render("esc/ctrl+t close · r raw/rich · pgup/pgdn scroll")
-	width := max(1, m.layout.width-6)
-	innerWidth := max(1, width-4)
-	body := strings.Join([]string{header, m.panes.transcript.View(), footer}, "\n")
-	body = textview.FitLines(body, innerWidth)
-	borderStyle := lipgloss.NewStyle().Foreground(panecommon.ToneColor(panecommon.ToneAssistant))
-	border := borderStyle.Render("│")
-	rows := strings.Split(body, "\n")
-	lines := make([]string, 0, len(rows)+2)
-	lines = append(lines, borderStyle.Render("╭"+strings.Repeat("─", max(0, width-2))+"╮"))
-	for _, row := range rows {
-		lines = append(lines, border+" "+row+" "+border)
+	leftTitle := tuistyle.PaneTitleStyle.Render("Transcript") + mutedStyle.Render(" · "+mode)
+	rightHint := mutedStyle.Render("ctrl+t / esc close · r raw/rich")
+	header := leftTitle
+	if gap := width - 2 - ansi.StringWidth(leftTitle) - ansi.StringWidth(rightHint); gap >= 2 {
+		header = leftTitle + strings.Repeat(" ", gap) + rightHint
 	}
-	lines = append(lines, borderStyle.Render("╰"+strings.Repeat("─", max(0, width-2))+"╯"))
-	return strings.Join(lines, "\n")
+	footer := tuistyle.FocusStyle.Render("pgup/pgdn") + mutedStyle.Render(" scroll   ") +
+		tuistyle.FocusStyle.Render("r") + mutedStyle.Render(" raw/rich   ") +
+		tuistyle.FocusStyle.Render("esc/ctrl+t") + mutedStyle.Render(" close")
+	if width < 48 {
+		footer = tuistyle.FocusStyle.Render("r") + mutedStyle.Render(" mode  ") +
+			tuistyle.FocusStyle.Render("esc") + mutedStyle.Render(" close")
+	}
+
+	if height <= 2 {
+		return textview.FitLineGrid([]string{truncateWithEllipsis(" "+header, width), truncateWithEllipsis(" "+footer, width)}, width, height)
+	}
+	bodyHeight := max(1, height-4)
+	bodyWidth := max(1, width-2)
+	bodyLines := strings.Split(textview.FitLines(m.panes.transcript.View(), bodyWidth), "\n")
+	if len(bodyLines) > bodyHeight {
+		bodyLines = bodyLines[:bodyHeight]
+	}
+
+	divider := chromeDivider(width)
+	lines := make([]string, 0, height)
+	lines = append(lines, truncateWithEllipsis(" "+header, width))
+	lines = append(lines, divider)
+	for _, row := range bodyLines {
+		lines = append(lines, " "+row)
+	}
+	for len(lines) < height-2 {
+		lines = append(lines, "")
+	}
+	if height >= 4 {
+		lines = append(lines, divider)
+	}
+	lines = append(lines, truncateWithEllipsis(" "+footer, width))
+	return textview.FitLineGrid(lines, width, height)
 }
 
 var transcriptRawToggleKey = key.NewBinding(key.WithKeys("r"))

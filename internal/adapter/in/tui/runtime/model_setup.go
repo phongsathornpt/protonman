@@ -462,18 +462,20 @@ func (v *modelSetupPaneView) Render(ctx paneRenderContext) string {
 	if labels := v.effortLabels(); labels != "" {
 		rows = append(rows, labels)
 	}
+	helpText := ""
 	if mode != layoutTiny {
 		if v.picker.SettingFilter() {
-			rows = appendPaneGroup(rows, modelSetupHelp(innerWidth, len(v.reasoningChoices) > 1))
-			rows[len(rows)-1] = paneKeyboardHelp(innerWidth, "↑/↓", "Navigate", "enter", "Select", "esc", "Cancel Search")
+			helpText = paneKeyboardHelp(innerWidth, "↑/↓", "Navigate", "enter", "Select", "esc", "Cancel Search")
 		} else {
-			rows = appendPaneGroup(rows, modelSetupHelp(innerWidth, len(v.reasoningChoices) > 1))
+			helpText = modelSetupHelp(innerWidth, len(v.reasoningChoices) > 1)
 		}
 	}
+	statusText := ""
 	if showSelectionStatus {
-		if status := v.selectionStatus(innerWidth); status != "" {
-			rows = append(rows, status)
-		}
+		statusText = strings.TrimSpace(v.selectionStatusText())
+	}
+	if helpText != "" || statusText != "" {
+		rows = appendPaneGroup(rows, paneHelpStatusLine(innerWidth, helpText, statusText))
 	}
 	return renderWideSettingsCard(ctx, accentAssistant, rows)
 }
@@ -623,7 +625,7 @@ func (v *modelSetupPaneView) effortLabels() string {
 	return labels
 }
 
-func (v *modelSetupPaneView) selectionStatus(width int) string {
+func (v *modelSetupPaneView) selectionStatusText() string {
 	md, ok := v.selectedRemoteModel()
 	if !ok {
 		return ""
@@ -634,6 +636,14 @@ func (v *modelSetupPaneView) selectionStatus(width int) string {
 	if len(items) > maxRows {
 		start, end := paneWindow(len(items), v.picker.Index(), maxRows, layoutModeForHeight(v.layoutHeight))
 		status = fmt.Sprintf("%d-%d of %d · %s", start+1, end, len(items), status)
+	}
+	return status
+}
+
+func (v *modelSetupPaneView) selectionStatus(width int) string {
+	status := v.selectionStatusText()
+	if status == "" {
+		return ""
 	}
 	return paneRightStatus(width, status)
 }

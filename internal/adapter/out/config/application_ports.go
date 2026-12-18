@@ -67,6 +67,10 @@ func (s *UserSettingsStore) SavePermissionRule(rule permission.Rule) error {
 	return SaveUserPermissionRule(s.homeDir, rule)
 }
 
+func (s *UserSettingsStore) DeletePermissionRule(rule permission.Rule) error {
+	return DeleteUserPermissionRule(s.homeDir, rule)
+}
+
 func (s *UserSettingsStore) SaveActiveSkills(activeSkills []string) error {
 	return SaveUserActiveSkills(s.homeDir, activeSkills)
 }
@@ -185,6 +189,10 @@ func (ProjectSettingsStore) SavePermissionMode(workDir string, mode permission.M
 
 func (ProjectSettingsStore) SavePermissionRule(workDir string, rule permission.Rule) error {
 	return SaveProjectPermissionRule(workDir, rule)
+}
+
+func (ProjectSettingsStore) DeletePermissionRule(workDir string, rule permission.Rule) error {
+	return DeleteProjectPermissionRule(workDir, rule)
 }
 
 func (ProjectSettingsStore) SaveActiveSkills(workDir string, activeSkills []string) error {

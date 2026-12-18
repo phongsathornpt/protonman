@@ -1,9 +1,14 @@
 package runtime
 
 import (
+	"context"
 	"fmt"
 	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -11,13 +16,23 @@ import (
 	"charm.land/bubbles/v2/list"
 	tea "charm.land/bubbletea/v2"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/paneutil"
+	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/reasoningpolicy"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/state/agentui"
+	tuihistory "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/history"
+	artifactpane "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/pane/artifact"
 	panecommon "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/pane/common"
+	contextpane "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/pane/context"
+	diffpane "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/pane/diff"
+	goalplanpane "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/pane/goalplan"
+	mcppane "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/pane/mcp"
+	permissionpane "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/pane/permission"
 	tuistyle "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/style"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/textview"
 	"github.com/phongsathornpt/protonman/internal/adapter/out/model"
 	"github.com/phongsathornpt/protonman/internal/app"
 	"github.com/phongsathornpt/protonman/internal/core/permission"
+	"github.com/phongsathornpt/protonman/internal/core/tool"
+	"github.com/phongsathornpt/protonman/internal/platform/appdirs"
 )
 
 // --- Shortcuts Pane ---
@@ -215,7 +230,7 @@ func (v *permissionModePaneView) Render(ctx paneRenderContext) string {
 	if layoutModeForHeight(ctx.height) == layoutNormal {
 		rows = append(rows, "", mutedStyle.Render("Static rule precedence is deny › ask › allow. Plan mode blocks mutating tools with a read-only CallGuard."))
 	}
-	help := paneKeyboardHelp(ctx.width-4, "↑/↓", "Navigate", "enter", "Select", "esc/q", "Go Back")
+	help := paneKeyboardHelp(ctx.width-4, "↑/↓", "Navigate", "enter", "Select", "r", "Rules", "esc/q", "Go Back")
 	return renderModalRows(ctx, panecommon.ToneColor(panecommon.ToneAssistant), paneSection("Permission Mode", rows, help, "shift+tab cycles", ctx.width))
 }
 
@@ -223,6 +238,8 @@ func (v *permissionModePaneView) HandlePaneKey(_ paneRenderContext, message tea.
 	switch {
 	case key.Matches(message, paneutil.Keys.Close):
 		return paneKeyResult{handled: true, action: paneAction{kind: paneActionClose, paneID: permissionModeViewID}}
+	case message.String() == "r":
+		return paneKeyResult{handled: true, action: paneAction{kind: paneActionOpenPermissionRules}}
 	case key.Matches(message, paneutil.Keys.Up):
 		if v.index > 0 {
 			v.index--
@@ -854,5 +871,1077 @@ func (m *bubbleModel) reloadSessionResumePane() {
 	}
 	reloaded := m.loadSessionResumePane()
 	*view = *reloaded
+	m.requestRelayout()
+}
+
+// --- Context Usage Pane (/context) ---
+
+const contextViewID = "context"
+
+type contextPaneView struct {
+	snapshot     contextpane.Snapshot
+	scrollOffset int
+}
+
+func (*contextPaneView) ID() string                             { return contextViewID }
+func (*contextPaneView) PresentationMode() panePresentationMode { return paneBelowComposer }
+
+func (m *bubbleModel) activeContextWindow() int {
+	if m == nil {
+		return 0
+	}
+	if m.runner != nil {
+		if w := app.ModelContextWindow(m.runner); w > 0 {
+			return w
+		}
+	}
+	if rm, ok := m.activeRemoteModel(); ok {
+		resolved := model.ResolveRemoteMetadata(m.activeProvider, rm)
+		if resolved.Profile.ContextWindow > 0 {
+			return resolved.Profile.ContextWindow
+		}
+	}
+	return 0
+}
+
+func (m *bubbleModel) buildContextUsageSnapshot() contextpane.Snapshot {
+	snap := contextpane.Snapshot{
+		ModelLabel:     strings.TrimSpace(m.activeModel),
+		ReasoningLabel: reasoningpolicy.EffortLabel(m.reasoningEffort),
+		WindowTokens:   m.activeContextWindow(),
+	}
+	if snap.ModelLabel == "" {
+		snap.ModelLabel = "unconfigured model"
+	}
+	if snap.WindowTokens > 0 {
+		snap.CompactThreshold = (snap.WindowTokens * contextpane.CompactPct) / 100
+	}
+
+	if m.historyState != nil {
+		accumulate := func(cell tuihistory.HistoryCell) {
+			if cell == nil {
+				return
+			}
+			switch c := cell.(type) {
+			case *tuihistory.UserCell:
+				snap.UserTokens += contextpane.EstimateTokens(c.Text)
+			case tuihistory.UserCell:
+				snap.UserTokens += contextpane.EstimateTokens(c.Text)
+			case *tuihistory.AssistantCell:
+				snap.AssistantTokens += contextpane.EstimateTokens(c.Text)
+			case *tuihistory.ReasoningCell:
+				if c.TokenCount > 0 {
+					snap.AssistantTokens += c.TokenCount
+				} else {
+					snap.AssistantTokens += contextpane.EstimateTokens(c.Content)
+				}
+			case *tuihistory.ToolCell:
+				snap.ToolTokens += contextpane.EstimateTokens(c.Name) + contextpane.EstimateTokens(c.Body) + contextpane.EstimateTokens(c.Stdout) + contextpane.EstimateTokens(c.Stderr)
+			case *tuihistory.HistoricalToolCell:
+				snap.ToolTokens += contextpane.EstimateTokens(c.Name) + contextpane.EstimateTokens(c.Text)
+			case *tuihistory.ExecCell:
+				snap.ToolTokens += contextpane.EstimateTokens(c.Command) + contextpane.EstimateTokens(c.Body) + contextpane.EstimateTokens(c.Stdout) + contextpane.EstimateTokens(c.Stderr)
+			case *tuihistory.PatchCell:
+				snap.ToolTokens += contextpane.EstimateTokens(c.Summary) + contextpane.EstimateTokens(c.Body) + contextpane.EstimateTokens(c.Diff)
+			case *tuihistory.AgentRunCell:
+				snap.ToolTokens += contextpane.EstimateTokens(c.Task) + contextpane.EstimateTokens(c.Summary)
+			}
+		}
+		for _, cell := range m.historyState.Cells() {
+			accumulate(cell)
+		}
+		accumulate(m.historyState.Active())
+	}
+
+	snap.UsedTokens = snap.UserTokens + snap.AssistantTokens + snap.ToolTokens
+	if snap.WindowTokens > 0 {
+		snap.FreeTokens = max(0, snap.WindowTokens-snap.UsedTokens)
+	}
+	snap.SystemItems = m.discoverSystemContextItems()
+	return snap
+}
+
+func (m *bubbleModel) discoverSystemContextItems() []string {
+	var items []string
+	if wd := strings.TrimSpace(m.workDir); wd != "" {
+		if info, err := os.Stat(filepath.Join(wd, "AGENTS.md")); err == nil && !info.IsDir() {
+			items = append(items, "AGENTS.md")
+		}
+		if info, err := os.Stat(appdirs.ProjectConfig(wd)); err == nil && !info.IsDir() {
+			cfgLabel := filepath.Join(appdirs.RootDirName, appdirs.ConfigFileName)
+			if m.projectTrusted {
+				items = append(items, cfgLabel)
+			} else {
+				items = append(items, cfgLabel+" (untrusted)")
+			}
+		}
+	}
+	if dirs, err := appdirs.Resolve(""); err == nil && strings.TrimSpace(dirs.Root) != "" {
+		notes := filepath.Join(dirs.Root, "memory", "workspace-notes.md")
+		if info, err := os.Stat(notes); err == nil && !info.IsDir() {
+			items = append(items, filepath.Join(appdirs.UserMemoryDisplay(), "workspace-notes.md"))
+		}
+	}
+	if m.skills != nil {
+		if active := len(m.skills.ActiveSkills()); active > 0 {
+			items = append(items, fmt.Sprintf("%s/ (%d active)", appdirs.UserSkillsDisplay(), active))
+		}
+	}
+	if goal := strings.TrimSpace(m.activeGoal); goal != "" {
+		items = append(items, "Active goal: "+truncateWithEllipsis(goal, 64))
+	}
+	if len(items) == 0 {
+		items = append(items, "No optional workspace context files detected")
+	}
+	return items
+}
+
+func (v *contextPaneView) Render(ctx paneRenderContext) string {
+	return renderModalRows(ctx, panecommon.ToneColor(panecommon.ToneAssistant), contextpane.RenderRows(v.snapshot, ctx.width, ctx.height, v.scrollOffset))
+}
+
+func (v *contextPaneView) HandlePaneKey(ctx paneRenderContext, message tea.KeyPressMsg) paneKeyResult {
+	switch {
+	case key.Matches(message, paneutil.Keys.Close, paneutil.Keys.Confirm) || message.String() == "q":
+		return paneKeyResult{handled: true, action: paneAction{kind: paneActionClose, paneID: contextViewID}}
+	case message.String() == "up" || message.String() == "k":
+		v.scrollOffset = max(0, v.scrollOffset-1)
+		return paneKeyResult{handled: true}
+	case message.String() == "down" || message.String() == "j":
+		v.scrollOffset++
+		return paneKeyResult{handled: true}
+	case message.String() == "pgup":
+		v.scrollOffset = max(0, v.scrollOffset-max(1, ctx.height/3))
+		return paneKeyResult{handled: true}
+	case message.String() == "pgdown":
+		v.scrollOffset += max(1, ctx.height/3)
+		return paneKeyResult{handled: true}
+	case message.String() == "home":
+		v.scrollOffset = 0
+		return paneKeyResult{handled: true}
+	}
+	return paneKeyResult{handled: true}
+}
+
+func (m *bubbleModel) openContextPane() {
+	if m.panes.bottom.has(contextViewID) {
+		m.panes.bottom.remove(contextViewID)
+		m.requestRelayout()
+		return
+	}
+	m.panes.bottom.push(&contextPaneView{snapshot: m.buildContextUsageSnapshot()})
+	m.requestRelayout()
+}
+
+// --- MCP Servers Pane (/mcp) ---
+
+const mcpViewID = "mcp"
+
+type mcpPaneView struct {
+	snapshot     mcppane.Snapshot
+	selected     int
+	scrollOffset int
+	expanded     string
+	refresh      func() mcppane.Snapshot
+}
+
+func (*mcpPaneView) ID() string                             { return mcpViewID }
+func (*mcpPaneView) PresentationMode() panePresentationMode { return paneBelowComposer }
+
+func (m *bubbleModel) buildMCPSnapshot() mcppane.Snapshot {
+	snap := mcppane.Snapshot{Source: "active session registry"}
+	if m == nil || m.registry == nil {
+		return snap
+	}
+	byServer := make(map[string][]mcppane.ToolEntry)
+	for _, def := range m.registry.Definitions() {
+		if def.Kind != tool.KindMCP {
+			continue
+		}
+		server, toolName := splitMCPToolName(def.Name)
+		safety := "potentially mutating"
+		switch def.Mutability {
+		case tool.MutabilityReadOnly:
+			safety = "read-only"
+		case tool.MutabilityMutating:
+			safety = "mutating"
+		}
+		byServer[server] = append(byServer[server], mcppane.ToolEntry{
+			Name:        toolName,
+			Description: def.Description,
+			Safety:      safety,
+		})
+	}
+	names := make([]string, 0, len(byServer))
+	for name := range byServer {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	snap.Servers = make([]mcppane.Server, 0, len(names))
+	for _, name := range names {
+		tools := byServer[name]
+		sort.Slice(tools, func(i, j int) bool { return tools[i].Name < tools[j].Name })
+		snap.Servers = append(snap.Servers, mcppane.Server{
+			Name:   name,
+			Status: "enabled",
+			Tools:  tools,
+		})
+	}
+	return snap
+}
+
+func splitMCPToolName(full string) (server, toolName string) {
+	trimmed := strings.TrimPrefix(full, "mcp.")
+	if server, rest, ok := strings.Cut(trimmed, "."); ok && server != "" && rest != "" {
+		return server, rest
+	}
+	return "mcp", full
+}
+
+func (v *mcpPaneView) Render(ctx paneRenderContext) string {
+	return renderWideSettingsCard(ctx, panecommon.ToneColor(panecommon.ToneAssistant), mcppane.RenderRows(v.snapshot, ctx.width, ctx.height, v.selected, v.scrollOffset, v.expanded))
+}
+
+func (v *mcpPaneView) HandlePaneKey(ctx paneRenderContext, message tea.KeyPressMsg) paneKeyResult {
+	switch message.String() {
+	case "esc", "q":
+		return paneKeyResult{handled: true, action: paneAction{kind: paneActionClose, paneID: mcpViewID}}
+	case "up", "k":
+		if v.selected > 0 {
+			v.selected--
+		}
+		return paneKeyResult{handled: true}
+	case "down", "j":
+		if v.selected < len(v.snapshot.Servers)-1 {
+			v.selected++
+		}
+		return paneKeyResult{handled: true}
+	case "pgup":
+		v.scrollOffset = max(0, v.scrollOffset-max(1, ctx.height/3))
+		return paneKeyResult{handled: true}
+	case "pgdown":
+		v.scrollOffset += max(1, ctx.height/3)
+		return paneKeyResult{handled: true}
+	case "home":
+		v.scrollOffset = 0
+		return paneKeyResult{handled: true}
+	case "enter":
+		if v.selected >= 0 && v.selected < len(v.snapshot.Servers) {
+			name := v.snapshot.Servers[v.selected].Name
+			if v.expanded == name {
+				v.expanded = ""
+			} else {
+				v.expanded = name
+			}
+			v.scrollOffset = 0
+		}
+		return paneKeyResult{handled: true}
+	case "r":
+		if v.refresh != nil {
+			v.snapshot = v.refresh()
+			if len(v.snapshot.Servers) == 0 {
+				v.selected = 0
+				v.expanded = ""
+				v.scrollOffset = 0
+			} else if v.selected >= len(v.snapshot.Servers) {
+				v.selected = len(v.snapshot.Servers) - 1
+			}
+		}
+		return paneKeyResult{handled: true}
+	}
+	return paneKeyResult{handled: true}
+}
+
+func (m *bubbleModel) openMCPPane() {
+	if m.panes.bottom.has(mcpViewID) {
+		m.panes.bottom.remove(mcpViewID)
+		m.requestRelayout()
+		return
+	}
+	m.panes.bottom.push(&mcpPaneView{
+		snapshot: m.buildMCPSnapshot(),
+		refresh:  m.buildMCPSnapshot,
+	})
+	m.requestRelayout()
+}
+
+// --- Permission Rules Editor Pane (/permission rules) ---
+
+const permissionRulesViewID = "permission-rules"
+
+var permissionRuleTabs = []permission.Action{permission.ActionAllow, permission.ActionAsk, permission.ActionDeny}
+
+type permissionRulesPaneView struct {
+	rules        []permission.Rule
+	scope        string
+	scopeDetail  string
+	tabIndex     int
+	selected     int
+	scrollOffset int
+	adding       bool
+	addDraft     string
+	statusNote   string
+	errorNote    string
+	addRule      func(permission.Rule) error
+	deleteRule   func(permission.Rule) error
+	refresh      func() []permission.Rule
+}
+
+func (*permissionRulesPaneView) ID() string                             { return permissionRulesViewID }
+func (*permissionRulesPaneView) PresentationMode() panePresentationMode { return paneBelowComposer }
+
+func parseRuleDraft(action permission.Action, draft string) (permission.Rule, error) {
+	fields := strings.Fields(strings.TrimSpace(draft))
+	if len(fields) == 0 {
+		return permission.Rule{}, fmt.Errorf("enter <tool> <pattern>, e.g. bash go test ./...")
+	}
+	toolKind := permission.ToolKind(strings.ToLower(fields[0]))
+	if !permission.ValidToolKind(toolKind) {
+		return permission.Rule{}, fmt.Errorf("unknown tool kind %q (use read, edit, bash, grep, git, web, mcp, or *)", fields[0])
+	}
+	pattern := "*"
+	if len(fields) > 1 {
+		pattern = strings.TrimSpace(strings.Join(fields[1:], " "))
+	}
+	mode := permission.PatternModeGlob
+	if strings.HasPrefix(strings.ToLower(pattern), "domain:") {
+		mode = permission.PatternModeDomain
+		pattern = strings.TrimSpace(pattern[len("domain:"):])
+	}
+	return permission.Rule{
+		Action:      action,
+		Tool:        toolKind,
+		Pattern:     pattern,
+		PatternMode: mode,
+	}, nil
+}
+
+func (v *permissionRulesPaneView) Render(ctx paneRenderContext) string {
+	return renderWideSettingsCard(ctx, panecommon.ToneColor(panecommon.ToneAssistant), permissionpane.RenderRulesRows(permissionpane.RulesSnapshot{
+		Width:        ctx.width,
+		Height:       ctx.height,
+		Scope:        v.scope,
+		ScopeDetail:  v.scopeDetail,
+		ActiveTab:    permissionRuleTabs[v.tabIndex],
+		Rules:        v.rules,
+		Selected:     v.selected,
+		ScrollOffset: v.scrollOffset,
+		Adding:       v.adding,
+		AddDraft:     v.addDraft,
+		StatusNote:   v.statusNote,
+		ErrorNote:    v.errorNote,
+	}))
+}
+
+func (v *permissionRulesPaneView) HandlePaneKey(ctx paneRenderContext, message tea.KeyPressMsg) paneKeyResult {
+	activeAction := permissionRuleTabs[v.tabIndex]
+	if v.adding {
+		switch message.Code {
+		case tea.KeyEscape:
+			v.adding = false
+			v.addDraft = ""
+			v.errorNote = ""
+			return paneKeyResult{handled: true}
+		case tea.KeyEnter:
+			rule, err := parseRuleDraft(activeAction, v.addDraft)
+			if err != nil {
+				v.errorNote = err.Error()
+				return paneKeyResult{handled: true}
+			}
+			if v.addRule != nil {
+				if err := v.addRule(rule); err != nil {
+					v.errorNote = err.Error()
+					return paneKeyResult{handled: true}
+				}
+			}
+			if v.refresh != nil {
+				v.rules = v.refresh()
+			}
+			v.adding = false
+			v.addDraft = ""
+			v.errorNote = ""
+			v.statusNote = fmt.Sprintf("Added %s %s %s", rule.Action.String(), rule.Tool, rule.Pattern)
+			return paneKeyResult{handled: true}
+		case tea.KeyBackspace:
+			if r := []rune(v.addDraft); len(r) > 0 {
+				v.addDraft = string(r[:len(r)-1])
+			}
+			return paneKeyResult{handled: true}
+		default:
+			if message.Text != "" {
+				v.addDraft += message.Text
+			} else if message.Code == tea.KeySpace {
+				v.addDraft += " "
+			}
+			return paneKeyResult{handled: true}
+		}
+	}
+
+	filtered := permissionpane.RulesByAction(v.rules, activeAction)
+	switch message.String() {
+	case "esc", "q":
+		return paneKeyResult{handled: true, action: paneAction{kind: paneActionClose, paneID: permissionRulesViewID}}
+	case "left", "h":
+		v.tabIndex = (v.tabIndex + len(permissionRuleTabs) - 1) % len(permissionRuleTabs)
+		v.selected = 0
+		v.scrollOffset = 0
+		v.statusNote = ""
+		v.errorNote = ""
+		return paneKeyResult{handled: true}
+	case "right", "l", "tab":
+		v.tabIndex = (v.tabIndex + 1) % len(permissionRuleTabs)
+		v.selected = 0
+		v.scrollOffset = 0
+		v.statusNote = ""
+		v.errorNote = ""
+		return paneKeyResult{handled: true}
+	case "up", "k":
+		if v.selected > 0 {
+			v.selected--
+		}
+		return paneKeyResult{handled: true}
+	case "down", "j":
+		if v.selected < len(filtered)-1 {
+			v.selected++
+		}
+		return paneKeyResult{handled: true}
+	case "pgup":
+		v.scrollOffset = max(0, v.scrollOffset-max(1, ctx.height/3))
+		return paneKeyResult{handled: true}
+	case "pgdown":
+		v.scrollOffset += max(1, ctx.height/3)
+		return paneKeyResult{handled: true}
+	case "a":
+		v.adding = true
+		v.addDraft = ""
+		v.errorNote = ""
+		v.statusNote = ""
+		return paneKeyResult{handled: true}
+	case "d":
+		if len(filtered) == 0 {
+			return paneKeyResult{handled: true}
+		}
+		sel := min(max(0, v.selected), len(filtered)-1)
+		target := filtered[sel]
+		if v.deleteRule != nil {
+			if err := v.deleteRule(target); err != nil {
+				v.errorNote = err.Error()
+				return paneKeyResult{handled: true}
+			}
+		}
+		if v.refresh != nil {
+			v.rules = v.refresh()
+		}
+		nextLen := len(permissionpane.RulesByAction(v.rules, activeAction))
+		if v.selected >= nextLen && nextLen > 0 {
+			v.selected = nextLen - 1
+		} else if nextLen == 0 {
+			v.selected = 0
+		}
+		v.errorNote = ""
+		v.statusNote = fmt.Sprintf("Deleted %s %s %s", target.Action.String(), target.Tool, target.Pattern)
+		return paneKeyResult{handled: true}
+	}
+	return paneKeyResult{handled: true}
+}
+
+func (m *bubbleModel) currentPermissionRules() []permission.Rule {
+	if m == nil || m.service == nil || m.service.Policy() == nil {
+		return nil
+	}
+	return m.service.Policy().Rules()
+}
+
+func (m *bubbleModel) openPermissionRulesPane() {
+	if m.panes.bottom.has(permissionRulesViewID) {
+		m.panes.bottom.remove(permissionRulesViewID)
+		m.requestRelayout()
+		return
+	}
+	scope, detail := "user", "user config · "+appdirs.UserConfigDisplay()
+	saveToProject := m.projectTrusted && strings.TrimSpace(m.workDir) != ""
+	if saveToProject {
+		scope, detail = "project", "project config · trusted workspace"
+	}
+	m.panes.bottom.push(&permissionRulesPaneView{
+		rules:       m.currentPermissionRules(),
+		scope:       scope,
+		scopeDetail: detail,
+		addRule: func(rule permission.Rule) error {
+			if saveToProject {
+				if err := m.application.Projects.SavePermissionRule(m.workDir, rule); err != nil {
+					return err
+				}
+			} else {
+				if err := m.application.UserSettings.SavePermissionRule(rule); err != nil {
+					return err
+				}
+			}
+			if m.service != nil {
+				return m.service.AddRule(rule)
+			}
+			return nil
+		},
+		deleteRule: func(rule permission.Rule) error {
+			if saveToProject {
+				if err := m.application.Projects.DeletePermissionRule(m.workDir, rule); err != nil {
+					return err
+				}
+			} else {
+				if err := m.application.UserSettings.DeletePermissionRule(rule); err != nil {
+					return err
+				}
+			}
+			if m.service != nil {
+				m.service.RemoveRule(rule)
+			}
+			return nil
+		},
+		refresh: m.currentPermissionRules,
+	})
+	m.requestRelayout()
+}
+
+// --- Diff Review Pane (/diff) ---
+
+const diffViewID = "diff"
+
+type diffPaneView struct {
+	tab          diffpane.Tab
+	files        []diffpane.FileSummary
+	selected     int
+	scrollOffset int
+	commenting   bool
+	commentDraft string
+	statusNote   string
+	errorNote    string
+	loadTab      func(diffpane.Tab) ([]diffpane.FileSummary, error)
+	onComment    func(path, comment string)
+}
+
+func (*diffPaneView) ID() string                             { return diffViewID }
+func (*diffPaneView) PresentationMode() panePresentationMode { return paneBelowComposer }
+
+func runReadOnlyGit(workDir string, args ...string) (string, error) {
+	if strings.TrimSpace(workDir) == "" {
+		return "", fmt.Errorf("workspace directory unavailable")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd.Dir = workDir
+	out, err := cmd.Output()
+	if err != nil {
+		return "", err
+	}
+	return string(out), nil
+}
+
+func parseGitNumstat(output string) []diffpane.FileSummary {
+	var files []diffpane.FileSummary
+	for _, line := range strings.Split(strings.TrimSpace(output), "\n") {
+		if line == "" {
+			continue
+		}
+		parts := strings.SplitN(line, "\t", 3)
+		if len(parts) < 3 {
+			continue
+		}
+		adds, _ := strconv.Atoi(parts[0])
+		dels, _ := strconv.Atoi(parts[1])
+		files = append(files, diffpane.FileSummary{
+			Status:    "M",
+			Path:      parts[2],
+			Additions: adds,
+			Deletions: dels,
+		})
+	}
+	return files
+}
+
+func (m *bubbleModel) loadDiffTab(tab diffpane.Tab) ([]diffpane.FileSummary, error) {
+	switch tab {
+	case diffpane.TabPerTurn:
+		if m.historyState == nil {
+			return nil, nil
+		}
+		var out []diffpane.FileSummary
+		for _, cell := range m.historyState.Cells() {
+			if pc, ok := cell.(*tuihistory.PatchCell); ok && pc != nil {
+				path := pc.Summary
+				if len(pc.Paths) > 0 {
+					path = pc.Paths[0]
+				}
+				out = append(out, diffpane.FileSummary{
+					Status:    "M",
+					Path:      path,
+					Additions: pc.Additions,
+					Deletions: pc.Deletions,
+					Patch:     pc.Diff,
+				})
+			}
+		}
+		return out, nil
+	case diffpane.TabCommits:
+		raw, err := runReadOnlyGit(m.workDir, "log", "-n", "8", "--oneline")
+		if err != nil {
+			return nil, err
+		}
+		var out []diffpane.FileSummary
+		for _, line := range strings.Split(strings.TrimSpace(raw), "\n") {
+			if line == "" {
+				continue
+			}
+			hash, msg, _ := strings.Cut(line, " ")
+			patch, _ := runReadOnlyGit(m.workDir, "show", "--stat", "--no-color", hash)
+			out = append(out, diffpane.FileSummary{
+				Status: hash[:min(7, len(hash))],
+				Path:   msg,
+				Patch:  strings.TrimSpace(patch),
+			})
+		}
+		return out, nil
+	default:
+		raw, err := runReadOnlyGit(m.workDir, "diff", "--numstat", "--no-color")
+		if err != nil {
+			return nil, err
+		}
+		files := parseGitNumstat(raw)
+		for i := range files {
+			if i >= 6 {
+				break
+			}
+			patch, pErr := runReadOnlyGit(m.workDir, "diff", "--no-color", "-U2", "--", files[i].Path)
+			if pErr == nil {
+				lines := strings.Split(strings.TrimSpace(patch), "\n")
+				if len(lines) > 24 {
+					lines = lines[:24]
+				}
+				files[i].Patch = strings.Join(lines, "\n")
+			}
+		}
+		return files, nil
+	}
+}
+
+func (v *diffPaneView) Render(ctx paneRenderContext) string {
+	return renderWideSettingsCard(ctx, panecommon.ToneColor(panecommon.ToneAssistant), diffpane.RenderRows(diffpane.Snapshot{
+		Width:        ctx.width,
+		Height:       ctx.height,
+		ActiveTab:    v.tab,
+		Files:        v.files,
+		Selected:     v.selected,
+		ScrollOffset: v.scrollOffset,
+		Commenting:   v.commenting,
+		CommentDraft: v.commentDraft,
+		StatusNote:   v.statusNote,
+		ErrorNote:    v.errorNote,
+	}))
+}
+
+func (v *diffPaneView) switchTab(next diffpane.Tab) {
+	v.tab = next
+	v.selected = 0
+	v.scrollOffset = 0
+	v.statusNote = ""
+	v.errorNote = ""
+	if v.loadTab != nil {
+		files, err := v.loadTab(next)
+		if err != nil {
+			v.files = nil
+			v.errorNote = err.Error()
+		} else {
+			v.files = files
+		}
+	}
+}
+
+func (v *diffPaneView) HandlePaneKey(ctx paneRenderContext, message tea.KeyPressMsg) paneKeyResult {
+	if v.commenting {
+		switch message.Code {
+		case tea.KeyEscape:
+			v.commenting = false
+			v.commentDraft = ""
+			return paneKeyResult{handled: true}
+		case tea.KeyEnter:
+			text := strings.TrimSpace(v.commentDraft)
+			if text != "" && len(v.files) > 0 && v.onComment != nil {
+				sel := min(max(0, v.selected), len(v.files)-1)
+				v.onComment(v.files[sel].Path, text)
+				v.statusNote = "Review comment inserted into composer for " + v.files[sel].Path
+			}
+			v.commenting = false
+			v.commentDraft = ""
+			return paneKeyResult{handled: true, action: paneAction{kind: paneActionClose, paneID: diffViewID}}
+		case tea.KeyBackspace:
+			if r := []rune(v.commentDraft); len(r) > 0 {
+				v.commentDraft = string(r[:len(r)-1])
+			}
+			return paneKeyResult{handled: true}
+		default:
+			if message.Text != "" {
+				v.commentDraft += message.Text
+			} else if message.Code == tea.KeySpace {
+				v.commentDraft += " "
+			}
+			return paneKeyResult{handled: true}
+		}
+	}
+	switch message.String() {
+	case "esc", "q":
+		return paneKeyResult{handled: true, action: paneAction{kind: paneActionClose, paneID: diffViewID}}
+	case "left", "h":
+		v.switchTab((v.tab + 2) % 3)
+		return paneKeyResult{handled: true}
+	case "right", "l", "tab":
+		v.switchTab((v.tab + 1) % 3)
+		return paneKeyResult{handled: true}
+	case "up", "k":
+		if v.selected > 0 {
+			v.selected--
+		}
+		return paneKeyResult{handled: true}
+	case "down", "j":
+		if v.selected < len(v.files)-1 {
+			v.selected++
+		}
+		return paneKeyResult{handled: true}
+	case "pgup":
+		v.scrollOffset = max(0, v.scrollOffset-max(1, ctx.height/3))
+		return paneKeyResult{handled: true}
+	case "pgdown":
+		v.scrollOffset += max(1, ctx.height/3)
+		return paneKeyResult{handled: true}
+	case "c":
+		if len(v.files) > 0 {
+			v.commenting = true
+			v.commentDraft = ""
+		}
+		return paneKeyResult{handled: true}
+	}
+	return paneKeyResult{handled: true}
+}
+
+func (m *bubbleModel) openDiffPane() {
+	if m.panes.bottom.has(diffViewID) {
+		m.panes.bottom.remove(diffViewID)
+		m.requestRelayout()
+		return
+	}
+	pv := &diffPaneView{
+		loadTab: m.loadDiffTab,
+		onComment: func(path, comment string) {
+			if m.panes.bottom != nil && m.panes.bottom.prompt() != nil {
+				m.panes.bottom.prompt().SetValue(fmt.Sprintf("Review feedback on %s: %s", path, comment))
+			}
+		},
+	}
+	pv.switchTab(diffpane.TabWorkingTree)
+	m.panes.bottom.push(pv)
+	m.requestRelayout()
+}
+
+// --- Generated Files Review Pane (/artifact) ---
+
+const artifactViewID = "artifact"
+
+type artifactPaneView struct {
+	entries      []artifactpane.Entry
+	selected     int
+	showPreview  bool
+	scrollOffset int
+}
+
+func (*artifactPaneView) ID() string                             { return artifactViewID }
+func (*artifactPaneView) PresentationMode() panePresentationMode { return paneBelowComposer }
+
+func formatArtifactSize(bytes int64) string {
+	if bytes >= 1024*1024 {
+		return fmt.Sprintf("%.1f MB", float64(bytes)/(1024*1024))
+	}
+	if bytes >= 1024 {
+		return fmt.Sprintf("%.1f KB", float64(bytes)/1024)
+	}
+	return fmt.Sprintf("%d B", bytes)
+}
+
+func artifactKindLabel(name string) string {
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".html", ".htm":
+		return "HTML document"
+	case ".md":
+		return "Markdown document"
+	case ".json":
+		return "JSON file"
+	case ".png", ".jpg", ".jpeg", ".webp":
+		return "Image"
+	default:
+		return "File"
+	}
+}
+
+func readArtifactPreview(path string, maxLines int) []string {
+	ext := strings.ToLower(filepath.Ext(path))
+	if ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".webp" {
+		return []string{"(binary image — open in viewer to inspect)"}
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	buf := make([]byte, 4096)
+	n, _ := f.Read(buf)
+	if n == 0 {
+		return nil
+	}
+	lines := strings.Split(strings.ReplaceAll(string(buf[:n]), "\r\n", "\n"), "\n")
+	out := make([]string, 0, min(len(lines), maxLines))
+	for _, line := range lines {
+		if trimmed := strings.TrimSpace(line); trimmed != "" {
+			out = append(out, trimmed)
+		}
+		if len(out) >= maxLines {
+			break
+		}
+	}
+	return out
+}
+
+func (m *bubbleModel) discoverArtifacts() []artifactpane.Entry {
+	wd := strings.TrimSpace(m.workDir)
+	if wd == "" {
+		return nil
+	}
+	root := filepath.Join(wd, "artifacts")
+	info, err := os.Stat(root)
+	if err != nil || !info.IsDir() {
+		return nil
+	}
+	type rawEntry struct {
+		path    string
+		rel     string
+		name    string
+		size    int64
+		modTime time.Time
+	}
+	var found []rawEntry
+	_ = filepath.WalkDir(root, func(p string, d os.DirEntry, wErr error) error {
+		if wErr != nil || d.IsDir() || len(found) >= 24 {
+			return nil
+		}
+		fi, sErr := d.Info()
+		if sErr != nil {
+			return nil
+		}
+		rel, _ := filepath.Rel(wd, p)
+		found = append(found, rawEntry{
+			path:    p,
+			rel:     rel,
+			name:    d.Name(),
+			size:    fi.Size(),
+			modTime: fi.ModTime(),
+		})
+		return nil
+	})
+	sort.Slice(found, func(i, j int) bool { return found[i].modTime.After(found[j].modTime) })
+	now := time.Now()
+	entries := make([]artifactpane.Entry, 0, len(found))
+	for _, r := range found {
+		age := now.Sub(r.modTime)
+		ago := "just now"
+		switch {
+		case age >= 24*time.Hour:
+			ago = fmt.Sprintf("updated %dd ago", int(age.Hours()/24))
+		case age >= time.Hour:
+			ago = fmt.Sprintf("updated %dh ago", int(age.Hours()))
+		case age >= time.Minute:
+			ago = fmt.Sprintf("updated %dm ago", int(age.Minutes()))
+		}
+		entries = append(entries, artifactpane.Entry{
+			Name:        r.name,
+			RelPath:     r.rel,
+			KindLabel:   artifactKindLabel(r.name),
+			SizeLabel:   formatArtifactSize(r.size),
+			UpdatedAgo:  ago,
+			PreviewLine: readArtifactPreview(r.path, 8),
+		})
+	}
+	return entries
+}
+
+func (v *artifactPaneView) Render(ctx paneRenderContext) string {
+	return renderWideSettingsCard(ctx, panecommon.ToneColor(panecommon.ToneAssistant), artifactpane.RenderRows(artifactpane.Snapshot{
+		Width:        ctx.width,
+		Height:       ctx.height,
+		Entries:      v.entries,
+		Selected:     v.selected,
+		ShowPreview:  v.showPreview,
+		ScrollOffset: v.scrollOffset,
+	}))
+}
+
+func (v *artifactPaneView) HandlePaneKey(ctx paneRenderContext, message tea.KeyPressMsg) paneKeyResult {
+	switch message.String() {
+	case "esc", "q":
+		return paneKeyResult{handled: true, action: paneAction{kind: paneActionClose, paneID: artifactViewID}}
+	case "up", "k":
+		if v.selected > 0 {
+			v.selected--
+		}
+		return paneKeyResult{handled: true}
+	case "down", "j":
+		if v.selected < len(v.entries)-1 {
+			v.selected++
+		}
+		return paneKeyResult{handled: true}
+	case "p", "enter":
+		if len(v.entries) > 0 {
+			v.showPreview = !v.showPreview
+			v.scrollOffset = 0
+		}
+		return paneKeyResult{handled: true}
+	case "pgup":
+		v.scrollOffset = max(0, v.scrollOffset-max(1, ctx.height/3))
+		return paneKeyResult{handled: true}
+	case "pgdown":
+		v.scrollOffset += max(1, ctx.height/3)
+		return paneKeyResult{handled: true}
+	}
+	return paneKeyResult{handled: true}
+}
+
+func (m *bubbleModel) openArtifactPane() {
+	if m.panes.bottom.has(artifactViewID) {
+		m.panes.bottom.remove(artifactViewID)
+		m.requestRelayout()
+		return
+	}
+	entries := m.discoverArtifacts()
+	m.panes.bottom.push(&artifactPaneView{
+		entries:     entries,
+		showPreview: len(entries) > 0,
+	})
+	m.requestRelayout()
+}
+
+// --- Goal & Plan Review Pane (/goal review) ---
+
+const goalPlanViewID = "goal-plan"
+
+type goalPlanPaneView struct {
+	goal         string
+	planMode     bool
+	todoRevision uint64
+	tasks        []goalplanpane.TaskLine
+	changes      []goalplanpane.ChangeLine
+	actionIndex  int
+	scrollOffset int
+	onAction     func(idx int) tea.Cmd
+}
+
+func (*goalPlanPaneView) ID() string                             { return goalPlanViewID }
+func (*goalPlanPaneView) PresentationMode() panePresentationMode { return paneBelowComposer }
+
+func (v *goalPlanPaneView) Render(ctx paneRenderContext) string {
+	return renderWideSettingsCard(ctx, panecommon.ToneColor(panecommon.ToneAssistant), goalplanpane.RenderRows(goalplanpane.Snapshot{
+		Width:        ctx.width,
+		Height:       ctx.height,
+		Goal:         v.goal,
+		PlanMode:     v.planMode,
+		TodoRevision: v.todoRevision,
+		Tasks:        v.tasks,
+		Changes:      v.changes,
+		ActionIndex:  v.actionIndex,
+		ScrollOffset: v.scrollOffset,
+	}))
+}
+
+func (v *goalPlanPaneView) HandlePaneKey(ctx paneRenderContext, message tea.KeyPressMsg) paneKeyResult {
+	switch message.String() {
+	case "esc", "q":
+		return paneKeyResult{handled: true, action: paneAction{kind: paneActionClose, paneID: goalPlanViewID}}
+	case "up", "k":
+		if v.actionIndex > 0 {
+			v.actionIndex--
+		}
+		return paneKeyResult{handled: true}
+	case "down", "j":
+		if v.actionIndex < len(goalplanpane.Actions)-1 {
+			v.actionIndex++
+		}
+		return paneKeyResult{handled: true}
+	case "pgup":
+		v.scrollOffset = max(0, v.scrollOffset-max(1, ctx.height/3))
+		return paneKeyResult{handled: true}
+	case "pgdown":
+		v.scrollOffset += max(1, ctx.height/3)
+		return paneKeyResult{handled: true}
+	case "enter":
+		var cmd tea.Cmd
+		if v.onAction != nil {
+			cmd = v.onAction(v.actionIndex)
+		}
+		return paneKeyResult{handled: true, cmd: cmd, action: paneAction{kind: paneActionClose, paneID: goalPlanViewID}}
+	}
+	return paneKeyResult{handled: true}
+}
+
+func (m *bubbleModel) openGoalPlanPane() {
+	if m.panes.bottom.has(goalPlanViewID) {
+		m.panes.bottom.remove(goalPlanViewID)
+		m.requestRelayout()
+		return
+	}
+	tasks := make([]goalplanpane.TaskLine, 0, len(m.todo))
+	for _, item := range m.todo {
+		tasks = append(tasks, goalplanpane.TaskLine{
+			Done:   string(item.Status) == "completed",
+			Text:   item.Text,
+			Status: string(item.Status),
+		})
+	}
+	var changes []goalplanpane.ChangeLine
+	if raw, err := runReadOnlyGit(m.workDir, "diff", "--numstat", "--no-color"); err == nil {
+		for _, f := range parseGitNumstat(raw) {
+			if len(changes) >= 4 {
+				break
+			}
+			changes = append(changes, goalplanpane.ChangeLine{
+				Verb:      "edit",
+				Target:    f.Path,
+				Additions: f.Additions,
+				Deletions: f.Deletions,
+			})
+		}
+	}
+	m.panes.bottom.push(&goalPlanPaneView{
+		goal:         m.activeGoal,
+		planMode:     m.planMode,
+		todoRevision: m.todoRevision,
+		tasks:        tasks,
+		changes:      changes,
+		onAction: func(idx int) tea.Cmd {
+			switch idx {
+			case 0: // Approve and execute
+				m.setPlanEnabled(false)
+				if strings.TrimSpace(m.activeGoal) != "" && !m.busy {
+					return m.startTurn(m.activeGoal)
+				}
+				return nil
+			case 1: // Approve plan only (stay in plan mode)
+				m.setPlanEnabled(true)
+				m.appendMuted("plan approved · staying in read-only plan mode")
+				return nil
+			case 2: // Revise with feedback
+				if m.panes.bottom != nil && m.panes.bottom.prompt() != nil {
+					m.panes.bottom.prompt().SetValue("Revise plan: ")
+				}
+				return nil
+			default: // Cancel
+				return nil
+			}
+		},
+	})
 	m.requestRelayout()
 }

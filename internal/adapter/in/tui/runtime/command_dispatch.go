@@ -31,7 +31,11 @@ func (m *bubbleModel) executeCommand(line string) tea.Cmd {
 	case cmdpolicy.KindHelp:
 		m.appendHelp()
 	case cmdpolicy.KindPermission:
-		m.openPermissionModePane()
+		if strings.EqualFold(strings.TrimSpace(cmd.Argument), "rules") {
+			m.openPermissionRulesPane()
+		} else {
+			m.openPermissionModePane()
+		}
 	case cmdpolicy.KindLow:
 		return m.handleLowConcurrencyCommand(cmd.Argument)
 	case cmdpolicy.KindSkills:
@@ -48,6 +52,14 @@ func (m *bubbleModel) executeCommand(line string) tea.Cmd {
 		return m.executeProviderCommand(line, cmd.Name)
 	case cmdpolicy.KindAgents:
 		return m.openAgentsPane()
+	case cmdpolicy.KindContext:
+		m.openContextPane()
+	case cmdpolicy.KindMCP:
+		m.openMCPPane()
+	case cmdpolicy.KindDiff:
+		m.openDiffPane()
+	case cmdpolicy.KindArtifact:
+		m.openArtifactPane()
 	case cmdpolicy.KindCall:
 		return m.startCall(cmd.Parts)
 	case cmdpolicy.KindQuit:
@@ -124,6 +136,9 @@ func (m *bubbleModel) handleGoalCommand(argument string) tea.Cmd {
 			return nil
 		}
 		m.appendMuted("goal cleared")
+		return nil
+	case "review":
+		m.openGoalPlanPane()
 		return nil
 	default:
 		if m.busy {

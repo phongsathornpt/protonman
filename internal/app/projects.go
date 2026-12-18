@@ -21,6 +21,7 @@ type ProjectSettingsRepository interface {
 	SaveMaxToolCalls(string, int) error
 	SavePermissionMode(string, permission.Mode) error
 	SavePermissionRule(string, permission.Rule) error
+	DeletePermissionRule(string, permission.Rule) error
 	SaveActiveSkills(string, []string) error
 }
 
@@ -100,6 +101,13 @@ func (p Projects) SavePermissionRule(workDir string, rule permission.Rule) error
 		return fmt.Errorf("project settings repository is unavailable")
 	}
 	return p.repository.SavePermissionRule(workDir, rule)
+}
+
+func (p Projects) DeletePermissionRule(workDir string, rule permission.Rule) error {
+	if p.repository == nil {
+		return fmt.Errorf("project settings repository is unavailable")
+	}
+	return p.repository.DeletePermissionRule(workDir, rule)
 }
 
 func (p Projects) SaveActiveSkills(workDir string, activeSkills []string) error {

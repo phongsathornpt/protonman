@@ -157,6 +157,14 @@ func (s *Service) AddRule(rule permission.Rule) error {
 	return s.policy.AddRule(rule)
 }
 
+// RemoveRule dynamically removes a matching static rule from the active permission policy.
+func (s *Service) RemoveRule(rule permission.Rule) bool {
+	if s == nil || s.policy == nil {
+		return false
+	}
+	return s.policy.RemoveRule(rule)
+}
+
 // Policy returns the compiled static permission policy used by the service.
 func (s *Service) Policy() *permission.Policy {
 	if s == nil {

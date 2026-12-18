@@ -35,6 +35,7 @@ const (
 	paneActionPermissionActivity
 	paneActionPermissionResolve
 	paneActionSetPermissionMode
+	paneActionOpenPermissionRules
 	paneActionSetLowConcurrency
 	paneActionResumeSession
 	paneActionReloadSessions
@@ -145,6 +146,9 @@ func (m *bubbleModel) applyPaneAction(action paneAction) tea.Cmd {
 	case paneActionSetPermissionMode:
 		m.panes.bottom.remove(permissionModeViewID)
 		m.applyPermissionModeChoice(action.permissionMode)
+	case paneActionOpenPermissionRules:
+		m.panes.bottom.remove(permissionModeViewID)
+		m.openPermissionRulesPane()
 	case paneActionSetLowConcurrency:
 		m.panes.bottom.remove(lowConcurrencyViewID)
 		return m.applyLowConcurrencySetting(action.lowConcurrency)

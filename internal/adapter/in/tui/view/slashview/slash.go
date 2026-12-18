@@ -44,12 +44,16 @@ func (c Command) DisplayDescription() string {
 func Catalog() []Command {
 	return []Command{
 		{Name: "help", Description: "list commands"},
-		{Name: "permission", Description: "select permission mode"},
+		{Name: "permission", Description: "select permission mode or manage rules", Argument: ArgumentWord},
 		{Name: "low", Description: "inspect or set low concurrency mode", Argument: ArgumentWord},
 		{Name: "model", Description: "open model setup or select active model", Argument: ArgumentWord},
 		{Name: "provider", Description: "select or configure model providers", Argument: ArgumentRest},
 		{Name: "skills", Description: "browse, activate, or toggle agent skills", Argument: ArgumentRest},
 		{Name: "agents", Description: "inspect live and retained subagents"},
+		{Name: "context", Description: "inspect estimated session context usage"},
+		{Name: "mcp", Description: "inspect connected MCP servers and tools"},
+		{Name: "diff", Description: "review working tree, turn, or commit diffs"},
+		{Name: "artifact", Description: "browse and preview generated files"},
 		{Name: "goal", Description: "show, set, and execute the active goal", Argument: ArgumentRest},
 		{Name: "todo", Description: "show the TODO pane", Argument: ArgumentWord},
 		{Name: "clear", Description: "clear conversation history while preserving session settings"},

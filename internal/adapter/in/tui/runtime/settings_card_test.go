@@ -197,13 +197,15 @@ func TestProviderEditorUsesCenteredCardAndActionFooter(t *testing.T) {
 	if bottom < 0 {
 		t.Fatalf("provider editor footer missing:\n%s", plain)
 	}
-	trailing := 0
-	for _, line := range lines[bottom+1:] {
-		if strings.TrimSpace(line) == "" {
-			trailing++
-		}
+	if bottom != len(lines)-1 {
+		t.Fatalf("provider editor footer row=%d, want pinned to bottom row=%d:\n%s", bottom, len(lines)-1, plain)
 	}
-	if trailing < 4 {
-		t.Fatalf("provider editor card sits at terminal bottom instead of centered: trailing=%d:\n%s", trailing, plain)
+	for _, line := range lines {
+		if strings.Contains(line, "Add provider") {
+			if indent := len(line) - len(strings.TrimLeft(line, " ")); indent > 4 {
+				t.Fatalf("provider editor should be left-aligned, got indent=%d:\n%s", indent, plain)
+			}
+			break
+		}
 	}
 }

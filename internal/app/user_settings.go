@@ -13,6 +13,7 @@ type UserSettingsRepository interface {
 	SaveReasoningEffort(domain.ReasoningEffort) error
 	SaveMaxToolCalls(int) error
 	SavePermissionRule(permission.Rule) error
+	DeletePermissionRule(permission.Rule) error
 	SaveActiveSkills([]string) error
 }
 
@@ -49,6 +50,13 @@ func (u UserSettings) SavePermissionRule(rule permission.Rule) error {
 		return fmt.Errorf("user settings repository is unavailable")
 	}
 	return u.repository.SavePermissionRule(rule)
+}
+
+func (u UserSettings) DeletePermissionRule(rule permission.Rule) error {
+	if u.repository == nil {
+		return fmt.Errorf("user settings repository is unavailable")
+	}
+	return u.repository.DeletePermissionRule(rule)
 }
 
 func (u UserSettings) SaveActiveSkills(activeSkills []string) error {
