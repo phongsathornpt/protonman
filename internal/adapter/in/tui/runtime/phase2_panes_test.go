@@ -186,3 +186,21 @@ func TestDiffPaneEnterTogglesFullPatch(t *testing.T) {
 		t.Fatalf("expanded=%v patch=%q", pv.expanded, pv.files[0].Patch)
 	}
 }
+
+func TestOpenArtifactFileRefusesTraversalOutsideArtifacts(t *testing.T) {
+	dir := t.TempDir()
+	artDir := filepath.Join(dir, "artifacts")
+	if err := os.MkdirAll(artDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	secret := filepath.Join(dir, "secret.txt")
+	if err := os.WriteFile(secret, []byte("nope"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := openArtifactFile(dir, "../secret.txt"); err == nil {
+		t.Fatal("expected traversal outside artifacts/ to fail")
+	}
+	if err := openArtifactFile(dir, "secret.txt"); err == nil {
+		t.Fatal("expected path outside artifacts/ to fail")
+	}
+}

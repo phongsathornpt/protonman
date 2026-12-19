@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"charm.land/lipgloss/v2"
-	"github.com/charmbracelet/x/ansi"
 	tuistyle "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/style"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/textview"
 )
@@ -17,14 +16,20 @@ type ToolEntry struct {
 }
 
 type Server struct {
-	Name   string
-	Status string
-	Tools  []ToolEntry
+	Name    string
+	Status  string
+	Command string
+	Saved   bool
+	Tools   []ToolEntry
 }
 
 type Snapshot struct {
-	Servers []Server
-	Source  string
+	Servers    []Server
+	Source     string
+	Adding     bool
+	AddDraft   string
+	StatusNote string
+	ErrorNote  string
 }
 
 func TotalTools(s Snapshot) int {
@@ -55,7 +60,7 @@ func headerLine(left, right string, width int) string {
 	if right == "" {
 		return textview.TruncateEllipsis(left, width)
 	}
-	gap := width - ansi.StringWidth(left) - ansi.StringWidth(right)
+	gap := width - textview.Width(left) - textview.Width(right)
 	if gap < 2 {
 		return textview.TruncateEllipsis(left, width)
 	}
@@ -76,7 +81,16 @@ func safetyStyle(label string) lipgloss.Style {
 func RenderRows(snap Snapshot, width, height, selected, scrollOffset int, expanded string) []string {
 	contentWidth := max(1, width-4)
 	totalTools := TotalTools(snap)
-	statusRight := fmt.Sprintf("%d connected · %d tools", len(snap.Servers), totalTools)
+	connected := 0
+	for _, srv := range snap.Servers {
+		if srv.Status == "" || srv.Status == "enabled" {
+			connected++
+		}
+	}
+	statusRight := fmt.Sprintf("%d connected · %d tools", connected, totalTools)
+	if len(snap.Servers) > connected {
+		statusRight = fmt.Sprintf("%d connected · %d saved · %d tools", connected, len(snap.Servers)-connected, totalTools)
+	}
 	if len(snap.Servers) == 0 {
 		statusRight = "0 connected"
 	}
@@ -113,13 +127,21 @@ func RenderRows(snap Snapshot, width, height, selected, scrollOffset int, expand
 				stateText = "enabled"
 			}
 			stateStyle := lipgloss.NewStyle().Foreground(tuistyle.ColorSuccess)
+			if stateText == "saved" {
+				glyph = lipgloss.NewStyle().Foreground(tuistyle.ColorWarning).Render("○")
+				stateStyle = lipgloss.NewStyle().Foreground(tuistyle.ColorWarning)
+			}
 			nameCell := textview.PadRight(textview.TruncateEllipsis(srv.Name, nameCol-2), nameCol-2)
 			left := marker + glyph + " " + nameStyle.Render(nameCell)
 			right := stateStyle.Render(stateText)
 
 			if contentWidth >= 68 {
-				previewBudget := max(8, contentWidth-ansi.StringWidth(left)-ansi.StringWidth(right)-4)
-				preview := textview.TruncateEllipsis(formatToolPreview(srv.Tools), previewBudget)
+				previewText := formatToolPreview(srv.Tools)
+				if len(srv.Tools) == 0 && strings.TrimSpace(srv.Command) != "" {
+					previewText = "cmd: " + strings.TrimSpace(srv.Command)
+				}
+				previewBudget := max(8, contentWidth-textview.Width(left)-textview.Width(right)-4)
+				preview := textview.TruncateEllipsis(previewText, previewBudget)
 				leftWithPreview := left + "  " + tuistyle.MutedStyle.Render(preview)
 				body = append(body, headerLine(leftWithPreview, right, contentWidth))
 			} else {
@@ -134,7 +156,7 @@ func RenderRows(snap Snapshot, width, height, selected, scrollOffset int, expand
 					}
 					toolLine := "      " + tuistyle.BodyStyle.Render(t.Name) + "  " + safetyStyle(safety).Render(safety)
 					if desc := strings.TrimSpace(t.Description); desc != "" && contentWidth >= 76 {
-						rem := contentWidth - ansi.StringWidth(toolLine) - 3
+						rem := contentWidth - textview.Width(toolLine) - 3
 						if rem > 12 {
 							toolLine += " · " + tuistyle.MutedStyle.Render(textview.TruncateEllipsis(desc, rem))
 						}
@@ -163,7 +185,8 @@ func RenderRows(snap Snapshot, width, height, selected, scrollOffset int, expand
 	help := tuistyle.BodyStyle.Bold(true).Render("Keyboard: ") +
 		tuistyle.FocusStyle.Render("↑/↓") + tuistyle.MutedStyle.Render(" navigate  ") +
 		tuistyle.FocusStyle.Render("enter") + tuistyle.MutedStyle.Render(" tools  ") +
-		tuistyle.FocusStyle.Render("pgup/pgdn") + tuistyle.MutedStyle.Render(" scroll  ") +
+		tuistyle.FocusStyle.Render("a") + tuistyle.MutedStyle.Render(" add  ") +
+		tuistyle.FocusStyle.Render("d") + tuistyle.MutedStyle.Render(" delete  ") +
 		tuistyle.FocusStyle.Render("r") + tuistyle.MutedStyle.Render(" refresh  ") +
 		tuistyle.FocusStyle.Render("esc") + tuistyle.MutedStyle.Render(" exit")
 	if width < 68 {
@@ -172,9 +195,20 @@ func RenderRows(snap Snapshot, width, height, selected, scrollOffset int, expand
 			tuistyle.FocusStyle.Render("esc") + tuistyle.MutedStyle.Render(" exit")
 	}
 
-	rows := make([]string, 0, len(visible)+len(notes)+5)
+	rows := make([]string, 0, len(visible)+len(notes)+7)
 	rows = append(rows, titleRow, "")
 	rows = append(rows, visible...)
+	if snap.Adding {
+		rows = append(rows, "",
+			tuistyle.FocusStyle.Bold(true).Render("  Add MCP server: ")+tuistyle.BodyStyle.Render(snap.AddDraft)+tuistyle.FocusStyle.Render("█"),
+			"  "+tuistyle.MutedStyle.Render("Format: <name> <command> [args...]  (e.g. github npx -y @modelcontextprotocol/server-github)  ·  enter save · esc cancel"),
+		)
+	}
+	if errNote := strings.TrimSpace(snap.ErrorNote); errNote != "" {
+		rows = append(rows, "", "  "+tuistyle.ErrorStyle.Render(textview.TruncateEllipsis(errNote, contentWidth-2)))
+	} else if note := strings.TrimSpace(snap.StatusNote); note != "" {
+		rows = append(rows, "", "  "+tuistyle.SuccessStyle.Render(textview.TruncateEllipsis(note, contentWidth-2)))
+	}
 	rows = append(rows, "")
 	rows = append(rows, notes...)
 	rows = append(rows, "", help)

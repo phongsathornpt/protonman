@@ -262,11 +262,12 @@ func buildRuntime(ctx context.Context, options cliOptions) (*appRuntime, error) 
 	rootMemoryFactory := memoryfeature.NewSessionBoundModelFactory(baseModelFactory, memoryStore, stateStore, runtimepolicy.DurableMemory())
 	app.BindRootMemory(rootMemoryFactory, sessionID, workspaceKey(workDir))
 	application := app.Services{
-		Models:       app.NewModels(model.Catalog{}),
-		Providers:    app.NewProviders(config.NewUserProviderRepository(homeDir)),
-		Projects:     app.NewProjects(config.ProjectSettingsStore{}, project.Lifecycle{}),
-		UserSettings: app.NewUserSettings(config.NewUserSettingsStore(homeDir)),
-		ModelFactory: rootMemoryFactory,
+		Models:          app.NewModels(model.Catalog{}),
+		Providers:       app.NewProviders(config.NewUserProviderRepository(homeDir)),
+		Projects:        app.NewProjects(config.ProjectSettingsStore{}, project.Lifecycle{}),
+		UserSettings:    app.NewUserSettings(config.NewUserSettingsStore(homeDir)),
+		MCPIntegrations: app.NewMCPIntegrations(config.NewUserMCPIntegrationsStore(homeDir)),
+		ModelFactory:    rootMemoryFactory,
 	}
 	failed := true
 	defer func() {

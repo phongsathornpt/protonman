@@ -24,6 +24,8 @@ type Snapshot struct {
 	Selected     int
 	ShowPreview  bool
 	ScrollOffset int
+	StatusNote   string
+	ErrorNote    string
 }
 
 func joinArtifactHeader(left, right string, width int) string {
@@ -88,12 +90,17 @@ func RenderRows(snap Snapshot) []string {
 
 	rows := []string{titleRow, ""}
 	rows = append(rows, visible...)
+	if errNote := strings.TrimSpace(snap.ErrorNote); errNote != "" {
+		rows = append(rows, "", "  "+tuistyle.ErrorStyle.Render(textview.TruncateEllipsis(errNote, contentWidth-2)))
+	} else if note := strings.TrimSpace(snap.StatusNote); note != "" {
+		rows = append(rows, "", "  "+tuistyle.SuccessStyle.Render(textview.TruncateEllipsis(note, contentWidth-2)))
+	}
 	rows = append(rows, "", "  "+tuistyle.MutedStyle.Render("Generated files are never applied or shared without explicit review."))
 
 	help := tuistyle.BodyStyle.Bold(true).Render("Keyboard: ") +
 		tuistyle.FocusStyle.Render("↑/↓") + tuistyle.MutedStyle.Render(" navigate  ") +
 		tuistyle.FocusStyle.Render("p") + tuistyle.MutedStyle.Render(" preview  ") +
-		tuistyle.FocusStyle.Render("pgup/pgdn") + tuistyle.MutedStyle.Render(" scroll  ") +
+		tuistyle.FocusStyle.Render("enter") + tuistyle.MutedStyle.Render(" open  ") +
 		tuistyle.FocusStyle.Render("esc") + tuistyle.MutedStyle.Render(" dismiss")
 	if snap.Width < 66 {
 		help = tuistyle.FocusStyle.Render("↑/↓") + tuistyle.MutedStyle.Render(" nav  ") +
