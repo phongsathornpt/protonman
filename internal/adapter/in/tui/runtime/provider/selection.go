@@ -4,8 +4,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/phongsathornpt/protonman/internal/adapter/out/config"
-	"github.com/phongsathornpt/protonman/internal/adapter/out/model"
+	"github.com/phongsathornpt/protonman/internal/core/modelconfig"
 )
 
 type SelectionKind int
@@ -30,8 +29,8 @@ type SelectionEntry struct {
 	NeedsKey     bool
 }
 
-func BuildSelectionEntries(providers map[string]config.ProviderConfig, activeProvider string) []SelectionEntry {
-	entries := make([]SelectionEntry, 0, len(providers)+len(model.SupportedPresets)+1)
+func BuildSelectionEntries(providers map[string]modelconfig.Provider, activeProvider string) []SelectionEntry {
+	entries := make([]SelectionEntry, 0, len(providers)+len(modelconfig.SupportedPresets)+1)
 	configured := make(map[string]bool, len(providers))
 	names := make([]string, 0, len(providers))
 	for name := range providers {
@@ -45,7 +44,7 @@ func BuildSelectionEntries(providers map[string]config.ProviderConfig, activePro
 			displayName = name
 		}
 		needsKey := false
-		if preset := model.LookupPreset(name); preset != nil {
+		if preset := modelconfig.LookupPreset(name); preset != nil {
 			displayName = preset.Name
 			needsKey = preset.RequiresKey && strings.TrimSpace(cfg.APIKey) == ""
 		}
@@ -53,12 +52,12 @@ func BuildSelectionEntries(providers map[string]config.ProviderConfig, activePro
 			Kind: SelectionConfigured, Name: name, DisplayName: displayName,
 			BaseURL: cfg.BaseURL, APIKey: cfg.APIKey, PresetID: name,
 			IsConfigured: true, IsActive: strings.EqualFold(name, activeProvider),
-			IsFree:   model.IsProvider(model.DefaultOpenCodeName, name, cfg.BaseURL),
+			IsFree:   modelconfig.IsProvider(modelconfig.DefaultOpenCodeName, name, cfg.BaseURL),
 			NeedsKey: needsKey,
 		})
 		configured[strings.ToLower(name)] = true
 	}
-	for _, preset := range model.SupportedPresets {
+	for _, preset := range modelconfig.SupportedPresets {
 		if configured[strings.ToLower(preset.ID)] {
 			continue
 		}

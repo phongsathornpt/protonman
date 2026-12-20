@@ -9,9 +9,9 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/composer"
-	tuiconv "github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/conversation"
+	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/convstate"
 	tuistyle "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/style"
-	"github.com/phongsathornpt/protonman/internal/adapter/out/model"
+	"github.com/phongsathornpt/protonman/internal/core/modelcatalog"
 	"github.com/phongsathornpt/protonman/internal/core/modelprofile"
 )
 
@@ -348,7 +348,7 @@ func (m *bubbleModel) historyNext() {
 	m.panes.bottom.historyNext()
 }
 
-func cleanupQueuedAttachments(input tuiconv.QueuedInput) {
+func cleanupQueuedAttachments(input convstate.QueuedInput) {
 	composer.CleanupQueuedAttachments(input.Attachments)
 }
 
@@ -362,7 +362,7 @@ func (m *bubbleModel) clearQueuedInputs() {
 	m.conversation.ClearQueue()
 }
 
-func submissionDisplayText(input tuiconv.QueuedInput) string {
+func submissionDisplayText(input convstate.QueuedInput) string {
 	if strings.TrimSpace(input.DisplayText) != "" {
 		if len(input.Attachments) == 0 {
 			return strings.TrimSpace(input.DisplayText)
@@ -391,7 +391,7 @@ func submissionDisplayText(input tuiconv.QueuedInput) string {
 	return strings.Join(parts, " ")
 }
 
-func submissionHistoryText(input tuiconv.QueuedInput) string {
+func submissionHistoryText(input convstate.QueuedInput) string {
 	if len(input.Attachments) > 0 {
 		return strings.TrimSpace(input.Text)
 	}
@@ -402,11 +402,11 @@ func (m *bubbleModel) currentModelAcceptsImageInput() bool {
 	if m == nil || strings.TrimSpace(m.activeModel) == "" {
 		return true
 	}
-	var remote *model.RemoteModel
+	var remote *modelcatalog.RemoteModel
 	if candidate, ok := m.activeRemoteModel(); ok {
 		remote = &candidate
 	}
-	profile := model.ResolveModelProfile(m.activeProvider, m.activeModel, remote)
+	profile := modelcatalog.ResolveModelProfile(m.activeProvider, m.activeModel, remote)
 	return profile.Capabilities.Vision != modelprofile.SupportNo
 }
 

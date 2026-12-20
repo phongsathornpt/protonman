@@ -134,7 +134,7 @@ func CompactRows(rows []string) []string {
 
 func RenderModal(width, height int, border color.Color, rows []string) string {
 	mode := ModeForSize(width, height)
-	maxWidth := max(1, width-4)
+	maxWidth := WideContentWidth(width)
 	style := tuistyle.ModalStyle.BorderForeground(border)
 	if mode == LayoutTiny {
 		// Every cell matters on tiny terminals. Remove decorative horizontal

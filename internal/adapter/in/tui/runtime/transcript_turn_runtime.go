@@ -9,7 +9,6 @@ import (
 	tuihistory "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/history"
 	tuipresentation "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/presentation"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/toolview"
-	"github.com/phongsathornpt/protonman/internal/adapter/out/model"
 	"github.com/phongsathornpt/protonman/internal/app"
 	coreconv "github.com/phongsathornpt/protonman/internal/core/conversation"
 	corememory "github.com/phongsathornpt/protonman/internal/core/memory"
@@ -210,12 +209,12 @@ func plainTranscript(model *bubbleModel) string {
 	return model.historyState.Raw()
 }
 
-func (m *bubbleModel) loadInitialMessages(messages []model.Message) {
+func (m *bubbleModel) loadInitialMessages(messages []domain.Message) {
 	state := m.ensureHistoryState()
 	for _, message := range messages {
 		text := strings.TrimSpace(message.Content)
 		switch message.Role {
-		case model.RoleUser:
+		case domain.RoleUser:
 			if text != "" {
 				cleanText := strings.TrimPrefix(text, "[x] ")
 				if strings.HasPrefix(cleanText, "Activated skill ") {
@@ -225,7 +224,7 @@ func (m *bubbleModel) loadInitialMessages(messages []model.Message) {
 				}
 				state.Append(&tuihistory.UserCell{Text: text, Icons: m.icons})
 			}
-		case model.RoleAssistant:
+		case domain.RoleAssistant:
 			if text != "" {
 				if historical, ok := coreconv.ParseHistoricalToolResult(message.Content); ok {
 					state.Append(&tuihistory.HistoricalToolCell{Name: historical.Name, Text: historical.Text, Status: historical.Status, Icons: m.icons})
@@ -233,7 +232,7 @@ func (m *bubbleModel) loadInitialMessages(messages []model.Message) {
 					state.Append(&tuihistory.AssistantCell{Text: message.Content})
 				}
 			}
-		case model.RoleTool:
+		case domain.RoleTool:
 			if text != "" || message.ToolName != "" {
 				kind := tool.KindForName(message.ToolName)
 				target := ""
@@ -245,7 +244,7 @@ func (m *bubbleModel) loadInitialMessages(messages []model.Message) {
 				summary := toolview.SummarizeOutput(message.ToolName, kind, target, message.Content, nil, false)
 				state.Append(&tuihistory.ToolCell{CallID: message.ToolCallID, Name: message.ToolName, Body: message.Content, Target: target, ToolKind: kind, Summary: summary, ShowDetail: tuipresentation.MinimalPolicy().ToolDetail(kind, false, false) != tuipresentation.DetailSummary, Icons: m.icons})
 			}
-		case model.RoleSystem:
+		case domain.RoleSystem:
 			if text != "" {
 				state.Append(&tuihistory.SystemCell{Text: message.Content})
 			}

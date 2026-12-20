@@ -6,6 +6,7 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 	panecommon "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/pane/common"
+	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/textview"
 )
 
 func TestSessionHeaderVisualModes(t *testing.T) {
@@ -40,7 +41,7 @@ func TestSessionHeaderVisualModes(t *testing.T) {
 				t.Fatalf("first line = %q, want marker %q", lines[0], tt.wantMarker)
 			}
 			for _, line := range strings.Split(got, "\n") {
-				if width := ansi.StringWidth(line); width > profile.ContentWidth(tt.width) {
+				if width := textview.Width(line); width > profile.ContentWidth(tt.width) {
 					t.Fatalf("line width = %d exceeds content width %d: %q", width, profile.ContentWidth(tt.width), ansi.Strip(line))
 				}
 			}

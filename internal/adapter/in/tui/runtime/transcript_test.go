@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/transcriptutil"
+	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/textview"
 	"github.com/phongsathornpt/protonman/internal/adapter/out/model"
 	"github.com/phongsathornpt/protonman/internal/core/permission"
 	"github.com/phongsathornpt/protonman/internal/core/tool"
@@ -533,7 +534,7 @@ func TestExecCellHugeMixedOutputStaysBoundedButRawRemainsComplete(t *testing.T) 
 		}
 	}
 	for _, line := range rendered {
-		if got := ansi.StringWidth(line); got > 40 {
+		if got := textview.Width(line); got > 40 {
 			t.Fatalf("huge mixed output line width=%d exceeds 40: %q", got, line)
 		}
 	}

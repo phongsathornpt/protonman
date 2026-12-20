@@ -7,6 +7,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 	tuistyle "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/style"
+	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/textview"
 	"github.com/phongsathornpt/protonman/internal/core/permission"
 )
 
@@ -37,7 +38,7 @@ func TestFocusedComposerCardTopRail(t *testing.T) {
 	if strings.Contains(plain, "ask") {
 		t.Fatalf("focused card top rail should not carry the permission badge: %q", plain)
 	}
-	if got := ansi.StringWidth(line); got != m.layout.width {
+	if got := textview.Width(line); got != m.layout.width {
 		t.Fatalf("focused card top rail width = %d, want %d", got, m.layout.width)
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"github.com/charmbracelet/x/ansi"
 	turnmsg "github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/turn"
+	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/textview"
 	"github.com/phongsathornpt/protonman/internal/adapter/out/model"
 	"github.com/phongsathornpt/protonman/internal/base/envconfig"
 	"github.com/phongsathornpt/protonman/internal/core/conversation"
@@ -687,7 +688,7 @@ func TestAssistantMarkdownAndWrapping(t *testing.T) {
 		}
 	}
 	for _, line := range lines {
-		if width := ansi.StringWidth(line); width > 28 {
+		if width := textview.Width(line); width > 28 {
 			t.Fatalf("rendered line width = %d, want <= 28: %q", width, line)
 		}
 	}
@@ -736,7 +737,7 @@ func TestLiveViewFitsNarrowTerminal(t *testing.T) {
 	m.appendAssistant("# Heading\n\nA very long response with a path /workspace/project/that/keeps/going")
 	m.refreshViewport()
 	for _, line := range strings.Split(m.View().Content, "\n") {
-		if width := ansi.StringWidth(line); width > 24 {
+		if width := textview.Width(line); width > 24 {
 			t.Fatalf("narrow view line width = %d, want <= 24: %q", width, line)
 		}
 	}

@@ -7,6 +7,7 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 	tuistyle "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/style"
+	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/textview"
 	"github.com/phongsathornpt/protonman/internal/core/tool"
 )
 
@@ -261,7 +262,7 @@ func TestFormatOutputFoldHintStaysCompact(t *testing.T) {
 		t.Fatalf("folded items = %d, want 4", len(folded))
 	}
 	hint := ansi.Strip(folded[2])
-	if got := ansi.StringWidth(hint); got > 22 {
+	if got := textview.Width(hint); got > 22 {
 		t.Fatalf("fold hint width = %d, want <= 22: %q", got, hint)
 	}
 	for _, want := range []string{"5", "ctrl+t"} {

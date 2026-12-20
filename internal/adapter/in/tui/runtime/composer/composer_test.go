@@ -9,7 +9,7 @@ import (
 
 	"charm.land/bubbles/v2/textarea"
 
-	tuiconv "github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/conversation"
+	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/convstate"
 )
 
 func newTestPrompt() textarea.Model {
@@ -177,7 +177,7 @@ func TestReleaseKeepsFilesButClearDeletesThem(t *testing.T) {
 // only the overall result is trimmed. This keeps submitted prose byte-identical
 // to what the user typed around their attachments.
 func TestStripPlaceholdersRemovesEveryAttachmentToken(t *testing.T) {
-	attachments := []tuiconv.Attachment{
+	attachments := []convstate.Attachment{
 		{Placeholder: "[Image #1]", Path: "/tmp/one.png"},
 		{Placeholder: "[Image #2]", Path: "/tmp/two.png"},
 	}

@@ -14,7 +14,7 @@ import (
 
 	"charm.land/bubbles/v2/textarea"
 
-	tuiconv "github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/conversation"
+	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/convstate"
 	tuistyle "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/style"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/textview"
 )
@@ -113,16 +113,16 @@ func (s *State) discard() {
 
 // Snapshot converts staged attachments into conversation inputs. A non-nil
 // prompt reconciles the placeholders against the current text first.
-func (s *State) Snapshot(prompt *textarea.Model) []tuiconv.Attachment {
+func (s *State) Snapshot(prompt *textarea.Model) []convstate.Attachment {
 	if s == nil {
 		return nil
 	}
 	if prompt != nil {
 		s.syncWithText(prompt)
 	}
-	out := make([]tuiconv.Attachment, 0, len(s.images))
+	out := make([]convstate.Attachment, 0, len(s.images))
 	for _, img := range s.images {
-		out = append(out, tuiconv.Attachment{
+		out = append(out, convstate.Attachment{
 			Placeholder: img.placeholder,
 			Path:        img.path,
 			Temporary:   img.temporary,
@@ -214,7 +214,7 @@ func CleanupImages(images []image) {
 
 // CleanupQueuedAttachments deletes the temporary files still owned by a queued
 // submission that was discarded before it ran.
-func CleanupQueuedAttachments(attachments []tuiconv.Attachment) {
+func CleanupQueuedAttachments(attachments []convstate.Attachment) {
 	for _, attachment := range attachments {
 		if attachment.Temporary && strings.TrimSpace(attachment.Path) != "" {
 			_ = os.Remove(attachment.Path)
@@ -223,7 +223,7 @@ func CleanupQueuedAttachments(attachments []tuiconv.Attachment) {
 }
 
 // StripPlaceholders removes attachment placeholders from submitted text.
-func StripPlaceholders(text string, attachments []tuiconv.Attachment) string {
+func StripPlaceholders(text string, attachments []convstate.Attachment) string {
 	for _, attachment := range attachments {
 		if attachment.Placeholder != "" {
 			text = strings.ReplaceAll(text, attachment.Placeholder, "")

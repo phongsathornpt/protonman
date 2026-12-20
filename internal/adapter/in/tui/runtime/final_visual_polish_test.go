@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/charmbracelet/x/ansi"
+	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/textview"
 	"github.com/phongsathornpt/protonman/internal/core/permission"
 )
 
@@ -27,7 +28,7 @@ func TestFinalVisualPolishUsesEnclosedComposerCard(t *testing.T) {
 	}
 	lines := strings.Split(composer, "\n")
 	for i, line := range lines {
-		if got := ansi.StringWidth(line); got != 80 {
+		if got := textview.Width(line); got != 80 {
 			t.Fatalf("line %d width = %d, want 80: %q", i, got, line)
 		}
 	}

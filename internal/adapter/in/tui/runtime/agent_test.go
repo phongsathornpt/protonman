@@ -10,6 +10,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/state/agentui"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/mentionview"
+	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/textview"
 	"github.com/phongsathornpt/protonman/internal/adapter/out/config"
 	"github.com/phongsathornpt/protonman/internal/adapter/out/model"
 	"github.com/phongsathornpt/protonman/internal/app"
@@ -517,7 +518,7 @@ func TestScrolledViewportSurvivesLiveAgentChromeStress(t *testing.T) {
 			t.Fatalf("%s frame height=%d terminal=%d", stage, got, m.layout.height)
 		}
 		for _, line := range strings.Split(view, "\n") {
-			if got := ansi.StringWidth(line); got > m.layout.width {
+			if got := textview.Width(line); got > m.layout.width {
 				t.Fatalf("%s line width=%d terminal=%d: %q", stage, got, m.layout.width, line)
 			}
 		}

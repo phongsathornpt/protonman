@@ -6,6 +6,7 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 	tuistyle "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/style"
+	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/textview"
 	"github.com/phongsathornpt/protonman/internal/core/tool"
 )
 
@@ -64,7 +65,7 @@ func TestRenderHeaderKeepsSemanticOrderAndWidth(t *testing.T) {
 	if !strings.HasPrefix(plain, "× Read ") || !strings.Contains(plain, "file not found") {
 		t.Fatalf("rendered header = %q", plain)
 	}
-	if width := ansi.StringWidth(RenderHeader(header, 42)); width > 42 {
+	if width := textview.Width(RenderHeader(header, 42)); width > 42 {
 		t.Fatalf("header width = %d, want <= 42", width)
 	}
 }

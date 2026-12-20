@@ -33,6 +33,7 @@ func appAllowedInternalImports() map[string]bool {
 		"core/project",
 		"core/session",
 		"core/todo",
+		"core/tool",
 		"core/workspace",
 		// engine primitives currently assembled by BuildConversation and the
 		// Agents wrapper; to be replaced by application-owned ports.

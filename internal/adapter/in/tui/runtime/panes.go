@@ -29,11 +29,11 @@ import (
 	permissionpane "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/pane/permission"
 	tuistyle "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/style"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/textview"
-	"github.com/phongsathornpt/protonman/internal/adapter/out/model"
 	"github.com/phongsathornpt/protonman/internal/app"
+	"github.com/phongsathornpt/protonman/internal/core/modelcatalog"
+	"github.com/phongsathornpt/protonman/internal/core/modelconfig"
 	"github.com/phongsathornpt/protonman/internal/core/permission"
 	"github.com/phongsathornpt/protonman/internal/core/tool"
-	"github.com/phongsathornpt/protonman/internal/platform/appdirs"
 )
 
 func (m *bubbleModel) toggleBottomPane(id string, build func() bottomPaneView) {
@@ -167,7 +167,7 @@ func (v *lowConcurrencyPaneView) HandlePaneKey(_ paneRenderContext, message tea.
 	case key.Matches(message, paneutil.Keys.Down):
 		v.index = staticpane.ClampStep(v.index, 1, 3)
 	case key.Matches(message, paneutil.Keys.Confirm):
-		return paneKeyResult{handled: true, action: paneAction{kind: paneActionSetLowConcurrency, lowConcurrency: model.LowConcurrencySetting(v.index)}}
+		return paneKeyResult{handled: true, action: paneAction{kind: paneActionSetLowConcurrency, lowConcurrency: modelconfig.LowConcurrencySetting(v.index)}}
 	}
 	return paneKeyResult{handled: true}
 }
@@ -731,7 +731,7 @@ func (m *bubbleModel) activeContextWindow() int {
 		}
 	}
 	if rm, ok := m.activeRemoteModel(); ok {
-		if resolved := model.ResolveRemoteMetadata(m.activeProvider, rm); resolved.Profile.ContextWindow > 0 {
+		if resolved := modelcatalog.ResolveRemoteMetadata(m.activeProvider, rm); resolved.Profile.ContextWindow > 0 {
 			return resolved.Profile.ContextWindow
 		}
 	}
@@ -858,7 +858,7 @@ func (m *bubbleModel) buildMCPSnapshot() mcppane.Snapshot {
 	}
 	servers, hasSaved := mcplogic.BuildServers(context.Background(), defs, m.application.MCPIntegrations)
 	if hasSaved {
-		snap.Source = appdirs.UserConfigDisplay()
+		snap.Source = app.DefaultDisplayPaths().UserConfig
 	}
 	snap.Servers = make([]mcppane.Server, 0, len(servers))
 	for _, srv := range servers {
@@ -1115,7 +1115,7 @@ func (m *bubbleModel) currentPermissionRules() []permission.Rule {
 
 func (m *bubbleModel) openPermissionRulesPane() {
 	m.toggleBottomPane(permissionRulesViewID, func() bottomPaneView {
-		scope, detail := "user", "user config · "+appdirs.UserConfigDisplay()
+		scope, detail := "user", "user config · "+app.DefaultDisplayPaths().UserConfig
 		saveToProject := m.projectTrusted && strings.TrimSpace(m.workDir) != ""
 		if saveToProject {
 			scope, detail = "project", "project config · trusted workspace"

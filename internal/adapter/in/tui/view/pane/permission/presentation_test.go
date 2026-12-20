@@ -6,6 +6,7 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 	panecommon "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/pane/common"
+	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/textview"
 )
 
 func permissionFixture(width, height int) PermissionSnapshot {
@@ -56,7 +57,7 @@ func TestPermissionViewResponsiveModes(t *testing.T) {
 			}
 			modal := panecommon.RenderToneModal(tc.width, tc.height, rendered.Tone, rendered.Rows)
 			for _, line := range strings.Split(modal, "\n") {
-				if width := ansi.StringWidth(line); width > tc.width {
+				if width := textview.Width(line); width > tc.width {
 					t.Fatalf("modal width=%d terminal=%d: %q", width, tc.width, ansi.Strip(line))
 				}
 			}
@@ -71,7 +72,7 @@ func TestPermissionViewParkedUsesInlinePresentation(t *testing.T) {
 	if rendered.Inline == "" || len(rendered.Rows) != 0 {
 		t.Fatalf("parked render = inline %q rows %d", rendered.Inline, len(rendered.Rows))
 	}
-	if width := ansi.StringWidth(rendered.Inline); width > snapshot.Width-2 {
+	if width := textview.Width(rendered.Inline); width > snapshot.Width-2 {
 		t.Fatalf("parked inline width = %d, want <= %d", width, snapshot.Width-2)
 	}
 }

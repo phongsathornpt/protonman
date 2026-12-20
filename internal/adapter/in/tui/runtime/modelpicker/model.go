@@ -3,15 +3,15 @@ package modelpicker
 import (
 	"strings"
 
-	"github.com/phongsathornpt/protonman/internal/adapter/out/model"
+	"github.com/phongsathornpt/protonman/internal/core/modelcatalog"
 )
 
-func DisplayName(md model.RemoteModel) string {
+func DisplayName(md modelcatalog.RemoteModel) string {
 	if name := strings.TrimSpace(md.Name); name != "" {
 		return name
 	}
 	id := strings.TrimSpace(md.ID)
-	if model.IsFreeModel(id) {
+	if modelcatalog.IsFreeModel(id) {
 		id = strings.TrimSuffix(strings.TrimSuffix(id, "-free"), "_free")
 	}
 	parts := strings.FieldsFunc(id, func(r rune) bool { return r == '-' || r == '_' })
@@ -28,7 +28,7 @@ func DisplayName(md model.RemoteModel) string {
 	}
 	return md.ID
 }
-func ActiveModelIndex(models []model.RemoteModel, activeModel string) int {
+func ActiveModelIndex(models []modelcatalog.RemoteModel, activeModel string) int {
 	for index, candidate := range models {
 		if strings.EqualFold(candidate.ID, activeModel) {
 			return index

@@ -228,9 +228,9 @@ func (m *bubbleModel) computeLiveView() string {
 		}
 		return result
 	}
-	if top != nil && top.ID() == providerViewID && m.layout.height > 0 && m.layout.width > 0 {
-		// Keep provider editor blocking (swallows shortcuts/hides composer) while
-		// anchoring its form left-aligned below the header and pinning its footer.
+	if top != nil && (top.ID() == providerViewID || top.ID() == questionViewID) && m.layout.height > 0 && m.layout.width > 0 {
+		// Keep provider editor and question blocking (swallow shortcuts/hide composer)
+		// while anchoring them left-aligned below the header and pinning their footer.
 		parts = make([]string, 0, 5)
 		if frame.header != "" {
 			parts = append(parts, frame.header)

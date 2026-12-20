@@ -10,6 +10,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 	tuistyle "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/style"
+	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/textview"
 	"github.com/phongsathornpt/protonman/internal/core/permission"
 )
 
@@ -34,7 +35,7 @@ func TestComposerCardDimensionsAndCorners(t *testing.T) {
 	}
 
 	for i, line := range lines {
-		if got := ansi.StringWidth(line); got != 80 {
+		if got := textview.Width(line); got != 80 {
 			t.Fatalf("row %d width = %d, want 80: %q", i, got, line)
 		}
 		if i > 0 && i < len(lines)-1 {
@@ -165,7 +166,7 @@ func TestComposerCardMultilineExpansion(t *testing.T) {
 	}
 
 	for i, line := range lines6 {
-		if got := ansi.StringWidth(line); got != 80 {
+		if got := textview.Width(line); got != 80 {
 			t.Fatalf("multiline row %d width = %d, want 80", i, got)
 		}
 	}
@@ -238,7 +239,7 @@ func TestComposerCardResponsiveBreakpoints(t *testing.T) {
 			}
 			lines := strings.Split(view, "\n")
 			for i, line := range lines {
-				if got := ansi.StringWidth(line); got != width {
+				if got := textview.Width(line); got != width {
 					t.Fatalf("width %d line %d actual width=%d: %q", width, i, got, line)
 				}
 			}

@@ -13,8 +13,8 @@ import (
 	panecommon "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/pane/common"
 	tuistyle "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/style"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/textview"
-	"github.com/phongsathornpt/protonman/internal/adapter/out/config"
 	"github.com/phongsathornpt/protonman/internal/app"
+	"github.com/phongsathornpt/protonman/internal/core/modelconfig"
 )
 
 const providerSelectViewID = "provider-select"
@@ -218,7 +218,7 @@ func newProviderSelectPaneView(m *bubbleModel) *providerSelectPaneView {
 		m.activeProviderDelete = 0
 		m.configMutationGate.invalidate()
 	}
-	providers := map[string]config.ProviderConfig(nil)
+	providers := map[string]modelconfig.Provider(nil)
 	activeProvider := ""
 	if m != nil {
 		providers = m.providers

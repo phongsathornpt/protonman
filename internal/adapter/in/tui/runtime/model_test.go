@@ -7,7 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/modelcatalog"
+	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/catalogcache"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/modelpicker"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/reasoningpolicy"
 	turnmsg "github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/turn"
@@ -28,7 +28,7 @@ import (
 )
 
 func TestModelCatalogDeleteReleasesProviderEntry(t *testing.T) {
-	var catalogs modelcatalog.State
+	var catalogs catalogcache.State
 	catalogs.Set("Alpha", []model.RemoteModel{{ID: "large-model", Name: strings.Repeat("x", 4096)}})
 	if catalogs.Len() != 1 {
 		t.Fatalf("entries before delete = %d, want 1", catalogs.Len())
@@ -43,7 +43,7 @@ func TestModelCatalogDeleteReleasesProviderEntry(t *testing.T) {
 }
 
 func TestModelCatalogStateScopesByProvider(t *testing.T) {
-	var state modelcatalog.State
+	var state catalogcache.State
 	state.Set("Provider-A", []model.RemoteModel{{ID: "a-1"}})
 	state.Set("provider-b", []model.RemoteModel{{ID: "b-1"}})
 	if got := state.Models("provider-a"); len(got) != 1 || got[0].ID != "a-1" {
@@ -55,7 +55,7 @@ func TestModelCatalogStateScopesByProvider(t *testing.T) {
 }
 
 func TestModelCatalogStateReturnsCopies(t *testing.T) {
-	var state modelcatalog.State
+	var state catalogcache.State
 	state.Set("provider", []model.RemoteModel{{ID: "original"}})
 	got := state.Models("provider")
 	got[0].ID = "mutated"
@@ -206,7 +206,7 @@ func TestModelSetupResetSelectionFallsBackToFirstModel(t *testing.T) {
 }
 
 func TestModelCatalogFreshness(t *testing.T) {
-	var state modelcatalog.State
+	var state catalogcache.State
 	now := time.Now()
 	state.SetAt("provider", []model.RemoteModel{{ID: "fresh"}}, now.Add(-time.Minute))
 	if got, ok := state.FreshModels("provider", now, 2*time.Minute); !ok || len(got) != 1 || got[0].ID != "fresh" {

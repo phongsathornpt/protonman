@@ -5,12 +5,12 @@ import (
 
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/modelpicker"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/reasoningpolicy"
-	"github.com/phongsathornpt/protonman/internal/adapter/out/model"
+	"github.com/phongsathornpt/protonman/internal/core/modelcatalog"
 	"github.com/phongsathornpt/protonman/pkg/proton-sdk/domain"
 )
 
 type Projection struct {
-	Model        model.RemoteModel
+	Model        modelcatalog.RemoteModel
 	ProviderName string
 	Current      bool
 }
@@ -28,8 +28,8 @@ type Presentation struct {
 
 // Present builds the immutable presentation for one discovered model with a
 // single profile resolution.
-func Present(providerName, activeProvider, activeModel string, md model.RemoteModel) Presentation {
-	resolved := model.ResolveRemoteMetadata(providerName, md)
+func Present(providerName, activeProvider, activeModel string, md modelcatalog.RemoteModel) Presentation {
+	resolved := modelcatalog.ResolveRemoteMetadata(providerName, md)
 	reasoning := reasoningpolicy.SummaryForProfile(resolved.Profile, true)
 	title := modelpicker.DisplayName(md)
 	current := strings.EqualFold(providerName, activeProvider) && strings.EqualFold(md.ID, activeModel)
@@ -50,7 +50,7 @@ func Present(providerName, activeProvider, activeModel string, md model.RemoteMo
 	if vendor := strings.TrimSpace(md.Provider); vendor != "" && !strings.EqualFold(vendor, providerName) {
 		filterParts = append(filterParts, vendor)
 	}
-	if model.IsFreeModel(md.ID) {
+	if modelcatalog.IsFreeModel(md.ID) {
 		filterParts = append(filterParts, "free")
 	}
 	if len(md.Features) > 0 {
@@ -79,7 +79,7 @@ func Present(providerName, activeProvider, activeModel string, md model.RemoteMo
 	}
 
 	metadata := make([]string, 0, 2)
-	if model.IsFreeModel(md.ID) {
+	if modelcatalog.IsFreeModel(md.ID) {
 		metadata = append(metadata, "FREE")
 	}
 	if current {
@@ -94,7 +94,7 @@ func Present(providerName, activeProvider, activeModel string, md model.RemoteMo
 	}
 }
 
-func Project(models []model.RemoteModel, providerName, activeProvider, activeModel string) []Projection {
+func Project(models []modelcatalog.RemoteModel, providerName, activeProvider, activeModel string) []Projection {
 	currentProvider := strings.EqualFold(providerName, activeProvider)
 	out := make([]Projection, 0, len(models))
 	for _, md := range models {
@@ -120,13 +120,13 @@ func FilterValue(item Projection) string {
 	if vendor := strings.TrimSpace(item.Model.Provider); vendor != "" && !strings.EqualFold(vendor, item.ProviderName) {
 		parts = append(parts, vendor)
 	}
-	if model.IsFreeModel(item.Model.ID) {
+	if modelcatalog.IsFreeModel(item.Model.ID) {
 		parts = append(parts, "free")
 	}
 	if len(item.Model.Features) > 0 {
 		parts = append(parts, strings.Join(item.Model.Features, " "))
 	}
-	resolved := model.ResolveRemoteMetadata(item.ProviderName, item.Model)
+	resolved := modelcatalog.ResolveRemoteMetadata(item.ProviderName, item.Model)
 	if limits := modelpicker.FormatTokenLimits(resolved.Profile.ContextWindow, resolved.Profile.MaxInputTokens, resolved.Profile.MaxOutputTokens); limits != "" {
 		parts = append(parts, limits)
 	}
@@ -141,7 +141,7 @@ func Title(item Projection) string {
 
 func Metadata(item Projection) []string {
 	metadata := make([]string, 0, 2)
-	if model.IsFreeModel(item.Model.ID) {
+	if modelcatalog.IsFreeModel(item.Model.ID) {
 		metadata = append(metadata, "FREE")
 	}
 	if item.Current {
@@ -155,7 +155,7 @@ func Description(item Projection) string {
 	if name := strings.TrimSpace(item.Model.Name); name != "" && !strings.EqualFold(name, item.Model.ID) {
 		parts = append(parts, item.Model.ID)
 	}
-	resolved := model.ResolveRemoteMetadata(item.ProviderName, item.Model)
+	resolved := modelcatalog.ResolveRemoteMetadata(item.ProviderName, item.Model)
 	if limits := modelpicker.FormatTokenLimits(resolved.Profile.ContextWindow, resolved.Profile.MaxInputTokens, resolved.Profile.MaxOutputTokens); limits != "" {
 		parts = append(parts, limits)
 	}

@@ -16,7 +16,23 @@ type UserCell struct {
 
 func (UserCell) Kind() HistoryCellKind { return HistoryCellUser }
 func (c UserCell) RenderWidth(width int) []string {
-	lines := safeWrappedLines(strings.TrimRight(c.Text, "\n"), max(1, width-2))
+	text := strings.TrimRight(c.Text, "\n")
+	if text == "" {
+		return nil
+	}
+	wrapWidth := max(1, width-2)
+	var lines []string
+	for _, rawLine := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
+		if !isAttachmentLine(rawLine) {
+			rawLine = textview.NormalizeThai(rawLine)
+		}
+		wrapped := safeWrappedLines(rawLine, wrapWidth)
+		if len(wrapped) == 0 {
+			lines = append(lines, "")
+			continue
+		}
+		lines = append(lines, wrapped...)
+	}
 	if len(lines) == 0 {
 		return nil
 	}

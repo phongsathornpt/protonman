@@ -7,7 +7,7 @@ import (
 
 	"charm.land/bubbles/v2/key"
 	"charm.land/lipgloss/v2"
-	tuiconv "github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/conversation"
+	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/convstate"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/permissionpolicy"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/transcriptutil"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/state/agentui"
@@ -17,9 +17,9 @@ import (
 	panecommon "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/pane/common"
 	tuistyle "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/style"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/textview"
-	"github.com/phongsathornpt/protonman/internal/adapter/out/model"
 	"github.com/phongsathornpt/protonman/internal/base/buildinfo"
 	"github.com/phongsathornpt/protonman/internal/core/agentprofile"
+	"github.com/phongsathornpt/protonman/internal/core/modelcatalog"
 	"github.com/phongsathornpt/protonman/internal/core/modelprofile"
 	"github.com/phongsathornpt/protonman/internal/core/permission"
 	"github.com/phongsathornpt/protonman/internal/core/tool"
@@ -163,6 +163,8 @@ func normalizePromptLines(view string, width int) []string {
 		// spaces (cursor blocks, selection) close with an escape sequence and
 		// are therefore preserved by trimming only raw ASCII spaces.
 		raw = strings.TrimRight(raw, " ")
+		// Keep HardWrapLines here rather than Thai word-boundary wrapping so
+		// rendered rows stay aligned with live bubbles/v2/textarea cursor math.
 		lines = append(lines, textview.HardWrapLines(raw, width)...)
 	}
 	return lines
@@ -496,7 +498,7 @@ func (m *bubbleModel) queueBarView() string {
 	inputs := m.conversation.QueuedInputs()
 	preview := ""
 	if len(inputs) > 0 {
-		preview = tuiconv.QueuePreview(submissionDisplayText(inputs[0]), tuiconv.DefaultMaxQueuePreviewRunes)
+		preview = convstate.QueuePreview(submissionDisplayText(inputs[0]), convstate.DefaultMaxQueuePreviewRunes)
 	}
 	width := max(1, m.layoutProfile().ContentWidth(m.layout.width))
 	chipPlain := fmt.Sprintf("%d queued", count)
@@ -657,7 +659,7 @@ func (m *bubbleModel) primeSessionHeaderCache() {
 	}
 	if strings.TrimSpace(m.activeModel) != "" &&
 		(!cache.visionValid || cache.visionModel != m.activeModel || cache.visionProv != m.activeProvider) {
-		profile := model.ResolveModelProfile(m.activeProvider, m.activeModel, nil)
+		profile := modelcatalog.ResolveModelProfile(m.activeProvider, m.activeModel, nil)
 		vision := profile.Capabilities.Vision == modelprofile.SupportYes
 		if vision != cache.vision {
 			dirty = true

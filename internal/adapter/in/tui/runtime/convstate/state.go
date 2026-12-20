@@ -1,10 +1,10 @@
-package conversation
+package convstate
 
 import (
 	"strings"
 
-	"github.com/phongsathornpt/protonman/internal/adapter/out/model"
 	coreconv "github.com/phongsathornpt/protonman/internal/core/conversation"
+	"github.com/phongsathornpt/protonman/pkg/proton-sdk/domain"
 )
 
 const (
@@ -39,17 +39,17 @@ func (q QueuedInput) Clone() QueuedInput {
 
 // State encapsulates conversation message history and queued prompts for the TUI runtime.
 type State struct {
-	messages         []model.Message
+	messages         []domain.Message
 	queue            []QueuedInput
 	retention        coreconv.RetentionPolicy
 	maxQueuedPrompts int
 }
 
 // NewState creates a new conversation state with the given retention policy and optional initial messages.
-func NewState(retention coreconv.RetentionPolicy, initialMessages ...[]model.Message) *State {
-	var msgs []model.Message
+func NewState(retention coreconv.RetentionPolicy, initialMessages ...[]domain.Message) *State {
+	var msgs []domain.Message
 	if len(initialMessages) > 0 && len(initialMessages[0]) > 0 {
-		msgs = coreconv.Retain(model.SnapshotMessages(initialMessages[0]), retention)
+		msgs = coreconv.Retain(domain.SnapshotMessages(initialMessages[0]), retention)
 	}
 	return &State{
 		messages:         msgs,
@@ -67,7 +67,7 @@ func (s *State) SetMaxQueuedPrompts(limit int) {
 }
 
 // Messages returns the current slice of conversation messages.
-func (s *State) Messages() []model.Message {
+func (s *State) Messages() []domain.Message {
 	if s == nil {
 		return nil
 	}
@@ -77,19 +77,19 @@ func (s *State) Messages() []model.Message {
 // SetMessages replaces the conversation history with a retained deep copy.
 // Callers such as session resume may pass storage-owned slices that must not
 // alias live conversation state.
-func (s *State) SetMessages(messages []model.Message) {
+func (s *State) SetMessages(messages []domain.Message) {
 	if s == nil {
 		return
 	}
-	s.messages = coreconv.Retain(model.CloneMessages(messages), s.retention)
+	s.messages = coreconv.Retain(domain.CloneMessages(messages), s.retention)
 }
 
 // SnapshotMessages returns a deep copy of current conversation messages.
-func (s *State) SnapshotMessages() []model.Message {
+func (s *State) SnapshotMessages() []domain.Message {
 	if s == nil {
 		return nil
 	}
-	return model.SnapshotMessages(s.messages)
+	return domain.SnapshotMessages(s.messages)
 }
 
 // Retention returns the active retention policy.
@@ -118,7 +118,7 @@ func (s *State) RetainMessages() {
 }
 
 // AppendMessages appends messages and retains according to policy.
-func (s *State) AppendMessages(messages ...model.Message) {
+func (s *State) AppendMessages(messages ...domain.Message) {
 	if s == nil || len(messages) == 0 {
 		return
 	}
@@ -129,11 +129,11 @@ func (s *State) AppendMessages(messages ...model.Message) {
 // DropTrailingUserMessage drops the last message if its role is RoleUser.
 // Returns true if a message was dropped, false otherwise.
 func (s *State) DropTrailingUserMessage() bool {
-	if s == nil || len(s.messages) == 0 || s.messages[len(s.messages)-1].Role != model.RoleUser {
+	if s == nil || len(s.messages) == 0 || s.messages[len(s.messages)-1].Role != domain.RoleUser {
 		return false
 	}
 	last := len(s.messages) - 1
-	s.messages[last] = model.Message{}
+	s.messages[last] = domain.Message{}
 	s.messages = s.messages[:last]
 	return true
 }

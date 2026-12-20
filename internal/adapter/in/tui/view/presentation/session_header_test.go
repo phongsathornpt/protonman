@@ -6,6 +6,7 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 	tuistyle "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/style"
+	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/textview"
 )
 
 func TestRenderSessionHeaderFull(t *testing.T) {
@@ -67,7 +68,7 @@ func TestRenderSessionHeaderResponsiveWidth(t *testing.T) {
 	for _, width := range []int{8, 20, 24, 39, 40, 60, 80, 120} {
 		got := RenderSessionHeader(SessionHeaderModel{Width: width, Model: "provider/a-very-long-model", LowConcurrency: true, GoalActive: true, Branch: "feat/tui-brand"})
 		for _, line := range strings.Split(got, "\n") {
-			if visual := ansi.StringWidth(line); visual > width {
+			if visual := textview.Width(line); visual > width {
 				t.Fatalf("width=%d line width=%d: %q", width, visual, ansi.Strip(line))
 			}
 		}

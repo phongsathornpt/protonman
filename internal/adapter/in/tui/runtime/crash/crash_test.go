@@ -20,7 +20,7 @@ func TestCrashViewFitsTinyTerminals(t *testing.T) {
 			t.Fatalf("height=%d exceeds terminal height %d at %dx%d", got, size[1], size[0], size[1])
 		}
 		for _, line := range strings.Split(view, "\n") {
-			if got := ansi.StringWidth(line); got > size[0] {
+			if got := textview.Width(line); got > size[0] {
 				t.Fatalf("line width=%d exceeds terminal width %d at %dx%d: %q", got, size[0], size[0], size[1], line)
 			}
 		}

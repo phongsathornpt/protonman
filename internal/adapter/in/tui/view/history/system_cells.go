@@ -14,7 +14,7 @@ type SystemCell struct{ Text string }
 
 func (SystemCell) Kind() HistoryCellKind { return HistoryCellSystem }
 func (c SystemCell) RenderWidth(width int) []string {
-	return styledWrappedLines(c.Text, width, tuistyle.MutedStyle)
+	return styledWrappedLines(textview.NormalizeThai(c.Text), width, tuistyle.MutedStyle)
 }
 func (c SystemCell) RawLines() []string { return rawTextLines(c.Text) }
 func (c SystemCell) LineCount() int     { return len(c.RawLines()) }
@@ -25,7 +25,7 @@ type MemoryActivityCell struct{ Text string }
 
 func (MemoryActivityCell) Kind() HistoryCellKind { return HistoryCellMemory }
 func (c MemoryActivityCell) RenderWidth(width int) []string {
-	return styledWrappedLines("Memory · "+strings.TrimSpace(c.Text), width, tuistyle.InfoStyle.Bold(true))
+	return styledWrappedLines("Memory · "+textview.NormalizeThai(strings.TrimSpace(c.Text)), width, tuistyle.InfoStyle.Bold(true))
 }
 func (c MemoryActivityCell) RawLines() []string {
 	return rawTextLines("Memory · " + strings.TrimSpace(c.Text))

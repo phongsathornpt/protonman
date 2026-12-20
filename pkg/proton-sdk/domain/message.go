@@ -228,6 +228,13 @@ func CloneMessages(messages []Message) []Message {
 	return cloned
 }
 
+// SnapshotMessages copies only the top-level message slice. Message payloads
+// are immutable after publication, so callers can isolate append/re-slice
+// ownership without duplicating content parts or tool-call argument buffers.
+func SnapshotMessages(messages []Message) []Message {
+	return append([]Message(nil), messages...)
+}
+
 func validRole(role Role) bool {
 	switch role {
 	case RoleSystem, RoleUser, RoleAssistant, RoleTool:

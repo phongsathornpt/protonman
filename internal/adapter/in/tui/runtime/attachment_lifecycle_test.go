@@ -4,15 +4,15 @@ import (
 	"strings"
 	"testing"
 
-	tuiconv "github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/conversation"
+	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/convstate"
 	"github.com/phongsathornpt/protonman/internal/adapter/out/model"
 	"github.com/phongsathornpt/protonman/internal/core/permission"
 )
 
 func TestSubmissionHistoryTextNeverPersistsImageMarkers(t *testing.T) {
-	input := tuiconv.QueuedInput{
+	input := convstate.QueuedInput{
 		Text: "inspect this layout",
-		Attachments: []tuiconv.Attachment{{
+		Attachments: []convstate.Attachment{{
 			Placeholder: "[Image #1]",
 			Path:        "/tmp/layout.png",
 		}},
@@ -50,9 +50,9 @@ func TestHistoryNavigationDoesNotReplaceAttachmentDraft(t *testing.T) {
 
 func TestCancelImagePreparationInvalidatesStaleCompletion(t *testing.T) {
 	m := newTestBubbleModel(t, permission.ModeAsk, emptyTodoItems())
-	input := tuiconv.QueuedInput{
+	input := convstate.QueuedInput{
 		Text: "inspect screenshot",
-		Attachments: []tuiconv.Attachment{{
+		Attachments: []convstate.Attachment{{
 			Placeholder: "[Image #1]",
 			Path:        "/tmp/screenshot.png",
 		}},

@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	questiontool "github.com/phongsathornpt/protonman/internal/adapter/out/tool/question"
+	questiontool "github.com/phongsathornpt/protonman/internal/core/question"
 )
 
 func TestQuestionBridgePromptAndRespond(t *testing.T) {

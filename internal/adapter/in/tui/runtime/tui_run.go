@@ -10,9 +10,9 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	crashview "github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/crash"
-	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/projectconfig"
-	"github.com/phongsathornpt/protonman/internal/adapter/out/model"
+	"github.com/phongsathornpt/protonman/internal/core/appconfig"
 	tododomain "github.com/phongsathornpt/protonman/internal/feature/todo"
+	"github.com/phongsathornpt/protonman/pkg/proton-sdk/domain"
 )
 
 func (ui *BubbleTeaUI) Run(ctx context.Context) error {
@@ -38,7 +38,7 @@ func (ui *BubbleTeaUI) Run(ctx context.Context) error {
 	defer ui.bridge.Close()
 	defer ui.questionBridge.Close()
 
-	currentMessages := model.SnapshotMessages(ui.initialMessages)
+	currentMessages := domain.SnapshotMessages(ui.initialMessages)
 	agentRuntime := newAgentRuntimeState(ui.agentConfig, ui.hasAgentConfig)
 
 	for {
@@ -81,7 +81,7 @@ func (ui *BubbleTeaUI) Run(ctx context.Context) error {
 		bModel.readResolver = ui.readResolver
 		bModel.projectTrusted = ui.projectTrusted
 		bModel.projectConfigSources = append([]string(nil), ui.projectConfigSources...)
-		bModel.projectConfigProvenance = projectconfig.CloneProvenance(ui.projectConfigProvenance)
+		bModel.projectConfigProvenance = appconfig.CloneProvenance(ui.projectConfigProvenance)
 		if ui.hasRuntimeConfig {
 			bModel.runtimeConfig = ui.runtimeConfig
 		}

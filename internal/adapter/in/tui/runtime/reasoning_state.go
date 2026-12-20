@@ -2,7 +2,7 @@ package runtime
 
 import (
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/reasoningpolicy"
-	"github.com/phongsathornpt/protonman/internal/adapter/out/model"
+	"github.com/phongsathornpt/protonman/internal/core/modelcatalog"
 	"github.com/phongsathornpt/protonman/internal/core/modelprofile"
 	"github.com/phongsathornpt/protonman/pkg/proton-sdk/domain"
 )
@@ -60,10 +60,10 @@ func (m *bubbleModel) reconcileReasoningForActiveModel() bool {
 }
 
 func (m *bubbleModel) activeResolvedModelProfile() modelprofile.Resolved {
-	var remote *model.RemoteModel
+	var remote *modelcatalog.RemoteModel
 	if candidate, ok := m.activeRemoteModel(); ok {
 		copy := candidate
 		remote = &copy
 	}
-	return model.ResolveModelProfile(m.activeProvider, m.activeModel, remote)
+	return modelcatalog.ResolveModelProfile(m.activeProvider, m.activeModel, remote)
 }

@@ -20,25 +20,16 @@ type RemoteModel = modelcatalog.RemoteModel
 // ErrUnauthorized indicates that a remote provider rejected credentials (HTTP 401).
 var ErrUnauthorized = errors.New("authentication failed (401)")
 
-var openCodeInferenceFreeModels = []RemoteModel{
-	{ID: "big-pickle", Name: "Big Pickle", Provider: DefaultOpenCodeName},
-	{ID: "mimo-v2.5-free", Name: "MiMo V2.5 Free", Provider: DefaultOpenCodeName},
-	{ID: DefaultOpenCodeModel, Name: "Nemotron 3 Super Free", Provider: DefaultOpenCodeName},
-}
-
 // OpenCodeInferenceFreeModels returns a copy of the documented keyless chat
 // model seed. The Inference API does not expose a public /models contract, so
 // discovery must not probe that endpoint and turn a route mismatch into a 404.
 func OpenCodeInferenceFreeModels() []RemoteModel {
-	models := make([]RemoteModel, len(openCodeInferenceFreeModels))
-	copy(models, openCodeInferenceFreeModels)
-	return models
+	return modelcatalog.OpenCodeInferenceFreeModels()
 }
 
 // IsFreeModel reports whether a given model ID represents an OpenCode free-tier model.
 func IsFreeModel(id string) bool {
-	idLower := strings.ToLower(strings.TrimSpace(id))
-	return strings.HasSuffix(idLower, "-free") || idLower == "big-pickle"
+	return modelcatalog.IsFreeModel(id)
 }
 
 // FetchModelsOption configures provider model discovery.

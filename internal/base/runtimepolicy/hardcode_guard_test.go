@@ -31,10 +31,10 @@ func TestMutableProductLiteralsStayCentralized(t *testing.T) {
 		"~/.protonman/skills/":         "internal/platform/appdirs/dirs.go",
 		"~/.protonman/logs/mcp/":       "internal/platform/appdirs/dirs.go",
 		"todo.md":                      "internal/core/session/resources.go",
-		"https://protonman.dev/api/v1": "internal/adapter/out/model/provider_preset.go",
-		"https://opencode.ai/zen/v1":   "internal/adapter/out/model/provider_preset.go",
-		"https://api.openai.com/v1":    "internal/adapter/out/model/provider_preset.go",
-		"https://api.anthropic.com":    "internal/adapter/out/model/provider_preset.go",
+		"https://protonman.dev/api/v1": "internal/core/modelconfig/preset.go",
+		"https://opencode.ai/zen/v1":   "internal/core/modelconfig/preset.go",
+		"https://api.openai.com/v1":    "internal/core/modelconfig/preset.go",
+		"https://api.anthropic.com":    "internal/core/modelconfig/preset.go",
 	}
 
 	for _, dir := range []string{"cmd", "internal"} {
