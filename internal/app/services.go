@@ -3,11 +3,12 @@ package app
 import "github.com/phongsathornpt/protonman/internal/platform/appdirs"
 
 type Services struct {
-	Models       Models
-	Providers    Providers
-	Projects     Projects
-	UserSettings UserSettings
-	ModelFactory LanguageModelFactory
+	Models          Models
+	Providers       Providers
+	Projects        Projects
+	UserSettings    UserSettings
+	MCPIntegrations MCPIntegrations
+	ModelFactory    LanguageModelFactory
 }
 
 // SaveActiveSkills persists the active skills list to project configuration if a project root exists,

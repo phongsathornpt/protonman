@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	goruntime "runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -1042,6 +1043,12 @@ type mcpPaneView struct {
 	selected     int
 	scrollOffset int
 	expanded     string
+	adding       bool
+	addDraft     string
+	statusNote   string
+	errorNote    string
+	addServer    func(name, command string, args []string) error
+	deleteServer func(name string) error
 	refresh      func() mcppane.Snapshot
 }
 
@@ -1050,30 +1057,50 @@ func (*mcpPaneView) PresentationMode() panePresentationMode { return paneBelowCo
 
 func (m *bubbleModel) buildMCPSnapshot() mcppane.Snapshot {
 	snap := mcppane.Snapshot{Source: "active session registry"}
-	if m == nil || m.registry == nil {
+	if m == nil {
 		return snap
 	}
 	byServer := make(map[string][]mcppane.ToolEntry)
-	for _, def := range m.registry.Definitions() {
-		if def.Kind != tool.KindMCP {
-			continue
+	if m.registry != nil {
+		for _, def := range m.registry.Definitions() {
+			if def.Kind != tool.KindMCP {
+				continue
+			}
+			server, toolName := splitMCPToolName(def.Name)
+			safety := "potentially mutating"
+			switch def.Mutability {
+			case tool.MutabilityReadOnly:
+				safety = "read-only"
+			case tool.MutabilityMutating:
+				safety = "mutating"
+			}
+			byServer[server] = append(byServer[server], mcppane.ToolEntry{
+				Name:        toolName,
+				Description: def.Description,
+				Safety:      safety,
+			})
 		}
-		server, toolName := splitMCPToolName(def.Name)
-		safety := "potentially mutating"
-		switch def.Mutability {
-		case tool.MutabilityReadOnly:
-			safety = "read-only"
-		case tool.MutabilityMutating:
-			safety = "mutating"
-		}
-		byServer[server] = append(byServer[server], mcppane.ToolEntry{
-			Name:        toolName,
-			Description: def.Description,
-			Safety:      safety,
-		})
 	}
-	names := make([]string, 0, len(byServer))
+	savedByName := make(map[string]app.MCPIntegration)
+	if m.application.MCPIntegrations.Available() {
+		if saved, err := m.application.MCPIntegrations.Load(context.Background()); err == nil {
+			if len(saved) > 0 {
+				snap.Source = appdirs.UserConfigDisplay()
+			}
+			for _, item := range saved {
+				savedByName[item.Name] = item
+			}
+		}
+	}
+	nameSet := make(map[string]struct{}, len(byServer)+len(savedByName))
 	for name := range byServer {
+		nameSet[name] = struct{}{}
+	}
+	for name := range savedByName {
+		nameSet[name] = struct{}{}
+	}
+	names := make([]string, 0, len(nameSet))
+	for name := range nameSet {
 		names = append(names, name)
 	}
 	sort.Strings(names)
@@ -1081,10 +1108,21 @@ func (m *bubbleModel) buildMCPSnapshot() mcppane.Snapshot {
 	for _, name := range names {
 		tools := byServer[name]
 		sort.Slice(tools, func(i, j int) bool { return tools[i].Name < tools[j].Name })
+		status := "enabled"
+		cmdLine := ""
+		_, isSaved := savedByName[name]
+		if item, ok := savedByName[name]; ok {
+			cmdLine = strings.TrimSpace(item.Command + " " + strings.Join(item.Args, " "))
+		}
+		if len(tools) == 0 && isSaved {
+			status = "saved"
+		}
 		snap.Servers = append(snap.Servers, mcppane.Server{
-			Name:   name,
-			Status: "enabled",
-			Tools:  tools,
+			Name:    name,
+			Status:  status,
+			Command: cmdLine,
+			Saved:   isSaved,
+			Tools:   tools,
 		})
 	}
 	return snap
@@ -1099,10 +1137,56 @@ func splitMCPToolName(full string) (server, toolName string) {
 }
 
 func (v *mcpPaneView) Render(ctx paneRenderContext) string {
-	return renderWideSettingsCard(ctx, panecommon.ToneColor(panecommon.ToneAssistant), mcppane.RenderRows(v.snapshot, ctx.width, ctx.height, v.selected, v.scrollOffset, v.expanded))
+	snap := v.snapshot
+	snap.Adding = v.adding
+	snap.AddDraft = v.addDraft
+	snap.StatusNote = v.statusNote
+	snap.ErrorNote = v.errorNote
+	return renderWideSettingsCard(ctx, panecommon.ToneColor(panecommon.ToneAssistant), mcppane.RenderRows(snap, ctx.width, ctx.height, v.selected, v.scrollOffset, v.expanded))
 }
 
 func (v *mcpPaneView) HandlePaneKey(ctx paneRenderContext, message tea.KeyPressMsg) paneKeyResult {
+	if v.adding {
+		switch message.Code {
+		case tea.KeyEscape:
+			v.adding = false
+			v.addDraft = ""
+			v.errorNote = ""
+			return paneKeyResult{handled: true}
+		case tea.KeyEnter:
+			fields := strings.Fields(strings.TrimSpace(v.addDraft))
+			if len(fields) < 2 {
+				v.errorNote = "enter <name> <command> [args...]"
+				return paneKeyResult{handled: true}
+			}
+			if v.addServer != nil {
+				if err := v.addServer(fields[0], fields[1], fields[2:]); err != nil {
+					v.errorNote = err.Error()
+					return paneKeyResult{handled: true}
+				}
+			}
+			if v.refresh != nil {
+				v.snapshot = v.refresh()
+			}
+			v.adding = false
+			v.addDraft = ""
+			v.errorNote = ""
+			v.statusNote = "Saved MCP server " + fields[0] + " · restart session to connect"
+			return paneKeyResult{handled: true}
+		case tea.KeyBackspace:
+			if r := []rune(v.addDraft); len(r) > 0 {
+				v.addDraft = string(r[:len(r)-1])
+			}
+			return paneKeyResult{handled: true}
+		default:
+			if message.Text != "" {
+				v.addDraft += message.Text
+			} else if message.Code == tea.KeySpace {
+				v.addDraft += " "
+			}
+			return paneKeyResult{handled: true}
+		}
+	}
 	switch message.String() {
 	case "esc", "q":
 		return paneKeyResult{handled: true, action: paneAction{kind: paneActionClose, paneID: mcpViewID}}
@@ -1136,6 +1220,40 @@ func (v *mcpPaneView) HandlePaneKey(ctx paneRenderContext, message tea.KeyPressM
 			v.scrollOffset = 0
 		}
 		return paneKeyResult{handled: true}
+	case "a":
+		if v.addServer != nil {
+			v.adding = true
+			v.addDraft = ""
+			v.errorNote = ""
+			v.statusNote = ""
+		}
+		return paneKeyResult{handled: true}
+	case "d":
+		if len(v.snapshot.Servers) == 0 || v.deleteServer == nil {
+			return paneKeyResult{handled: true}
+		}
+		sel := min(max(0, v.selected), len(v.snapshot.Servers)-1)
+		target := v.snapshot.Servers[sel]
+		if !target.Saved {
+			v.errorNote = target.Name + " is not a saved user integration"
+			return paneKeyResult{handled: true}
+		}
+		if err := v.deleteServer(target.Name); err != nil {
+			v.errorNote = err.Error()
+			return paneKeyResult{handled: true}
+		}
+		if v.refresh != nil {
+			v.snapshot = v.refresh()
+		}
+		if v.selected >= len(v.snapshot.Servers) && len(v.snapshot.Servers) > 0 {
+			v.selected = len(v.snapshot.Servers) - 1
+		} else if len(v.snapshot.Servers) == 0 {
+			v.selected = 0
+			v.expanded = ""
+		}
+		v.errorNote = ""
+		v.statusNote = "Removed MCP server " + target.Name
+		return paneKeyResult{handled: true}
 	case "r":
 		if v.refresh != nil {
 			v.snapshot = v.refresh()
@@ -1158,9 +1276,42 @@ func (m *bubbleModel) openMCPPane() {
 		m.requestRelayout()
 		return
 	}
+	var addFn func(name, command string, args []string) error
+	var delFn func(name string) error
+	if m.application.MCPIntegrations.Available() {
+		addFn = func(name, command string, args []string) error {
+			existing, err := m.application.MCPIntegrations.Load(context.Background())
+			if err != nil {
+				return err
+			}
+			next := make([]app.MCPIntegration, 0, len(existing)+1)
+			for _, item := range existing {
+				if item.Name != name {
+					next = append(next, item)
+				}
+			}
+			next = append(next, app.MCPIntegration{Name: name, Command: command, Args: args})
+			return m.application.MCPIntegrations.Save(context.Background(), next)
+		}
+		delFn = func(name string) error {
+			existing, err := m.application.MCPIntegrations.Load(context.Background())
+			if err != nil {
+				return err
+			}
+			next := make([]app.MCPIntegration, 0, len(existing))
+			for _, item := range existing {
+				if item.Name != name {
+					next = append(next, item)
+				}
+			}
+			return m.application.MCPIntegrations.Save(context.Background(), next)
+		}
+	}
 	m.panes.bottom.push(&mcpPaneView{
-		snapshot: m.buildMCPSnapshot(),
-		refresh:  m.buildMCPSnapshot,
+		snapshot:     m.buildMCPSnapshot(),
+		addServer:    addFn,
+		deleteServer: delFn,
+		refresh:      m.buildMCPSnapshot,
 	})
 	m.requestRelayout()
 }
@@ -1179,6 +1330,7 @@ type permissionRulesPaneView struct {
 	selected     int
 	scrollOffset int
 	adding       bool
+	editingRule  *permission.Rule
 	addDraft     string
 	statusNote   string
 	errorNote    string
@@ -1227,6 +1379,7 @@ func (v *permissionRulesPaneView) Render(ctx paneRenderContext) string {
 		Selected:     v.selected,
 		ScrollOffset: v.scrollOffset,
 		Adding:       v.adding,
+		Editing:      v.editingRule != nil,
 		AddDraft:     v.addDraft,
 		StatusNote:   v.statusNote,
 		ErrorNote:    v.errorNote,
@@ -1239,6 +1392,7 @@ func (v *permissionRulesPaneView) HandlePaneKey(ctx paneRenderContext, message t
 		switch message.Code {
 		case tea.KeyEscape:
 			v.adding = false
+			v.editingRule = nil
 			v.addDraft = ""
 			v.errorNote = ""
 			return paneKeyResult{handled: true}
@@ -1248,8 +1402,16 @@ func (v *permissionRulesPaneView) HandlePaneKey(ctx paneRenderContext, message t
 				v.errorNote = err.Error()
 				return paneKeyResult{handled: true}
 			}
+			prev := v.editingRule
 			if v.addRule != nil {
 				if err := v.addRule(rule); err != nil {
+					v.errorNote = err.Error()
+					return paneKeyResult{handled: true}
+				}
+			}
+			// Fail-safe edit: remove the old rule only after saving the replacement succeeds.
+			if prev != nil && *prev != rule && v.deleteRule != nil {
+				if err := v.deleteRule(*prev); err != nil {
 					v.errorNote = err.Error()
 					return paneKeyResult{handled: true}
 				}
@@ -1257,10 +1419,15 @@ func (v *permissionRulesPaneView) HandlePaneKey(ctx paneRenderContext, message t
 			if v.refresh != nil {
 				v.rules = v.refresh()
 			}
+			verb := "Added"
+			if prev != nil {
+				verb = "Updated"
+			}
 			v.adding = false
+			v.editingRule = nil
 			v.addDraft = ""
 			v.errorNote = ""
-			v.statusNote = fmt.Sprintf("Added %s %s %s", rule.Action.String(), rule.Tool, rule.Pattern)
+			v.statusNote = fmt.Sprintf("%s %s %s %s", verb, rule.Action.String(), rule.Tool, rule.Pattern)
 			return paneKeyResult{handled: true}
 		case tea.KeyBackspace:
 			if r := []rune(v.addDraft); len(r) > 0 {
@@ -1313,7 +1480,27 @@ func (v *permissionRulesPaneView) HandlePaneKey(ctx paneRenderContext, message t
 		return paneKeyResult{handled: true}
 	case "a":
 		v.adding = true
+		v.editingRule = nil
 		v.addDraft = ""
+		v.errorNote = ""
+		v.statusNote = ""
+		return paneKeyResult{handled: true}
+	case "e":
+		if len(filtered) == 0 {
+			return paneKeyResult{handled: true}
+		}
+		sel := min(max(0, v.selected), len(filtered)-1)
+		target := filtered[sel]
+		pat := target.Pattern
+		if strings.TrimSpace(pat) == "" {
+			pat = "*"
+		}
+		if target.PatternMode == permission.PatternModeDomain {
+			pat = "domain:" + pat
+		}
+		v.adding = true
+		v.editingRule = &target
+		v.addDraft = string(target.Tool) + " " + pat
 		v.errorNote = ""
 		v.statusNote = ""
 		return paneKeyResult{handled: true}
@@ -1407,16 +1594,18 @@ func (m *bubbleModel) openPermissionRulesPane() {
 const diffViewID = "diff"
 
 type diffPaneView struct {
-	tab          diffpane.Tab
-	files        []diffpane.FileSummary
-	selected     int
-	scrollOffset int
-	commenting   bool
-	commentDraft string
-	statusNote   string
-	errorNote    string
-	loadTab      func(diffpane.Tab) ([]diffpane.FileSummary, error)
-	onComment    func(path, comment string)
+	tab           diffpane.Tab
+	files         []diffpane.FileSummary
+	selected      int
+	scrollOffset  int
+	expanded      bool
+	commenting    bool
+	commentDraft  string
+	statusNote    string
+	errorNote     string
+	loadTab       func(diffpane.Tab) ([]diffpane.FileSummary, error)
+	loadFullPatch func(path string) string
+	onComment     func(path, comment string)
 }
 
 func (*diffPaneView) ID() string                             { return diffViewID }
@@ -1618,6 +1807,21 @@ func (v *diffPaneView) HandlePaneKey(ctx paneRenderContext, message tea.KeyPress
 			v.commentDraft = ""
 		}
 		return paneKeyResult{handled: true}
+	case "enter":
+		if len(v.files) > 0 && v.tab == diffpane.TabWorkingTree && v.loadFullPatch != nil {
+			sel := min(max(0, v.selected), len(v.files)-1)
+			v.expanded = !v.expanded
+			v.scrollOffset = 0
+			if v.expanded {
+				if full := v.loadFullPatch(v.files[sel].Path); full != "" {
+					v.files[sel].Patch = full
+				}
+				v.statusNote = "Showing full diff for " + v.files[sel].Path + " (enter collapses)"
+			} else {
+				v.statusNote = ""
+			}
+		}
+		return paneKeyResult{handled: true}
 	}
 	return paneKeyResult{handled: true}
 }
@@ -1630,6 +1834,17 @@ func (m *bubbleModel) openDiffPane() {
 	}
 	pv := &diffPaneView{
 		loadTab: m.loadDiffTab,
+		loadFullPatch: func(path string) string {
+			raw, err := runReadOnlyGit(m.workDir, "diff", "--no-color", "-U3", "--", path)
+			if err != nil {
+				return ""
+			}
+			lines := strings.Split(strings.TrimSpace(raw), "\n")
+			if len(lines) > 160 {
+				lines = append(lines[:160], "… (diff truncated at 160 lines)")
+			}
+			return strings.Join(lines, "\n")
+		},
 		onComment: func(path, comment string) {
 			if m.panes.bottom != nil && m.panes.bottom.prompt() != nil {
 				m.panes.bottom.prompt().SetValue(fmt.Sprintf("Review feedback on %s: %s", path, comment))
@@ -1650,6 +1865,9 @@ type artifactPaneView struct {
 	selected     int
 	showPreview  bool
 	scrollOffset int
+	statusNote   string
+	errorNote    string
+	openEntry    func(relPath string) error
 }
 
 func (*artifactPaneView) ID() string                             { return artifactViewID }
@@ -1778,6 +1996,8 @@ func (v *artifactPaneView) Render(ctx paneRenderContext) string {
 		Selected:     v.selected,
 		ShowPreview:  v.showPreview,
 		ScrollOffset: v.scrollOffset,
+		StatusNote:   v.statusNote,
+		ErrorNote:    v.errorNote,
 	}))
 }
 
@@ -1795,10 +2015,23 @@ func (v *artifactPaneView) HandlePaneKey(ctx paneRenderContext, message tea.KeyP
 			v.selected++
 		}
 		return paneKeyResult{handled: true}
-	case "p", "enter":
+	case "p":
 		if len(v.entries) > 0 {
 			v.showPreview = !v.showPreview
 			v.scrollOffset = 0
+		}
+		return paneKeyResult{handled: true}
+	case "enter":
+		if len(v.entries) > 0 && v.openEntry != nil {
+			sel := min(max(0, v.selected), len(v.entries)-1)
+			entry := v.entries[sel]
+			if err := v.openEntry(entry.RelPath); err != nil {
+				v.errorNote = err.Error()
+				v.statusNote = ""
+			} else {
+				v.errorNote = ""
+				v.statusNote = "Opened " + entry.Name
+			}
 		}
 		return paneKeyResult{handled: true}
 	case "pgup":
@@ -1811,6 +2044,27 @@ func (v *artifactPaneView) HandlePaneKey(ctx paneRenderContext, message tea.KeyP
 	return paneKeyResult{handled: true}
 }
 
+func openArtifactFile(workDir, relPath string) error {
+	root, err := filepath.EvalSymlinks(filepath.Join(workDir, "artifacts"))
+	if err != nil {
+		return fmt.Errorf("artifacts directory unavailable: %w", err)
+	}
+	target, err := filepath.EvalSymlinks(filepath.Join(workDir, relPath))
+	if err != nil {
+		return fmt.Errorf("artifact unavailable: %w", err)
+	}
+	rel, err := filepath.Rel(root, target)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return fmt.Errorf("refusing to open path outside artifacts/")
+	}
+	opener := "xdg-open"
+	if goruntime.GOOS == "darwin" {
+		opener = "open"
+	}
+	cmd := exec.Command(opener, target)
+	return cmd.Start()
+}
+
 func (m *bubbleModel) openArtifactPane() {
 	if m.panes.bottom.has(artifactViewID) {
 		m.panes.bottom.remove(artifactViewID)
@@ -1821,6 +2075,9 @@ func (m *bubbleModel) openArtifactPane() {
 	m.panes.bottom.push(&artifactPaneView{
 		entries:     entries,
 		showPreview: len(entries) > 0,
+		openEntry: func(relPath string) error {
+			return openArtifactFile(m.workDir, relPath)
+		},
 	})
 	m.requestRelayout()
 }

@@ -180,6 +180,7 @@ func RenderRows(snap Snapshot) []string {
 		tuistyle.FocusStyle.Render("↑/↓") + tuistyle.MutedStyle.Render(" navigate  ") +
 		tuistyle.FocusStyle.Render("pgup/pgdn") + tuistyle.MutedStyle.Render(" scroll  ") +
 		tuistyle.FocusStyle.Render("c") + tuistyle.MutedStyle.Render(" comment  ") +
+		tuistyle.FocusStyle.Render("enter") + tuistyle.MutedStyle.Render(" full diff  ") +
 		tuistyle.FocusStyle.Render("esc") + tuistyle.MutedStyle.Render(" dismiss")
 	if snap.Width < 78 {
 		help = tuistyle.FocusStyle.Render("←/→") + tuistyle.MutedStyle.Render(" tab  ") +

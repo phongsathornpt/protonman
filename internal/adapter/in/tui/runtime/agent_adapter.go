@@ -1,7 +1,9 @@
 package runtime
 
 import (
+	"context"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/paneutil"
+	"strings"
 
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
@@ -91,8 +93,11 @@ type agentsPaneView struct {
 	selected     int
 	expandedID   string
 	scrollOffset int
+	messaging    bool
+	messageDraft string
 	statusNote   string
 	cancelAgent  func(id string) error
+	sendMessage  func(id, text string) tea.Cmd
 	refresh      func()
 }
 
@@ -108,10 +113,41 @@ func orderedAgentsList(snapshot []agent.AgentStatus) []agent.AgentStatus {
 }
 
 func (v *agentsPaneView) HandlePaneKey(ctx paneRenderContext, message tea.KeyPressMsg) paneKeyResult {
+	all := orderedAgentsList(ctx.agentSnapshot)
+	if v.messaging {
+		switch message.Code {
+		case tea.KeyEscape:
+			v.messaging = false
+			v.messageDraft = ""
+			return paneKeyResult{handled: true}
+		case tea.KeyEnter:
+			text := strings.TrimSpace(v.messageDraft)
+			var cmd tea.Cmd
+			if text != "" && len(all) > 0 && v.sendMessage != nil {
+				sel := min(max(0, v.selected), len(all)-1)
+				cmd = v.sendMessage(all[sel].ID, text)
+				v.statusNote = "message sent to " + all[sel].ID
+			}
+			v.messaging = false
+			v.messageDraft = ""
+			return paneKeyResult{handled: true, cmd: cmd}
+		case tea.KeyBackspace:
+			if r := []rune(v.messageDraft); len(r) > 0 {
+				v.messageDraft = string(r[:len(r)-1])
+			}
+			return paneKeyResult{handled: true}
+		default:
+			if message.Text != "" {
+				v.messageDraft += message.Text
+			} else if message.Code == tea.KeySpace {
+				v.messageDraft += " "
+			}
+			return paneKeyResult{handled: true}
+		}
+	}
 	if key.Matches(message, paneutil.Keys.Close) || message.String() == "q" {
 		return paneKeyResult{handled: true, action: paneAction{kind: paneActionClose, paneID: agentsViewID}}
 	}
-	all := orderedAgentsList(ctx.agentSnapshot)
 	switch message.String() {
 	case "up":
 		if v.selected > 0 {
@@ -164,11 +200,26 @@ func (v *agentsPaneView) HandlePaneKey(ctx paneRenderContext, message tea.KeyPre
 			}
 		}
 		return paneKeyResult{handled: true}
+	case "m":
+		if len(all) > 0 && v.sendMessage != nil {
+			v.messaging = true
+			v.messageDraft = ""
+			v.statusNote = ""
+		}
+		return paneKeyResult{handled: true}
 	}
 	return paneKeyResult{handled: true}
 }
 
 func (v *agentsPaneView) Render(ctx paneRenderContext) string {
+	statusNote := v.statusNote
+	if v.messaging {
+		target := "agent"
+		if all := orderedAgentsList(ctx.agentSnapshot); len(all) > 0 {
+			target = all[min(max(0, v.selected), len(all)-1)].ID
+		}
+		statusNote = "Message " + target + ": " + v.messageDraft + "█  (enter send · esc cancel)"
+	}
 	rows := agentpane.AgentRows(agentpane.AgentsSnapshot{
 		Width:            ctx.width,
 		Height:           ctx.height,
@@ -178,7 +229,7 @@ func (v *agentsPaneView) Render(ctx paneRenderContext) string {
 		Selected:         v.selected,
 		ExpandedID:       v.expandedID,
 		ScrollOffset:     v.scrollOffset,
-		StatusNote:       v.statusNote,
+		StatusNote:       statusNote,
 	})
 	if layoutModeForHeight(ctx.height) != layoutTiny {
 		help := ""
@@ -187,6 +238,7 @@ func (v *agentsPaneView) Render(ctx paneRenderContext) string {
 				tuistyle.FocusStyle.Render("↑/↓") + mutedStyle.Render(" navigate  ") +
 				tuistyle.FocusStyle.Render("enter") + mutedStyle.Render(" inspect  ") +
 				tuistyle.FocusStyle.Render("k") + mutedStyle.Render(" cancel  ") +
+				tuistyle.FocusStyle.Render("m") + mutedStyle.Render(" message  ") +
 				tuistyle.FocusStyle.Render("esc/q") + mutedStyle.Render(" back")
 		} else {
 			help = paneKeyboardHelp(ctx.width-4, "esc/q", "Go Back")
@@ -210,6 +262,12 @@ func (m *bubbleModel) openAgentsPane() tea.Cmd {
 		m.panes.bottom.push(&agentsPaneView{
 			cancelAgent: func(id string) error {
 				return m.agents.CancelAgent(id)
+			},
+			sendMessage: func(id, text string) tea.Cmd {
+				return func() tea.Msg {
+					_, _ = m.agents.SendMessage(context.Background(), id, text)
+					return nil
+				}
 			},
 			refresh: func() {
 				if m.agents.Available() {

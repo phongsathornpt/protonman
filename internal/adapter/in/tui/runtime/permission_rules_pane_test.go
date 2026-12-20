@@ -60,8 +60,22 @@ func TestPermissionRulesPaneAddDeleteAndTabs(t *testing.T) {
 		t.Fatalf("expected empty deny tab:\n%s", denyView)
 	}
 
-	// Switch back to allow tab and delete the added rule.
+	// Switch back to allow tab, edit the added rule, then delete it.
 	pv.HandlePaneKey(newPaneRenderContext(m), tea.KeyPressMsg{Code: tea.KeyRight})
+	pv.HandlePaneKey(newPaneRenderContext(m), tea.KeyPressMsg{Text: "e", Code: 'e'})
+	if !pv.adding || pv.editingRule == nil {
+		t.Fatal("expected e to enter inline edit mode")
+	}
+	pv.addDraft = "read go.mod"
+	pv.HandlePaneKey(newPaneRenderContext(m), tea.KeyPressMsg{Code: tea.KeyEnter})
+	if pv.errorNote != "" {
+		t.Fatalf("unexpected error editing rule: %s", pv.errorNote)
+	}
+	rules := m.currentPermissionRules()
+	if len(rules) != 1 || rules[0].Tool != permission.ToolRead || rules[0].Pattern != "go.mod" {
+		t.Fatalf("rules after edit = %+v, want [allow read go.mod]", rules)
+	}
+
 	pv.HandlePaneKey(newPaneRenderContext(m), tea.KeyPressMsg{Text: "d", Code: 'd'})
 	if got := len(m.currentPermissionRules()); got != 0 {
 		t.Fatalf("remaining rules = %d, want 0", got)

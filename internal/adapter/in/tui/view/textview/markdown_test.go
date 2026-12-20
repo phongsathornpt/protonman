@@ -90,3 +90,21 @@ func TestInlineEmphasisDropsAsterisks(t *testing.T) {
 		}
 	}
 }
+
+func TestUnorderedListRendersBulletGlyph(t *testing.T) {
+	state := MarkdownState{}
+	lines := RenderMarkdownLine("- first item", 80, &state)
+	if len(lines) != 1 {
+		t.Fatalf("bullet render lines = %#v", lines)
+	}
+	if got := ansi.Strip(lines[0]); got != "• first item" {
+		t.Fatalf("bullet render = %q, want %q", got, "• first item")
+	}
+	wrapped := RenderMarkdownLine("- "+strings.Repeat("word ", 40), 40, &state)
+	if len(wrapped) < 2 {
+		t.Fatalf("expected wrapped bullet list, got %#v", wrapped)
+	}
+	if got := ansi.Strip(wrapped[1]); !strings.HasPrefix(got, "  ") {
+		t.Fatalf("continuation indent = %q, want two spaces", got)
+	}
+}

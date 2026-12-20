@@ -50,7 +50,11 @@ func (s *HistoryState) buildCommittedCache() {
 		// separator so the loop below re-emits it exactly once.
 		truncLine := len(s.cachedRender)
 		if start < len(s.cachedCells) {
-			truncLine = s.cachedCells[start].startLine - 1
+			if start > 0 && needsCellSeparator(s.committed[start-1], s.committed[start]) {
+				truncLine = s.cachedCells[start].startLine - 1
+			} else {
+				truncLine = s.cachedCells[start].startLine
+			}
 		}
 		if truncLine < 0 || truncLine > len(s.cachedRender) {
 			start = 0
@@ -81,7 +85,7 @@ func (s *HistoryState) buildCommittedCache() {
 				groupEnd++
 			}
 		}
-		if index > 0 {
+		if index > 0 && needsCellSeparator(s.committed[index-1], cell) {
 			render = append(render, "")
 			anchors = append(anchors, ScrollAnchor{cell: cell, cellIndex: index, line: 0, valid: true})
 		}
@@ -682,4 +686,30 @@ func (s *HistoryState) committedRawText() string {
 	s.rawTextValid = true
 	s.invalidateAlternateRenderCache()
 	return s.cachedRawText
+}
+
+// cellVisualGroup classifies transcript cells into visual rhythm groups.
+// Adjacent cells in the same activity or agent group render without a blank
+// separator so tool telemetry stays dense; other boundaries keep breathing room.
+func cellVisualGroup(cell HistoryCell) string {
+	switch c := cell.(type) {
+	case *ReasoningCell:
+		return "activity"
+	case *ExecCell, *PatchCell:
+		return "activity"
+	case *AgentRunCell:
+		return "agent"
+	case *ToolCell:
+		if c != nil && strings.EqualFold(strings.TrimSpace(c.Name), "todo") {
+			return ""
+		}
+		return "activity"
+	default:
+		return ""
+	}
+}
+
+func needsCellSeparator(previous, current HistoryCell) bool {
+	pg, cg := cellVisualGroup(previous), cellVisualGroup(current)
+	return pg == "" || pg != cg
 }

@@ -113,3 +113,32 @@ func TestMCPPaneEmptyStateAndNarrowWidth(t *testing.T) {
 		t.Fatalf("Render mutated selected to %d, want 99", pv.selected)
 	}
 }
+
+func TestMCPPaneAddAndDeletePersistsViaIntegrationsPort(t *testing.T) {
+	m := newTestBubbleModel(t, permission.ModeAsk, emptyTodoItems())
+	attachTestApplication(t, m)
+	m.resize(120, 36)
+	m.openMCPPane()
+
+	pv := m.panes.bottom.top().(*mcpPaneView)
+	ctx := newPaneRenderContext(m)
+	pv.HandlePaneKey(ctx, tea.KeyPressMsg{Text: "a", Code: 'a'})
+	for _, r := range "docs npx -y mcp-docs" {
+		pv.HandlePaneKey(ctx, tea.KeyPressMsg{Text: string(r), Code: r})
+	}
+	pv.HandlePaneKey(ctx, tea.KeyPressMsg{Code: tea.KeyEnter})
+	if pv.errorNote != "" {
+		t.Fatalf("unexpected add error: %s", pv.errorNote)
+	}
+	if len(pv.snapshot.Servers) != 1 || pv.snapshot.Servers[0].Name != "docs" || pv.snapshot.Servers[0].Status != "saved" {
+		t.Fatalf("saved servers = %+v, want [docs saved]", pv.snapshot.Servers)
+	}
+
+	pv.HandlePaneKey(ctx, tea.KeyPressMsg{Text: "d", Code: 'd'})
+	if pv.errorNote != "" {
+		t.Fatalf("unexpected delete error: %s", pv.errorNote)
+	}
+	if len(pv.snapshot.Servers) != 0 {
+		t.Fatalf("expected 0 servers after delete, got %+v", pv.snapshot.Servers)
+	}
+}

@@ -82,10 +82,11 @@ func attachTestApplication(t testing.TB, m *bubbleModel) {
 	t.Helper()
 	home := t.TempDir()
 	m.application = app.Services{
-		Models:       app.NewModels(model.Catalog{}),
-		Providers:    app.NewProviders(testProviderRepository{fallbackHome: home}),
-		Projects:     app.NewProjects(config.ProjectSettingsStore{}, project.Lifecycle{}),
-		UserSettings: app.NewUserSettings(testUserSettingsStore{fallbackHome: home}),
-		ModelFactory: model.Factory{},
+		Models:          app.NewModels(model.Catalog{}),
+		Providers:       app.NewProviders(testProviderRepository{fallbackHome: home}),
+		Projects:        app.NewProjects(config.ProjectSettingsStore{}, project.Lifecycle{}),
+		UserSettings:    app.NewUserSettings(testUserSettingsStore{fallbackHome: home}),
+		MCPIntegrations: app.NewMCPIntegrations(config.NewUserMCPIntegrationsStore(home)),
+		ModelFactory:    model.Factory{},
 	}
 }
