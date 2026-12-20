@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	panecommon "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/pane/common"
 	tuistyle "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/style"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/textview"
 )
@@ -28,26 +29,15 @@ type Snapshot struct {
 	ErrorNote    string
 }
 
-func joinArtifactHeader(left, right string, width int) string {
-	if right == "" {
-		return textview.TruncateEllipsis(left, width)
-	}
-	gap := width - textview.Width(left) - textview.Width(right)
-	if gap < 2 {
-		return textview.TruncateEllipsis(left, width)
-	}
-	return left + strings.Repeat(" ", gap) + right
-}
-
 func RenderRows(snap Snapshot) []string {
-	contentWidth := max(1, snap.Width-4)
+	contentWidth := panecommon.WideContentWidth(snap.Width)
 	right := "0 files"
 	if len(snap.Entries) == 1 {
 		right = "1 file · review before accepting"
 	} else if len(snap.Entries) > 1 {
 		right = fmt.Sprintf("%d files · review before accepting", len(snap.Entries))
 	}
-	titleRow := joinArtifactHeader(tuistyle.PaneTitleStyle.Render("Generated files"), tuistyle.MutedStyle.Render(right), contentWidth)
+	titleRow := panecommon.JoinLeftRight(tuistyle.PaneTitleStyle.Render("Generated files"), tuistyle.MutedStyle.Render(right), contentWidth)
 
 	var body []string
 	if len(snap.Entries) == 0 {

@@ -6,7 +6,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/execview"
 	tuistyle "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/style"
 )
 
@@ -104,7 +103,7 @@ func (c *ReasoningCell) summaryLabel() string {
 	duration := c.elapsedDuration()
 	durationStr := ""
 	if duration > 0 {
-		durationStr = execview.FormatDuration(duration)
+		durationStr = formatDuration(duration)
 	}
 	var parts []string
 	if durationStr != "" {
@@ -187,7 +186,7 @@ func (c *ReasoningCell) streamingParts(width int, icons tuistyle.IconSet) (heade
 	cache := &c.renderCache
 	durationStr := ""
 	if duration := c.elapsedDuration(); duration > 0 {
-		durationStr = " (" + execview.FormatDuration(duration) + ")"
+		durationStr = " (" + formatDuration(duration) + ")"
 	}
 	headerKey := strconv.Itoa(width) + "|" + icons.Thought + "|" + durationStr + "|" + c.Spinner
 	if cache.headerKey != headerKey || cache.width != width {

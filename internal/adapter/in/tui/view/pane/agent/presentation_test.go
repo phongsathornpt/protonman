@@ -15,6 +15,7 @@ func TestAgentRowsShowsDependencyLineage(t *testing.T) {
 		Height:           30,
 		SubagentsEnabled: true,
 		Now:              time.Now(),
+		DefaultActivity:  map[string]string{"strength-3": "W8"},
 		Retained: []featureagent.AgentStatus{{
 			ID: "strength-3", Profile: featureagent.ProfileStrength, Task: "apply fix",
 			DependsOn: []string{"agility-1", "intelligence-2"}, State: featureagent.StateQueued,
@@ -38,7 +39,8 @@ func TestAgentRowsShowsIntegratedCompletedResult(t *testing.T) {
 			State: featureagent.StateCompleted, StartTime: now.Add(-time.Second),
 			StartedAt: now.Add(-time.Second), FinishedAt: now,
 		}},
-		Activity: map[string]string{"agility-1": "Integrated"},
+		Activity:        map[string]string{"agility-1": "Integrated"},
+		IntegratedLabel: "Integrated",
 	})
 	joined := strings.Join(rows, "\n")
 	if !strings.Contains(joined, "Integrated") {
@@ -68,6 +70,7 @@ func TestAgentRowsTruncatesOverlongIdentifier(t *testing.T) {
 func TestAgentRowsIncludesStatusLegend(t *testing.T) {
 	rows := AgentRows(AgentsSnapshot{
 		Width: 80, Height: 30, SubagentsEnabled: true, Now: time.Now(),
+		StatusLegend: "W8 queued · Ready done",
 		Retained: []featureagent.AgentStatus{{
 			ID: "agility-1", Profile: featureagent.ProfileAgility, Task: "inspect",
 			State: featureagent.StateRunning, StartTime: time.Now(),

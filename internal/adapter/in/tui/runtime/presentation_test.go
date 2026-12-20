@@ -11,9 +11,9 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	tuiconv "github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/conversation"
 	crashview "github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/crash"
+	execview "github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/execparse"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/transcriptutil"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/state/runtimeui"
-	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/execview"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/textview"
 	"github.com/phongsathornpt/protonman/internal/adapter/out/model"
 	"github.com/phongsathornpt/protonman/internal/core/permission"
@@ -447,6 +447,7 @@ func TestExecCellGenericSemanticLayout(t *testing.T) {
 	}{{name: "python pytest", cell: ExecCell{Command: "python3 -m pytest", Stdout: "84 passed, 2 skipped in 1.80s\n", ExitCode: &exit0, Duration: 1800 * time.Millisecond}, want: []string{"✓ Python pytest", "84 passed · 2 skipped", "1.8s"}}, {name: "node test failure", cell: ExecCell{Command: "node --test", Stdout: "# pass 18\n# fail 1\nFAIL test/router.test.js\n", ExitCode: &exit1, Duration: 350 * time.Millisecond}, want: []string{"× Node test", "18 passed · 1 failed", "350ms", "FAIL test/router.test.js"}}, {name: "python eval", cell: ExecCell{Command: `python3 -c "print(1)"`, ExitCode: &exit0, Duration: 38 * time.Millisecond}, want: []string{"✓ Python eval", "38ms"}}, {name: "node check", cell: ExecCell{Command: "node --check src/index.js", ExitCode: &exit0, Duration: 42 * time.Millisecond}, want: []string{"✓ Node check src/index.js", "valid syntax", "42ms"}}}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			tc.cell.Presentation = presentExecCell(tc.cell.Command, tc.cell.Stdout, tc.cell.Stderr, tc.cell.Body)
 			rendered := ansi.Strip(strings.Join(tc.cell.RenderWidth(60), "\n"))
 			for _, want := range tc.want {
 				if !strings.Contains(rendered, want) {
@@ -476,6 +477,7 @@ func TestExecCellSemanticFamilyHeaders(t *testing.T) {
 	}{{name: "git status", cell: ExecCell{Command: "git status --short", Stdout: " M a.go\n?? b.go\n", ExitCode: &exit0}, want: []string{"Git status --short", "1 changed file", "1 untracked"}, unwanted: []string{"$ git", "exit 0"}}, {name: "go test", cell: ExecCell{Command: "go test ./...", Stdout: "ok  example/a 0.1s\n?   example/b [no test files]\n", ExitCode: &exit0, Duration: 1800 * time.Millisecond}, want: []string{"Go test ./...", "1 package passed", "1 no tests", "1.8s"}, unwanted: []string{"$ go", "exit 0", "example/a"}}, {name: "bun test", cell: ExecCell{Command: "bun test", Stdout: "12 pass\n0 fail\n", ExitCode: &exit0}, want: []string{"Bun test", "12 passed"}, unwanted: []string{"$ bun", "exit 0"}}, {name: "node test", cell: ExecCell{Command: "node --test", Stdout: "# pass 9\n# fail 0\n", ExitCode: &exit0}, want: []string{"Node test", "9 passed"}, unwanted: []string{"$ node", "exit 0"}}, {name: "vite build", cell: ExecCell{Command: "vite build", Stdout: "✓ 42 modules transformed.\ndist/assets/app.js  80 kB\n", ExitCode: &exit0}, want: []string{"Vite build", "42 modules", "dist/assets/app.js"}, unwanted: []string{"$ vite", "exit 0"}}, {name: "next build", cell: ExecCell{Command: "next build", Stdout: "▲ Next.js 16.0.0\n○ /\nƒ /dashboard\n", ExitCode: &exit0}, want: []string{"Next build", "2 routes", "/dashboard"}, unwanted: []string{"$ next", "exit 0"}}}
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
+			tt.cell.Presentation = presentExecCell(tt.cell.Command, tt.cell.Stdout, tt.cell.Stderr, tt.cell.Body)
 			rendered := ansi.Strip(strings.Join(tt.cell.RenderWidth(100), "\n"))
 			for _, want := range tt.want {
 				if !strings.Contains(rendered, want) {
@@ -670,6 +672,7 @@ func TestExecCellSemanticEcosystemLayouts(t *testing.T) {
 	}{{"cargo", ExecCell{Command: "cargo test", Stdout: "test result: ok. 12 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out\n", ExitCode: &exit0, Duration: 4200 * time.Millisecond}, []string{"✓ Cargo test", "12 passed · 1 ignored", "4.2s"}}, {"make", ExecCell{Command: "make build", ExitCode: &exit0, Duration: 1100 * time.Millisecond}, []string{"✓ Make build", "completed", "1.1s"}}, {"docker", ExecCell{Command: "docker compose up -d", Stdout: "Container api Started\nContainer db Started\n", ExitCode: &exit0, Duration: 2800 * time.Millisecond}, []string{"✓ Docker compose up", "2 services running", "2.8s"}}, {"maven", ExecCell{Command: "mvn test", Stdout: "Tests run: 10, Failures: 0, Errors: 0, Skipped: 1\n", ExitCode: &exit0, Duration: 5400 * time.Millisecond}, []string{"✓ Maven test", "9 passed · 1 skipped", "5.4s"}}, {"phpunit", ExecCell{Command: "vendor/bin/phpunit", Stdout: "OK (92 tests, 120 assertions)\n", ExitCode: &exit0, Duration: 1400 * time.Millisecond}, []string{"✓ PHPUnit", "92 passed", "1.4s"}}, {"rspec", ExecCell{Command: "bundle exec rspec", Stdout: "48 examples, 0 failures\n", ExitCode: &exit0, Duration: 780 * time.Millisecond}, []string{"✓ RSpec", "48 examples · 0 failures", "780ms"}}, {"dotnet", ExecCell{Command: "dotnet test", Stdout: "Passed! - Failed: 0, Passed: 126, Skipped: 2, Total: 128\n", ExitCode: &exit0, Duration: 3700 * time.Millisecond}, []string{"✓ Dotnet test", "126 passed · 2 skipped", "3.7s"}}, {"terraform", ExecCell{Command: "terraform plan", Stdout: "Plan: 3 to add, 1 to change, 0 to destroy.\n", ExitCode: &exit0, Duration: 920 * time.Millisecond}, []string{"✓ Terraform plan", "+3 ~1 -0", "920ms"}}, {"kubectl", ExecCell{Command: "kubectl get pods", Stdout: "NAME READY STATUS\na 1/1 Running\nb 1/1 Running\n", ExitCode: &exit0, Duration: 84 * time.Millisecond}, []string{"✓ Kubectl get pods", "2 resources", "84ms", "NAME READY STATUS"}}}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			tc.cell.Presentation = presentExecCell(tc.cell.Command, tc.cell.Stdout, tc.cell.Stderr, tc.cell.Body)
 			rendered := ansi.Strip(strings.Join(tc.cell.RenderWidth(90), "\n"))
 			for _, want := range tc.want {
 				if !strings.Contains(rendered, want) {

@@ -31,6 +31,27 @@ func TestActivityForStateUsesDotaPresentationVocabulary(t *testing.T) {
 	}
 }
 
+func testTargetExtractor(name string, _ tool.Kind, args json.RawMessage) (string, tool.Kind) {
+	var m map[string]any
+	_ = json.Unmarshal(args, &m)
+	switch name {
+	case "read":
+		t, _ := m["path"].(string)
+		return t, tool.KindRead
+	case "grep":
+		t, _ := m["pattern"].(string)
+		return t, tool.KindGrep
+	case "edit":
+		t, _ := m["file_path"].(string)
+		return t, tool.KindEdit
+	case "bash":
+		t, _ := m["command"].(string)
+		return t, tool.KindBash
+	default:
+		return "", tool.Kind("")
+	}
+}
+
 func TestActivityFromEventProjectsToolSemantics(t *testing.T) {
 	call := func(name, args string) *tool.Call {
 		c, err := tool.NewCall("call-1", name, json.RawMessage(args))
@@ -57,7 +78,7 @@ func TestActivityFromEventProjectsToolSemantics(t *testing.T) {
 		{agent.Event{Kind: agent.EventAgentFailed, Profile: agent.ProfileAgility, Err: context.Canceled}, ActivityRetreating},
 	}
 	for _, tc := range cases {
-		if got := ActivityFromEvent(tc.event).Intent; got != tc.want {
+		if got := ActivityFromEvent(tc.event, testTargetExtractor).Intent; got != tc.want {
 			t.Fatalf("event %s activity=%q, want %q", tc.event.Kind, got, tc.want)
 		}
 	}

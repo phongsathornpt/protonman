@@ -6,6 +6,7 @@ import runtimeui "github.com/phongsathornpt/protonman/internal/adapter/in/tui/ru
 type BubbleTeaUI = runtimeui.BubbleTeaUI
 type BubbleTeaOption = runtimeui.BubbleTeaOption
 type TodoHandlerFactory = runtimeui.TodoHandlerFactory
+type ReadResolver = runtimeui.ReadResolver
 
 var NewBubbleTea = runtimeui.NewBubbleTea
 var WithApplicationServices = runtimeui.WithApplicationServices
@@ -13,6 +14,7 @@ var WithBubbleTeaRunner = runtimeui.WithBubbleTeaRunner
 var WithModelConfig = runtimeui.WithModelConfig
 var WithSkills = runtimeui.WithSkills
 var WithWorkDir = runtimeui.WithWorkDir
+var WithReadResolver = runtimeui.WithReadResolver
 var WithInitialMessages = runtimeui.WithInitialMessages
 var WithActiveGoal = runtimeui.WithActiveGoal
 var WithLowConcurrencyMode = runtimeui.WithLowConcurrencyMode

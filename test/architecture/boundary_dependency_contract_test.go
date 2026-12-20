@@ -8,10 +8,10 @@ func TestInboundAdaptersUseApplicationConversationBoundary(t *testing.T) {
 		modulePath + "/internal/adapter/in/acp",
 		modulePath + "/internal/adapter/in/headless",
 		modulePath + "/internal/adapter/in/tui",
-		modulePath + "/internal/adapter/in/tui/runtime",
 	} {
 		assertPackageNoImportPrefixes(t, packages, adapter, []string{modulePath + "/internal/engine/turn"})
 	}
+	assertNoImportPrefixes(t, packages, modulePath+"/internal/adapter/in/tui", []string{modulePath + "/internal/engine/turn"})
 }
 
 func TestBuiltinToolsDoNotDependOnFeatureSubsystems(t *testing.T) {
@@ -35,20 +35,10 @@ func TestSessionDomainDoesNotOwnFilesystemPersistence(t *testing.T) {
 
 func TestTUIDoesNotDependOnSessionPersistenceDomain(t *testing.T) {
 	packages := listPackages(t)
-	for _, pkgPath := range []string{
-		modulePath + "/internal/adapter/in/tui",
-		modulePath + "/internal/adapter/in/tui/runtime",
-	} {
-		assertPackageNoImportPrefixes(t, packages, pkgPath, []string{modulePath + "/internal/core/session"})
-	}
+	assertNoImportPrefixes(t, packages, modulePath+"/internal/adapter/in/tui", []string{modulePath + "/internal/core/session"})
 }
 
 func TestTUIDoesNotDependOnProjectDirectly(t *testing.T) {
 	packages := listPackages(t)
-	for _, pkgPath := range []string{
-		modulePath + "/internal/adapter/in/tui",
-		modulePath + "/internal/adapter/in/tui/runtime",
-	} {
-		assertPackageNoImportPrefixes(t, packages, pkgPath, []string{modulePath + "/internal/feature/project"})
-	}
+	assertNoImportPrefixes(t, packages, modulePath+"/internal/adapter/in/tui", []string{modulePath + "/internal/feature/project"})
 }

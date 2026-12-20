@@ -78,6 +78,7 @@ func (ui *BubbleTeaUI) Run(ctx context.Context) error {
 		bModel.sessionID = ui.sessionID
 		bModel.sessions = ui.sessions
 		bModel.workspaceKey = ui.workspaceKey
+		bModel.readResolver = ui.readResolver
 		bModel.projectTrusted = ui.projectTrusted
 		bModel.projectConfigSources = append([]string(nil), ui.projectConfigSources...)
 		bModel.projectConfigProvenance = projectconfig.CloneProvenance(ui.projectConfigProvenance)

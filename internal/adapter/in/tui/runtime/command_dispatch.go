@@ -11,7 +11,6 @@ import (
 	providerdomain "github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/provider"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/transientnotice"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/state/runtimeui"
-	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/slashview"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/textview"
 	"github.com/phongsathornpt/protonman/internal/adapter/out/model"
 	"github.com/phongsathornpt/protonman/internal/app"
@@ -186,7 +185,7 @@ func (m *bubbleModel) isSkillCommand(name string) bool {
 	if m == nil || m.skills == nil {
 		return false
 	}
-	name = slashview.CanonicalName(name)
+	name = cmdpolicy.CanonicalName(name)
 	if cmdpolicy.Classify("/" + name).IsKnown() {
 		return false
 	}

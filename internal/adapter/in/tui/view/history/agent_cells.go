@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"charm.land/lipgloss/v2"
-	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/execview"
 	tuistyle "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/style"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/textview"
 	"github.com/phongsathornpt/protonman/internal/feature/agent"
@@ -85,7 +84,7 @@ func (c AgentRunCell) RenderWidth(width int) []string {
 	indicator, style := c.statePresentation()
 	durationText := ""
 	if duration := c.duration(); duration > 0 {
-		durationText = tuistyle.GlyphSep + execview.FormatDuration(duration)
+		durationText = tuistyle.GlyphSep + formatDuration(duration)
 	}
 	icons := tuistyle.OrUnicodeIcons(c.Icons)
 	foldIcon := icons.FoldCollapsed

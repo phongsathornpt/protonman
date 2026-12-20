@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"charm.land/lipgloss/v2"
+	panecommon "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/pane/common"
 	tuistyle "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/style"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/textview"
 )
@@ -56,17 +57,6 @@ func formatToolPreview(tools []ToolEntry) string {
 	return out
 }
 
-func headerLine(left, right string, width int) string {
-	if right == "" {
-		return textview.TruncateEllipsis(left, width)
-	}
-	gap := width - textview.Width(left) - textview.Width(right)
-	if gap < 2 {
-		return textview.TruncateEllipsis(left, width)
-	}
-	return left + strings.Repeat(" ", gap) + right
-}
-
 func safetyStyle(label string) lipgloss.Style {
 	switch label {
 	case "read-only":
@@ -79,7 +69,7 @@ func safetyStyle(label string) lipgloss.Style {
 }
 
 func RenderRows(snap Snapshot, width, height, selected, scrollOffset int, expanded string) []string {
-	contentWidth := max(1, width-4)
+	contentWidth := panecommon.WideContentWidth(width)
 	totalTools := TotalTools(snap)
 	connected := 0
 	for _, srv := range snap.Servers {
@@ -94,7 +84,7 @@ func RenderRows(snap Snapshot, width, height, selected, scrollOffset int, expand
 	if len(snap.Servers) == 0 {
 		statusRight = "0 connected"
 	}
-	titleRow := headerLine(tuistyle.PaneTitleStyle.Render("MCP servers"), tuistyle.MutedStyle.Render(statusRight), contentWidth)
+	titleRow := panecommon.JoinLeftRight(tuistyle.PaneTitleStyle.Render("MCP servers"), tuistyle.MutedStyle.Render(statusRight), contentWidth)
 
 	source := strings.TrimSpace(snap.Source)
 	if source == "" {
@@ -143,9 +133,9 @@ func RenderRows(snap Snapshot, width, height, selected, scrollOffset int, expand
 				previewBudget := max(8, contentWidth-textview.Width(left)-textview.Width(right)-4)
 				preview := textview.TruncateEllipsis(previewText, previewBudget)
 				leftWithPreview := left + "  " + tuistyle.MutedStyle.Render(preview)
-				body = append(body, headerLine(leftWithPreview, right, contentWidth))
+				body = append(body, panecommon.JoinLeftRight(leftWithPreview, right, contentWidth))
 			} else {
-				body = append(body, headerLine(left, right, contentWidth))
+				body = append(body, panecommon.JoinLeftRight(left, right, contentWidth))
 			}
 
 			if expanded != "" && expanded == srv.Name && len(srv.Tools) > 0 {

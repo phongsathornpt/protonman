@@ -2,14 +2,17 @@ package agentui
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 
-	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/toolview"
 	agentprofile "github.com/phongsathornpt/protonman/internal/core/agentprofile"
 	"github.com/phongsathornpt/protonman/internal/core/tool"
 	"github.com/phongsathornpt/protonman/internal/feature/agent"
 )
+
+// TargetExtractor extracts a human-readable target and resolved tool kind from raw tool arguments.
+type TargetExtractor func(name string, kind tool.Kind, args json.RawMessage) (string, tool.Kind)
 
 type ActivityIntent string
 
@@ -87,7 +90,7 @@ func ActivityForState(profile agent.Profile, state agent.State) Activity {
 	return activity(intent, "", "", "")
 }
 
-func ActivityFromEvent(ev agent.Event) Activity {
+func ActivityFromEvent(ev agent.Event, extract TargetExtractor) Activity {
 	switch ev.Kind {
 	case agent.EventAgentQueued:
 		return activity(ActivityWaiting, "", "", "")
@@ -114,7 +117,11 @@ func ActivityFromEvent(ev agent.Event) Activity {
 	if ev.Call == nil {
 		return activity(defaultIntent(ev.Profile), "", "", "")
 	}
-	target, kind := toolview.ExtractTarget(ev.Call.Name, "", ev.Call.Arguments)
+	var target string
+	var kind tool.Kind
+	if extract != nil {
+		target, kind = extract(ev.Call.Name, "", ev.Call.Arguments)
+	}
 	return activity(intentForTool(kind, target, ev.Profile), ev.Call.Name, kind, target)
 }
 

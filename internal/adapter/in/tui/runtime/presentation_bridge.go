@@ -6,8 +6,10 @@ import (
 
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/diagnostic"
+	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/execparse"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/paneutil"
-	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/diagnostic"
+	tuihistory "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/history"
 	panecommon "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/pane/common"
 	tuipresentation "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/presentation"
 	tuistyle "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/style"
@@ -176,6 +178,34 @@ const (
 
 func ClassifyOpenCodeError(err error, activeProvider, activeModel string) ClassifiedError {
 	return diagnostic.Classify(err, activeProvider, activeModel)
+}
+
+func errorCellFromDiagnostic(classified ClassifiedError) *tuihistory.ErrorCell {
+	return &tuihistory.ErrorCell{
+		ErrorKind:      string(classified.Kind),
+		ErrorCodeLabel: diagnostic.UserCode(classified.Kind),
+		ShowInlineText: classified.Kind == ErrorKindRateLimit,
+		Title:          classified.Title,
+		Badge:          classified.Badge,
+		Text:           classified.Message,
+		Suggestions:    classified.Suggestions,
+		RawDetails:     classified.RawDetails,
+		Retryable:      classified.Retryable,
+	}
+}
+
+func presentExecCell(command, stdout, stderr, body string) *tuihistory.ExecPresentation {
+	if stdout == "" && stderr == "" {
+		stdout = body
+	}
+	p := execparse.Present(command, stdout, stderr)
+	return &tuihistory.ExecPresentation{
+		Title:          p.Title,
+		Summary:        p.Summary,
+		SuccessSummary: p.SuccessSummary,
+		Details:        p.Details,
+		SuppressRaw:    p.SuppressRaw,
+	}
 }
 
 type terminalLayoutMode = panecommon.LayoutMode

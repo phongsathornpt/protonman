@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/diagnostic"
 	tuistyle "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/style"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/textview"
 	"github.com/phongsathornpt/protonman/internal/core/tool"
@@ -33,17 +32,20 @@ func (c MemoryActivityCell) RawLines() []string {
 }
 func (c MemoryActivityCell) LineCount() int { return len(c.RawLines()) }
 
-// ErrorCell renders a failed operation or classified OpenCode error.
+// ErrorCell renders a failed operation or classified error diagnostic.
 type ErrorCell struct {
-	Title       string
-	Target      string
-	Text        string
-	Code        tool.ErrorCode
-	ErrorKind   diagnostic.Kind
-	Badge       string
-	Suggestions []string
-	RawDetails  string
-	Retryable   bool
+	Title          string
+	Target         string
+	Text           string
+	Code           tool.ErrorCode
+	ErrorKind      string
+	ErrorCodeLabel string
+	IsToolFailure  bool
+	ShowInlineText bool
+	Badge          string
+	Suggestions    []string
+	RawDetails     string
+	Retryable      bool
 }
 
 func (ErrorCell) Kind() HistoryCellKind { return HistoryCellError }
@@ -53,7 +55,7 @@ func (c ErrorCell) RenderWidth(width int) []string {
 		width = defaultHistoryWidth
 	}
 
-	if c.ErrorKind == diagnostic.KindToolFailed {
+	if c.IsToolFailure {
 		return c.renderCompactToolFailure(width)
 	}
 
@@ -65,25 +67,21 @@ func (c ErrorCell) renderCompactDiagnostic(width int) []string {
 	if title == "" {
 		title = "Error"
 	}
-	code := ""
-	if c.ErrorKind != "" && c.ErrorKind != diagnostic.KindGeneric {
-		code = diagnostic.UserCode(c.ErrorKind)
-	}
+	code := strings.TrimSpace(c.ErrorCodeLabel)
 
 	header := tuistyle.GlyphToolError + title
 	if code != "" {
 		header += tuistyle.GlyphSep + code
 	}
-	if c.ErrorKind == "" || c.ErrorKind == diagnostic.KindGeneric {
+	if c.ErrorKind == "" || c.ErrorKind == "generic" {
 		if text := strings.TrimSpace(c.Text); text != "" {
 			header += ": " + text
 		}
 	}
 	lines := styledWrappedLines(header, width, tuistyle.ErrorStyle)
-	// Rate-limit guidance is actionable (wait, switch models, or upgrade), so
-	// keep its concise friendly message visible inline instead of only in raw
-	// transcript details. Other known diagnostics remain compact.
-	if c.ErrorKind == diagnostic.KindRateLimit {
+	// Actionable diagnostics (such as rate limits) opt into showing their concise
+	// message inline instead of keeping it only in raw transcript details.
+	if c.ShowInlineText {
 		if text := strings.TrimSpace(c.Text); text != "" {
 			lines = append(lines, indentedMutedLines(text, width, "  ", "  ")...)
 		}
@@ -148,7 +146,7 @@ func (c ErrorCell) RawLines() []string {
 	}
 
 	var lines []string
-	if c.Badge != "" || len(c.Suggestions) > 0 || (c.ErrorKind != "" && c.ErrorKind != diagnostic.KindGeneric) {
+	if c.Badge != "" || len(c.Suggestions) > 0 || (c.ErrorKind != "" && c.ErrorKind != "generic") {
 		detail := c.Text
 		if strings.TrimSpace(c.Target) != "" {
 			detail = strings.TrimSpace(c.Target) + ": " + detail

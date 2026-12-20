@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"charm.land/lipgloss/v2"
+	panecommon "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/pane/common"
 	tuistyle "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/style"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/textview"
 )
@@ -87,7 +88,7 @@ func FormatTokenCount(tokens int) string {
 }
 
 func RenderRows(snap Snapshot, width, height, scrollOffset int) []string {
-	contentWidth := max(1, width-4)
+	contentWidth := panecommon.WideContentWidth(width)
 	allLines := contentLines(snap, contentWidth)
 	maxBodyRows := max(4, height-12)
 	maxOffset := max(0, len(allLines)-maxBodyRows)

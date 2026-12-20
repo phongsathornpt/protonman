@@ -30,8 +30,6 @@ func TestTUIViewArchitectureContract(t *testing.T) {
 		t.Fatalf("read TUI view root: %v", err)
 	}
 	allowedViews := map[string]bool{
-		"diagnostic":   true,
-		"execview":     true,
 		"history":      true,
 		"mentionview":  true,
 		"pane":         true,
@@ -46,6 +44,54 @@ func TestTUIViewArchitectureContract(t *testing.T) {
 			t.Errorf("unexpected TUI view entry %s", entry.Name())
 		}
 	}
+
+	packages := listPackages(t)
+	assertNoImportPrefixes(t, packages, modulePath+"/internal/adapter/in/tui/view", []string{
+		modulePath + "/internal/adapter/in/tui/state",
+		modulePath + "/internal/adapter/in/tui/runtime",
+		modulePath + "/internal/app",
+		modulePath + "/internal/adapter/out",
+		modulePath + "/internal/platform",
+		modulePath + "/internal/engine",
+	})
+	assertNoImportsByPrefix(t, packages, modulePath+"/internal/adapter/in/tui/view", []string{"os", "os/exec"})
+}
+
+func assertNoImportsByPrefix(t *testing.T, packages map[string]listedPackage, pkgPrefix string, forbidden []string) {
+	t.Helper()
+	forbiddenSet := make(map[string]bool, len(forbidden))
+	for _, item := range forbidden {
+		forbiddenSet[item] = true
+	}
+	for importPath, pkg := range packages {
+		if importPath != pkgPrefix && !strings.HasPrefix(importPath, pkgPrefix+"/") {
+			continue
+		}
+		for _, imported := range pkg.Imports {
+			if forbiddenSet[imported] {
+				t.Errorf("package %s imports forbidden package %s", importPath, imported)
+			}
+		}
+	}
+}
+
+func TestTUIStateLayerContract(t *testing.T) {
+	packages := listPackages(t)
+	statePrefix := modulePath + "/internal/adapter/in/tui/state"
+	assertNoImportPrefixes(t, packages, statePrefix, []string{
+		modulePath + "/internal/adapter/in/tui/view",
+		modulePath + "/internal/adapter/in/tui/runtime",
+		modulePath + "/internal/adapter/out",
+		modulePath + "/internal/engine",
+	})
+	assertNoImportsByPrefix(t, packages, statePrefix, []string{"os", "os/exec"})
+}
+
+func TestTUICmdPolicyDoesNotImportView(t *testing.T) {
+	packages := listPackages(t)
+	assertNoImportPrefixes(t, packages, modulePath+"/internal/adapter/in/tui/runtime/cmdpolicy", []string{
+		modulePath + "/internal/adapter/in/tui/view",
+	})
 }
 
 func TestTUISubpackagesNeverImportPresentationRoot(t *testing.T) {
@@ -71,11 +117,17 @@ func TestTUIPaneDoesNotOwnApplicationServices(t *testing.T) {
 		if !strings.HasPrefix(pkgPath, prefix) {
 			continue
 		}
-		assertNoImports(t, packages, pkgPath, []string{
-			modulePath + "/internal/adapter/in/tui",
+		assertPackageNoImportPrefixes(t, packages, pkgPath, []string{
+			modulePath + "/internal/adapter/in/tui/state",
 			modulePath + "/internal/adapter/out/config",
 			modulePath + "/internal/app",
 			modulePath + "/internal/engine/turn",
+			modulePath + "/internal/platform/appdirs",
+		})
+		assertNoImports(t, packages, pkgPath, []string{
+			modulePath + "/internal/adapter/in/tui",
+			"os",
+			"os/exec",
 		})
 	}
 }
@@ -127,13 +179,11 @@ func TestTUIHistoryDependsOnlyOnPresentationAndDomainLeaves(t *testing.T) {
 		t.Fatalf("package %s not found", pkgPath)
 	}
 	allowed := map[string]bool{
-		modulePath + "/internal/adapter/in/tui/view/diagnostic": true,
-		modulePath + "/internal/adapter/in/tui/view/execview":   true,
-		modulePath + "/internal/adapter/in/tui/view/style":      true,
-		modulePath + "/internal/adapter/in/tui/view/textview":   true,
-		modulePath + "/internal/adapter/in/tui/view/toolview":   true,
-		modulePath + "/internal/core/tool":                      true,
-		modulePath + "/internal/feature/agent":                  true,
+		modulePath + "/internal/adapter/in/tui/view/style":    true,
+		modulePath + "/internal/adapter/in/tui/view/textview": true,
+		modulePath + "/internal/adapter/in/tui/view/toolview": true,
+		modulePath + "/internal/core/tool":                    true,
+		modulePath + "/internal/feature/agent":                true,
 	}
 	for _, imported := range pkg.Imports {
 		if strings.HasPrefix(imported, modulePath+"/internal/") && !allowed[imported] {
@@ -153,11 +203,21 @@ func TestTUIToolViewDoesNotDependOnPresentationRoot(t *testing.T) {
 
 func TestTUIDiagnosticDoesNotDependOnPresentationRoot(t *testing.T) {
 	packages := listPackages(t)
-	assertNoImports(t, packages, modulePath+"/internal/adapter/in/tui/view/diagnostic", []string{
+	assertNoImports(t, packages, modulePath+"/internal/adapter/in/tui/runtime/diagnostic", []string{
 		modulePath + "/internal/adapter/in/tui",
 		modulePath + "/internal/adapter/in/tui/view/history",
 		modulePath + "/internal/adapter/in/tui/view/pane",
 	})
+}
+
+func TestTUIRuntimePanesSubpackagesStayPure(t *testing.T) {
+	packages := listPackages(t)
+	panesPrefix := modulePath + "/internal/adapter/in/tui/runtime/panes"
+	assertNoImportPrefixes(t, packages, panesPrefix, []string{
+		modulePath + "/internal/adapter/in/tui/view",
+		modulePath + "/internal/adapter/out",
+	})
+	assertNoImportsByPrefix(t, packages, panesPrefix, []string{"os", "os/exec"})
 }
 
 func TestTUIStyleAndTextViewDependenciesStayAcyclic(t *testing.T) {
@@ -189,16 +249,15 @@ func TestTUIStyleAndTextViewDependenciesStayAcyclic(t *testing.T) {
 	}
 }
 
-func TestTUIExecViewIsPresentationLeaf(t *testing.T) {
+func TestTUIExecViewIsRemoved(t *testing.T) {
 	packages := listPackages(t)
-	pkgPath := modulePath + "/internal/adapter/in/tui/view/execview"
-	pkg, ok := packages[pkgPath]
-	if !ok {
-		t.Fatalf("package %s not found", pkgPath)
-	}
-	for _, imported := range pkg.Imports {
-		if strings.HasPrefix(imported, modulePath+"/internal/") || strings.HasPrefix(imported, modulePath+"/cmd/") {
-			t.Errorf("TUI execution presentation leaf %s imports application package %s", pkgPath, imported)
+	for _, removed := range []string{
+		modulePath + "/internal/adapter/in/tui/view/execview",
+		modulePath + "/internal/adapter/in/tui/view/diagnostic",
+		modulePath + "/internal/adapter/in/tui/view/pane/todo",
+	} {
+		if _, ok := packages[removed]; ok {
+			t.Errorf("non-view package %s must remain outside view/", removed)
 		}
 	}
 }
@@ -239,5 +298,27 @@ func TestTUIRuntimeRootStaysWithinStructuralBudget(t *testing.T) {
 	}
 	if productionFiles > maxProductionFiles {
 		t.Fatalf("TUI runtime root has %d production files; structural budget is %d; extract ownership into focused subpackages instead of growing the root", productionFiles, maxProductionFiles)
+	}
+
+	const defaultMaxFileLines = 1200
+	fileLineCeilings := map[string]int{
+		"panes.go": 1472,
+	}
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".go") || strings.HasSuffix(entry.Name(), "_test.go") {
+			continue
+		}
+		data, readErr := os.ReadFile(filepath.Join(runtimeRoot, entry.Name()))
+		if readErr != nil {
+			t.Fatalf("read %s: %v", entry.Name(), readErr)
+		}
+		lines := strings.Count(string(data), "\n")
+		limit := defaultMaxFileLines
+		if override, ok := fileLineCeilings[entry.Name()]; ok {
+			limit = override
+		}
+		if lines > limit {
+			t.Errorf("TUI runtime file %s has %d lines (budget %d); extract ownership into runtime subpackages instead of growing root files", entry.Name(), lines, limit)
+		}
 	}
 }

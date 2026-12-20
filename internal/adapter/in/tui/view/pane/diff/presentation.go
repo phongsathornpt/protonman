@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"charm.land/lipgloss/v2"
+	panecommon "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/pane/common"
 	tuistyle "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/style"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/textview"
 )
@@ -46,17 +47,6 @@ func totals(files []FileSummary) (adds, dels int) {
 	return adds, dels
 }
 
-func joinDiffLine(left, right string, width int) string {
-	if right == "" {
-		return textview.TruncateEllipsis(left, width)
-	}
-	gap := width - textview.Width(left) - textview.Width(right)
-	if gap < 2 {
-		return textview.TruncateEllipsis(left, width)
-	}
-	return left + strings.Repeat(" ", gap) + right
-}
-
 func colorPatchLine(line string, width int) string {
 	clipped := textview.TruncateEllipsis(line, width)
 	switch {
@@ -74,7 +64,7 @@ func colorPatchLine(line string, width int) string {
 }
 
 func RenderRows(snap Snapshot) []string {
-	contentWidth := max(1, snap.Width-4)
+	contentWidth := panecommon.WideContentWidth(snap.Width)
 	tabs := []struct {
 		tab   Tab
 		label string
@@ -115,7 +105,7 @@ func RenderRows(snap Snapshot) []string {
 		}
 		stats := lipgloss.NewStyle().Foreground(tuistyle.ColorSuccess).Render(fmt.Sprintf("+%d", totalAdds)) + " " +
 			lipgloss.NewStyle().Foreground(tuistyle.ColorDanger).Render(fmt.Sprintf("-%d", totalDels))
-		body = append(body, joinDiffLine(tuistyle.BodyStyle.Render(label), stats, contentWidth))
+		body = append(body, panecommon.JoinLeftRight(tuistyle.BodyStyle.Render(label), stats, contentWidth))
 
 		sel := min(max(0, snap.Selected), len(snap.Files)-1)
 		maxFiles := min(len(snap.Files), 6)
@@ -137,7 +127,7 @@ func RenderRows(snap Snapshot) []string {
 					lipgloss.NewStyle().Foreground(tuistyle.ColorDanger).Render(fmt.Sprintf("-%d", f.Deletions))
 			}
 			left := marker + pathStyle.Render(textview.PadRight(st, 2)+" "+textview.TruncateEllipsis(f.Path, max(8, contentWidth-20)))
-			body = append(body, joinDiffLine(left, fStats, contentWidth))
+			body = append(body, panecommon.JoinLeftRight(left, fStats, contentWidth))
 		}
 		if extra := len(snap.Files) - maxFiles; extra > 0 {
 			body = append(body, "  "+tuistyle.MutedStyle.Render(fmt.Sprintf("… +%d more", extra)))

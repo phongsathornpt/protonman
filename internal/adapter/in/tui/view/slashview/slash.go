@@ -63,80 +63,8 @@ func Catalog() []Command {
 	}
 }
 
-func IsCommandLine(line string) bool {
-	trimmed := strings.TrimSpace(line)
-	if len(trimmed) < 2 {
-		return false
-	}
-	if trimmed[0] != '/' && trimmed[0] != ':' {
-		return false
-	}
-	if strings.HasPrefix(trimmed, "//") || strings.HasPrefix(trimmed, "::") {
-		return false
-	}
-	body := strings.TrimSpace(trimmed[1:])
-	if body == "" {
-		return false
-	}
-	parts := strings.SplitN(body, " ", 2)
-	name := parts[0]
-	if name == "" {
-		return false
-	}
-	if strings.Contains(name, "/") || strings.Contains(name, "\\") || strings.Contains(name, ".") {
-		return false
-	}
-	for _, r := range name {
-		if !isValidCommandRune(r) {
-			return false
-		}
-	}
-	return true
-}
-
 func isValidCommandRune(r rune) bool {
 	return (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_'
-}
-
-type ParsedCommand struct {
-	Name     string
-	Argument string
-	Rest     string
-	Parts    []string
-}
-
-func ParseCommand(line string) ParsedCommand {
-	if !IsCommandLine(line) {
-		return ParsedCommand{}
-	}
-	trimmed := strings.TrimSpace(line)
-	body := strings.TrimSpace(trimmed[1:])
-	parts := strings.SplitN(body, " ", 3)
-	if len(parts) == 0 {
-		return ParsedCommand{}
-	}
-	parsed := ParsedCommand{Name: CanonicalName(parts[0]), Parts: parts}
-	if len(parts) > 1 {
-		parsed.Argument = strings.TrimSpace(parts[1])
-	}
-	if len(body) > len(parts[0]) {
-		parsed.Rest = strings.TrimSpace(body[len(parts[0]):])
-	}
-	return parsed
-}
-
-func LookupCommand(name string) (Command, bool) {
-	name = CanonicalName(name)
-	for _, command := range Catalog() {
-		if command.Name == name {
-			return command, true
-		}
-	}
-	return Command{}, false
-}
-
-func CanonicalName(name string) string {
-	return strings.ToLower(strings.TrimSpace(name))
 }
 
 func FuzzyContains(target, query string) bool {

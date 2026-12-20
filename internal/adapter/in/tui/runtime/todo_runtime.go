@@ -10,7 +10,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/paneutil"
 	panecommon "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/pane/common"
-	todopane "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/pane/todo"
 	tuistyle "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/style"
 	tododomain "github.com/phongsathornpt/protonman/internal/feature/todo"
 	"slices"
@@ -219,11 +218,25 @@ func todoStatusPriority(status tododomain.Status) int {
 	}
 }
 
+func todoCounts(items []tododomain.Item) (completed, active, pending int) {
+	for _, item := range items {
+		switch item.Status {
+		case tododomain.StatusCompleted:
+			completed++
+		case tododomain.StatusInProgress:
+			active++
+		case tododomain.StatusPending:
+			pending++
+		}
+	}
+	return completed, active, pending
+}
+
 func (v *todoPaneView) syncTitle(ctx paneRenderContext) {
 	if !v.initialized {
 		return
 	}
-	completed, _, _ := todopane.TodoCounts(ctx.todos)
+	completed, _, _ := todoCounts(ctx.todos)
 	v.picker.Title = fmt.Sprintf("Tasks · %d/%d done", completed, len(ctx.todos))
 }
 
@@ -253,7 +266,7 @@ func (v *todoPaneView) Render(ctx paneRenderContext) string {
 	if !v.initialized {
 		return ""
 	}
-	completed, _, _ := todopane.TodoCounts(ctx.todos)
+	completed, _, _ := todoCounts(ctx.todos)
 	help := ""
 	if layoutModeForHeight(ctx.height) != layoutTiny {
 		help = paneKeyboardHelp(ctx.width-4, "↑/↓", "Navigate", "esc/enter", "Close")
