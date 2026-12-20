@@ -404,7 +404,9 @@ func (c *Component) layoutInfoPanel(gtx layout.Context, chrome uikit.Chrome, inp
 				)
 			})
 		}),
-		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return layout.Dimensions{} }),
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			return layout.Dimensions{Size: image.Pt(0, gtx.Constraints.Min.Y)}
+		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			hasPath := strings.TrimSpace(item.Path) != ""
 			return uikit.Inset{Top: 8, Bottom: 14, Left: 14, Right: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {

@@ -98,7 +98,6 @@ type Shell struct {
 	rightBarWidthDirty           bool
 	rightBarWidthDirtyAt         time.Time
 	authSignInButton             widget.Clickable
-	communityActionButton        widget.Clickable
 	composerError                string
 	composerErrorDismiss         widget.Clickable
 	focusComposerPending         bool

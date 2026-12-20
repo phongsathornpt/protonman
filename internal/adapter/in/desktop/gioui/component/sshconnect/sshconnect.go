@@ -496,7 +496,9 @@ func (c *Component) layoutSidebar(gtx layout.Context, chrome uikit.Chrome, input
 				})
 			})
 		}),
-		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return layout.Dimensions{} }),
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			return layout.Dimensions{Size: image.Pt(0, gtx.Constraints.Min.Y)}
+		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return uikit.Inset{Top: 8, Bottom: 8, Left: 14, Right: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
@@ -723,6 +725,7 @@ func (c *Component) layoutConnectionDetails(gtx layout.Context, chrome uikit.Chr
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return cardDivider(gtx, chrome) }),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return uikit.Inset{Top: 10, Bottom: 10, Left: 14, Right: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					gtx.Constraints.Min.X = gtx.Constraints.Max.X
 					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							return actionButton(gtx, chrome, &c.testButton, "Test connection", actionSecondary, func() {
@@ -768,7 +771,9 @@ func (c *Component) layoutConnectionDetails(gtx layout.Context, chrome uikit.Chr
 								})
 							})
 						}),
-						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return layout.Dimensions{} }),
+						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+							return layout.Dimensions{Size: image.Pt(gtx.Constraints.Min.X, 0)}
+						}),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							if profile == nil || profile.ID == "" || input.OnDelete == nil {
 								return layout.Dimensions{}
@@ -981,11 +986,14 @@ func (c *Component) layoutStatusCard(gtx layout.Context, chrome uikit.Chrome, in
 		return uikit.Inset{Top: 12, Bottom: 12, Left: 14, Right: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					gtx.Constraints.Min.X = gtx.Constraints.Max.X
 					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							return chrome.Label(gtx, title, uikit.TextLabelMedium, font.SemiBold, chrome.Colors.OnSurface, 1)
 						}),
-						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return layout.Dimensions{} }),
+						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+							return layout.Dimensions{Size: image.Pt(gtx.Constraints.Min.X, 0)}
+						}),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							if !connected {
 								return layout.Dimensions{}

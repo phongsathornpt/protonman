@@ -7,7 +7,9 @@ import (
 	"testing"
 	"time"
 
+	"gioui.org/f32"
 	"gioui.org/io/input"
+	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/unit"
@@ -208,5 +210,56 @@ func TestPermissionsTabDirtyGuardIntegration(t *testing.T) {
 	component.discardDirty()
 	if component.isDirty() || component.permissions.draft.Mode != "ask" {
 		t.Fatalf("discardDirty did not reset permissions: dirty=%v mode=%q", component.isDirty(), component.permissions.draft.Mode)
+	}
+}
+
+func TestPermissionsSaveButtonRespondsToPointerClick(t *testing.T) {
+	component := New()
+	component.SetActiveTab(PermissionsTab)
+	saved := 0
+	pageInput := PermissionsInput{
+		Chrome: agentsTestChrome(),
+		Draft: PermissionsDraft{
+			Mode: "ask", DefaultAction: "ask",
+			Approval: PermissionApprovalInput{SessionGrants: true, InteractiveReview: true, OutsideWorkspaceWrites: true},
+		},
+		OnSave: func(PermissionsDraft) error {
+			saved++
+			return nil
+		},
+	}
+	var router input.Router
+	var ops op.Ops
+	render := func() {
+		ops.Reset()
+		gtx := permissionsTestLayoutContext(&router, 900, 820)
+		gtx.Ops = &ops
+		component.LayoutPermissions(gtx, pageInput)
+		router.Frame(gtx.Ops)
+	}
+	render()
+	// Sweep full width/height with pointer move to find SaveButton's real hit box.
+	found := false
+	for y := 0; y < 820 && !found; y += 8 {
+		for x := 0; x < 900 && !found; x += 10 {
+			pos := f32.Pt(float32(x), float32(y))
+			router.Queue(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: pos})
+			render()
+			if component.permissions.SaveButton.Hovered() {
+				t.Logf("hit Save permissions at (%d,%d)", x, y)
+				router.Queue(pointer.Event{Kind: pointer.Press, Buttons: pointer.ButtonPrimary, Source: pointer.Mouse, Position: pos})
+				render()
+				router.Queue(pointer.Event{Kind: pointer.Release, Buttons: pointer.ButtonPrimary, Source: pointer.Mouse, Position: pos})
+				render()
+				render()
+				found = true
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("Save permissions never hovered anywhere in (0..900, 0..820)")
+	}
+	if saved != 1 {
+		t.Fatalf("pointer click on Save permissions called OnSave %d times, want 1", saved)
 	}
 }
