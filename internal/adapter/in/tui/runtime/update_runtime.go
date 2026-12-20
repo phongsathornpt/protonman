@@ -177,6 +177,9 @@ func (m *bubbleModel) updateTerminalEvent(msg tea.Msg) (tea.Cmd, bool) {
 // width when the terminal negotiates DEC mode 2027 (Unicode core). Layout,
 // wrapping, and truncation must use the same accounting or rows can overflow.
 func (m *bubbleModel) updateWidthMethodReport(message tea.ModeReportMsg) {
+	if m.widthMode != textview.WidthModeAuto {
+		return
+	}
 	if message.Mode != ansi.ModeUnicodeCore {
 		return
 	}

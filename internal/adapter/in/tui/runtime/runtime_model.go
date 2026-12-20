@@ -160,6 +160,7 @@ type presentationModelState struct {
 	planMode            bool
 	reducedMotion       bool
 	icons               tuistyle.IconSet
+	widthMode           textview.WidthMode
 	panes               paneState
 	mentionCache        workspaceFileCache
 	nextID              uint64
@@ -258,8 +259,16 @@ type bubbleKeyMap struct {
 
 func newBubbleModel(ctx context.Context, service *toolcall.Service, registry tool.Registry, todo []tododomain.Item, runner app.Conversation, bridge *permissionbridge.Bridge, workDir string, initialMessages ...[]model.Message) *bubbleModel {
 	// Every Bubble Tea renderer starts in wcwidth accounting and only switches
-	// after DEC mode 2027 is negotiated, so each model starts in the same state.
-	textview.SetWidthMethod(ansi.WcWidth)
+	// after DEC mode 2027 is negotiated unless PROTONMAN_WIDTH_METHOD pins a mode.
+	widthMode, widthErr := textview.ParseWidthMode(envconfig.Value(envconfig.WidthMethod))
+	if widthErr != nil {
+		widthMode = textview.WidthModeAuto
+	}
+	if widthMode == textview.WidthModeGrapheme {
+		textview.SetWidthMethod(ansi.GraphemeWidth)
+	} else {
+		textview.SetWidthMethod(ansi.WcWidth)
+	}
 	spin := spinner.New()
 	spin.Spinner = spinner.Dot
 	spin.Style = brandStyle
@@ -306,6 +315,7 @@ func newBubbleModel(ctx context.Context, service *toolcall.Service, registry too
 			reducedMotion:    reducedMotion,
 			memoryActivities: make(chan corememory.Activity, 32),
 			icons:            icons,
+			widthMode:        widthMode,
 			layout:           layoutState{width: defaultBubbleWidth, height: defaultBubbleHeight},
 		},
 		conversationModelState: conversationModelState{

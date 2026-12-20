@@ -7,7 +7,6 @@ import (
 
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
-	"github.com/charmbracelet/x/ansi"
 	tuistyle "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/style"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/textview"
 )
@@ -96,7 +95,7 @@ func (m *bubbleModel) transcriptOverlayView() string {
 	leftTitle := tuistyle.PaneTitleStyle.Render("Transcript") + mutedStyle.Render(" · "+mode)
 	rightHint := mutedStyle.Render("ctrl+t / esc close · r raw/rich")
 	header := leftTitle
-	if gap := width - 2 - ansi.StringWidth(leftTitle) - ansi.StringWidth(rightHint); gap >= 2 {
+	if gap := width - 2 - textview.Width(leftTitle) - textview.Width(rightHint); gap >= 2 {
 		header = leftTitle + strings.Repeat(" ", gap) + rightHint
 	}
 	footer := tuistyle.FocusStyle.Render("pgup/pgdn") + mutedStyle.Render(" scroll   ") +
