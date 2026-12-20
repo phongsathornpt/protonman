@@ -51,12 +51,14 @@ type permissionSaveResult struct {
 }
 
 type PermissionsInput struct {
-	Chrome  Chrome
-	Draft   PermissionsDraft
-	Error   string
-	Saving  bool
-	Loading bool
-	OnSave  func(PermissionsDraft, func(error))
+	Chrome              Chrome
+	Draft               PermissionsDraft
+	Error               string
+	Saving              bool
+	Loading             bool
+	Unsupported         bool
+	RemoteSessionActive bool
+	OnSave              func(PermissionsDraft, func(error))
 }
 
 type PermissionWidgets struct {
@@ -250,7 +252,7 @@ func (c *Component) discardPermissionsDraft() {
 
 func (c *Component) submitPermissionSave(input PermissionsInput) {
 	p := &c.permissions
-	if input.OnSave == nil || p.savePending || input.Saving {
+	if input.OnSave == nil || p.savePending || input.Saving || input.Unsupported {
 		return
 	}
 	if p.hasPendingInput() {
@@ -339,7 +341,15 @@ func (c *Component) LayoutPermissions(gtx layout.Context, input PermissionsInput
 				gtx.Constraints.Min.X = gtx.Constraints.Max.X
 			}
 			return uikit.Inset{Top: 16, Bottom: 18, Left: 20, Right: 20}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+				sections := make([]layout.FlexChild, 0, 5)
+				if input.Unsupported || input.RemoteSessionActive {
+					sections = append(sections, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return uikit.Inset{Bottom: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return layoutPermissionScopeBanner(gtx, chrome, input.Unsupported, input.RemoteSessionActive)
+						})
+					}))
+				}
+				sections = append(sections,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions { return c.layoutPermissionModes(gtx, chrome) }),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return uikit.Inset{Top: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -357,6 +367,7 @@ func (c *Component) LayoutPermissions(gtx layout.Context, input PermissionsInput
 						})
 					}),
 				)
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx, sections...)
 			})
 		})
 	})
@@ -497,12 +508,55 @@ func permissionRadio(gtx layout.Context, chrome Chrome, selected bool) layout.Di
 	return dims
 }
 
+func layoutPermissionScopeBanner(gtx layout.Context, chrome Chrome, unsupported, remoteSession bool) layout.Dimensions {
+	msg := "Editing local runtime permissions. Active remote SSH sessions use their own host policy."
+	border := uikit.WithAlpha(chrome.Colors.Primary, 0.45)
+	bg := uikit.WithAlpha(chrome.Colors.PrimaryContainer, 0.45)
+	fg := chrome.Colors.OnSurface
+	icon := uikit.IconInfo
+	iconColor := chrome.Colors.Primary
+	if unsupported {
+		msg = "Connected runtime does not support editing permission settings."
+		border = uikit.WithAlpha(chrome.Colors.WarningContainer, 0.9)
+		bg = uikit.WithAlpha(chrome.Colors.WarningContainer, 0.45)
+		fg = chrome.Colors.OnWarningContainer
+		icon = uikit.IconWarning
+		iconColor = chrome.Colors.OnWarningContainer
+	}
+	return chrome.BorderSurface(gtx, uikit.ShapeMedium, bg, border, 1, func(gtx layout.Context) layout.Dimensions {
+		if gtx.Constraints.Max.X > 0 {
+			gtx.Constraints.Min.X = gtx.Constraints.Max.X
+		}
+		return uikit.Inset{Top: 8, Bottom: 8, Left: 12, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			if gtx.Constraints.Max.X > 0 {
+				gtx.Constraints.Min.X = gtx.Constraints.Max.X
+			}
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					if chrome.ActionIcon == nil {
+						return layout.Dimensions{}
+					}
+					return chrome.ActionIcon(gtx, icon, 13, iconColor)
+				}),
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					return uikit.Inset{Left: 7}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return chrome.Label(gtx, msg, uikit.TextLabelSmall, font.Medium, fg, 2)
+					})
+				}),
+			)
+		})
+	})
+}
+
 func layoutPermissionPrecedence(gtx layout.Context, chrome Chrome) layout.Dimensions {
 	return chrome.BorderSurface(gtx, uikit.ShapeMedium, chrome.Colors.SurfaceContainer, uikit.WithAlpha(chrome.Colors.OutlineVariant, 0.75), 1, func(gtx layout.Context) layout.Dimensions {
 		if gtx.Constraints.Max.X > 0 {
 			gtx.Constraints.Min.X = gtx.Constraints.Max.X
 		}
 		return uikit.Inset{Top: 8, Bottom: 8, Left: 12, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			if gtx.Constraints.Max.X > 0 {
+				gtx.Constraints.Min.X = gtx.Constraints.Max.X
+			}
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return chrome.Label(gtx, "Rule precedence", uikit.TextLabelSmall, font.Normal, chrome.Colors.OnSurfaceVariant, 1)
@@ -528,7 +582,9 @@ func layoutPermissionPrecedence(gtx layout.Context, chrome Chrome) layout.Dimens
 						return permissionEffectBadge(gtx, chrome, "Allow", "allow")
 					})
 				}),
-				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return layout.Dimensions{} }),
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					return layout.Dimensions{Size: image.Pt(gtx.Constraints.Min.X, 0)}
+				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return chrome.Label(gtx, "Most specific match wins within the same effect.", unit.Sp(11), font.Normal, chrome.Colors.OnSurfaceVariant, 1)
 				}),
@@ -1120,7 +1176,7 @@ func (c *Component) layoutPermissionsFooter(gtx layout.Context, chrome Chrome, i
 	p := &c.permissions
 	saving := p.savePending || input.Saving
 	hasPending := p.hasPendingInput()
-	canSave := (p.dirty || hasPending) && !saving
+	canSave := (p.dirty || hasPending) && !saving && !input.Unsupported
 	canCancel := (p.dirty || hasPending) && !saving
 
 	errorText := strings.TrimSpace(p.localError)
@@ -1197,10 +1253,12 @@ func (c *Component) layoutPermissionsFooter(gtx layout.Context, chrome Chrome, i
 					})
 				}),
 			)
+		case input.Unsupported:
+			return chrome.Label(gtx, "Permission editing is unavailable on the connected runtime.", unit.Sp(11), font.Medium, chrome.Colors.OnWarningContainer, 2)
 		case input.Loading:
 			return chrome.Label(gtx, "Loading permission settings…", unit.Sp(11), font.Normal, chrome.Colors.OnSurfaceVariant, 2)
 		default:
-			return chrome.Label(gtx, "Changes apply to new tool calls. Active requests keep their original decision options.", unit.Sp(11), font.Normal, chrome.Colors.OnSurfaceVariant, 2)
+			return chrome.Label(gtx, "Applies to local runtime tool calls. Active requests keep their original decision options.", unit.Sp(11), font.Normal, chrome.Colors.OnSurfaceVariant, 2)
 		}
 	}
 	children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {

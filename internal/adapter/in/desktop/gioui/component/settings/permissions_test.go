@@ -317,3 +317,56 @@ func TestPermissionsSaveButtonRespondsToPointerClick(t *testing.T) {
 		t.Fatalf("pointer click on Save permissions called OnSave %d times status=%q, want 1 and Saved", saved, component.permissions.saveStatus)
 	}
 }
+
+func TestPermissionsUnsupportedBlocksSaveAndRendersScopeStates(t *testing.T) {
+	component := New()
+	component.SetActiveTab(PermissionsTab)
+	saved := 0
+	pageInput := PermissionsInput{
+		Chrome:      agentsTestChrome(),
+		Unsupported: true,
+		Draft: PermissionsDraft{
+			Mode:           "ask",
+			DefaultAction:  "ask",
+			ProtectedPaths: []string{".git/**", "secrets/**", "config/private/**", "certs/**/*.pem", "deploy/**/*.key", "keys/internal/**"},
+			Approval:       PermissionApprovalInput{SessionGrants: true, InteractiveReview: true, OutsideWorkspaceWrites: true},
+		},
+		OnSave: func(_ PermissionsDraft, onDone func(error)) {
+			saved++
+			if onDone != nil {
+				onDone(nil)
+			}
+		},
+	}
+	var router input.Router
+	render := func() {
+		component.LayoutPermissions(permissionsTestLayoutContext(&router, 900, 820), pageInput)
+	}
+	render()
+	p := component.PermissionWidgets()
+	p.modeButton("plan").Click()
+	render()
+	if !component.isDirty() {
+		t.Fatal("expected draft to become dirty")
+	}
+	p.SaveButton.Click()
+	render()
+	if saved != 0 {
+		t.Fatalf("unsupported runtime must block OnSave, got %d calls", saved)
+	}
+	component.submitPermissionSave(pageInput)
+	if saved != 0 {
+		t.Fatalf("submitPermissionSave must ignore unsupported runtime, got %d calls", saved)
+	}
+
+	// Render remaining states cleanly (remote banner, loading, saving, error, pending input).
+	pageInput.Unsupported = false
+	pageInput.RemoteSessionActive = true
+	pageInput.Loading = true
+	pageInput.Error = "backend validation rejected pattern"
+	render()
+	pageInput.Loading = false
+	pageInput.Saving = true
+	p.NewPatternEditor.SetText("docker compose *")
+	render()
+}

@@ -3,8 +3,13 @@
 package controller
 
 import (
+	"bufio"
 	"context"
+	"encoding/json"
+	"io"
 	"testing"
+
+	"github.com/phongsathornpt/protonman/internal/adapter/out/acpclient"
 )
 
 func TestPermissionSettingsWireConversion(t *testing.T) {
@@ -57,5 +62,87 @@ func TestSavePermissionSettingsRequiresConnectedRuntime(t *testing.T) {
 	}
 	if ctrl.permissionSettingsSaving {
 		t.Fatal("permissionSettingsSaving should remain false after failed async save")
+	}
+}
+
+type pipeReadWriteCloser struct {
+	r *io.PipeReader
+	w *io.PipeWriter
+}
+
+func (p pipeReadWriteCloser) Read(b []byte) (int, error)  { return p.r.Read(b) }
+func (p pipeReadWriteCloser) Write(b []byte) (int, error) { return p.w.Write(b) }
+func (p pipeReadWriteCloser) Close() error {
+	_ = p.w.Close()
+	return p.r.Close()
+}
+
+func TestRefreshPermissionSettingsMarksUnsupportedOnMethodNotFound(t *testing.T) {
+	clientToSrvR, clientToSrvW := io.Pipe()
+	srvToClientR, srvToClientW := io.Pipe()
+	stream := pipeReadWriteCloser{r: srvToClientR, w: clientToSrvW}
+	client, err := acpclient.StartStream(context.Background(), stream, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = client.Close()
+		_ = clientToSrvR.Close()
+		_ = srvToClientW.Close()
+	})
+
+	callNum := 0
+	go func() {
+		scanner := bufio.NewScanner(clientToSrvR)
+		for scanner.Scan() {
+			var req struct {
+				ID json.RawMessage `json:"id"`
+			}
+			if err := json.Unmarshal(scanner.Bytes(), &req); err != nil {
+				return
+			}
+			callNum++
+			var resp []byte
+			if callNum == 1 {
+				resp, _ = json.Marshal(map[string]any{
+					"jsonrpc": "2.0",
+					"id":      req.ID,
+					"error":   map[string]any{"code": -32601, "message": "method not found"},
+				})
+			} else {
+				resp, _ = json.Marshal(map[string]any{
+					"jsonrpc": "2.0",
+					"id":      req.ID,
+					"result": map[string]any{
+						"mode":           "plan",
+						"defaultAction":  "ask",
+						"rules":          []any{},
+						"protectedPaths": []string{".env"},
+						"approval": map[string]any{
+							"sessionGrants":          true,
+							"interactiveReview":      true,
+							"outsideWorkspaceWrites": true,
+						},
+					},
+				})
+			}
+			_, _ = srvToClientW.Write(append(resp, '\n'))
+		}
+	}()
+
+	ctrl := &controller{
+		ctx:                context.Background(),
+		client:             client,
+		connection:         ConnectionConnected,
+		permissionSettings: defaultPermissionSettingsSnapshot(),
+	}
+	ctrl.RefreshPermissionSettings()
+	if !ctrl.permissionSettingsUnsupported || ctrl.permissionSettingsLoaded || ctrl.permissionSettingsError != "" {
+		t.Fatalf("after -32601: unsupported=%v loaded=%v err=%q", ctrl.permissionSettingsUnsupported, ctrl.permissionSettingsLoaded, ctrl.permissionSettingsError)
+	}
+
+	ctrl.RefreshPermissionSettings()
+	if ctrl.permissionSettingsUnsupported || !ctrl.permissionSettingsLoaded || ctrl.permissionSettings.Mode != "plan" {
+		t.Fatalf("after recovery: unsupported=%v loaded=%v mode=%q", ctrl.permissionSettingsUnsupported, ctrl.permissionSettingsLoaded, ctrl.permissionSettings.Mode)
 	}
 }

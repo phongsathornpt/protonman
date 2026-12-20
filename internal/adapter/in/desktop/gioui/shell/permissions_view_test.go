@@ -131,3 +131,43 @@ func TestPermissionSettingsSnapshotConversionRoundTrip(t *testing.T) {
 		t.Fatalf("approval round trip = %#v", back.Approval)
 	}
 }
+
+func TestPermissionSettingsViewHandlesUnsupportedAndRemoteSession(t *testing.T) {
+	view := New(NewTheme("mocha"), Bindings{})
+	snapshot := permissionsTestSnapshot(t)
+	snapshot.PermissionSettingsLoaded = false
+	snapshot.PermissionSettingsUnsupported = true
+	saved := 0
+	view.bind.SavePermissionSettings = func(_ controller.PermissionSettingsSnapshot, onDone func(error)) {
+		saved++
+		if onDone != nil {
+			onDone(nil)
+		}
+	}
+	view.openSettingsModal()
+	view.settingsComponent.SetActiveTab(settingscomponent.PermissionsTab)
+	gtx, ops, router := layoutTestContext(1180, 760)
+	render := func() {
+		ops.Reset()
+		gtx.Ops = ops
+		view.Layout(gtx, snapshot)
+		router.Frame(gtx.Ops)
+	}
+	render()
+	widgets := view.settingsComponent.PermissionWidgets()
+	widgets.ModeButtons["plan"].Click()
+	render()
+	widgets.SaveButton.Click()
+	render()
+	if saved != 0 {
+		t.Fatalf("unsupported runtime must not invoke SavePermissionSettings, got %d", saved)
+	}
+	// Remote SSH session banner renders cleanly when active session belongs to ssh: agent.
+	snapshot.PermissionSettingsUnsupported = false
+	snapshot.PermissionSettingsLoaded = true
+	if len(snapshot.State.Sessions) > 0 {
+		snapshot.State.Sessions[0].AgentID = "ssh:staging"
+		snapshot.State.ActiveAgentID = "ssh:staging"
+	}
+	render()
+}

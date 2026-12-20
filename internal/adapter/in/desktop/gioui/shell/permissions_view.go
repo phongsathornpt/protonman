@@ -56,12 +56,15 @@ func permissionSettingsSnapshot(draft settingscomponent.PermissionsDraft) contro
 }
 
 func (s *Shell) layoutPermissionsPanel(gtx layout.Context, snapshot controller.Snapshot) layout.Dimensions {
+	_, remoteActive := activeRemoteConnection(snapshot)
 	return s.settingsComponent.LayoutPermissions(gtx, settingscomponent.PermissionsInput{
-		Chrome:  s.settingsChrome(),
-		Draft:   permissionSettingsDraft(snapshot.PermissionSettings),
-		Error:   snapshot.PermissionSettingsError,
-		Saving:  snapshot.PermissionSettingsSaving,
-		Loading: !snapshot.PermissionSettingsLoaded && snapshot.Connection == controller.ConnectionConnected,
+		Chrome:              s.settingsChrome(),
+		Draft:               permissionSettingsDraft(snapshot.PermissionSettings),
+		Error:               snapshot.PermissionSettingsError,
+		Saving:              snapshot.PermissionSettingsSaving,
+		Loading:             !snapshot.PermissionSettingsLoaded && !snapshot.PermissionSettingsUnsupported && snapshot.Connection == controller.ConnectionConnected,
+		Unsupported:         snapshot.PermissionSettingsUnsupported,
+		RemoteSessionActive: remoteActive,
 		OnSave: func(draft settingscomponent.PermissionsDraft, onDone func(error)) {
 			if s.bind.SavePermissionSettings == nil {
 				if onDone != nil {

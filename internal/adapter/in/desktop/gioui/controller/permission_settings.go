@@ -158,6 +158,13 @@ func (c *controller) RefreshPermissionSettings() {
 	var wire permissionSettingsWire
 	if err := client.Call(ctx, methodPermissionsGet, map[string]any{}, &wire); err != nil {
 		if isACPMethodNotFound(err) {
+			c.mu.Lock()
+			c.permissionSettingsLoaded = false
+			c.permissionSettingsUnsupported = true
+			c.permissionSettingsError = ""
+			c.revision++
+			c.mu.Unlock()
+			c.notify()
 			return
 		}
 		c.setPermissionSettingsError(err)
@@ -167,6 +174,7 @@ func (c *controller) RefreshPermissionSettings() {
 	c.mu.Lock()
 	c.permissionSettings = next
 	c.permissionSettingsLoaded = true
+	c.permissionSettingsUnsupported = false
 	c.permissionSettingsError = ""
 	c.revision++
 	c.mu.Unlock()
@@ -254,6 +262,7 @@ func (c *controller) savePermissionSettingsWithClient(client *acpclient.Client, 
 	c.mu.Lock()
 	c.permissionSettings = next
 	c.permissionSettingsLoaded = true
+	c.permissionSettingsUnsupported = false
 	c.permissionSettingsError = ""
 	c.revision++
 	c.mu.Unlock()

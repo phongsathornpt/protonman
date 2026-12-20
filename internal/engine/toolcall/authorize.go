@@ -136,35 +136,40 @@ func (s *Service) targetsOutsideWorkspace(request permission.Request) bool {
 	}
 	withinAuthorized := func(candidate string) bool {
 		clean := filepath.Clean(candidate)
+		resolved, err := pathutil.Canonical(clean)
+		if err != nil {
+			// Fail closed when canonical resolution fails (for example, dangling symlinks
+			// or unreadable ancestors) so always-approve escalates to ask.
+			return false
+		}
 		if len(roots) > 0 {
 			for _, root := range roots {
-				if pathutil.IsLexicallyWithin(clean, root) {
-					return true
+				checkRoot, rootErr := pathutil.Canonical(root)
+				if rootErr != nil {
+					checkRoot = filepath.Clean(root)
 				}
-			}
-			if resolved, err := pathutil.Canonical(clean); err == nil {
-				for _, root := range roots {
-					if pathutil.IsLexicallyWithin(resolved, root) {
-						return true
-					}
+				if pathutil.IsLexicallyWithin(resolved, checkRoot) {
+					return true
 				}
 			}
 			return false
 		}
-		return ws.IsWithinAuthorizedRoot(clean)
+		return ws.IsWithinAuthorizedRoot(resolved)
 	}
-	resolve := func(base, target string) (string, bool) {
+	resolve := func(base, target string) (absPath string, ok bool, homeFailed bool) {
 		target = strings.TrimSpace(target)
 		if target == "" {
-			return "", false
+			return "", false, false
 		}
 		if target == "~" || strings.HasPrefix(target, "~/") {
-			if home, err := os.UserHomeDir(); err == nil && home != "" {
-				if target == "~" {
-					target = home
-				} else {
-					target = filepath.Join(home, target[2:])
-				}
+			home, err := os.UserHomeDir()
+			if err != nil || strings.TrimSpace(home) == "" {
+				return "", false, true
+			}
+			if target == "~" {
+				target = home
+			} else {
+				target = filepath.Join(home, target[2:])
 			}
 		}
 		if !filepath.IsAbs(target) {
@@ -172,9 +177,9 @@ func (s *Service) targetsOutsideWorkspace(request permission.Request) bool {
 		}
 		abs, err := filepath.Abs(target)
 		if err != nil {
-			return "", false
+			return "", false, false
 		}
-		return filepath.Clean(abs), true
+		return filepath.Clean(abs), true, false
 	}
 	switch request.ToolKind {
 	case permission.ToolEdit:
@@ -189,7 +194,10 @@ func (s *Service) targetsOutsideWorkspace(request permission.Request) bool {
 		if strings.TrimSpace(target) == "" {
 			target = input.Path
 		}
-		abs, ok := resolve(baseRoot, target)
+		abs, ok, homeFailed := resolve(baseRoot, target)
+		if homeFailed {
+			return true
+		}
 		return ok && !withinAuthorized(abs)
 	case permission.ToolBash:
 		var input struct {
@@ -205,7 +213,10 @@ func (s *Service) targetsOutsideWorkspace(request permission.Request) bool {
 		}
 		base := baseRoot
 		if strings.TrimSpace(input.Cwd) != "" {
-			cwdAbs, ok := resolve(baseRoot, input.Cwd)
+			cwdAbs, ok, homeFailed := resolve(baseRoot, input.Cwd)
+			if homeFailed {
+				return true
+			}
 			if !ok {
 				return false
 			}
@@ -215,7 +226,8 @@ func (s *Service) targetsOutsideWorkspace(request permission.Request) bool {
 			base = cwdAbs
 		}
 		for _, affected := range tool.CommandMutationPaths(input.Command) {
-			if abs, ok := resolve(base, affected); ok && !withinAuthorized(abs) {
+			abs, ok, homeFailed := resolve(base, affected)
+			if homeFailed || (ok && !withinAuthorized(abs)) {
 				return true
 			}
 		}

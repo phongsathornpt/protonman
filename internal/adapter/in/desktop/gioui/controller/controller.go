@@ -54,49 +54,50 @@ type acpSession struct {
 }
 
 type Snapshot struct {
-	State                    desktopstate.State
-	Connection               ConnectionPhase
-	Status                   string
-	CreatingSession          bool
-	SessionsLoading          bool
-	SessionsError            string
-	HistoryState             HistoryState
-	RuntimeUpdating          bool
-	MCPUpdating              bool
-	MCPReconnecting          bool
-	MCPError                 string
-	AuthState                string
-	AuthAccounts             []ACPAuthAccount
-	AuthMethods              []ACPAuthMethod
-	AuthStatusSupported      bool
-	LogoutSupported          bool
-	AuthBusy                 bool
-	AuthProgress             string
-	AuthError                string
-	Revision                 uint64
-	PinnedSessions           []string
-	CustomTitles             map[string]string
-	FilterMode               string
-	Theme                    string
-	AgentDefaultModels       map[string]string
-	AgentAvailableModels     map[string][]string
-	Providers                []desktopstate.ProviderState
-	ActiveProvider           string
-	ActiveModel              string
-	ProviderModels           map[string][]string
-	ProviderModelsLoading    map[string]bool
-	ProviderUpdating         bool
-	ProviderError            string
-	RightBarStates           map[string]app.DesktopRightBarState
-	ProjectSettingsError     string
-	PermissionSettings       PermissionSettingsSnapshot
-	PermissionSettingsLoaded bool
-	PermissionSettingsSaving bool
-	PermissionSettingsError  string
-	SSHConnections           []SSHConnectionSnapshot
-	Terminals                []app.TerminalSnapshot
-	TerminalActiveID         string
-	TerminalError            string
+	State                         desktopstate.State
+	Connection                    ConnectionPhase
+	Status                        string
+	CreatingSession               bool
+	SessionsLoading               bool
+	SessionsError                 string
+	HistoryState                  HistoryState
+	RuntimeUpdating               bool
+	MCPUpdating                   bool
+	MCPReconnecting               bool
+	MCPError                      string
+	AuthState                     string
+	AuthAccounts                  []ACPAuthAccount
+	AuthMethods                   []ACPAuthMethod
+	AuthStatusSupported           bool
+	LogoutSupported               bool
+	AuthBusy                      bool
+	AuthProgress                  string
+	AuthError                     string
+	Revision                      uint64
+	PinnedSessions                []string
+	CustomTitles                  map[string]string
+	FilterMode                    string
+	Theme                         string
+	AgentDefaultModels            map[string]string
+	AgentAvailableModels          map[string][]string
+	Providers                     []desktopstate.ProviderState
+	ActiveProvider                string
+	ActiveModel                   string
+	ProviderModels                map[string][]string
+	ProviderModelsLoading         map[string]bool
+	ProviderUpdating              bool
+	ProviderError                 string
+	RightBarStates                map[string]app.DesktopRightBarState
+	ProjectSettingsError          string
+	PermissionSettings            PermissionSettingsSnapshot
+	PermissionSettingsLoaded      bool
+	PermissionSettingsSaving      bool
+	PermissionSettingsUnsupported bool
+	PermissionSettingsError       string
+	SSHConnections                []SSHConnectionSnapshot
+	Terminals                     []app.TerminalSnapshot
+	TerminalActiveID              string
+	TerminalError                 string
 }
 
 type SnapshotCache struct {
@@ -140,32 +141,33 @@ type controller struct {
 	agentConnections map[string]string
 	status           string
 
-	preferences              *app.DesktopPreferences
-	projectSettings          app.ProjectSettings
-	projectSettingsValues    map[string]app.ProjectWorkspaceSettings
-	projectSettingsError     string
-	projectSettingsSaveMu    sync.Mutex
-	permissionSettings       PermissionSettingsSnapshot
-	permissionSettingsLoaded bool
-	permissionSettingsSaving bool
-	permissionSettingsError  string
-	sshConnections           *app.SSHConnections
-	rightBarStates           map[string]app.DesktopRightBarState
-	userTerminals            *app.Terminals
-	terminalActive           map[string]string
-	terminalError            string
-	pinnedSessions           []string
-	customTitles             map[string]string
-	agentDefaultModels       map[string]string
-	agentAvailableModels     map[string][]string
-	activeProvider           string
-	activeModel              string
-	providerModelsCache      map[string][]string
-	providerModelsLoading    map[string]bool
-	providerUpdating         bool
-	providerError            string
-	filterMode               string
-	theme                    string
+	preferences                   *app.DesktopPreferences
+	projectSettings               app.ProjectSettings
+	projectSettingsValues         map[string]app.ProjectWorkspaceSettings
+	projectSettingsError          string
+	projectSettingsSaveMu         sync.Mutex
+	permissionSettings            PermissionSettingsSnapshot
+	permissionSettingsLoaded      bool
+	permissionSettingsSaving      bool
+	permissionSettingsUnsupported bool
+	permissionSettingsError       string
+	sshConnections                *app.SSHConnections
+	rightBarStates                map[string]app.DesktopRightBarState
+	userTerminals                 *app.Terminals
+	terminalActive                map[string]string
+	terminalError                 string
+	pinnedSessions                []string
+	customTitles                  map[string]string
+	agentDefaultModels            map[string]string
+	agentAvailableModels          map[string][]string
+	activeProvider                string
+	activeModel                   string
+	providerModelsCache           map[string][]string
+	providerModelsLoading         map[string]bool
+	providerUpdating              bool
+	providerError                 string
+	filterMode                    string
+	theme                         string
 
 	histories               map[string]HistoryState
 	historyLoads            map[string]*sessionHistoryLoad
@@ -704,48 +706,49 @@ func (c *controller) Snapshot() Snapshot {
 	}
 	activeStorageKey := desktopSessionStorageKey(c.state, desktopstate.SessionRef{AgentID: c.state.ActiveAgentID, SessionID: c.state.ActiveSessionID})
 	snapshot := Snapshot{
-		State:                    desktopstate.ClonePresentationStateWithActiveTimeline(c.state, activeTimeline),
-		Connection:               c.connection,
-		Status:                   c.status,
-		CreatingSession:          c.creatingSession,
-		SessionsLoading:          c.sessionsLoading,
-		SessionsError:            c.sessionsError,
-		HistoryState:             HistoryStateUnloaded,
-		RuntimeUpdating:          c.runtimeMutation != "",
-		MCPUpdating:              c.mcpMutation,
-		MCPReconnecting:          c.mcpReconnect,
-		MCPError:                 c.mcpError,
-		AuthState:                c.authState,
-		AuthAccounts:             append([]ACPAuthAccount(nil), c.authAccounts...),
-		AuthMethods:              cloneACPAuthMethods(c.features.AuthMethods),
-		AuthStatusSupported:      c.features.SupportsAuthStatus,
-		LogoutSupported:          c.features.SupportsLogout,
-		AuthBusy:                 c.authBusy,
-		AuthProgress:             c.authProgress,
-		AuthError:                c.authError,
-		Revision:                 c.revision,
-		PinnedSessions:           slices.Clone(c.pinnedSessions),
-		CustomTitles:             cloneCustomTitles(c.customTitles),
-		FilterMode:               c.filterMode,
-		Theme:                    c.theme,
-		AgentDefaultModels:       make(map[string]string, len(c.agentDefaultModels)),
-		AgentAvailableModels:     make(map[string][]string, len(c.agentAvailableModels)),
-		Providers:                slices.Clone(c.state.Providers),
-		ActiveProvider:           c.activeProvider,
-		ActiveModel:              c.activeModel,
-		ProviderModels:           cloneProviderModels(c.providerModelsCache),
-		ProviderModelsLoading:    cloneBoolMap(c.providerModelsLoading),
-		ProviderUpdating:         c.providerUpdating,
-		ProviderError:            c.providerError,
-		RightBarStates:           cloneRightBarStates(c.rightBarStates),
-		ProjectSettingsError:     c.projectSettingsError,
-		PermissionSettings:       clonePermissionSettingsSnapshot(c.permissionSettings),
-		PermissionSettingsLoaded: c.permissionSettingsLoaded,
-		PermissionSettingsSaving: c.permissionSettingsSaving,
-		PermissionSettingsError:  c.permissionSettingsError,
-		SSHConnections:           c.sshConnectionSnapshotsLocked(),
-		TerminalError:            c.terminalError,
-		TerminalActiveID:         c.terminalActive[activeStorageKey],
+		State:                         desktopstate.ClonePresentationStateWithActiveTimeline(c.state, activeTimeline),
+		Connection:                    c.connection,
+		Status:                        c.status,
+		CreatingSession:               c.creatingSession,
+		SessionsLoading:               c.sessionsLoading,
+		SessionsError:                 c.sessionsError,
+		HistoryState:                  HistoryStateUnloaded,
+		RuntimeUpdating:               c.runtimeMutation != "",
+		MCPUpdating:                   c.mcpMutation,
+		MCPReconnecting:               c.mcpReconnect,
+		MCPError:                      c.mcpError,
+		AuthState:                     c.authState,
+		AuthAccounts:                  append([]ACPAuthAccount(nil), c.authAccounts...),
+		AuthMethods:                   cloneACPAuthMethods(c.features.AuthMethods),
+		AuthStatusSupported:           c.features.SupportsAuthStatus,
+		LogoutSupported:               c.features.SupportsLogout,
+		AuthBusy:                      c.authBusy,
+		AuthProgress:                  c.authProgress,
+		AuthError:                     c.authError,
+		Revision:                      c.revision,
+		PinnedSessions:                slices.Clone(c.pinnedSessions),
+		CustomTitles:                  cloneCustomTitles(c.customTitles),
+		FilterMode:                    c.filterMode,
+		Theme:                         c.theme,
+		AgentDefaultModels:            make(map[string]string, len(c.agentDefaultModels)),
+		AgentAvailableModels:          make(map[string][]string, len(c.agentAvailableModels)),
+		Providers:                     slices.Clone(c.state.Providers),
+		ActiveProvider:                c.activeProvider,
+		ActiveModel:                   c.activeModel,
+		ProviderModels:                cloneProviderModels(c.providerModelsCache),
+		ProviderModelsLoading:         cloneBoolMap(c.providerModelsLoading),
+		ProviderUpdating:              c.providerUpdating,
+		ProviderError:                 c.providerError,
+		RightBarStates:                cloneRightBarStates(c.rightBarStates),
+		ProjectSettingsError:          c.projectSettingsError,
+		PermissionSettings:            clonePermissionSettingsSnapshot(c.permissionSettings),
+		PermissionSettingsLoaded:      c.permissionSettingsLoaded,
+		PermissionSettingsSaving:      c.permissionSettingsSaving,
+		PermissionSettingsUnsupported: c.permissionSettingsUnsupported,
+		PermissionSettingsError:       c.permissionSettingsError,
+		SSHConnections:                c.sshConnectionSnapshotsLocked(),
+		TerminalError:                 c.terminalError,
+		TerminalActiveID:              c.terminalActive[activeStorageKey],
 	}
 	for agentID, model := range c.agentDefaultModels {
 		snapshot.AgentDefaultModels[agentID] = model
