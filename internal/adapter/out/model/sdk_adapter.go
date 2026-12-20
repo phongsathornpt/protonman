@@ -18,27 +18,18 @@ import (
 	"github.com/phongsathornpt/protonman/pkg/proton-sdk/usecase"
 )
 
-type sessionBoundModel struct {
-	base      port.LanguageModel
-	sessionID string
-}
-
+// withSessionID binds every streamed request to sessionID via SDK port.Middleware.
 func withSessionID(base port.LanguageModel, sessionID string) port.LanguageModel {
 	sessionID = strings.TrimSpace(sessionID)
 	if base == nil || sessionID == "" {
 		return base
 	}
-	return &sessionBoundModel{base: base, sessionID: sessionID}
-}
-
-func (m *sessionBoundModel) Provider() string                       { return m.base.Provider() }
-func (m *sessionBoundModel) ModelID() string                        { return m.base.ModelID() }
-func (m *sessionBoundModel) Capabilities() domain.ModelCapabilities { return m.base.Capabilities() }
-func (m *sessionBoundModel) ContextWindow() int                     { return usecase.ModelContextWindow(m.base) }
-func (m *sessionBoundModel) TokenLimits() domain.TokenLimits        { return usecase.ModelTokenLimits(m.base) }
-func (m *sessionBoundModel) Stream(ctx context.Context, request domain.Request) (port.Stream, error) {
-	request.Metadata.SessionID = m.sessionID
-	return m.base.Stream(ctx, request)
+	return usecase.WrapLanguageModel(base, port.MiddlewareFunc(func(next port.StreamFunc) port.StreamFunc {
+		return func(ctx context.Context, request domain.Request) (port.Stream, error) {
+			request.Metadata.SessionID = sessionID
+			return next(ctx, request)
+		}
+	}))
 }
 
 type capabilityOverrideModel struct {

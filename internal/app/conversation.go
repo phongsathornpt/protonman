@@ -3,7 +3,6 @@ package app
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -303,18 +302,6 @@ func (p *subagentRuntimeContextProvider) Finalize(ctx context.Context) {
 	// retained so results are delivered at most once across turns.
 }
 
-type runtimeSubagentResult struct {
-	AgentID        string                 `json:"agent_id"`
-	Profile        agent.Profile          `json:"profile"`
-	Status         string                 `json:"status"`
-	Conclusion     string                 `json:"conclusion,omitempty"`
-	Findings       []agent.Finding        `json:"findings,omitempty"`
-	Verification   turn.VerificationState `json:"verification"`
-	Evidence       []agent.EvidenceRef    `json:"evidence"`
-	ChangedTargets []string               `json:"changed_targets"`
-	Blockers       []string               `json:"blockers,omitempty"`
-}
-
 const runtimeSubagentBlockerBytes = 2048
 
 func runtimeSubagentStatus(result agent.Result) string {
@@ -370,7 +357,6 @@ func synthesisBatchMessages(batch agent.SynthesisBatch) ([]domain.Message, error
 	if len(batch.Results) == 0 {
 		return nil, nil
 	}
-	_ = json.Marshal // keep encoding/json imported for compatibility helpers
 	blocks := make([]string, 0, len(batch.Results))
 	for _, item := range batch.Results {
 		status := runtimeSubagentStatus(item.Result)

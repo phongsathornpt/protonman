@@ -20,6 +20,7 @@ import (
 	"github.com/phongsathornpt/protonman/internal/base/runtimepolicy"
 	"github.com/phongsathornpt/protonman/internal/core/tool"
 	"github.com/phongsathornpt/protonman/internal/core/workspace"
+	"github.com/phongsathornpt/protonman/internal/platform/fsutil"
 )
 
 const (
@@ -190,6 +191,11 @@ func (s *FileStore) Capture(ctx context.Context, paths []string) (string, error)
 	}
 	if len(encoded) > maxCheckpointSize {
 		return "", fmt.Errorf("encoded checkpoint exceeds %d MiB", maxCheckpointSize/(1024*1024))
+	}
+	// Reject before writing or pruning so an oversized new checkpoint never
+	// wipes out all historical checkpoints before failing.
+	if s.retention.MaxBytes > 0 && int64(len(encoded)) > s.retention.MaxBytes {
+		return "", fmt.Errorf("encoded checkpoint (%d bytes) exceeds retention limit (%d bytes)", len(encoded), s.retention.MaxBytes)
 	}
 
 	if err := writePrivateAtomic(ctx, s.root, s.path(id), encoded); err != nil {
@@ -510,47 +516,12 @@ func validateCheckpointID(id string) error {
 }
 
 func writePrivateAtomic(ctx context.Context, root string, destination string, contents []byte) error {
-	if err := ctx.Err(); err != nil {
-		return fmt.Errorf("before checkpoint write: %w", err)
-	}
-	if err := os.MkdirAll(root, 0o700); err != nil {
-		return fmt.Errorf("create checkpoint store: %w", err)
-	}
-	if err := os.Chmod(root, 0o700); err != nil {
-		return fmt.Errorf("protect checkpoint store: %w", err)
-	}
-	temporary, err := os.CreateTemp(root, ".checkpoint-*.tmp")
-	if err != nil {
-		return fmt.Errorf("create temporary checkpoint: %w", err)
-	}
-	temporaryPath := temporary.Name()
-	closed := false
-	defer func() {
-		if !closed {
-			_ = temporary.Close()
-		}
-		_ = os.Remove(temporaryPath)
-	}()
-	if err := temporary.Chmod(0o600); err != nil {
-		return fmt.Errorf("protect temporary checkpoint: %w", err)
-	}
-	if _, err := temporary.Write(contents); err != nil {
-		return fmt.Errorf("write checkpoint: %w", err)
-	}
-	if err := temporary.Sync(); err != nil {
-		return fmt.Errorf("sync checkpoint: %w", err)
-	}
-	if err := temporary.Close(); err != nil {
-		return fmt.Errorf("close checkpoint: %w", err)
-	}
-	closed = true
-	if err := ctx.Err(); err != nil {
-		return fmt.Errorf("before installing checkpoint: %w", err)
-	}
-	if err := os.Rename(temporaryPath, destination); err != nil {
-		return fmt.Errorf("install checkpoint: %w", err)
-	}
-	return nil
+	_ = root
+	return fsutil.WriteAtomic(ctx, destination, contents, fsutil.WriteOptions{
+		DirMode:     0o700,
+		FileMode:    0o600,
+		TempPattern: ".checkpoint-*.tmp",
+	})
 }
 
 func writeWorkspaceFile(
@@ -655,21 +626,7 @@ func checkpointRelativePath(workspaceRoot *workspace.Workspace, path string) (st
 }
 
 func createCheckpointRootTemp(root *os.Root, prefix string) (*os.File, string, error) {
-	for attempt := 0; attempt < 16; attempt++ {
-		var random [8]byte
-		if _, err := rand.Read(random[:]); err != nil {
-			return nil, "", fmt.Errorf("generate restore temporary name: %w", err)
-		}
-		name := prefix + hex.EncodeToString(random[:])
-		file, err := root.OpenFile(name, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
-		if err == nil {
-			return file, name, nil
-		}
-		if !errors.Is(err, os.ErrExist) {
-			return nil, "", err
-		}
-	}
-	return nil, "", fmt.Errorf("could not allocate a unique restore temporary file")
+	return fsutil.CreateRootTemp(root, prefix)
 }
 
 var _ Store = (*FileStore)(nil)

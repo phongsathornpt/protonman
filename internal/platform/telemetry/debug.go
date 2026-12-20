@@ -1,6 +1,8 @@
 package telemetry
 
 import (
+	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -56,9 +58,23 @@ func debugWriter(destination string) (io.Writer, io.Closer, error) {
 		return os.Stderr, nil, nil
 	}
 
+	linfo, lerr := os.Lstat(destination)
+	if lerr != nil && !errors.Is(lerr, os.ErrNotExist) {
+		return nil, nil, lerr
+	}
+	if lerr == nil && linfo.Mode()&os.ModeSymlink != 0 {
+		return nil, nil, fmt.Errorf("refusing debug log symlink: %s", destination)
+	}
 	file, err := os.OpenFile(destination, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
 		return nil, nil, err
+	}
+	if lerr == nil {
+		finfo, ferr := file.Stat()
+		if ferr != nil || !finfo.Mode().IsRegular() || !os.SameFile(linfo, finfo) {
+			_ = file.Close()
+			return nil, nil, fmt.Errorf("debug log file changed during open: %s", destination)
+		}
 	}
 	return file, file, nil
 }

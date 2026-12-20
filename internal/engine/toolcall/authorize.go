@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/phongsathornpt/protonman/internal/base/contextutil"
 	"github.com/phongsathornpt/protonman/internal/core/permission"
 	"github.com/phongsathornpt/protonman/internal/core/tool"
 )
@@ -150,8 +151,5 @@ func (s *Service) permissionContext(parent context.Context) (context.Context, co
 }
 
 func boundedContext(parent context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
-	if timeout <= 0 {
-		return parent, func() {}
-	}
-	return context.WithTimeout(parent, timeout)
+	return contextutil.OptionalTimeout(parent, timeout)
 }

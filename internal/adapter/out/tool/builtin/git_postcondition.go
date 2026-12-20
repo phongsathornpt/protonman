@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/phongsathornpt/protonman/internal/base/bufutil"
+
 	"github.com/phongsathornpt/protonman/internal/core/tool"
 )
 
@@ -17,10 +19,10 @@ func (h bashHandler) gitConflictPaths(ctx context.Context, cwd string) ([]string
 	if err != nil {
 		return nil, fmt.Errorf("prepare git conflict status: %w", err)
 	}
-	stdout := boundedBuffer{limit: maxBashStreamBytes}
-	stderr := boundedBuffer{limit: maxBashStreamBytes}
-	command.Stdout = &stdout
-	command.Stderr = &stderr
+	stdout := bufutil.NewBoundedBuffer(maxBashStreamBytes, bufutil.KeepHead, nil)
+	stderr := bufutil.NewBoundedBuffer(maxBashStreamBytes, bufutil.KeepHead, nil)
+	command.Stdout = stdout
+	command.Stderr = stderr
 	if err := command.Run(); err != nil {
 		detail := strings.TrimSpace(stderr.String())
 		if detail == "" {
@@ -28,7 +30,7 @@ func (h bashHandler) gitConflictPaths(ctx context.Context, cwd string) ([]string
 		}
 		return nil, fmt.Errorf("inspect git conflict status: %w: %s", err, detail)
 	}
-	if stdout.IsTruncated() {
+	if stdout.Truncated() {
 		return nil, fmt.Errorf("inspect git conflict status: output exceeded limit")
 	}
 	return parseGitConflictPaths(stdout.String()), nil

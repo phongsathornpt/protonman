@@ -599,11 +599,7 @@ func findSequence(lines []string, pattern []string, start int, endOfFile bool) i
 }
 
 func insertLines(lines []string, index int, values []string) []string {
-	result := make([]string, 0, len(lines)+len(values))
-	result = append(result, lines[:index]...)
-	result = append(result, values...)
-	result = append(result, lines[index:]...)
-	return result
+	return replaceLines(lines, index, 0, values)
 }
 
 func replaceLines(lines []string, start int, count int, values []string) []string {

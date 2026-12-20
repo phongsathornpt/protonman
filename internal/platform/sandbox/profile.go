@@ -242,7 +242,7 @@ func isBlockedTarget(raw string, allowLocalhost bool) error {
 	if err != nil {
 		return err
 	}
-	hostname := strings.ToLower(parsed.Hostname())
+	hostname := strings.TrimRight(strings.ToLower(parsed.Hostname()), ".")
 	if hostname == "" {
 		return fmt.Errorf("%w: missing host in URL", ErrNetworkDenied)
 	}
@@ -288,12 +288,39 @@ func (p NetworkPolicy) ValidateResolvedAddresses(ips []net.IP) error {
 	return nil
 }
 
+var blockedSpecialCIDRs = func() []*net.IPNet {
+	raw := []string{
+		"100.64.0.0/10",  // RFC 6598 CGNAT (incl. Alibaba metadata 100.100.100.200)
+		"192.0.0.0/24",   // IETF protocol assignments
+		"198.18.0.0/15",  // Benchmarking
+		"240.0.0.0/4",    // Reserved for future use
+		"64:ff9b::/96",   // RFC 6052 NAT64 well-known prefix
+		"64:ff9b:1::/48", // RFC 8215 local-use NAT64
+		"100::/64",       // RFC 6666 discard-only
+	}
+	nets := make([]*net.IPNet, 0, len(raw))
+	for _, cidr := range raw {
+		_, parsed, err := net.ParseCIDR(cidr)
+		if err != nil {
+			panic("invalid blocked CIDR: " + cidr)
+		}
+		nets = append(nets, parsed)
+	}
+	return nets
+}()
+
 func validateDestinationIP(ip net.IP, allowLocalhost bool) error {
 	if ip == nil {
 		return fmt.Errorf("%w: invalid destination address", ErrNetworkDenied)
 	}
+	if ip4 := ip.To4(); ip4 != nil {
+		ip = ip4
+	}
 	if ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() {
 		return fmt.Errorf("%w: link-local/metadata address %s is blocked", ErrNetworkDenied, ip)
+	}
+	if ip.IsMulticast() {
+		return fmt.Errorf("%w: multicast address %s is blocked", ErrNetworkDenied, ip)
 	}
 	if ip.IsLoopback() {
 		if allowLocalhost {
@@ -304,8 +331,16 @@ func validateDestinationIP(ip net.IP, allowLocalhost bool) error {
 	if ip.IsUnspecified() {
 		return fmt.Errorf("%w: unspecified address %s is blocked", ErrNetworkDenied, ip)
 	}
+	if ip.Equal(net.IPv4bcast) {
+		return fmt.Errorf("%w: broadcast address %s is blocked", ErrNetworkDenied, ip)
+	}
 	if ip.IsPrivate() {
 		return fmt.Errorf("%w: private network address %s is blocked", ErrNetworkDenied, ip)
+	}
+	for _, blocked := range blockedSpecialCIDRs {
+		if blocked.Contains(ip) {
+			return fmt.Errorf("%w: reserved/non-public address %s is blocked", ErrNetworkDenied, ip)
+		}
 	}
 	return nil
 }

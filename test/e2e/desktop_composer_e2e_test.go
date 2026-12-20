@@ -20,7 +20,7 @@ func TestE2EDesktopComposerSkillsAgentsAndImages(t *testing.T) {
 	ws := newTestWorkspace(t)
 	home := newTestHome(t)
 	server := newMockLLMServer(t)
-	setupMockModelConfig(t, server, home, "mock-model")
+	server.SetupWorkspaceConfig(t, home)
 
 	skillDir := filepath.Join(home, ".protonman", "skills", "composer-e2e")
 	if err := os.MkdirAll(skillDir, 0o755); err != nil {

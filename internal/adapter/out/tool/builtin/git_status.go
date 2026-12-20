@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/phongsathornpt/protonman/internal/base/bufutil"
 	"github.com/phongsathornpt/protonman/internal/core/tool"
 	"github.com/phongsathornpt/protonman/internal/core/workspace"
 	"github.com/phongsathornpt/protonman/internal/platform/sandbox"
@@ -115,12 +116,12 @@ func (h gitHandler) Execute(ctx context.Context, call tool.Call) (tool.Result, e
 	if err != nil {
 		return tool.Result{}, err
 	}
-	stdout := &boundedBuffer{limit: maxGitOutputBytes, onLimit: cancel}
-	stderr := &boundedBuffer{limit: maxGitStderrBytes}
+	stdout := bufutil.NewBoundedBuffer(maxGitOutputBytes, bufutil.KeepHead, cancel)
+	stderr := bufutil.NewBoundedBuffer(maxGitStderrBytes, bufutil.KeepHead, nil)
 	command.Stdout = stdout
 	command.Stderr = stderr
 	err = command.Run()
-	if stdout.IsTruncated() {
+	if stdout.Truncated() {
 		return tool.Result{}, tool.WrapToolError(tool.ErrorCodeOutputTooLarge, errGitOutputLimit.Error(), errGitOutputLimit)
 	}
 	if err != nil {
@@ -130,7 +131,7 @@ func (h gitHandler) Execute(ctx context.Context, call tool.Call) (tool.Result, e
 		var exitError *exec.ExitError
 		if errors.As(err, &exitError) {
 			message := strings.TrimSpace(stderr.String())
-			if stderr.IsTruncated() {
+			if stderr.Truncated() {
 				message += " [stderr truncated]"
 			}
 			if message != "" {

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/phongsathornpt/protonman/internal/base/pathutil"
 	"github.com/phongsathornpt/protonman/internal/core/tool"
 )
 
@@ -80,16 +81,16 @@ func (w *Workspace) OpenParentNoSymlinks(ctx context.Context, path string, creat
 	if err := w.CheckAbsolute(ctx, path); err != nil {
 		return nil, "", err
 	}
-	relative, err := filepath.Rel(w.root, path)
-	if err != nil {
-		return nil, "", fmt.Errorf("relative workspace path: %w", err)
-	}
-	if relative == "." || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
+	if !pathutil.IsLexicallyWithin(path, w.root) || path == w.root {
 		return nil, "", newBoundaryError(
 			tool.ErrorCodeOutsideWorkspace,
 			fmt.Sprintf("path is outside workspace: %q", path),
 			ErrOutsideWorkspace,
 		)
+	}
+	relative, err := filepath.Rel(w.root, path)
+	if err != nil {
+		return nil, "", fmt.Errorf("relative workspace path: %w", err)
 	}
 	base := filepath.Base(relative)
 	parent := filepath.Dir(relative)

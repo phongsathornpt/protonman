@@ -72,3 +72,19 @@ func TestTruncateRunesWithEllipsis(t *testing.T) {
 		}
 	}
 }
+
+func TestTruncateBytes(t *testing.T) {
+	got := TruncateBytes("สวัสดีครับ", 10, "...")
+	if !utf8.ValidString(got) || len(got) > 10 {
+		t.Fatalf("TruncateBytes(thai, 10, ...) = %q (len=%d, valid=%t)", got, len(got), utf8.ValidString(got))
+	}
+	if got := TruncateBytes("hello", 10, "..."); got != "hello" {
+		t.Fatalf("short string changed: %q", got)
+	}
+	if got := TruncateBytes("abcdef", 0, "..."); got != "" {
+		t.Fatalf("zero maxBytes = %q, want empty", got)
+	}
+	if got := TruncateBytes("abcdef", 5, "..."); got != "ab..." {
+		t.Fatalf("ascii truncation = %q, want ab...", got)
+	}
+}

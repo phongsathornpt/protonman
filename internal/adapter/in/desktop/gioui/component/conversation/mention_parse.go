@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strings"
 	"unicode"
+
+	"github.com/phongsathornpt/protonman/internal/base/strutil"
 )
 
 // Mention suggestion parsing and ranking. The composer owns the presentation;
@@ -91,26 +93,7 @@ func DefaultMentionAgents() []MentionItem {
 // sequence. Callers that score many items against the same query pass
 // already-lowercased inputs to avoid re-lowercasing per item.
 func fuzzyContainsLower(targetLower, queryLower string) bool {
-	if strings.Contains(targetLower, queryLower) {
-		return true
-	}
-	targetRunes := []rune(targetLower)
-	ti := 0
-	for _, q := range queryLower {
-		found := false
-		for ti < len(targetRunes) {
-			if targetRunes[ti] == q {
-				ti++
-				found = true
-				break
-			}
-			ti++
-		}
-		if !found {
-			return false
-		}
-	}
-	return true
+	return strutil.FuzzyContainsLower(targetLower, queryLower)
 }
 
 type scoredMentionItem struct {

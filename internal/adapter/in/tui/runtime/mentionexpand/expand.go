@@ -11,6 +11,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/phongsathornpt/protonman/internal/base/pathutil"
 	"github.com/phongsathornpt/protonman/internal/core/agentprofile"
 	"github.com/phongsathornpt/protonman/internal/core/workspace"
 )
@@ -101,12 +102,7 @@ func isAgentMention(token string) (agentprofile.Profile, bool) {
 
 // IsImageFile returns true if the path has a supported image extension.
 func IsImageFile(path string) bool {
-	switch strings.ToLower(filepath.Ext(path)) {
-	case ".png", ".jpg", ".jpeg", ".gif", ".webp":
-		return true
-	default:
-		return false
-	}
+	return pathutil.IsSupportedImage(path)
 }
 
 // ExpandMentions processes all @file and @agent mentions in the prompt text.

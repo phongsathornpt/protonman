@@ -1,27 +1,16 @@
 package history
 
 import (
-	"fmt"
 	"strings"
 	"time"
 
 	"charm.land/lipgloss/v2"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/textview"
+	"github.com/phongsathornpt/protonman/internal/base/strutil"
 )
 
 func formatDuration(d time.Duration) string {
-	if d <= 0 {
-		return ""
-	}
-	if d < time.Second {
-		return fmt.Sprintf("%dms", d.Round(time.Millisecond)/time.Millisecond)
-	}
-	if d < time.Minute {
-		return fmt.Sprintf("%.1fs", d.Seconds())
-	}
-	minutes := int(d / time.Minute)
-	seconds := int((d % time.Minute) / time.Second)
-	return fmt.Sprintf("%dm %02ds", minutes, seconds)
+	return strutil.FormatDurationCompact(d)
 }
 
 func rawTextLines(text string) []string {

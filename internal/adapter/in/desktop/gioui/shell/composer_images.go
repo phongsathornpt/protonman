@@ -26,6 +26,7 @@ import (
 
 	"github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/component/uikit"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/controller"
+	"github.com/phongsathornpt/protonman/internal/base/pathutil"
 	desktopstate "github.com/phongsathornpt/protonman/internal/feature/desktop"
 	"github.com/phongsathornpt/protonman/internal/feature/imageprep"
 )
@@ -112,12 +113,7 @@ func cleanupComposerImages(items []composerImageAttachment, deleteTemp bool) {
 }
 
 func supportedComposerImagePath(path string) bool {
-	switch strings.ToLower(filepath.Ext(path)) {
-	case ".png", ".jpg", ".jpeg", ".gif", ".webp":
-		return true
-	default:
-		return false
-	}
+	return pathutil.IsSupportedImage(path)
 }
 
 func prepareComposerImage(path string, temp bool) (composerImageAttachment, error) {
@@ -453,6 +449,14 @@ func (s *Shell) pumpComposerImageJobs() {
 	s.imageTaskResult = ch
 	s.imageTaskPending = true
 	go func() {
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				ch <- composerImageTaskResult{
+					sessionKey: job.sessionKey,
+					err:        fmt.Errorf("image task failed: %v", recovered),
+				}
+			}
+		}()
 		result := job.run()
 		result.sessionKey = job.sessionKey
 		ch <- result

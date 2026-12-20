@@ -6,6 +6,7 @@ import (
 	tuistyle "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/style"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/textview"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/toolview"
+	"github.com/phongsathornpt/protonman/internal/base/strutil"
 	"github.com/phongsathornpt/protonman/internal/core/tool"
 )
 
@@ -144,35 +145,7 @@ func historicalToolPreview(text string) string {
 }
 
 func expandHistoricalTabs(text string, tabWidth int) string {
-	if tabWidth <= 0 {
-		tabWidth = 8
-	}
-	if !strings.ContainsRune(text, '\t') {
-		return text
-	}
-	var out strings.Builder
-	out.Grow(len(text) + 16)
-	column := 0
-	for _, r := range text {
-		switch r {
-		case '\n':
-			out.WriteRune(r)
-			column = 0
-		case '\t':
-			spaces := tabWidth - column%tabWidth
-			if spaces == 0 {
-				spaces = tabWidth
-			}
-			out.WriteString(strings.Repeat(" ", spaces))
-			column += spaces
-		default:
-			out.WriteRune(r)
-			if r != '\r' {
-				column++
-			}
-		}
-	}
-	return out.String()
+	return strutil.ExpandTabs(text, tabWidth)
 }
 
 var _ CollapsibleCell = (*HistoricalToolCell)(nil)

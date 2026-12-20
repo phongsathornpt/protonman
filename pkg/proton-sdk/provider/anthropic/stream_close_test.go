@@ -2,19 +2,19 @@ package anthropic
 
 import (
 	"errors"
-	"io"
 	"strings"
 	"sync/atomic"
 	"testing"
 
 	domain "github.com/phongsathornpt/protonman/pkg/proton-sdk/domain"
+	sdktestutil "github.com/phongsathornpt/protonman/pkg/proton-sdk/internal/testutil"
 )
 
 // TestStreamCloseIsIdempotent verifies repeated Close calls close the
 // underlying body once and return the same result.
 func TestStreamCloseIsIdempotent(t *testing.T) {
 	calls := atomic.Int32{}
-	body := &countCloseReadCloser{Reader: strings.NewReader(""), onClose: func() { calls.Add(1) }}
+	body := &sdktestutil.CountCloseReadCloser{Reader: strings.NewReader(""), OnClose: func() { calls.Add(1) }}
 	stream := newStream(body, domain.ProviderMetadata{}, false)
 	if err := stream.Close(); err != nil {
 		t.Fatalf("first Close() error = %v", err)
@@ -31,7 +31,7 @@ func TestStreamCloseIsIdempotent(t *testing.T) {
 // later calls.
 func TestStreamCloseReturnsFirstError(t *testing.T) {
 	want := errors.New("close failed")
-	body := &countCloseReadCloser{Reader: strings.NewReader(""), err: want}
+	body := &sdktestutil.CountCloseReadCloser{Reader: strings.NewReader(""), Err: want}
 	stream := newStream(body, domain.ProviderMetadata{}, false)
 	if err := stream.Close(); !errors.Is(err, want) {
 		t.Fatalf("first Close() = %v, want %v", err, want)
@@ -39,17 +39,4 @@ func TestStreamCloseReturnsFirstError(t *testing.T) {
 	if err := stream.Close(); !errors.Is(err, want) {
 		t.Fatalf("second Close() = %v, want %v", err, want)
 	}
-}
-
-type countCloseReadCloser struct {
-	io.Reader
-	err     error
-	onClose func()
-}
-
-func (c *countCloseReadCloser) Close() error {
-	if c.onClose != nil {
-		c.onClose()
-	}
-	return c.err
 }

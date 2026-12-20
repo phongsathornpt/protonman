@@ -126,16 +126,11 @@ func cloneResolvedModelProfile(profile modelprofile.Resolved) modelprofile.Resol
 }
 
 var (
-	_ port.MetadataModel = (*sessionBoundModel)(nil)
 	_ port.MetadataModel = (*profiledLanguageModel)(nil)
 	_ port.MetadataModel = (*lowConcurrencyModel)(nil)
 	_ port.MetadataModel = (*emptyStreamRetryModel)(nil)
 	_ port.MetadataModel = (*capabilityOverrideModel)(nil)
 )
-
-func (m *sessionBoundModel) Metadata() domain.ModelMetadata {
-	return usecase.ModelMetadataOf(m.base)
-}
 
 func (m *lowConcurrencyModel) Metadata() domain.ModelMetadata {
 	return usecase.ModelMetadataOf(m.base)

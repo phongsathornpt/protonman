@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strings"
 	"syscall"
 	"unsafe"
 
@@ -113,7 +114,20 @@ func execSandboxShell(cwd, command string) error {
 	if err := os.Chdir(cwd); err != nil {
 		return fmt.Errorf("change sandbox cwd: %w", err)
 	}
-	return unix.Exec(shell, []string{"sh", "-c", command}, os.Environ())
+	env := withoutEnvVar(os.Environ(), sandboxBootstrapEnv)
+	return unix.Exec(shell, []string{"sh", "-c", command}, env)
+}
+
+func withoutEnvVar(env []string, name string) []string {
+	prefix := name + "="
+	filtered := make([]string, 0, len(env))
+	for _, entry := range env {
+		if strings.HasPrefix(entry, prefix) {
+			continue
+		}
+		filtered = append(filtered, entry)
+	}
+	return filtered
 }
 
 var execLookPath = func(file string) (string, error) {
@@ -132,7 +146,7 @@ func nativeLandlockCommand(ctx context.Context, profile Profile, dir, cwd, comma
 	}
 	cmd := exec.CommandContext(ctx, executable)
 	cmd.Dir = cwd
-	cmd.Env = append(os.Environ(), sandboxBootstrapEnv+"="+base64.RawURLEncoding.EncodeToString(body))
+	cmd.Env = append(withoutEnvVar(os.Environ(), sandboxBootstrapEnv), sandboxBootstrapEnv+"="+base64.RawURLEncoding.EncodeToString(body))
 	configureCommand(cmd)
 	if profile.RestrictNetwork {
 		uid, gid := os.Getuid(), os.Getgid()

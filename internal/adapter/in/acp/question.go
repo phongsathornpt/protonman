@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
-	"sync"
 
 	questiontool "github.com/phongsathornpt/protonman/internal/adapter/out/tool/question"
 )
@@ -47,17 +46,20 @@ type questionWaiter struct {
 }
 
 type questionBroker struct {
-	server  *Server
-	waiters map[uint64]questionWaiter
-	mu      sync.Mutex
-	closed  bool
+	server *Server
+	broker *waiterBroker[questionWaiter]
 }
 
 func newQuestionBroker(server *Server) *questionBroker {
-	return &questionBroker{
-		server:  server,
-		waiters: make(map[uint64]questionWaiter),
-	}
+	b := &questionBroker{server: server}
+	b.broker = newWaiterBroker(
+		"ACP question broker is closed",
+		b.nextQuestionID,
+		func(waiter questionWaiter, err error) {
+			waiter.ch <- questionDecision{err: err}
+		},
+	)
+	return b
 }
 
 type sessionQuestionPrompter struct {
@@ -233,37 +235,25 @@ func buildElicitationRequest(sessionID string, req questiontool.Request) CreateE
 }
 
 func (b *questionBroker) register(req questiontool.Request) (uint64, chan questionDecision, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.closed {
-		return 0, nil, errors.New("ACP question broker is closed")
+	id, waiter, err := b.broker.register(func() questionWaiter {
+		return questionWaiter{ch: make(chan questionDecision, 1), req: req}
+	})
+	if err != nil {
+		return 0, nil, err
 	}
-	id := b.nextQuestionID()
-	waiter := make(chan questionDecision, 1)
-	b.waiters[id] = questionWaiter{ch: waiter, req: req}
-	return id, waiter, nil
+	return id, waiter.ch, nil
 }
 
 func (b *questionBroker) unregister(id uint64) {
-	b.mu.Lock()
-	delete(b.waiters, id)
-	b.mu.Unlock()
+	b.broker.unregister(id)
 }
 
 func (b *questionBroker) hasWaiter(id uint64) bool {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	_, ok := b.waiters[id]
-	return ok
+	return b.broker.hasWaiter(id)
 }
 
 func (b *questionBroker) resolve(id uint64, decision questionDecision) {
-	b.mu.Lock()
-	waiter, ok := b.waiters[id]
-	if ok {
-		delete(b.waiters, id)
-	}
-	b.mu.Unlock()
+	waiter, ok := b.broker.take(id)
 	if !ok {
 		return
 	}
@@ -271,9 +261,9 @@ func (b *questionBroker) resolve(id uint64, decision questionDecision) {
 }
 
 func (b *questionBroker) decodeOutcome(id uint64, encoded []byte) questionDecision {
-	b.mu.Lock()
-	waiter, ok := b.waiters[id]
-	b.mu.Unlock()
+	b.broker.mu.Lock()
+	waiter, ok := b.broker.waiters[id]
+	b.broker.mu.Unlock()
 	if !ok {
 		return questionDecision{err: errors.New("no waiter for question request")}
 	}
@@ -447,20 +437,7 @@ func extractElicitationAnswers(req questiontool.Request, content map[string]any)
 }
 
 func (b *questionBroker) close() {
-	b.mu.Lock()
-	if b.closed {
-		b.mu.Unlock()
-		return
-	}
-	b.closed = true
-	waiters := b.waiters
-	b.waiters = make(map[uint64]questionWaiter)
-	b.mu.Unlock()
-	for _, waiter := range waiters {
-		waiter.ch <- questionDecision{
-			err: errors.New("ACP connection closed before the question request was answered"),
-		}
-	}
+	b.broker.close("ACP connection closed before the question request was answered")
 }
 
 func (b *questionBroker) nextQuestionID() uint64 {

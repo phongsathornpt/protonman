@@ -3,11 +3,11 @@ package memoryfs
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/phongsathornpt/protonman/internal/platform/fsutil"
 )
 
 type processedFile struct {
@@ -52,17 +52,13 @@ func (s *FileStore) MarkProcessed(ctx context.Context, sessionID string, revisio
 
 func (s *FileStore) loadProcessed() (processedFile, error) {
 	path := filepath.Join(s.root, "v1", "sources", "processed.json")
-	file, err := os.Open(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return processedFile{Version: schemaVersion, Revisions: map[string]uint64{}}, nil
-	}
-	if err != nil {
-		return processedFile{}, fmt.Errorf("open processed memory revisions: %w", err)
-	}
-	defer file.Close()
 	var state processedFile
-	if err := json.NewDecoder(file).Decode(&state); err != nil {
+	found, err := fsutil.ReadJSON(path, 16<<20, &state)
+	if err != nil {
 		return processedFile{}, fmt.Errorf("decode processed memory revisions: %w", err)
+	}
+	if !found {
+		return processedFile{Version: schemaVersion, Revisions: map[string]uint64{}}, nil
 	}
 	if state.Version != schemaVersion {
 		return processedFile{}, fmt.Errorf("unsupported processed memory version %d", state.Version)
@@ -73,42 +69,18 @@ func (s *FileStore) loadProcessed() (processedFile, error) {
 	return state, nil
 }
 
-func (s *FileStore) writeProcessed(ctx context.Context, state processedFile) (writeErr error) {
+func (s *FileStore) writeProcessed(ctx context.Context, state processedFile) error {
 	dir := filepath.Join(s.root, "v1", "sources")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return fmt.Errorf("create processed memory directory: %w", err)
-	}
-	file, err := os.CreateTemp(dir, ".processed-*.tmp")
+	encoded, err := json.MarshalIndent(state, "", "  ")
 	if err != nil {
-		return fmt.Errorf("create temporary processed memory file: %w", err)
-	}
-	temporaryPath := file.Name()
-	closed := false
-	defer func() {
-		if !closed {
-			_ = file.Close()
-		}
-		_ = os.Remove(temporaryPath)
-	}()
-	if err := file.Chmod(0o600); err != nil {
-		return err
-	}
-	encoder := json.NewEncoder(file)
-	encoder.SetIndent("", "  ")
-	if err := encoder.Encode(state); err != nil {
 		return fmt.Errorf("encode processed memory revisions: %w", err)
 	}
-	if err := file.Sync(); err != nil {
-		return fmt.Errorf("sync processed memory revisions: %w", err)
-	}
-	if err := file.Close(); err != nil {
-		return fmt.Errorf("close processed memory revisions: %w", err)
-	}
-	closed = true
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if err := os.Rename(temporaryPath, filepath.Join(dir, "processed.json")); err != nil {
+	encoded = append(encoded, '\n')
+	if err := fsutil.WriteAtomic(ctx, filepath.Join(dir, "processed.json"), encoded, fsutil.WriteOptions{
+		DirMode:     0o700,
+		FileMode:    0o600,
+		TempPattern: ".processed-*.tmp",
+	}); err != nil {
 		return fmt.Errorf("install processed memory revisions: %w", err)
 	}
 	return nil

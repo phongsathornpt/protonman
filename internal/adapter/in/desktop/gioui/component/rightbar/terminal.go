@@ -723,13 +723,7 @@ func resolveTerminalColor(chrome Chrome, c app.TerminalColor) color.NRGBA {
 }
 
 func clampInt(value, lo, hi int) int {
-	if value < lo {
-		return lo
-	}
-	if value > hi {
-		return hi
-	}
-	return value
+	return min(max(value, lo), hi)
 }
 
 func (c *Component) handleTerminalInput(gtx layout.Context, input ViewInput, term app.TerminalSnapshot) {

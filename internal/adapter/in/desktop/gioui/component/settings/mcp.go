@@ -14,6 +14,7 @@ import (
 	"gioui.org/widget"
 
 	"github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/component/uikit"
+	"github.com/phongsathornpt/protonman/internal/base/strutil"
 )
 
 type MCPInput struct {
@@ -617,9 +618,5 @@ func (c *Component) layoutMCPActions(gtx layout.Context, input MCPInput, enabled
 }
 
 func compactMCPError(value string, maxRunes int) string {
-	runes := []rune(strings.TrimSpace(value))
-	if len(runes) <= maxRunes {
-		return string(runes)
-	}
-	return string(runes[:maxRunes-1]) + "…"
+	return strutil.TruncateRunesWithEllipsis(strings.TrimSpace(value), maxRunes)
 }

@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"runtime/debug"
@@ -21,6 +22,7 @@ import (
 	"github.com/phongsathornpt/protonman/internal/base/envconfig"
 	coreconv "github.com/phongsathornpt/protonman/internal/core/conversation"
 	desktopstate "github.com/phongsathornpt/protonman/internal/feature/desktop"
+	"github.com/phongsathornpt/protonman/internal/feature/imageprep"
 )
 
 const (
@@ -829,11 +831,7 @@ func (c *controller) pruneSessionTimelineTrustedLocked(session *desktopstate.Ses
 }
 
 func retainedTimelineBytes(items []desktopstate.TimelineItem) int {
-	bytes := 0
-	for _, item := range items {
-		bytes += timelineItemSize(item)
-	}
-	return bytes
+	return timelineSize(items)
 }
 
 func desktopstateSessionPointer(state *desktopstate.State, sessionID string, agentIDs ...string) *desktopstate.SessionState {
@@ -1888,7 +1886,7 @@ func (c *controller) runPrompt(client *acpclient.Client, session desktopstate.Se
 			unsupportedImages = len(prompt.ImagePaths)
 		} else {
 			for _, imgPath := range prompt.ImagePaths {
-				imgBytes, readErr := os.ReadFile(imgPath)
+				imgBytes, readErr := readBoundedPromptImage(imgPath)
 				if readErr != nil {
 					unreadableImages++
 					log.Printf("desktop prompt image unreadable: %s: %v", imgPath, readErr)
@@ -2502,4 +2500,40 @@ func logSessionLoadTiming(sessionID string, request *sessionHistoryLoad, loadErr
 		t.ReplayMessages,
 		micro(t.ConfigOptionsUs).Round(time.Millisecond),
 	)
+}
+
+func readBoundedPromptImage(imgPath string) ([]byte, error) {
+	info, err := os.Lstat(imgPath)
+	if err != nil {
+		return nil, err
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return nil, fmt.Errorf("refusing image symlink")
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("image path is not a regular file")
+	}
+	if info.Size() > imageprep.MaxSnapshotBytes {
+		return nil, fmt.Errorf("image exceeds %d bytes", imageprep.MaxSnapshotBytes)
+	}
+	f, err := os.Open(imgPath)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	opened, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !opened.Mode().IsRegular() || !os.SameFile(info, opened) {
+		return nil, fmt.Errorf("image changed during open")
+	}
+	data, err := io.ReadAll(io.LimitReader(f, imageprep.MaxSnapshotBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > imageprep.MaxSnapshotBytes {
+		return nil, fmt.Errorf("image exceeds %d bytes", imageprep.MaxSnapshotBytes)
+	}
+	return data, nil
 }

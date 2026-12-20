@@ -221,10 +221,7 @@ func isDashScopeBaseURL(baseURL string) bool {
 }
 
 func isQwenHybridThinkingModel(modelID string) bool {
-	id := strings.ToLower(strings.TrimSpace(modelID))
-	if slash := strings.LastIndexByte(id, '/'); slash >= 0 {
-		id = id[slash+1:]
-	}
+	id := providerutil.NormalizeModelIDLeaf(modelID)
 	for _, prefix := range []string{"qwen3.5-plus", "qwen3.6-plus", "qwen3.6-flash", "qwen3.7-plus", "qwen3.7-max", "qwen3.8-flash"} {
 		if strings.HasPrefix(id, prefix) {
 			return true

@@ -577,6 +577,21 @@ func (s *Session) handleSlashCommand(
 		return false, SessionPromptResult{}, nil
 	}
 
+	emitModeSwitch := func(modeID, message string) {
+		_ = notifier(RPCNotification{
+			JSONRPC: "2.0",
+			Method:  "session/update",
+			Params: map[string]any{
+				"sessionId": s.id,
+				"update": map[string]any{
+					"sessionUpdate": "current_mode_update",
+					"currentModeId": modeID,
+				},
+			},
+		})
+		_ = notifier(agentMessageNotification(s.id, message))
+	}
+
 	switch parts[0] {
 	case "/new":
 		s.mu.Lock()
@@ -585,20 +600,7 @@ func (s *Session) handleSlashCommand(
 		if err := s.saveStateDetached(ctx); err != nil {
 			return true, SessionPromptResult{}, fmt.Errorf("save session %q: %w", s.id, err)
 		}
-		_ = notifier(RPCNotification{
-			JSONRPC: "2.0",
-			Method:  "session/update",
-			Params: map[string]any{
-				"sessionId": s.id,
-				"update": map[string]any{
-					"sessionUpdate": "agent_message_chunk",
-					"content": map[string]any{
-						"type": string(BlockTypeText),
-						"text": "Started fresh conversation thread.",
-					},
-				},
-			},
-		})
+		_ = notifier(agentMessageNotification(s.id, "Started fresh conversation thread."))
 		return true, SessionPromptResult{StopReason: StopReasonEndTurn}, nil
 
 	case "/mode":
@@ -606,119 +608,23 @@ func (s *Session) handleSlashCommand(
 			mode, err := permission.ParseMode(parts[1])
 			if err == nil {
 				s.service.SetMode(mode)
-				_ = notifier(RPCNotification{
-					JSONRPC: "2.0",
-					Method:  "session/update",
-					Params: map[string]any{
-						"sessionId": s.id,
-						"update": map[string]any{
-							"sessionUpdate": "current_mode_update",
-							"currentModeId": mode.String(),
-						},
-					},
-				})
-				_ = notifier(RPCNotification{
-					JSONRPC: "2.0",
-					Method:  "session/update",
-					Params: map[string]any{
-						"sessionId": s.id,
-						"update": map[string]any{
-							"sessionUpdate": "agent_message_chunk",
-							"content": map[string]any{
-								"type": string(BlockTypeText),
-								"text": fmt.Sprintf("Switched permission mode to **%s**.", mode.String()),
-							},
-						},
-					},
-				})
+				emitModeSwitch(mode.String(), fmt.Sprintf("Switched permission mode to **%s**.", mode.String()))
 				return true, SessionPromptResult{StopReason: StopReasonEndTurn}, nil
 			}
 		}
 	case "/ask":
 		s.service.SetMode(permission.ModeAsk)
-		_ = notifier(RPCNotification{
-			JSONRPC: "2.0",
-			Method:  "session/update",
-			Params: map[string]any{
-				"sessionId": s.id,
-				"update": map[string]any{
-					"sessionUpdate": "current_mode_update",
-					"currentModeId": "ask",
-				},
-			},
-		})
-		_ = notifier(RPCNotification{
-			JSONRPC: "2.0",
-			Method:  "session/update",
-			Params: map[string]any{
-				"sessionId": s.id,
-				"update": map[string]any{
-					"sessionUpdate": "agent_message_chunk",
-					"content": map[string]any{
-						"type": string(BlockTypeText),
-						"text": "Switched to **ask** mode.",
-					},
-				},
-			},
-		})
+		emitModeSwitch("ask", "Switched to **ask** mode.")
 		return true, SessionPromptResult{StopReason: StopReasonEndTurn}, nil
 
 	case "/plan":
 		s.service.SetMode(permission.ModeDeny)
-		_ = notifier(RPCNotification{
-			JSONRPC: "2.0",
-			Method:  "session/update",
-			Params: map[string]any{
-				"sessionId": s.id,
-				"update": map[string]any{
-					"sessionUpdate": "current_mode_update",
-					"currentModeId": "plan",
-				},
-			},
-		})
-		_ = notifier(RPCNotification{
-			JSONRPC: "2.0",
-			Method:  "session/update",
-			Params: map[string]any{
-				"sessionId": s.id,
-				"update": map[string]any{
-					"sessionUpdate": "agent_message_chunk",
-					"content": map[string]any{
-						"type": string(BlockTypeText),
-						"text": "Switched to read-only **plan** mode.",
-					},
-				},
-			},
-		})
+		emitModeSwitch("plan", "Switched to read-only **plan** mode.")
 		return true, SessionPromptResult{StopReason: StopReasonEndTurn}, nil
 
 	case "/always-approve":
 		s.service.SetMode(permission.ModeAlwaysApprove)
-		_ = notifier(RPCNotification{
-			JSONRPC: "2.0",
-			Method:  "session/update",
-			Params: map[string]any{
-				"sessionId": s.id,
-				"update": map[string]any{
-					"sessionUpdate": "current_mode_update",
-					"currentModeId": "always-approve",
-				},
-			},
-		})
-		_ = notifier(RPCNotification{
-			JSONRPC: "2.0",
-			Method:  "session/update",
-			Params: map[string]any{
-				"sessionId": s.id,
-				"update": map[string]any{
-					"sessionUpdate": "agent_message_chunk",
-					"content": map[string]any{
-						"type": string(BlockTypeText),
-						"text": "Switched to **always-approve** mode.",
-					},
-				},
-			},
-		})
+		emitModeSwitch("always-approve", "Switched to **always-approve** mode.")
 		return true, SessionPromptResult{StopReason: StopReasonEndTurn}, nil
 
 	case "/reasoning", "/thinking":

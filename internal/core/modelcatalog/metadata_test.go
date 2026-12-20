@@ -17,7 +17,8 @@ func TestResolvePrimaryModelDefaultsAndFreeModels(t *testing.T) {
 	if _, ok := providers[modelconfig.DefaultOpenCodeName]; !ok {
 		t.Fatal("default OpenCode provider was not populated")
 	}
-	if !IsFreeModel("nemotron-3-super-free") || !IsFreeModel("big-pickle") || IsFreeModel("gpt-5") {
+	if !IsFreeModel("nemotron-3-super-free") || !IsFreeModel("big-pickle") || IsFreeModel("gpt-5") ||
+		IsFreeModel("proton/deepseek-v4.1-flash") || !IsFreeModel("openrouter/model:free") || !IsFreeModel("cline/deepseek-v4.1-flash") {
 		t.Fatal("IsFreeModel returned unexpected classification")
 	}
 	seed := OpenCodeInferenceFreeModels()

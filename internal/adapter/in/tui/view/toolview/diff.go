@@ -13,26 +13,26 @@ func StyleDiffLine(line string) (string, bool) {
 		return line, false
 	}
 	trimmed := strings.TrimSpace(line)
-	if strings.HasPrefix(line, "+++ ") || strings.HasPrefix(line, "--- ") {
-		return tuistyle.MutedStyle.Bold(true).Render(line), true
-	}
-	if strings.HasPrefix(line, "+") && !strings.HasPrefix(line, "+++") {
-		return tuistyle.DiffAddStyle.Render(line), true
-	}
-	if strings.HasPrefix(line, "-") && !strings.HasPrefix(line, "---") {
-		return tuistyle.DiffDeleteStyle.Render(line), true
-	}
-	if strings.HasPrefix(line, "@@") || strings.HasPrefix(trimmed, "@@") {
-		return tuistyle.DiffHunkStyle.Render(line), true
-	}
-	if strings.HasPrefix(trimmed, "diff --git ") || strings.HasPrefix(trimmed, "index ") ||
-		strings.HasPrefix(trimmed, "new file mode ") || strings.HasPrefix(trimmed, "deleted file mode ") ||
-		strings.HasPrefix(trimmed, "similarity index ") || strings.HasPrefix(trimmed, "rename from ") ||
-		strings.HasPrefix(trimmed, "rename to ") || strings.HasPrefix(trimmed, "Binary files ") {
-		return tuistyle.MutedStyle.Bold(true).Render(line), true
-	}
 	if strings.HasPrefix(trimmed, "\\ ") || trimmed == "\\ No newline at end of file" {
 		return tuistyle.MutedStyle.Render(line), true
+	}
+	switch diffutil.ClassifyLine(line) {
+	case diffutil.LineMeta:
+		return tuistyle.MutedStyle.Bold(true).Render(line), true
+	case diffutil.LineAdd:
+		return tuistyle.DiffAddStyle.Render(line), true
+	case diffutil.LineDelete:
+		return tuistyle.DiffDeleteStyle.Render(line), true
+	case diffutil.LineHunk:
+		return tuistyle.DiffHunkStyle.Render(line), true
+	}
+	switch diffutil.ClassifyLine(trimmed) {
+	case diffutil.LineHunk:
+		return tuistyle.DiffHunkStyle.Render(line), true
+	case diffutil.LineMeta:
+		if !strings.HasPrefix(trimmed, "+++") && !strings.HasPrefix(trimmed, "---") {
+			return tuistyle.MutedStyle.Bold(true).Render(line), true
+		}
 	}
 	return line, false
 }

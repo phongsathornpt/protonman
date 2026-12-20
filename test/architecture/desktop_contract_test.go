@@ -59,7 +59,7 @@ func TestDesktopGioPackagesStayVisibleToGuards(t *testing.T) {
 // boundary discipline as the TUI, ACP, and headless adapters: no direct turn
 // engine, session persistence, or project manipulation.
 func TestDesktopGioInboundAdapterUsesApplicationBoundary(t *testing.T) {
-	assertPackageNoImportPrefixes(
+	assertNoImportPrefixes(
 		t,
 		desktopGioPackages(t),
 		desktopGioShellPrefix,

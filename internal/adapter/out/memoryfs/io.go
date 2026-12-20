@@ -9,12 +9,10 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/phongsathornpt/protonman/internal/core/memory"
+	"github.com/phongsathornpt/protonman/internal/platform/fsutil"
 )
-
-const lockStaleAfter = 2 * time.Minute
 
 func (s *FileStore) loadUnlocked(dir string, scope memory.Scope, workspaceKey string) ([]memory.Entry, []string, error) {
 	file, err := os.Open(filepath.Join(dir, "index.json"))
@@ -124,47 +122,16 @@ func mergeForgotten(existing []string, added map[string]struct{}) []string {
 }
 
 func (s *FileStore) writeUnlocked(ctx context.Context, dir string, entries []memory.Entry, forgotten []string) (writeErr error) {
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return fmt.Errorf("create memory directory: %w", err)
-	}
-	if err := os.Chmod(dir, 0o700); err != nil {
-		return fmt.Errorf("protect memory directory: %w", err)
-	}
-	file, err := os.CreateTemp(dir, ".index-*.tmp")
+	encoded, err := json.MarshalIndent(indexFile{Version: schemaVersion, Entries: entries, Forgotten: normalizeForgotten(forgotten)}, "", "  ")
 	if err != nil {
-		return fmt.Errorf("create temporary memory index: %w", err)
-	}
-	temporaryPath := file.Name()
-	closed := false
-	defer func() {
-		if !closed {
-			if closeErr := file.Close(); closeErr != nil && writeErr == nil {
-				writeErr = fmt.Errorf("close temporary memory index: %w", closeErr)
-			}
-		}
-		if removeErr := os.Remove(temporaryPath); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) && writeErr == nil {
-			writeErr = fmt.Errorf("remove temporary memory index: %w", removeErr)
-		}
-	}()
-	if err := file.Chmod(0o600); err != nil {
-		return fmt.Errorf("protect temporary memory index: %w", err)
-	}
-	encoder := json.NewEncoder(file)
-	encoder.SetIndent("", "  ")
-	if err := encoder.Encode(indexFile{Version: schemaVersion, Entries: entries, Forgotten: normalizeForgotten(forgotten)}); err != nil {
 		return fmt.Errorf("encode memory index: %w", err)
 	}
-	if err := file.Sync(); err != nil {
-		return fmt.Errorf("sync memory index: %w", err)
-	}
-	if err := file.Close(); err != nil {
-		return fmt.Errorf("close memory index: %w", err)
-	}
-	closed = true
-	if err := ctx.Err(); err != nil {
-		return fmt.Errorf("before installing memory index: %w", err)
-	}
-	if err := os.Rename(temporaryPath, filepath.Join(dir, "index.json")); err != nil {
+	encoded = append(encoded, '\n')
+	if err := fsutil.WriteAtomic(ctx, filepath.Join(dir, "index.json"), encoded, fsutil.WriteOptions{
+		DirMode:     0o700,
+		FileMode:    0o600,
+		TempPattern: ".index-*.tmp",
+	}); err != nil {
 		return fmt.Errorf("install memory index: %w", err)
 	}
 	// Publish a new revision only after the write is durable, so a consumer that
@@ -182,26 +149,11 @@ func (s *FileStore) withScopeLock(ctx context.Context, dir string, fn func() err
 		return fmt.Errorf("protect memory store: %w", err)
 	}
 	lockPath := dir + ".lock"
-	for {
-		if err := ctx.Err(); err != nil {
+	if err := fsutil.WithFileLock(ctx, lockPath, fn); err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return err
 		}
-		err := os.Mkdir(lockPath, 0o700)
-		if err == nil {
-			defer os.Remove(lockPath)
-			return fn()
-		}
-		if !errors.Is(err, os.ErrExist) {
-			return fmt.Errorf("acquire memory lock: %w", err)
-		}
-		if info, statErr := os.Stat(lockPath); statErr == nil && time.Since(info.ModTime()) > lockStaleAfter {
-			_ = os.Remove(lockPath)
-			continue
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(10 * time.Millisecond):
-		}
+		return fmt.Errorf("acquire memory lock: %w", err)
 	}
+	return nil
 }

@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 type frontmatterLine struct {
@@ -269,7 +270,10 @@ func findFrontmatterColon(s string) int {
 			} else if r == '\'' {
 				inSingle = true
 			} else if r == ':' {
-				if i+1 == len(s) || unicode.IsSpace(rune(s[i+1])) {
+				if i+1 == len(s) {
+					return i
+				}
+				if next, _ := utf8.DecodeRuneInString(s[i+1:]); unicode.IsSpace(next) {
 					return i
 				}
 			}
@@ -322,10 +326,14 @@ func parseFrontmatterScalar(val string) (any, error) {
 		if inner == "" {
 			return []any{}, nil
 		}
-		rawParts := strings.Split(inner, ",")
+		rawParts := splitInlineFrontmatterArray(inner)
 		var arr []any
 		for _, p := range rawParts {
-			item, err := parseFrontmatterScalar(strings.TrimSpace(p))
+			trimmed := strings.TrimSpace(p)
+			if trimmed == "" {
+				continue
+			}
+			item, err := parseFrontmatterScalar(trimmed)
 			if err != nil {
 				return nil, err
 			}
@@ -341,4 +349,40 @@ func parseFrontmatterScalar(val string) (any, error) {
 
 	// Fallback to raw string
 	return val, nil
+}
+
+func splitInlineFrontmatterArray(inner string) []string {
+	var parts []string
+	var inDouble, inSingle, escaped bool
+	start := 0
+	for i := 0; i < len(inner); i++ {
+		ch := inner[i]
+		if inDouble {
+			if escaped {
+				escaped = false
+			} else if ch == '\\' {
+				escaped = true
+			} else if ch == '"' {
+				inDouble = false
+			}
+			continue
+		}
+		if inSingle {
+			if ch == '\'' {
+				inSingle = false
+			}
+			continue
+		}
+		switch ch {
+		case '"':
+			inDouble = true
+		case '\'':
+			inSingle = true
+		case ',':
+			parts = append(parts, inner[start:i])
+			start = i + 1
+		}
+	}
+	parts = append(parts, inner[start:])
+	return parts
 }

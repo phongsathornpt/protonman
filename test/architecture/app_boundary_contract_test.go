@@ -60,7 +60,7 @@ func TestAppInternalImportsStayRatcheted(t *testing.T) {
 		if !strings.HasPrefix(imported, modulePath+"/internal/") {
 			continue
 		}
-		if strings.Contains(imported, "/internal/adapter/") || strings.Contains(imported, "/internal/cmd/") {
+		if strings.Contains(imported, "/internal/adapter/") || strings.Contains(imported, "/cmd/") {
 			t.Errorf("package %s imports adapter/composition package %s; application must not depend on outbound adapters or the composition root", source, imported)
 			continue
 		}

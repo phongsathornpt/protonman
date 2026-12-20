@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/phongsathornpt/protonman/internal/base/pathutil"
 	"github.com/phongsathornpt/protonman/internal/core/tool"
 )
 
@@ -55,8 +56,12 @@ func (w *Workspace) GuardWholeFileMutation(ctx context.Context, paths ...string)
 	defer session.mu.Unlock()
 	owned := session.owned[root]
 	for _, path := range paths {
-		rel, relErr := filepath.Rel(root, filepath.Clean(path))
-		if relErr != nil || rel == "." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || rel == ".." {
+		clean := filepath.Clean(path)
+		if !pathutil.IsLexicallyWithin(clean, root) || clean == root {
+			continue
+		}
+		rel, relErr := filepath.Rel(root, clean)
+		if relErr != nil {
 			continue
 		}
 		rel = filepath.Clean(rel)
@@ -85,8 +90,12 @@ func (w *Workspace) MarkMutationOwned(ctx context.Context, paths ...string) {
 		session.owned[root] = owned
 	}
 	for _, path := range paths {
-		rel, err := filepath.Rel(root, filepath.Clean(path))
-		if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		clean := filepath.Clean(path)
+		if !pathutil.IsLexicallyWithin(clean, root) || clean == root {
+			continue
+		}
+		rel, err := filepath.Rel(root, clean)
+		if err != nil {
 			continue
 		}
 		owned[filepath.Clean(rel)] = struct{}{}

@@ -3,6 +3,7 @@ package e2e_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -134,11 +135,7 @@ func runProton(t *testing.T, opts runOptions) runResult {
 }
 
 func errorAs(err error, target **exec.ExitError) bool {
-	if exitErr, ok := err.(*exec.ExitError); ok {
-		*target = exitErr
-		return true
-	}
-	return false
+	return errors.As(err, target)
 }
 
 func newTestWorkspace(t *testing.T) string {

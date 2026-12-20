@@ -114,7 +114,7 @@ func parseRevision(content string) (uint64, error) {
 	}
 	start := strings.Index(content, revisionMarkerPrefix)
 	valueStart := start + len(revisionMarkerPrefix)
-	end := strings.Index(content[valueStart:], " -->")
+	end := strings.Index(content[valueStart:], "-->")
 	if end < 0 {
 		return 0, fmt.Errorf("invalid proton todo revision marker")
 	}
@@ -163,7 +163,7 @@ func parseGoalBinding(content string) (string, bool, error) {
 	}
 	start := strings.Index(content, goalMarkerPrefix)
 	valueStart := start + len(goalMarkerPrefix)
-	end := strings.Index(content[valueStart:], " -->")
+	end := strings.Index(content[valueStart:], "-->")
 	if end < 0 {
 		return "", false, fmt.Errorf("invalid proton todo goal marker")
 	}

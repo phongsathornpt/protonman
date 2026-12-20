@@ -2,6 +2,7 @@ package acp
 
 import (
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -91,12 +92,23 @@ func diffContentForCall(call *tool.Call, result tool.Result, cwd string) []map[s
 				continue
 			}
 			seen[absolute] = struct{}{}
-			info, err := os.Stat(absolute)
-			if err != nil || info.Size() > 2<<20 {
+			const maxDiffFileBytes = 2 << 20
+			linfo, err := os.Lstat(absolute)
+			if err != nil || linfo.Mode()&os.ModeSymlink != 0 || !linfo.Mode().IsRegular() || linfo.Size() > maxDiffFileBytes {
 				continue
 			}
-			content, err := os.ReadFile(absolute)
+			f, err := os.Open(absolute)
 			if err != nil {
+				continue
+			}
+			finfo, statErr := f.Stat()
+			if statErr != nil || !finfo.Mode().IsRegular() || !os.SameFile(linfo, finfo) {
+				_ = f.Close()
+				continue
+			}
+			content, readErr := io.ReadAll(io.LimitReader(f, maxDiffFileBytes+1))
+			_ = f.Close()
+			if readErr != nil || len(content) > maxDiffFileBytes {
 				continue
 			}
 			diffs = append(diffs, map[string]any{

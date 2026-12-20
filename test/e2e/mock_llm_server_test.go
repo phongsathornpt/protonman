@@ -187,6 +187,11 @@ func (m *mockLLMServer) AddPersistentErrorResponseWithHeaders(status int, body s
 
 func (m *mockLLMServer) SetupWorkspaceConfig(t *testing.T, homeDir string) {
 	t.Helper()
+	m.SetupWorkspaceConfigForModel(t, homeDir, "mock-model")
+}
+
+func (m *mockLLMServer) SetupWorkspaceConfigForModel(t *testing.T, homeDir, model string) {
+	t.Helper()
 	protonDir := filepath.Join(homeDir, ".protonman")
 	if err := os.MkdirAll(protonDir, 0o755); err != nil {
 		t.Fatalf("mkdir .protonman in home: %v", err)
@@ -194,16 +199,16 @@ func (m *mockLLMServer) SetupWorkspaceConfig(t *testing.T, homeDir string) {
 
 	configJSON := fmt.Sprintf(`{
   "model": {
-    "default": "mock-model",
+    "default": %q,
     "provider": "protonman"
   },
   "providers": {
     "protonman": {
       "api_key": "mock-api-key",
-      "base_url": "%s"
+      "base_url": %q
     }
   }
-}`, m.URL())
+}`, model, m.URL())
 
 	if err := os.WriteFile(filepath.Join(protonDir, "config.json"), []byte(configJSON), 0o644); err != nil {
 		t.Fatalf("write config.json in home: %v", err)

@@ -4,6 +4,7 @@ package rightbar
 
 import (
 	"image/color"
+	"strconv"
 	"strings"
 
 	"gioui.org/font"
@@ -280,25 +281,7 @@ func pluralCount(count int, noun string) string {
 }
 
 func intString(value int) string {
-	if value == 0 {
-		return "0"
-	}
-	negative := value < 0
-	if negative {
-		value = -value
-	}
-	var buf [20]byte
-	i := len(buf)
-	for value > 0 {
-		i--
-		buf[i] = byte('0' + value%10)
-		value /= 10
-	}
-	if negative {
-		i--
-		buf[i] = '-'
-	}
-	return string(buf[i:])
+	return strconv.Itoa(value)
 }
 
 func (c *Component) sectionBadge(snapshot Snapshot, section int) string {

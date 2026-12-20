@@ -142,6 +142,7 @@ func TestTUISlashViewDoesNotOwnRuntimeState(t *testing.T) {
 	allowed := map[string]bool{
 		modulePath + "/internal/adapter/in/tui/view/style":    true,
 		modulePath + "/internal/adapter/in/tui/view/textview": true,
+		modulePath + "/internal/base/strutil":                 true,
 		modulePath + "/internal/core/tool":                    true,
 	}
 	for _, imported := range pkg.Imports {
@@ -161,6 +162,7 @@ func TestTUIMentionViewDoesNotOwnRuntimeState(t *testing.T) {
 	allowed := map[string]bool{
 		modulePath + "/internal/adapter/in/tui/view/style":    true,
 		modulePath + "/internal/adapter/in/tui/view/textview": true,
+		modulePath + "/internal/base/strutil":                 true,
 		modulePath + "/internal/core/agentprofile":            true,
 		modulePath + "/internal/core/tool":                    true,
 	}
@@ -182,6 +184,7 @@ func TestTUIHistoryDependsOnlyOnPresentationAndDomainLeaves(t *testing.T) {
 		modulePath + "/internal/adapter/in/tui/view/style":    true,
 		modulePath + "/internal/adapter/in/tui/view/textview": true,
 		modulePath + "/internal/adapter/in/tui/view/toolview": true,
+		modulePath + "/internal/base/strutil":                 true,
 		modulePath + "/internal/core/tool":                    true,
 		modulePath + "/internal/feature/agent":                true,
 	}
@@ -240,7 +243,7 @@ func TestTUIStyleAndTextViewDependenciesStayAcyclic(t *testing.T) {
 		t.Fatalf("package %s not found", textPath)
 	}
 	for _, imported := range textPkg.Imports {
-		if imported == stylePath {
+		if imported == stylePath || imported == modulePath+"/internal/base/diffutil" {
 			continue
 		}
 		if strings.HasPrefix(imported, modulePath+"/internal/") || strings.HasPrefix(imported, modulePath+"/cmd/") {

@@ -5,6 +5,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/phongsathornpt/protonman/internal/base/strutil"
 )
 
 func nonEmptyExecLines(value string) []string {
@@ -73,18 +75,7 @@ func atoiExec(value string) (int, bool) {
 
 // FormatDuration renders compact execution durations for terminal presentation.
 func FormatDuration(d time.Duration) string {
-	if d <= 0 {
-		return ""
-	}
-	if d < time.Second {
-		return fmt.Sprintf("%dms", d.Round(time.Millisecond)/time.Millisecond)
-	}
-	if d < time.Minute {
-		return fmt.Sprintf("%.1fs", d.Seconds())
-	}
-	minutes := int(d / time.Minute)
-	seconds := int((d % time.Minute) / time.Second)
-	return fmt.Sprintf("%dm %02ds", minutes, seconds)
+	return strutil.FormatDurationCompact(d)
 }
 
 type testCounts struct {

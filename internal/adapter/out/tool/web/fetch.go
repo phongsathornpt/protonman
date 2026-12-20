@@ -17,6 +17,7 @@ import (
 	"github.com/phongsathornpt/protonman/internal/base/runtimepolicy"
 
 	"github.com/phongsathornpt/protonman/internal/base/buildinfo"
+	"github.com/phongsathornpt/protonman/internal/base/strutil"
 	"github.com/phongsathornpt/protonman/internal/core/tool"
 	"github.com/phongsathornpt/protonman/internal/platform/sandbox"
 )
@@ -74,19 +75,12 @@ func NewWebFetch(policy sandbox.NetworkPolicy, options ...WebFetchOption) tool.H
 	handler := webFetchHandler{
 		policy:         policy,
 		searchEndpoint: defaultWebSearchEndpoint,
-		client: &http.Client{
-			Timeout:   runtimepolicy.WebFetchTimeout,
-			Transport: newWebFetchTransport(policy, net.DefaultResolver, &net.Dialer{}),
-			CheckRedirect: func(req *http.Request, via []*http.Request) error {
-				if len(via) >= 10 {
-					return fmt.Errorf("stopped after 10 redirects")
-				}
-				if req.URL.Scheme != "http" && req.URL.Scheme != "https" {
-					return fmt.Errorf("redirect to unsupported scheme %q", req.URL.Scheme)
-				}
-				return policy.AllowURL(req.URL.String())
-			},
-		},
+		client: sandbox.NewHTTPClient(sandbox.HTTPClientOptions{
+			Policy:         policy,
+			Timeout:        runtimepolicy.WebFetchTimeout,
+			AllowedSchemes: []string{"http", "https"},
+			ErrorPrefix:    "web",
+		}),
 	}
 	for _, option := range options {
 		if option != nil {
@@ -97,36 +91,17 @@ func NewWebFetch(policy sandbox.NetworkPolicy, options ...WebFetchOption) tool.H
 }
 
 func newWebFetchTransport(policy sandbox.NetworkPolicy, resolver ipResolver, dialer contextDialer) *http.Transport {
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.Proxy = nil
-	transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
-		host, port, err := net.SplitHostPort(address)
-		if err != nil {
-			return nil, fmt.Errorf("split web dial address %q: %w", address, err)
+	var lookup func(ctx context.Context, host string) ([]net.IP, error)
+	if resolver != nil {
+		lookup = func(ctx context.Context, host string) ([]net.IP, error) {
+			return resolver.LookupIP(ctx, "ip", host)
 		}
-		ips := []net.IP(nil)
-		if literal := net.ParseIP(host); literal != nil {
-			ips = []net.IP{literal}
-		} else {
-			ips, err = resolver.LookupIP(ctx, "ip", host)
-			if err != nil {
-				return nil, fmt.Errorf("resolve web host %q: %w", host, err)
-			}
-		}
-		if err := policy.ValidateResolvedAddresses(ips); err != nil {
-			return nil, err
-		}
-		var lastErr error
-		for _, ip := range ips {
-			conn, dialErr := dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
-			if dialErr == nil {
-				return conn, nil
-			}
-			lastErr = dialErr
-		}
-		return nil, fmt.Errorf("dial web destination %q: %w", address, lastErr)
 	}
-	return transport
+	var dialFn func(ctx context.Context, network, addr string) (net.Conn, error)
+	if dialer != nil {
+		dialFn = dialer.DialContext
+	}
+	return sandbox.NewSafeTransport(policy, dialFn, lookup, "web")
 }
 
 func (webFetchHandler) Definition() tool.Definition {
@@ -218,7 +193,7 @@ func (h webFetchHandler) Execute(ctx context.Context, call tool.Call) (tool.Resu
 	output := string(body)
 	var truncated bool
 	if len(body) > maxFetchBytes {
-		output = string(body[:maxFetchBytes]) + "\n[output truncated at 256 KiB]"
+		output = strutil.TruncateBytes(output, maxFetchBytes, "") + "\n[output truncated at 256 KiB]"
 		truncated = true
 	}
 

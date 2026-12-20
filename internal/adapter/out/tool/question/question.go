@@ -43,19 +43,19 @@ func (h *askQuestionHandler) Execute(ctx context.Context, call tool.Call) (tool.
 	var req Request
 	if len(call.Arguments) > 0 {
 		if err := json.Unmarshal(call.Arguments, &req); err != nil {
-			return tool.Result{}, fmt.Errorf("decode question arguments: %w", err)
+			return tool.Result{}, tool.WrapToolError(tool.ErrorCodeInvalidArguments, "decode question arguments", err)
 		}
 	}
 
 	items := req.NormalizedItems()
 	if len(items) == 0 {
-		return tool.Result{}, errors.New("question must not be empty")
+		return tool.Result{}, tool.NewToolError(tool.ErrorCodeInvalidArguments, "question must not be empty")
 	}
 
 	for i := range items {
 		items[i].Question = strings.TrimSpace(items[i].Question)
 		if items[i].Question == "" {
-			return tool.Result{}, fmt.Errorf("question at index %d must not be empty", i)
+			return tool.Result{}, tool.NewToolError(tool.ErrorCodeInvalidArguments, fmt.Sprintf("question at index %d must not be empty", i))
 		}
 		if len(items[i].Options) > 0 {
 			cleaned := make([]string, 0, len(items[i].Options))
@@ -97,7 +97,7 @@ func (h *askQuestionHandler) Execute(ctx context.Context, call tool.Call) (tool.
 
 	resp, err := h.prompter.PromptQuestion(ctx, req)
 	if err != nil {
-		if errors.Is(err, context.Canceled) {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return tool.Result{}, err
 		}
 		resp = Response{

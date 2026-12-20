@@ -18,6 +18,7 @@ import (
 	terminaladapter "github.com/phongsathornpt/protonman/internal/adapter/out/terminal"
 	"github.com/phongsathornpt/protonman/internal/app"
 	"github.com/phongsathornpt/protonman/internal/base/buildinfo"
+	"github.com/phongsathornpt/protonman/internal/base/envconfig"
 	"github.com/phongsathornpt/protonman/internal/base/runtimepolicy"
 )
 
@@ -26,7 +27,7 @@ import (
 // Memory investigations need in-process profiles; the guard refuses
 // non-loopback binds so the endpoint can never be exposed remotely.
 func maybeStartPProf() {
-	addr := strings.TrimSpace(os.Getenv("PROTONMAN_PPROF"))
+	addr := envconfig.Value(envconfig.Pprof)
 	if addr == "" {
 		return
 	}

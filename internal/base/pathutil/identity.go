@@ -69,9 +69,55 @@ func Within(path, root string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	relative, err := filepath.Rel(canonicalRoot, canonicalPath)
+	return IsLexicallyWithin(canonicalPath, canonicalRoot), nil
+}
+
+// IsLexicallyWithin reports whether path equals root or sits beneath it using
+// cleaned lexical paths without filesystem syscalls.
+func IsLexicallyWithin(path, root string) bool {
+	relative, err := filepath.Rel(root, path)
 	if err != nil {
-		return false, err
+		return false
 	}
-	return relative == "." || (relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator))), nil
+	return relative == "." || (relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator)))
+}
+
+// NearestExistingAncestor walks upward from absolute until an existing entry is
+// found (using os.Lstat) and returns that ancestor path.
+func NearestExistingAncestor(path string) (string, error) {
+	ancestor := filepath.Clean(path)
+	for {
+		if _, err := os.Lstat(ancestor); err == nil {
+			return ancestor, nil
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return "", fmt.Errorf("inspect path %q: %w", ancestor, err)
+		}
+		parent := filepath.Dir(ancestor)
+		if parent == ancestor {
+			return "", fmt.Errorf("no existing ancestor for %q", path)
+		}
+		ancestor = parent
+	}
+}
+
+// IsSupportedImage reports whether path has a supported raster image extension.
+func IsSupportedImage(path string) bool {
+	return ImageMIMEForPath(path) != ""
+}
+
+// ImageMIMEForPath returns the canonical MIME type for supported raster image
+// extensions, or an empty string if unsupported.
+func ImageMIMEForPath(path string) string {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".png":
+		return "image/png"
+	case ".jpg", ".jpeg":
+		return "image/jpeg"
+	case ".gif":
+		return "image/gif"
+	case ".webp":
+		return "image/webp"
+	default:
+		return ""
+	}
 }

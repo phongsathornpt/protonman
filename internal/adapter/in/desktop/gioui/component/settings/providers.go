@@ -509,7 +509,9 @@ func (c *Component) LayoutProviderForm(gtx layout.Context, input ProviderFormInp
 	if saveError == "" {
 		saveError = strings.TrimSpace(c.provider.saveError)
 	}
-	c.provider.SelectedType = "openai"
+	if strings.TrimSpace(c.provider.SelectedType) == "" {
+		c.provider.SelectedType = "openai"
+	}
 	c.provider.APIKeyEditor.Mask = '•'
 	if c.provider.ShowKey {
 		c.provider.APIKeyEditor.Mask = 0

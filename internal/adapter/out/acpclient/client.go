@@ -17,6 +17,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/phongsathornpt/protonman/internal/base/goroutine"
 )
 
 var ErrClosed = errors.New("ACP client is closed")
@@ -302,18 +304,22 @@ func StartCommand(ctx context.Context, spec CommandSpec, onEvent func(Event)) (*
 		waitDone:   make(chan struct{}),
 	}
 	for range incomingRequestWorkers {
-		go client.requestLoop()
+		goroutine.Go("acpclient.requestLoop", nil, client.requestLoop)
 	}
-	go func() {
+	goroutine.Go("acpclient.readLoop", func(any) {
+		client.shutdown(errors.New("ACP reader panicked"))
+	}, func() {
 		defer stdoutReader.Close()
 		client.readLoop(stdoutReader)
-	}()
-	go func() {
+	})
+	goroutine.Go("acpclient.drainStderr", nil, func() {
 		defer close(client.stderrDone)
 		defer stderrReader.Close()
 		client.drainStderr(stderrReader)
-	}()
-	go func() {
+	})
+	goroutine.Go("acpclient.wait", func(any) {
+		client.shutdown(errors.New("ACP wait loop panicked"))
+	}, func() {
 		err := cmd.Wait()
 		client.waitErr = err
 		close(client.waitDone)
@@ -321,7 +327,7 @@ func StartCommand(ctx context.Context, spec CommandSpec, onEvent func(Event)) (*
 		// the final buffered chunk. Wait briefly so the reported tail is complete.
 		client.waitForStderrDrain()
 		client.shutdown(err)
-	}()
+	})
 	return client, nil
 }
 

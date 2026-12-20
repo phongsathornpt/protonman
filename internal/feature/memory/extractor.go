@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"runtime/debug"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/phongsathornpt/protonman/internal/base/runtimepolicy"
@@ -24,7 +26,7 @@ type Extractor struct {
 	currentSessionID string
 	workspaceKey     string
 	policy           runtimepolicy.MemoryPolicy
-	activityObserver corememory.ActivityObserver
+	activityObserver atomic.Pointer[corememory.ActivityObserver]
 	now              func() time.Time
 }
 
@@ -47,12 +49,20 @@ func (e *Extractor) SetActivityObserver(observer corememory.ActivityObserver) {
 	if e == nil {
 		return
 	}
-	e.activityObserver = observer
+	if observer == nil {
+		e.activityObserver.Store(nil)
+		return
+	}
+	obs := observer
+	e.activityObserver.Store(&obs)
 }
 
 func (e *Extractor) reportActivity(activity corememory.Activity) {
-	if e != nil && e.activityObserver != nil {
-		e.activityObserver(activity)
+	if e == nil {
+		return
+	}
+	if obs := e.activityObserver.Load(); obs != nil && *obs != nil {
+		(*obs)(activity)
 	}
 }
 
@@ -128,11 +138,11 @@ func (e *Extractor) Run(ctx context.Context) error {
 			SessionRevision: state.Revision,
 			ObservedAt:      state.UpdatedAt,
 		}, e.policy)
-		saved.WorkspaceEntries += saveCounts.WorkspaceEntries
-		saved.GlobalEntries += saveCounts.GlobalEntries
 		if mergeErr != nil {
 			return fmt.Errorf("merge memory from session %q: %w", summary.ID, mergeErr)
 		}
+		saved.WorkspaceEntries += saveCounts.WorkspaceEntries
+		saved.GlobalEntries += saveCounts.GlobalEntries
 		if err := e.memories.MarkProcessed(ctx, summary.ID, state.Revision); err != nil {
 			return fmt.Errorf("mark session %q processed: %w", summary.ID, err)
 		}
@@ -153,6 +163,12 @@ func (e *Extractor) StartBackground(parent context.Context) {
 		timeout = runtimepolicy.DurableMemory().ExtractionTimeout
 	}
 	go func() {
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				e.reportActivity(corememory.Activity{Kind: corememory.ActivityUpdateFailed})
+				slog.Error("background memory extraction panic recovered", "panic", recovered, "stack", string(debug.Stack()))
+			}
+		}()
 		ctx, cancel := context.WithTimeout(parent, timeout)
 		defer cancel()
 		if err := e.Run(ctx); err != nil {

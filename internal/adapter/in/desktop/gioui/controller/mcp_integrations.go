@@ -163,11 +163,7 @@ func (c *controller) ReconnectMCP() {
 }
 
 func (c *controller) setMCPStatus(status string) {
-	c.mu.Lock()
-	c.status = status
-	c.revision++
-	c.mu.Unlock()
-	c.notify()
+	c.setStatus(status)
 }
 
 func (c *controller) mcpSessionParams(sessionID, workspace string, additionalDirectories []string) map[string]any {

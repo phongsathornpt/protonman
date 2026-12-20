@@ -36,6 +36,7 @@ func acpSessionRuntimeOption(runtimeState *appRuntime) acp.Option {
 		agents app.Agents,
 		settings acp.SessionRuntimeSettings,
 	) (app.Conversation, error) {
+		runtimeState.configMu.RLock()
 		providerName := strings.ToLower(strings.TrimSpace(settings.Provider))
 		if providerName == "" {
 			providerName = strings.ToLower(strings.TrimSpace(runtimeState.config.Model.Provider))
@@ -44,6 +45,11 @@ func acpSessionRuntimeOption(runtimeState *appRuntime) acp.Option {
 			providerName = "protonman"
 		}
 		provider, ok := runtimeState.config.Providers[providerName]
+		defaultProvider := strings.ToLower(strings.TrimSpace(runtimeState.config.Model.Provider))
+		fallbackProvider, fallbackOK := runtimeState.config.Providers[defaultProvider]
+		agentCfg := runtimeState.config.Agent
+		runtimeCfg := runtimeState.config.Runtime
+		runtimeState.configMu.RUnlock()
 		if !ok {
 			if preset := model.LookupPreset(providerName); preset != nil {
 				provider = modelconfig.Provider{
@@ -55,13 +61,10 @@ func acpSessionRuntimeOption(runtimeState *appRuntime) acp.Option {
 			}
 		}
 		if !ok {
-			defaultProvider := strings.ToLower(strings.TrimSpace(runtimeState.config.Model.Provider))
-			if defaultProvider != "" && defaultProvider != providerName {
-				if p, fallbackOK := runtimeState.config.Providers[defaultProvider]; fallbackOK {
-					provider = p
-					providerName = defaultProvider
-					ok = true
-				}
+			if defaultProvider != "" && defaultProvider != providerName && fallbackOK {
+				provider = fallbackProvider
+				providerName = defaultProvider
+				ok = true
 			}
 			if !ok {
 				return nil, fmt.Errorf("provider %q is not configured", settings.Provider)
@@ -101,12 +104,12 @@ func acpSessionRuntimeOption(runtimeState *appRuntime) acp.Option {
 			SessionID:       sessionID,
 			Workspace:       cwd,
 			ActiveGoal:      goal,
-			AgentProfile:    runtimeState.config.Agent.Profile,
+			AgentProfile:    agentCfg.Profile,
 			ReasoningEffort: effort,
-			MaxToolCalls:    runtimeState.config.Agent.MaxToolCalls,
-			RequestTimeout:  runtimeState.config.Runtime.ModelRequestTimeout,
-			TurnTimeout:     runtimeState.config.Runtime.TurnTimeout,
-			RoundTimeout:    runtimeState.config.Runtime.RoundTimeout,
+			MaxToolCalls:    agentCfg.MaxToolCalls,
+			RequestTimeout:  runtimeCfg.ModelRequestTimeout,
+			TurnTimeout:     runtimeCfg.TurnTimeout,
+			RoundTimeout:    runtimeCfg.RoundTimeout,
 			ModelFactory:    runtimeState.application.ModelFactory,
 			LowConcurrency:  low,
 		})
@@ -123,6 +126,7 @@ func acpSessionModelOptionsProvider(runtimeState *appRuntime) acp.SessionModelOp
 	const cacheTTL = 5 * time.Minute
 
 	return func(ctx context.Context, settings acp.SessionRuntimeSettings) ([]acp.SessionConfigSelectOption, error) {
+		runtimeState.configMu.RLock()
 		providerName := strings.ToLower(strings.TrimSpace(settings.Provider))
 		if providerName == "" {
 			providerName = strings.ToLower(strings.TrimSpace(runtimeState.config.Model.Provider))
@@ -130,6 +134,8 @@ func acpSessionModelOptionsProvider(runtimeState *appRuntime) acp.SessionModelOp
 		if providerName == "" {
 			providerName = "protonman"
 		}
+		provider, hasProvider := runtimeState.config.Providers[providerName]
+		runtimeState.configMu.RUnlock()
 
 		mu.Lock()
 		if entry, ok := cache[providerName]; ok && time.Since(entry.fetchedAt) < cacheTTL {
@@ -139,7 +145,6 @@ func acpSessionModelOptionsProvider(runtimeState *appRuntime) acp.SessionModelOp
 		}
 		mu.Unlock()
 
-		provider, hasProvider := runtimeState.config.Providers[providerName]
 		var remoteModels []modelcatalog.RemoteModel
 		var discoverErr error
 
@@ -213,17 +218,23 @@ func providerFallbackModels(provider string) []acp.SessionConfigSelectOption {
 func acpProvidersControl(runtimeState *appRuntime) acp.ProvidersControl {
 	return acp.ProvidersControl{
 		List: func(ctx context.Context) (acp.ProtonmanProvidersListResult, error) {
+			runtimeState.configMu.RLock()
 			activeProvider := strings.ToLower(strings.TrimSpace(runtimeState.config.Model.Provider))
 			activeModel := strings.TrimSpace(runtimeState.config.Model.Default)
+			providersCopy := make(map[string]modelconfig.Provider, len(runtimeState.config.Providers))
+			for k, v := range runtimeState.config.Providers {
+				providersCopy[k] = v
+			}
+			runtimeState.configMu.RUnlock()
 
 			configuredMap := make(map[string]bool)
-			providers := make([]acp.ProviderInfo, 0, len(model.SupportedPresets)+len(runtimeState.config.Providers))
+			providers := make([]acp.ProviderInfo, 0, len(model.SupportedPresets)+len(providersCopy))
 
 			// Add supported presets
 			for _, preset := range model.SupportedPresets {
 				idLower := strings.ToLower(preset.ID)
 				configuredMap[idLower] = true
-				cfg, isConfigured := runtimeState.config.Providers[idLower]
+				cfg, isConfigured := providersCopy[idLower]
 				baseURL := preset.BaseURL
 				hasKey := false
 				defaultModel := ""
@@ -251,7 +262,7 @@ func acpProvidersControl(runtimeState *appRuntime) acp.ProvidersControl {
 			}
 
 			// Add custom configured providers
-			for name, cfg := range runtimeState.config.Providers {
+			for name, cfg := range providersCopy {
 				idLower := strings.ToLower(name)
 				if configuredMap[idLower] {
 					continue
@@ -312,6 +323,7 @@ func acpProvidersControl(runtimeState *appRuntime) acp.ProvidersControl {
 				return acp.ProtonmanProvidersSaveResult{}, err
 			}
 
+			runtimeState.configMu.Lock()
 			if runtimeState.config.Providers == nil {
 				runtimeState.config.Providers = make(map[string]modelconfig.Provider)
 			}
@@ -325,10 +337,13 @@ func acpProvidersControl(runtimeState *appRuntime) acp.ProvidersControl {
 					runtimeState.config.Model.Default = params.DefaultModel
 				}
 			}
+			activeProvider := runtimeState.config.Model.Provider
+			activeModel := runtimeState.config.Model.Default
+			runtimeState.configMu.Unlock()
 			return acp.ProtonmanProvidersSaveResult{
 				Success:        true,
-				ActiveProvider: runtimeState.config.Model.Provider,
-				ActiveModel:    runtimeState.config.Model.Default,
+				ActiveProvider: activeProvider,
+				ActiveModel:    activeModel,
 			}, nil
 		},
 
@@ -337,7 +352,9 @@ func acpProvidersControl(runtimeState *appRuntime) acp.ProvidersControl {
 			if err := runtimeState.application.Providers.Delete(cleanName); err != nil {
 				return err
 			}
+			runtimeState.configMu.Lock()
 			delete(runtimeState.config.Providers, strings.ToLower(cleanName))
+			runtimeState.configMu.Unlock()
 			return nil
 		},
 
@@ -347,7 +364,10 @@ func acpProvidersControl(runtimeState *appRuntime) acp.ProvidersControl {
 			baseURL := strings.TrimSpace(params.BaseURL)
 			apiKey := strings.TrimSpace(params.APIKey)
 
-			if cfg, ok := runtimeState.config.Providers[strings.ToLower(pName)]; ok {
+			runtimeState.configMu.RLock()
+			cfg, ok := runtimeState.config.Providers[strings.ToLower(pName)]
+			runtimeState.configMu.RUnlock()
+			if ok {
 				if pType == "" {
 					pType = cfg.Type
 				}

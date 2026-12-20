@@ -63,17 +63,34 @@ func downloadAsset(ctx context.Context, client *http.Client, url, dest string, m
 	if response.StatusCode != http.StatusOK {
 		return fmt.Errorf("download %s: unexpected status %d", url, response.StatusCode)
 	}
-	out, err := os.OpenFile(dest, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	tmp, err := os.CreateTemp(filepath.Dir(dest), ".download-*.tmp")
 	if err != nil {
 		return fmt.Errorf("create download destination: %w", err)
 	}
-	defer out.Close()
-	written, err := io.Copy(out, io.LimitReader(response.Body, maxBytes+1))
+	tmpName := tmp.Name()
+	defer func() { _ = os.Remove(tmpName) }()
+	written, err := io.Copy(tmp, io.LimitReader(response.Body, maxBytes+1))
 	if err != nil {
+		_ = tmp.Close()
 		return fmt.Errorf("download %s: %w", url, err)
 	}
 	if written > maxBytes {
+		_ = tmp.Close()
 		return fmt.Errorf("download %s exceeds %d bytes", url, maxBytes)
+	}
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("chmod download %s: %w", url, err)
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("sync download %s: %w", url, err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("close download %s: %w", url, err)
+	}
+	if err := os.Rename(tmpName, dest); err != nil {
+		return fmt.Errorf("commit download %s: %w", url, err)
 	}
 	return nil
 }
@@ -208,15 +225,15 @@ func InstallBinary(ctx context.Context, staged, binDir, wantPlain string) error 
 		return fmt.Errorf("could not stage Protonman binary: %w", err)
 	}
 	tmpName := tmp.Name()
-	_ = tmp.Close()
-	_ = os.Remove(tmpName)
-	if err := copyFile(staged, tmpName, 0o755); err != nil {
-		_ = os.Remove(tmpName)
+	defer func() { _ = os.Remove(tmpName) }()
+	if err := copyFileToTemp(staged, tmp, 0o755); err != nil {
 		return fmt.Errorf("could not stage Protonman binary: %w", err)
+	}
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("install cancelled: %w", err)
 	}
 	target := filepath.Join(binDir, BinaryName)
 	if err := os.Rename(tmpName, target); err != nil {
-		_ = os.Remove(tmpName)
 		return fmt.Errorf("could not install Protonman: %w", err)
 	}
 	if err := probeVersion(ctx, target, wantPlain); err != nil {
@@ -225,22 +242,24 @@ func InstallBinary(ctx context.Context, staged, binDir, wantPlain string) error 
 	return nil
 }
 
-func copyFile(src, dst string, mode os.FileMode) error {
+func copyFileToTemp(src string, out *os.File, mode os.FileMode) error {
 	in, err := os.Open(src)
 	if err != nil {
+		_ = out.Close()
 		return err
 	}
-	defer in.Close()
-	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
-	if err != nil {
-		return err
-	}
+	defer func() { _ = in.Close() }()
 	if _, err := io.Copy(out, in); err != nil {
 		_ = out.Close()
 		return err
 	}
-	if err := out.Close(); err != nil {
+	if err := out.Chmod(mode); err != nil {
+		_ = out.Close()
 		return err
 	}
-	return os.Chmod(dst, mode)
+	if err := out.Sync(); err != nil {
+		_ = out.Close()
+		return err
+	}
+	return out.Close()
 }

@@ -25,6 +25,7 @@ type Terminals struct {
 
 	mu        sync.Mutex
 	closed    bool
+	starting  int
 	nextID    uint64
 	order     []string
 	terminals map[string]*managedTerminal
@@ -112,16 +113,21 @@ func (t *Terminals) Start(sessionID, cwd, shellPath string, cols, rows int) (Ter
 		t.mu.Unlock()
 		return TerminalSnapshot{}, ErrTerminalClosed
 	}
-	if t.policy.MaxInstances > 0 && len(t.terminals) >= t.policy.MaxInstances {
+	if t.policy.MaxInstances > 0 && len(t.terminals)+t.starting >= t.policy.MaxInstances {
 		t.mu.Unlock()
 		return TerminalSnapshot{}, fmt.Errorf("%w (%d)", ErrTerminalLimit, t.policy.MaxInstances)
 	}
+	t.starting++
 	t.nextID++
 	id := fmt.Sprintf("term-%d", t.nextID)
 	title := fmt.Sprintf("Terminal %d", t.nextID)
-	proc, err := t.factory.StartTerminal(TerminalStartOptions{Cwd: cwd, Cols: cols, Rows: rows})
+	factory := t.factory
+	t.mu.Unlock()
+
+	proc, err := factory.StartTerminal(TerminalStartOptions{Cwd: cwd, Cols: cols, Rows: rows})
 	if err != nil {
-		t.nextID--
+		t.mu.Lock()
+		t.starting--
 		t.mu.Unlock()
 		return TerminalSnapshot{}, fmt.Errorf("start terminal: %w", err)
 	}
@@ -131,6 +137,13 @@ func (t *Terminals) Start(sessionID, cwd, shellPath string, cols, rows int) (Ter
 		id: id, sessionID: sessionID, title: title, cwd: cwd,
 		proc: proc, command: proc.Command(), cols: cols, rows: rows,
 		screen: screen, running: true,
+	}
+	t.mu.Lock()
+	t.starting--
+	if t.closed {
+		t.mu.Unlock()
+		_ = proc.Close()
+		return TerminalSnapshot{}, ErrTerminalClosed
 	}
 	t.terminals[id] = term
 	t.order = append(t.order, id)
@@ -148,9 +161,12 @@ func (t *Terminals) Start(sessionID, cwd, shellPath string, cols, rows int) (Ter
 }
 
 func (t *Terminals) readLoop(term *managedTerminal, proc TerminalProcess) {
-	// Release the PTY master once output ends, including natural shell exits
-	// where the retained terminal snapshot stays available in the list.
-	defer func() { _ = proc.Close() }()
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			t.markTerminalExited(term, -1)
+		}
+		_ = proc.Close()
+	}()
 	buf := make([]byte, t.policy.ReadBufferBytes)
 	for {
 		n, err := proc.Read(buf)
@@ -179,7 +195,16 @@ func (t *Terminals) readLoop(term *managedTerminal, proc TerminalProcess) {
 }
 
 func (t *Terminals) waitLoop(term *managedTerminal, proc TerminalProcess) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			t.markTerminalExited(term, -1)
+		}
+	}()
 	code, _ := proc.Wait()
+	t.markTerminalExited(term, code)
+}
+
+func (t *Terminals) markTerminalExited(term *managedTerminal, code int) {
 	term.mu.Lock()
 	if term.closed {
 		term.mu.Unlock()

@@ -15,7 +15,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/phongsathornpt/protonman/internal/base/goroutine"
 	"github.com/phongsathornpt/protonman/internal/core/session"
+	"github.com/phongsathornpt/protonman/internal/platform/fsutil"
 	"github.com/phongsathornpt/protonman/pkg/proton-sdk/domain"
 )
 
@@ -268,39 +270,16 @@ func (s *FileStore) saveLocked(ctx context.Context, sessionID string, state Stat
 	if err != nil {
 		return err
 	}
-	file, err := os.CreateTemp(resources.Root, ".state-*.tmp")
+	encoded, err := json.Marshal(prepared)
 	if err != nil {
-		return fmt.Errorf("create temporary session state: %w", err)
-	}
-	temporaryPath := file.Name()
-	closed := false
-	defer func() {
-		if !closed {
-			if closeErr := file.Close(); closeErr != nil && saveErr == nil {
-				saveErr = fmt.Errorf("close temporary session state: %w", closeErr)
-			}
-		}
-		if removeErr := os.Remove(temporaryPath); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) && saveErr == nil {
-			saveErr = fmt.Errorf("remove temporary session state: %w", removeErr)
-		}
-	}()
-	if err := file.Chmod(0o600); err != nil {
-		return fmt.Errorf("protect temporary session state: %w", err)
-	}
-	if err := json.NewEncoder(file).Encode(prepared); err != nil {
 		return fmt.Errorf("encode session state: %w", err)
 	}
-	if err := file.Sync(); err != nil {
-		return fmt.Errorf("sync session state: %w", err)
-	}
-	if err := file.Close(); err != nil {
-		return fmt.Errorf("close session state: %w", err)
-	}
-	closed = true
-	if err := ctx.Err(); err != nil {
-		return fmt.Errorf("before installing session state: %w", err)
-	}
-	if err := os.Rename(temporaryPath, resources.State); err != nil {
+	encoded = append(encoded, '\n')
+	if err := fsutil.WriteAtomic(ctx, resources.State, encoded, fsutil.WriteOptions{
+		DirMode:     0o700,
+		FileMode:    0o600,
+		TempPattern: ".state-*.tmp",
+	}); err != nil {
 		return fmt.Errorf("install session state: %w", err)
 	}
 	// State installation is the commit point. Sidecar cleanup happens only
@@ -333,8 +312,6 @@ func (s *FileStore) Delete(ctx context.Context, sessionID string) error {
 	})
 }
 
-const sessionLockStaleAfter = 2 * time.Minute
-
 func (s *FileStore) withSessionLock(ctx context.Context, sessionID string, fn func() error) error {
 	if err := os.MkdirAll(s.root, 0o700); err != nil {
 		return fmt.Errorf("create session store: %w", err)
@@ -343,28 +320,13 @@ func (s *FileStore) withSessionLock(ctx context.Context, sessionID string, fn fu
 		return fmt.Errorf("protect session store: %w", err)
 	}
 	lockPath := filepath.Join(s.root, "."+sessionID+".lock")
-	for {
-		if err := ctx.Err(); err != nil {
+	if err := fsutil.WithFileLock(ctx, lockPath, fn); err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return err
 		}
-		err := os.Mkdir(lockPath, 0o700)
-		if err == nil {
-			defer os.Remove(lockPath)
-			return fn()
-		}
-		if !errors.Is(err, os.ErrExist) {
-			return fmt.Errorf("acquire session lock: %w", err)
-		}
-		if info, statErr := os.Stat(lockPath); statErr == nil && time.Since(info.ModTime()) > sessionLockStaleAfter {
-			_ = os.Remove(lockPath)
-			continue
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(10 * time.Millisecond):
-		}
+		return fmt.Errorf("acquire session lock: %w", err)
 	}
+	return nil
 }
 
 type candidate struct {
@@ -452,6 +414,7 @@ func (s *FileStore) ListSummaries(ctx context.Context, options ListOptions) ([]S
 		for range workers {
 			go func() {
 				defer wg.Done()
+				defer goroutine.Recover("sessionfs.listSummaries", nil)
 				for index := range jobs {
 					if ctx.Err() != nil {
 						return

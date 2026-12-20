@@ -21,21 +21,53 @@ func Classify(err error, activeProvider string, activeModel string) Error {
 		}
 	}
 
-	// 1. Cancellation check
-	if errors.Is(err, context.Canceled) || strings.Contains(err.Error(), "context canceled") || strings.Contains(err.Error(), "UICancelledError") {
+	raw := err.Error()
+	if out, ok := classifyRuntimeError(err, raw); ok {
+		return out
+	}
+
+	statusCode := parseStatusCode(raw)
+	parsed, hasParsed := extractParsedBody(raw)
+	effMessage := raw
+	if hasParsed && parsed.Message != "" {
+		effMessage = parsed.Message
+	}
+
+	if out, ok := classifyGatewayHTML(raw, statusCode); ok {
+		return out
+	}
+	if out, ok := classifyProviderError(raw, effMessage, statusCode, parsed, activeProvider, activeModel); ok {
+		return out
+	}
+	if out, ok := classifyTimeoutError(err, raw); ok {
+		return out
+	}
+	if out, ok := classifyLocalError(raw, effMessage); ok {
+		return out
+	}
+
+	return Error{
+		Kind:        KindGeneric,
+		Title:       "Operation Failed",
+		Badge:       "ERROR",
+		Message:     strings.TrimPrefix(effMessage, "turn failed: "),
+		Suggestions: []string{"Review the error details above, then retry"},
+		RawDetails:  raw,
+	}
+}
+
+func classifyRuntimeError(err error, raw string) (Error, bool) {
+	if errors.Is(err, context.Canceled) || strings.Contains(raw, "context canceled") || strings.Contains(raw, "UICancelledError") {
 		return Error{
 			Kind:       KindCancelled,
 			Title:      "Turn Cancelled",
 			Badge:      "CANCELLED",
 			Message:    "The turn was cancelled by the user.",
-			RawDetails: err.Error(),
+			RawDetails: raw,
 			Retryable:  true,
-		}
+		}, true
 	}
 
-	raw := err.Error()
-
-	// 2. Provider returned no output after bounded recovery
 	if errors.Is(err, app.ErrEmptyResponse) {
 		return Error{
 			Kind:    KindEmptyResponse,
@@ -48,10 +80,9 @@ func Classify(err error, activeProvider string, activeModel string) Error {
 			},
 			RawDetails: raw,
 			Retryable:  true,
-		}
+		}, true
 	}
 
-	// 3. Incomplete provider stream
 	if errors.Is(err, domain.ErrIncompleteStream) {
 		lower := strings.ToLower(raw)
 		if strings.Contains(lower, "produced no output before timeout") ||
@@ -68,7 +99,7 @@ func Classify(err error, activeProvider string, activeModel string) Error {
 				},
 				RawDetails: raw,
 				Retryable:  true,
-			}
+			}, true
 		}
 		return Error{
 			Kind:    KindStreamIncomplete,
@@ -81,10 +112,9 @@ func Classify(err error, activeProvider string, activeModel string) Error {
 			},
 			RawDetails: raw,
 			Retryable:  true,
-		}
+		}, true
 	}
 
-	// 4. Tool dispatch unavailable
 	if errors.Is(err, app.ErrToolDispatchUnavailable) {
 		return Error{
 			Kind:    KindToolDispatch,
@@ -98,10 +128,9 @@ func Classify(err error, activeProvider string, activeModel string) Error {
 			},
 			RawDetails: raw,
 			Retryable:  true,
-		}
+		}, true
 	}
 
-	// 5. Unresolved tool call
 	if errors.Is(err, app.ErrUnresolvedToolCall) {
 		return Error{
 			Kind:    KindToolDispatch,
@@ -114,10 +143,9 @@ func Classify(err error, activeProvider string, activeModel string) Error {
 			},
 			RawDetails: raw,
 			Retryable:  true,
-		}
+		}, true
 	}
 
-	// 6. Permission Denials
 	if strings.Contains(raw, "permission denied") || strings.Contains(raw, "QuestionRejectedError") || strings.Contains(raw, "specified a rule") {
 		return Error{
 			Kind:        KindPermissionDenied,
@@ -127,57 +155,57 @@ func Classify(err error, activeProvider string, activeModel string) Error {
 			Suggestions: []string{"Change permission mode using Shift+Tab"},
 			RawDetails:  raw,
 			Retryable:   false,
-		}
+		}, true
 	}
 
-	// 7. Extract status code if present
-	statusCode := 0
+	return Error{}, false
+}
+
+func parseStatusCode(raw string) int {
 	if match := statusPattern.FindStringSubmatch(raw); len(match) > 1 {
 		if parsed, parseErr := strconv.Atoi(match[1]); parseErr == nil {
-			statusCode = parsed
+			return parsed
 		}
 	}
+	return 0
+}
 
-	// 8. Extract embedded JSON payload
-	var parsed parsedBody
-	var hasParsed bool
+func extractParsedBody(raw string) (parsedBody, bool) {
 	if idx := strings.Index(raw, "{"); idx != -1 {
 		jsonStr := raw[idx:]
 		if endIdx := strings.LastIndex(jsonStr, "}"); endIdx != -1 {
-			jsonStr = jsonStr[:endIdx+1]
-			parsed, hasParsed = parseAPIErrorPayload(jsonStr)
+			return parseAPIErrorPayload(jsonStr[:endIdx+1])
 		}
 	}
+	return parsedBody{}, false
+}
 
-	effMessage := raw
-	if hasParsed && parsed.Message != "" {
-		effMessage = parsed.Message
+func classifyGatewayHTML(raw string, statusCode int) (Error, bool) {
+	if !strings.Contains(raw, "<!doctype html") && !strings.Contains(raw, "<html") && !strings.Contains(raw, "<!DOCTYPE html") {
+		return Error{}, false
 	}
-
-	// 9. HTML gateway responses (Cloudflare / proxy error page)
-	if strings.Contains(raw, "<!doctype html") || strings.Contains(raw, "<html") || strings.Contains(raw, "<!DOCTYPE html") {
-		if statusCode == 401 {
-			return Error{
-				Kind:        KindAuthentication,
-				Title:       "Gateway Authentication Required",
-				Badge:       "401 UNAUTHORIZED",
-				Message:     "Request was blocked by an upstream gateway or proxy. Your API key or session token is missing or expired.",
-				Suggestions: []string{"Run /provider to configure your API key", "Or switch to OpenCode Free tier models: /provider opencode"},
-				RawDetails:  raw,
-				Code:        "401",
-			}
-		}
-		if statusCode == 403 {
-			return Error{
-				Kind:        KindForbidden,
-				Title:       "Gateway Access Forbidden",
-				Badge:       "403 FORBIDDEN",
-				Message:     "Request was blocked by an upstream gateway or Cloudflare security policy.",
-				Suggestions: []string{"Check your provider account and network settings", "Switch to an alternative model via /provider"},
-				RawDetails:  raw,
-				Code:        "403",
-			}
-		}
+	switch statusCode {
+	case 401:
+		return Error{
+			Kind:        KindAuthentication,
+			Title:       "Gateway Authentication Required",
+			Badge:       "401 UNAUTHORIZED",
+			Message:     "Request was blocked by an upstream gateway or proxy. Your API key or session token is missing or expired.",
+			Suggestions: []string{"Run /provider to configure your API key", "Or switch to OpenCode Free tier models: /provider opencode"},
+			RawDetails:  raw,
+			Code:        "401",
+		}, true
+	case 403:
+		return Error{
+			Kind:        KindForbidden,
+			Title:       "Gateway Access Forbidden",
+			Badge:       "403 FORBIDDEN",
+			Message:     "Request was blocked by an upstream gateway or Cloudflare security policy.",
+			Suggestions: []string{"Check your provider account and network settings", "Switch to an alternative model via /provider"},
+			RawDetails:  raw,
+			Code:        "403",
+		}, true
+	default:
 		return Error{
 			Kind:        KindServerOverloaded,
 			Title:       "Gateway Error",
@@ -187,46 +215,41 @@ func Classify(err error, activeProvider string, activeModel string) Error {
 			RawDetails:  raw,
 			Code:        strconv.Itoa(statusCode),
 			Retryable:   true,
-		}
+		}, true
 	}
+}
 
-	// 10. Model Not Supported / Not Found (OpenCode ModelError, ProviderModelNotFoundError, or 404)
+func classifyProviderError(raw, effMessage string, statusCode int, parsed parsedBody, activeProvider, activeModel string) (Error, bool) {
+	lowerRaw := strings.ToLower(raw)
 	isModelError := parsed.ErrorType == "ModelError" ||
 		strings.Contains(raw, "is not supported") ||
 		strings.Contains(raw, "ProviderModelNotFoundError") ||
-		(statusCode == 404 && strings.Contains(strings.ToLower(raw), "model"))
-
+		(statusCode == 404 && strings.Contains(lowerRaw, "model"))
 	if isModelError {
-		// Attempt to extract requested model name
 		missingModel := activeModel
 		if sub := modelErrorPattern.FindStringSubmatch(raw); len(sub) > 1 {
 			missingModel = sub[1]
 		} else if sub := modelNotFoundPattern.FindStringSubmatch(raw); len(sub) > 1 {
 			missingModel = sub[1]
 		}
-
-		suggestions := []string{
-			"Run /model to refresh the provider model catalog",
-			"Run /provider to select or reconfigure the active provider",
-		}
-
 		cleanMsg := fmt.Sprintf("Model %q is not supported by provider %q.", missingModel, activeProvider)
 		if activeProvider == "" {
 			cleanMsg = fmt.Sprintf("Model %q is not supported by the active provider.", missingModel)
 		}
-
 		return Error{
-			Kind:        KindModelNotFound,
-			Title:       "Model Not Supported",
-			Badge:       "MODEL_NOT_FOUND",
-			Message:     cleanMsg,
-			Suggestions: suggestions,
-			RawDetails:  raw,
-			Code:        "404",
-		}
+			Kind:    KindModelNotFound,
+			Title:   "Model Not Supported",
+			Badge:   "MODEL_NOT_FOUND",
+			Message: cleanMsg,
+			Suggestions: []string{
+				"Run /model to refresh the provider model catalog",
+				"Run /provider to select or reconfigure the active provider",
+			},
+			RawDetails: raw,
+			Code:       "404",
+		}, true
 	}
 
-	// 11. Context Overflow (OpenCode 27 patterns, 413, or code context_length_exceeded)
 	if statusCode == 413 || parsed.ErrorCode == "context_length_exceeded" || isContextOverflow(raw) || isContextOverflow(effMessage) {
 		return Error{
 			Kind:    KindContextOverflow,
@@ -240,11 +263,10 @@ func Classify(err error, activeProvider string, activeModel string) Error {
 			RawDetails: raw,
 			Code:       "413",
 			Retryable:  false,
-		}
+		}, true
 	}
 
-	// 12. Authentication & Authorization (401 Unauthorized)
-	if statusCode == 401 || parsed.ErrorType == "AuthError" || strings.Contains(strings.ToLower(raw), "unauthorized") || strings.Contains(strings.ToLower(raw), "invalid api key") {
+	if statusCode == 401 || parsed.ErrorType == "AuthError" || strings.Contains(lowerRaw, "unauthorized") || strings.Contains(lowerRaw, "invalid api key") {
 		return Error{
 			Kind:    KindAuthentication,
 			Title:   "Authentication Required",
@@ -256,11 +278,10 @@ func Classify(err error, activeProvider string, activeModel string) Error {
 			},
 			RawDetails: raw,
 			Code:       "401",
-		}
+		}, true
 	}
 
-	// 13. Forbidden (403 Forbidden)
-	if statusCode == 403 || strings.Contains(strings.ToLower(raw), "forbidden") || strings.Contains(strings.ToLower(raw), "access_denied") {
+	if statusCode == 403 || strings.Contains(lowerRaw, "forbidden") || strings.Contains(lowerRaw, "access_denied") {
 		return Error{
 			Kind:    KindForbidden,
 			Title:   "Access Forbidden",
@@ -272,10 +293,9 @@ func Classify(err error, activeProvider string, activeModel string) Error {
 			},
 			RawDetails: raw,
 			Code:       "403",
-		}
+		}, true
 	}
 
-	// 14. Quota & Billing Exceeded
 	if parsed.ErrorCode == "insufficient_quota" || strings.Contains(raw, "insufficient_quota") || strings.Contains(raw, "quota exceeded") {
 		return Error{
 			Kind:    KindQuotaExceeded,
@@ -288,10 +308,9 @@ func Classify(err error, activeProvider string, activeModel string) Error {
 			},
 			RawDetails: raw,
 			Code:       "429",
-		}
+		}, true
 	}
 
-	// 15. Rate Limit (429 Too Many Requests and OpenCode usage windows)
 	rateLimit, matchedRateLimit := failure.ClassifyRateLimit(raw)
 	if statusCode == 429 || parsed.ErrorType == "RateLimitError" || matchedRateLimit {
 		if !matchedRateLimit {
@@ -306,17 +325,16 @@ func Classify(err error, activeProvider string, activeModel string) Error {
 			RawDetails:  raw,
 			Code:        rateLimit.Code,
 			Retryable:   rateLimit.Retryable,
-		}
+		}, true
 	}
 
-	// 16. Server Overloaded & Upstream Failures (500, 502, 503, 504)
 	if statusCode == 500 || statusCode == 502 || statusCode == 503 || statusCode == 504 ||
 		strings.Contains(raw, "server_is_overloaded") ||
 		strings.Contains(raw, "server_error") ||
 		strings.Contains(raw, "Upstream request failed") ||
-		strings.Contains(strings.ToLower(raw), "service unavailable") ||
-		strings.Contains(strings.ToLower(raw), "bad gateway") ||
-		strings.Contains(strings.ToLower(raw), "gateway timeout") {
+		strings.Contains(lowerRaw, "service unavailable") ||
+		strings.Contains(lowerRaw, "bad gateway") ||
+		strings.Contains(lowerRaw, "gateway timeout") {
 		codeStr := "5xx"
 		if statusCode > 0 {
 			codeStr = strconv.Itoa(statusCode)
@@ -333,11 +351,13 @@ func Classify(err error, activeProvider string, activeModel string) Error {
 			RawDetails: raw,
 			Code:       codeStr,
 			Retryable:  true,
-		}
+		}, true
 	}
 
-	// 17. Provider transport and stream failures. Keep this narrow: local
-	// operation deadlines must not be presented as network failures.
+	return Error{}, false
+}
+
+func classifyTimeoutError(err error, raw string) (Error, bool) {
 	lowerRaw := strings.ToLower(raw)
 	if strings.Contains(raw, "ProviderHeaderTimeoutError") ||
 		strings.Contains(raw, "ProviderResponseStreamError") ||
@@ -358,12 +378,9 @@ func Classify(err error, activeProvider string, activeModel string) Error {
 			},
 			RawDetails: raw,
 			Retryable:  true,
-		}
+		}, true
 	}
 
-	// 18. Local/runtime deadline. This is deliberately separate from provider
-	// transport failures so a bounded turn, tool, or agent operation never tells
-	// the user to inspect their internet connection.
 	if errors.Is(err, context.DeadlineExceeded) ||
 		strings.Contains(lowerRaw, "deadline exceeded") ||
 		strings.Contains(lowerRaw, "timed out") ||
@@ -379,10 +396,13 @@ func Classify(err error, activeProvider string, activeModel string) Error {
 			},
 			RawDetails: raw,
 			Retryable:  true,
-		}
+		}, true
 	}
 
-	// 19. MCP Server Failures (MCPFailed)
+	return Error{}, false
+}
+
+func classifyLocalError(raw, effMessage string) (Error, bool) {
 	if strings.Contains(raw, "MCPFailed") || strings.Contains(raw, "MCP server") {
 		serverName := "server"
 		if m := mcpServerFailedPattern.FindStringSubmatch(raw); len(m) > 1 {
@@ -398,10 +418,9 @@ func Classify(err error, activeProvider string, activeModel string) Error {
 				"Verify that all required environment variables for the MCP server are set",
 			},
 			RawDetails: raw,
-		}
+		}, true
 	}
 
-	// 20. Config Directory Typo (ConfigDirectoryTypoError)
 	if strings.Contains(raw, "ConfigDirectoryTypoError") || strings.Contains(raw, "is not valid. Rename the directory") {
 		return Error{
 			Kind:        KindConfigTypo,
@@ -410,10 +429,9 @@ func Classify(err error, activeProvider string, activeModel string) Error {
 			Message:     raw,
 			Suggestions: []string{"Rename the invalid directory as indicated in the error message"},
 			RawDetails:  raw,
-		}
+		}, true
 	}
 
-	// 21. Config Errors (ConfigJsonError, ConfigInvalidError)
 	if strings.Contains(raw, "ConfigJsonError") || strings.Contains(raw, "ConfigInvalidError") || strings.Contains(raw, "Configuration is invalid") {
 		return Error{
 			Kind:    KindConfigInvalid,
@@ -425,10 +443,9 @@ func Classify(err error, activeProvider string, activeModel string) Error {
 				"Ensure all provider keys and model configurations are properly structured",
 			},
 			RawDetails: raw,
-		}
+		}, true
 	}
 
-	// 22. Tool Execution Failures
 	if strings.Contains(raw, "tool execution failed") || strings.Contains(raw, "[COMMAND_FAILED]") || strings.Contains(raw, "[FILE_NOT_FOUND]") {
 		return Error{
 			Kind:       KindToolFailed,
@@ -436,18 +453,8 @@ func Classify(err error, activeProvider string, activeModel string) Error {
 			Badge:      "TOOL_FAILED",
 			Message:    effMessage,
 			RawDetails: raw,
-		}
+		}, true
 	}
 
-	// 23. Generic Fallback
-	cleanMsg := strings.TrimPrefix(effMessage, "turn failed: ")
-
-	return Error{
-		Kind:        KindGeneric,
-		Title:       "Operation Failed",
-		Badge:       "ERROR",
-		Message:     cleanMsg,
-		Suggestions: []string{"Review the error details above, then retry"},
-		RawDetails:  raw,
-	}
+	return Error{}, false
 }

@@ -149,9 +149,13 @@ func fetchCatalogFromURL(ctx context.Context, client *http.Client, urlStr string
 	}
 	defer resp.Body.Close()
 
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 1024*1024))
+	const maxCatalogBytes = 1024 * 1024
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxCatalogBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("read response: %w", err)
+	}
+	if len(body) > maxCatalogBytes {
+		return nil, fmt.Errorf("model catalog response exceeds %d bytes", maxCatalogBytes)
 	}
 
 	if resp.StatusCode == http.StatusUnauthorized {
@@ -185,9 +189,13 @@ func fetchAnthropicModels(ctx context.Context, client *http.Client, baseURL stri
 		return nil, fmt.Errorf("fetch anthropic models: %w", err)
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 1024*1024))
+	const maxCatalogBytes = 1024 * 1024
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxCatalogBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("read anthropic models response: %w", err)
+	}
+	if len(body) > maxCatalogBytes {
+		return nil, fmt.Errorf("anthropic model catalog response exceeds %d bytes", maxCatalogBytes)
 	}
 	if resp.StatusCode == http.StatusUnauthorized {
 		return nil, fmt.Errorf("%w: invalid or missing API key", ErrUnauthorized)

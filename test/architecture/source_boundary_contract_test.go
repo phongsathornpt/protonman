@@ -24,15 +24,22 @@ func TestInboundAdaptersDoNotPerformConfigPersistence(t *testing.T) {
 	}
 }
 
-func TestTUIDoesNotPerformProviderDiscoveryDirectly(t *testing.T) {
-	assertNoImportedPackageCallPrefixes(
-		t,
+func TestInboundAdaptersDoNotPerformProviderDiscoveryDirectly(t *testing.T) {
+	for _, adapter := range []string{
 		"internal/adapter/in/tui",
-		modulePath+"/internal/adapter/out/model",
-		[]string{"FetchProviderModels"},
-		true,
-		"TUI performs provider discovery directly",
-	)
+		"internal/adapter/in/acp",
+		"internal/adapter/in/headless",
+		"internal/adapter/in/desktop/gioui",
+	} {
+		assertNoImportedPackageCallPrefixes(
+			t,
+			adapter,
+			modulePath+"/internal/adapter/out/model",
+			[]string{"FetchProviderModels"},
+			true,
+			adapter+" performs provider discovery directly",
+		)
+	}
 }
 
 func TestApplicationDoesNotExposeAgentCoordinatorEscapeHatch(t *testing.T) {

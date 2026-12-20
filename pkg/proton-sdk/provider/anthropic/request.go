@@ -209,11 +209,7 @@ func assistantContent(source domain.Message) []contentBlock {
 }
 
 func normalizedModelID(modelID string) string {
-	id := strings.ToLower(strings.TrimSpace(modelID))
-	if slash := strings.LastIndexByte(id, '/'); slash >= 0 {
-		id = id[slash+1:]
-	}
-	return id
+	return providerutil.NormalizeModelIDLeaf(modelID)
 }
 
 func supportsAdaptiveThinking(modelID string) bool {

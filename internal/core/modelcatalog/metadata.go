@@ -3,6 +3,7 @@ package modelcatalog
 import (
 	"strings"
 
+	"github.com/phongsathornpt/protonman/internal/base/modelcatalogpolicy"
 	"github.com/phongsathornpt/protonman/internal/core/modelconfig"
 	"github.com/phongsathornpt/protonman/internal/core/modelprofile"
 )
@@ -22,10 +23,9 @@ func OpenCodeInferenceFreeModels() []RemoteModel {
 	return models
 }
 
-// IsFreeModel reports whether a given model ID represents an OpenCode free-tier model.
+// IsFreeModel reports whether a given model ID represents a free-tier model.
 func IsFreeModel(id string) bool {
-	idLower := strings.ToLower(strings.TrimSpace(id))
-	return strings.HasSuffix(idLower, "-free") || idLower == "big-pickle"
+	return modelcatalogpolicy.IsFreeModel(id)
 }
 
 // ResolvePrimaryModelDefaults applies built-in provider/model defaults.

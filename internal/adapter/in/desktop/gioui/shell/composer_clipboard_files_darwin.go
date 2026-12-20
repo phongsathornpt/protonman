@@ -4,6 +4,7 @@ package shell
 
 import (
 	"runtime"
+	"unicode/utf16"
 	"unsafe"
 
 	"github.com/ebitengine/purego/objc"
@@ -22,7 +23,8 @@ var (
 	selClipboardCount                = objc.RegisterName("count")
 	selClipboardObjectAtIndex        = objc.RegisterName("objectAtIndex:")
 	selClipboardStringForType        = objc.RegisterName("stringForType:")
-	selClipboardUTF8String           = objc.RegisterName("UTF8String")
+	selClipboardLength               = objc.RegisterName("length")
+	selClipboardCharacterAtIndex     = objc.RegisterName("characterAtIndex:")
 	selClipboardStringWithUTF8String = objc.RegisterName("stringWithUTF8String:")
 )
 
@@ -79,18 +81,13 @@ func darwinClipboardNSStringFromID(id objc.ID) string {
 	if id == 0 {
 		return ""
 	}
-	ptr := uintptr(id.Send(selClipboardUTF8String))
-	if ptr == 0 {
+	length := int(id.Send(selClipboardLength))
+	if length <= 0 || length > 1<<20 {
 		return ""
 	}
-	var buf []byte
-	for {
-		b := *(*byte)(unsafe.Pointer(ptr))
-		if b == 0 {
-			break
-		}
-		buf = append(buf, b)
-		ptr++
+	units := make([]uint16, length)
+	for i := range length {
+		units[i] = uint16(id.Send(selClipboardCharacterAtIndex, uintptr(i)))
 	}
-	return string(buf)
+	return string(utf16.Decode(units))
 }

@@ -12,19 +12,13 @@ import (
 func TestBuildRuntimeUsesOpenCodeDefaultModelOnFirstRun(t *testing.T) {
 	home := t.TempDir()
 	work := t.TempDir()
-	oldHome := os.Getenv("PROTONMAN_HOME")
-	oldTelemetry := os.Getenv("PROTONMAN_TELEMETRY")
 	oldWD, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() {
-		_ = os.Setenv("PROTONMAN_HOME", oldHome)
-		_ = os.Setenv("PROTONMAN_TELEMETRY", oldTelemetry)
-		_ = os.Chdir(oldWD)
-	}()
-	_ = os.Setenv("PROTONMAN_HOME", home)
-	_ = os.Setenv("PROTONMAN_TELEMETRY", "off")
+	defer func() { _ = os.Chdir(oldWD) }()
+	t.Setenv("PROTONMAN_HOME", home)
+	t.Setenv("PROTONMAN_TELEMETRY", "off")
 	if err := os.Chdir(work); err != nil {
 		t.Fatal(err)
 	}
@@ -51,19 +45,13 @@ func TestBuildRuntimeUsesOpenCodeDefaultModelOnFirstRun(t *testing.T) {
 func TestBuildRuntimeRepairsOpenCodeSelectionWithoutModel(t *testing.T) {
 	home := t.TempDir()
 	work := t.TempDir()
-	oldHome := os.Getenv("PROTONMAN_HOME")
-	oldTelemetry := os.Getenv("PROTONMAN_TELEMETRY")
 	oldWD, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() {
-		_ = os.Setenv("PROTONMAN_HOME", oldHome)
-		_ = os.Setenv("PROTONMAN_TELEMETRY", oldTelemetry)
-		_ = os.Chdir(oldWD)
-	}()
-	_ = os.Setenv("PROTONMAN_HOME", home)
-	_ = os.Setenv("PROTONMAN_TELEMETRY", "off")
+	defer func() { _ = os.Chdir(oldWD) }()
+	t.Setenv("PROTONMAN_HOME", home)
+	t.Setenv("PROTONMAN_TELEMETRY", "off")
 	if err := os.Chdir(work); err != nil {
 		t.Fatal(err)
 	}
@@ -105,19 +93,13 @@ func TestBuildRuntimeRepairsOpenCodeSelectionWithoutModel(t *testing.T) {
 func TestBuildRuntimeFallsBackToOpenCodeWhenSavedProviderIsMissing(t *testing.T) {
 	home := t.TempDir()
 	work := t.TempDir()
-	oldHome := os.Getenv("PROTONMAN_HOME")
-	oldTelemetry := os.Getenv("PROTONMAN_TELEMETRY")
 	oldWD, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() {
-		_ = os.Setenv("PROTONMAN_HOME", oldHome)
-		_ = os.Setenv("PROTONMAN_TELEMETRY", oldTelemetry)
-		_ = os.Chdir(oldWD)
-	}()
-	_ = os.Setenv("PROTONMAN_HOME", home)
-	_ = os.Setenv("PROTONMAN_TELEMETRY", "off")
+	defer func() { _ = os.Chdir(oldWD) }()
+	t.Setenv("PROTONMAN_HOME", home)
+	t.Setenv("PROTONMAN_TELEMETRY", "off")
 	if err := os.Chdir(work); err != nil {
 		t.Fatal(err)
 	}
@@ -174,19 +156,13 @@ func TestBuildRuntimeFallsBackToOpenCodeWhenSavedProviderIsMissing(t *testing.T)
 func TestBuildRuntimePreservesConfiguredModelFromProtonmanHome(t *testing.T) {
 	home := t.TempDir()
 	work := t.TempDir()
-	oldHome := os.Getenv("PROTONMAN_HOME")
-	oldTelemetry := os.Getenv("PROTONMAN_TELEMETRY")
 	oldWD, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() {
-		_ = os.Setenv("PROTONMAN_HOME", oldHome)
-		_ = os.Setenv("PROTONMAN_TELEMETRY", oldTelemetry)
-		_ = os.Chdir(oldWD)
-	}()
-	_ = os.Setenv("PROTONMAN_HOME", home)
-	_ = os.Setenv("PROTONMAN_TELEMETRY", "off")
+	defer func() { _ = os.Chdir(oldWD) }()
+	t.Setenv("PROTONMAN_HOME", home)
+	t.Setenv("PROTONMAN_TELEMETRY", "off")
 	if err := os.Chdir(work); err != nil {
 		t.Fatal(err)
 	}

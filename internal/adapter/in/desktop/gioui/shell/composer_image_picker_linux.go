@@ -8,10 +8,7 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
-	"time"
 )
-
-const imagePickerTimeout = 5 * time.Minute
 
 func defaultPickImageFiles() ([]string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), imagePickerTimeout)
@@ -44,15 +41,4 @@ func defaultPickImageFiles() ([]string, error) {
 		return splitImagePickerPaths(string(output)), nil
 	}
 	return nil, fmt.Errorf("image picker unavailable: install zenity or kdialog")
-}
-
-func splitImagePickerPaths(output string) []string {
-	var paths []string
-	for _, line := range strings.Split(output, "\n") {
-		line = strings.TrimSpace(line)
-		if line != "" {
-			paths = append(paths, line)
-		}
-	}
-	return paths
 }

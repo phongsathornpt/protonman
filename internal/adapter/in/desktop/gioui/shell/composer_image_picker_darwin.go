@@ -8,10 +8,7 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
-	"time"
 )
-
-const imagePickerTimeout = 5 * time.Minute
 
 func defaultPickImageFiles() ([]string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), imagePickerTimeout)
@@ -34,15 +31,4 @@ return output`
 		return nil, fmt.Errorf("choose image: %w", err)
 	}
 	return splitImagePickerPaths(string(output)), nil
-}
-
-func splitImagePickerPaths(output string) []string {
-	var paths []string
-	for _, line := range strings.Split(output, "\n") {
-		line = strings.TrimSpace(line)
-		if line != "" {
-			paths = append(paths, line)
-		}
-	}
-	return paths
 }
