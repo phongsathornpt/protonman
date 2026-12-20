@@ -322,7 +322,7 @@ func (s *HistoryState) canExtendCommittedCache(index int) bool {
 // extendCommittedCache appends one non-group-merging cell to a warm committed
 // render cache using the lines already rendered for its effective count.
 func (s *HistoryState) extendCommittedCache(index int, cell HistoryCell, cellLines []string) {
-	if index > 0 {
+	if index > 0 && needsCellSeparator(s.committed[index-1], cell) {
 		s.cachedRender = append(s.cachedRender, "")
 		s.cachedAnchors = append(s.cachedAnchors, ScrollAnchor{cell: cell, cellIndex: index, line: 0, valid: true})
 	}

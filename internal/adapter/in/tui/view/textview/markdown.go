@@ -163,9 +163,14 @@ func RenderMarkdownLine(raw string, width int, state *MarkdownState) []string {
 		wrapped := WrapLines(item, itemWidth)
 		out := make([]string, 0, len(wrapped))
 		for index, part := range wrapped {
-			prefix := "    "
+			prefix := "  "
+			displayMarker := marker
+			switch marker {
+			case "-", "*", "+":
+				displayMarker = "•"
+			}
 			if index == 0 {
-				prefix = markdownBulletStyle.Render("  "+marker) + " "
+				prefix = markdownBulletStyle.Render(displayMarker) + " "
 			}
 			out = append(out, prefix+tuistyle.BodyStyle.Render(styleInlineMarkdown(part)))
 		}

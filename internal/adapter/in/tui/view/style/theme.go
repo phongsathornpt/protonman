@@ -30,7 +30,7 @@ const (
 // MeasureProse caps prose line length so long model output stays readable on
 // ultra-wide terminals. Fenced code, tables, and tool output keep the full
 // available width because their alignment carries meaning.
-const MeasureProse = 100
+const MeasureProse = 112
 
 // Styles consume semantic color tokens from semantic.go. Keep component
 // styling here and palette decisions in palette.go so changing the product
