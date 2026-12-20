@@ -427,11 +427,7 @@ func (v *questionPaneView) card(ctx paneRenderContext) string {
 		Tone:           v.tone,
 	})
 
-	rendered := renderModalRows(ctx, paneToneColor(result.Tone), result.Rows)
-	if layoutModeForHeight(ctx.height) == layoutNormal {
-		rendered = paneutil.CenterBlockingCard(rendered, ctx.height)
-	}
-	return rendered
+	return renderWideSettingsCard(ctx, paneToneColor(result.Tone), result.Rows)
 }
 
 func (v *questionPaneView) HandlePaneKey(_ paneRenderContext, message tea.KeyPressMsg) paneKeyResult {

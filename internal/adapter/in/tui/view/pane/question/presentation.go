@@ -9,8 +9,6 @@ import (
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/textview"
 )
 
-const questionCardMaxWidth = 76
-
 // QuestionSnapshot captures the state of the question prompt for rendering.
 type QuestionSnapshot struct {
 	Width          int
@@ -34,46 +32,29 @@ type QuestionRender struct {
 	Tone panecommon.Tone
 }
 
-// QuestionView renders the question card following the Antigravity pattern:
-// a rounded card with a flat numbered option list, recommended option first,
-// an inline Other row, and right-aligned Skip/Submit actions.
+// QuestionView renders the question panel matching the full-width borderless
+// reference layout across single-select, multi-select, and write-in modes.
 func QuestionView(snapshot QuestionSnapshot) QuestionRender {
 	width := snapshot.Width
 	height := snapshot.Height
 	mode := panecommon.ModeForSize(width, height)
 	tiny := mode == panecommon.LayoutTiny
 
-	innerWidth := max(1, width-8)
-	cardWidth := innerWidth
-	leftPad := 0
-	if !tiny {
-		outerAvailable := max(1, width-6)
-		cardWidth = min(outerAvailable, questionCardMaxWidth)
-		innerWidth = max(1, cardWidth-4)
-		leftPad = max(0, (outerAvailable-cardWidth)/2)
-	}
-
-	rows := renderQuestionRows(snapshot, innerWidth, tiny, mode)
+	innerWidth := max(1, width-4)
 	if tiny {
-		return QuestionRender{Rows: rows, Tone: snapshot.Tone}
+		innerWidth = max(1, width-2)
 	}
-
-	out := make([]string, 0, len(rows))
-	pad := ""
-	if leftPad > 0 {
-		pad = strings.Repeat(" ", leftPad)
-	}
-	for _, row := range rows {
+	rows := renderQuestionRows(snapshot, innerWidth, tiny, mode)
+	for i, row := range rows {
 		if textview.Width(row) > innerWidth {
-			row = textview.Truncate(row, innerWidth)
+			rows[i] = textview.Truncate(row, innerWidth)
 		}
-		out = append(out, pad+row)
 	}
-	return QuestionRender{Rows: out, Tone: snapshot.Tone}
+	return QuestionRender{Rows: rows, Tone: snapshot.Tone}
 }
 
 func renderQuestionRows(snapshot QuestionSnapshot, width int, tiny bool, mode panecommon.LayoutMode) []string {
-	rows := make([]string, 0, 14)
+	rows := make([]string, 0, 18)
 	options := snapshot.Options
 	hasOptions := len(options) > 0
 	multiple := snapshot.Multiple
@@ -88,6 +69,9 @@ func renderQuestionRows(snapshot QuestionSnapshot, width int, tiny bool, mode pa
 		headerRight = tuistyle.QuestionSubtitleStyle.Render(fmt.Sprintf("Question %d of %d", snapshot.QuestionIndex+1, snapshot.TotalQuestions))
 	}
 	rows = append(rows, alignQuestionLine(headerLeft, headerRight, width))
+	if !tiny {
+		rows = append(rows, "")
+	}
 
 	maxQLines := 4
 	if mode == panecommon.LayoutCompact || tiny {
@@ -106,49 +90,52 @@ func renderQuestionRows(snapshot QuestionSnapshot, width int, tiny bool, mode pa
 		rows = append(rows, tuistyle.QuestionPromptStyle.Render(line))
 	}
 	if multiple && !tiny {
-		rows = append(rows, tuistyle.QuestionSubtitleStyle.Render("Select all that apply"))
+		rows = append(rows, tuistyle.QuestionSubtitleStyle.Render("  Select all that apply"))
 	}
 	if !tiny {
 		rows = append(rows, "")
 	}
 
-	inputRow := func(marker bool, shortcut string, label, text string, mutedLabel bool) string {
+	inputRow := func(marker bool, shortcut string, label, text string) string {
 		cursor := "  "
 		if marker {
 			cursor = tuistyle.SelectionStyle.Render(tuistyle.GlyphPrompt)
 		}
 		prefixPlain := plainPromptMarker(marker) + shortcut
-		// The cursor shares the prompt-marker width accounted for by
-		// prefixPlain; reserve one more cell for the trailing input caret.
+		// Reserve one cell for the trailing block cursor.
 		avail := max(1, width-textview.Width(prefixPlain)-textview.Width(label)-1)
 		text = textview.TruncateEllipsis(text, avail)
-		labelStyle := tuistyle.BodyStyle
-		if mutedLabel {
-			labelStyle = tuistyle.MutedStyle
+		prefixStyle := tuistyle.BodyStyle
+		if marker {
+			prefixStyle = tuistyle.SelectionStyle
 		}
-		if marker && !mutedLabel {
-			labelStyle = tuistyle.SelectionStyle
-		} else if marker {
-			labelStyle = tuistyle.SelectionStyle
-		}
-		return textview.Truncate(cursor+tuistyle.MutedStyle.Render(shortcut)+labelStyle.Render(label+text)+tuistyle.SelectionStyle.Render("_"), width)
+		return textview.Truncate(
+			cursor+prefixStyle.Render(shortcut+label)+tuistyle.BodyStyle.Render(text)+tuistyle.SelectionStyle.Render("█"),
+			width,
+		)
 	}
 
 	if snapshot.WriteInMode || !hasOptions {
 		if hasOptions {
-			// Keep the numbered choices visible and turn the Other row into an
-			// inline input field, matching the Antigravity card.
 			for i, opt := range options {
 				selected := snapshot.Selected != nil && snapshot.Selected[i]
 				recommended := snapshot.Recommended != "" && (opt == snapshot.Recommended || strings.EqualFold(opt, snapshot.Recommended) || strings.Contains(opt, "(Recommended)"))
-				rows = append(rows, renderQuestionOption(width, i+1, opt, selected, multiple, recommended, false, !tiny))
+				rows = append(rows, renderQuestionOption(width, i+1, opt, selected, multiple, recommended, false, true, !tiny))
 			}
 			otherNumber := fmt.Sprintf("[%d] ", len(options)+1)
-			rows = append(rows, inputRow(true, otherNumber, "Other (write your answer): ", snapshot.WriteInText, false))
+			rows = append(rows, inputRow(true, otherNumber, "Other (write your answer): ", snapshot.WriteInText))
 		} else {
-			rows = append(rows, inputRow(true, "", "Your answer: ", snapshot.WriteInText, false))
+			rows = append(rows, inputRow(true, "", "Your answer: ", snapshot.WriteInText))
 		}
 		if !tiny {
+			note := "  Typing in Other keeps the numbered choices visible; esc cancels the write-in and returns to options."
+			if !hasOptions {
+				note = "  Press enter to submit your answer, or esc to skip."
+			}
+			rows = append(rows, "")
+			for _, line := range textview.WrapLines(note, max(1, width)) {
+				rows = append(rows, tuistyle.MutedStyle.Render(line))
+			}
 			rows = append(rows, "")
 		}
 		rows = append(rows, renderQuestionFooter(snapshot, width, tiny, true))
@@ -158,14 +145,21 @@ func renderQuestionRows(snapshot QuestionSnapshot, width int, tiny bool, mode pa
 	for i, opt := range options {
 		selected := snapshot.Selected != nil && snapshot.Selected[i]
 		recommended := snapshot.Recommended != "" && (opt == snapshot.Recommended || strings.EqualFold(opt, snapshot.Recommended) || strings.Contains(opt, "(Recommended)"))
-		rows = append(rows, renderQuestionOption(width, i+1, opt, selected, multiple, recommended, i == snapshot.Index, !tiny))
+		rows = append(rows, renderQuestionOption(width, i+1, opt, selected, multiple, recommended, i == snapshot.Index, false, !tiny))
 	}
-	// Inline Other option as the final numbered row.
 	otherNumber := len(options) + 1
 	otherSelected := snapshot.Index == len(options)
-	rows = append(rows, renderQuestionOption(width, otherNumber, "Other (write your answer)", false, false, false, otherSelected, !tiny))
+	rows = append(rows, renderQuestionOption(width, otherNumber, "Other (write your answer)", false, false, false, otherSelected, false, !tiny))
 
 	if !tiny {
+		note := "  Skipping or declining lets Universal continue with the most reasonable standard engineering practice"
+		if multiple {
+			note = "  Multiple answers are recorded for this question; switching questions preserves your selections."
+		}
+		rows = append(rows, "")
+		for _, line := range textview.WrapLines(note, max(1, width)) {
+			rows = append(rows, tuistyle.MutedStyle.Render(line))
+		}
 		rows = append(rows, "")
 	}
 	rows = append(rows, renderQuestionFooter(snapshot, width, tiny, false))
@@ -179,7 +173,7 @@ func plainPromptMarker(marker bool) string {
 	return "  "
 }
 
-func renderQuestionOption(width, number int, label string, selected, multiple, recommended, cursor, showShortcut bool) string {
+func renderQuestionOption(width, number int, label string, selected, multiple, recommended, cursor, dimmed, showShortcut bool) string {
 	shortcut := ""
 	if showShortcut && number <= 9 {
 		shortcut = fmt.Sprintf("[%d] ", number)
@@ -200,7 +194,6 @@ func renderQuestionOption(width, number int, label string, selected, multiple, r
 	labelWidth := max(1, width-textview.Width(prefixPlain))
 	labelPlain = textview.TruncateEllipsis(labelPlain, labelWidth)
 	if label == "Other (write your answer)" && !cursor {
-		// Match the reference's muted Other row when not focused.
 		labelPlain = textview.TruncateEllipsis(label, labelWidth)
 	}
 
@@ -212,48 +205,77 @@ func renderQuestionOption(width, number int, label string, selected, multiple, r
 	checkText := tuistyle.MutedStyle.Render(check)
 	labelStyle := tuistyle.BodyStyle
 	otherMuted := label == "Other (write your answer)" && !cursor && !selected
-	if selected || cursor {
+	if cursor {
 		labelStyle = tuistyle.SelectionStyle
-	} else if otherMuted {
-		labelStyle = tuistyle.MutedStyle
+		if !multiple {
+			shortcutText = tuistyle.SelectionStyle.Render(shortcut)
+		}
+	} else if dimmed || otherMuted {
+		labelStyle = tuistyle.SettingsLabelStyle
 	}
 	return cursorText + shortcutText + checkText + labelStyle.Render(labelPlain)
 }
 
 func renderQuestionFooter(snapshot QuestionSnapshot, width int, tiny, writeInMode bool) string {
 	hasOptions := len(snapshot.Options) > 0
+	totalChoices := len(snapshot.Options) + 1
+	pickRange := fmt.Sprintf("1–%d", min(9, totalChoices))
+	if totalChoices <= 1 {
+		pickRange = "1"
+	}
+
 	skipLabel := "Skip"
+	skipKey := "esc"
 	if snapshot.TotalQuestions > 1 && snapshot.QuestionIndex > 0 && !writeInMode {
 		skipLabel = "Back"
+		skipKey = "esc/←"
 	}
 	if writeInMode && hasOptions {
 		skipLabel = "Cancel"
+		skipKey = "esc"
 	}
 	primaryLabel := "Submit"
 	if snapshot.TotalQuestions > 1 && snapshot.QuestionIndex < snapshot.TotalQuestions-1 {
 		primaryLabel = "Next"
 	}
 
-	skipKey := "esc"
-	if skipLabel == "Back" {
-		skipKey = "esc/←"
-	}
-	skipText := tuistyle.MutedStyle.Render(skipLabel + " " + skipKey)
-	primaryText := tuistyle.QuestionActionStyle.Render(primaryLabel) + " " + tuistyle.MutedStyle.Render("enter")
-	right := skipText + "   " + primaryText
-
-	hint := "↑/↓ move · 1-N pick"
-	if snapshot.Multiple && !writeInMode {
-		hint = "↑/↓ move · 1-N pick · space toggle"
-	}
 	if writeInMode || !hasOptions {
-		hint = "type answer"
+		left := tuistyle.FocusStyle.Render("type") + tuistyle.MutedStyle.Render(" answer")
+		right := tuistyle.FocusStyle.Render(skipKey) + tuistyle.MutedStyle.Render(" "+skipLabel) +
+			"   " +
+			tuistyle.FocusStyle.Render("enter") + tuistyle.MutedStyle.Render(" "+primaryLabel)
+		if tiny {
+			left = ""
+		}
+		return alignQuestionLine(left, right, width)
 	}
+
+	if snapshot.Multiple {
+		left := tuistyle.FocusStyle.Render("↑/↓") + tuistyle.MutedStyle.Render(" move · ") +
+			tuistyle.FocusStyle.Render(pickRange) + tuistyle.MutedStyle.Render(" pick · ") +
+			tuistyle.FocusStyle.Render("space") + tuistyle.MutedStyle.Render(" toggle")
+		right := tuistyle.FocusStyle.Render(skipKey) + tuistyle.MutedStyle.Render(" "+skipLabel) +
+			"   " +
+			tuistyle.FocusStyle.Render("enter") + tuistyle.MutedStyle.Render(" "+primaryLabel)
+		if tiny {
+			left = ""
+		}
+		return alignQuestionLine(left, right, width)
+	}
+
 	if tiny {
-		hint = ""
+		right := tuistyle.FocusStyle.Render(skipKey) + tuistyle.MutedStyle.Render(" "+skipLabel) +
+			"   " +
+			tuistyle.FocusStyle.Render("enter") + tuistyle.MutedStyle.Render(" "+primaryLabel)
+		return alignQuestionLine("", right, width)
 	}
-	left := tuistyle.MutedStyle.Render(hint)
-	return alignQuestionLine(left, right, width)
+
+	hint := tuistyle.BodyStyle.Bold(true).Render("Keyboard: ") +
+		tuistyle.FocusStyle.Render("↑/↓") + tuistyle.MutedStyle.Render(" move  ") +
+		tuistyle.FocusStyle.Render(pickRange) + tuistyle.MutedStyle.Render(" pick  ") +
+		tuistyle.FocusStyle.Render("enter") + tuistyle.MutedStyle.Render(" "+primaryLabel+"  ") +
+		tuistyle.FocusStyle.Render(skipKey) + tuistyle.MutedStyle.Render(" "+skipLabel)
+	return alignQuestionLine(hint, "", width)
 }
 
 func alignQuestionLine(left, right string, width int) string {
