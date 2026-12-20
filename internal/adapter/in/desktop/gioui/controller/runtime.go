@@ -52,7 +52,7 @@ func (c *controller) SetRuntimeModel(provider, model string) {
 			},
 		})
 		c.revision++
-		client := c.client
+		client := c.clientForAgentLocked(agentID)
 		c.mu.Unlock()
 		c.notify()
 		if client != nil {
@@ -137,14 +137,17 @@ func (c *controller) setRuntimeModelWithProvider(provider, model string) {
 	sessionID := strings.TrimSpace(c.state.ActiveSessionID)
 	session, ok := SessionByID(c.state, sessionID, c.state.ActiveAgentID)
 	client, agentID := c.clientForSession(sessionID, c.state.ActiveAgentID)
-	if !ok || (session.AgentID != "" && session.AgentID != ProtonmanAgentID) || SessionBusy(session.Status) || client == nil || c.connection != ConnectionConnected || c.runtimeMutation != "" {
-		if !ok || client == nil || c.connection != ConnectionConnected {
-			reason := runtimeBlockedReason(ok, client, c.connection, session)
+	if !ok || SessionBusy(session.Status) || client == nil || !c.agentConnectedLocked(agentID, client) || c.runtimeMutation != "" {
+		reason := runtimeBlockedReason(ok, client, c.connection, session)
+		if agentID != ProtonmanAgentID && !c.agentConnectedLocked(agentID, client) {
+			reason = "remote connection is unavailable"
+		}
+		if !ok || client == nil || !c.agentConnectedLocked(agentID, client) {
 			c.status = "Runtime not updated \u00b7 " + reason
 			c.revision++
 		}
 		c.mu.Unlock()
-		if ok && client != nil && c.connection != ConnectionConnected {
+		if ok && client != nil && !c.agentConnectedLocked(agentID, client) {
 			c.notify()
 		}
 		return
@@ -220,12 +223,8 @@ func (c *controller) SetRuntimePermissionMode(value string) {
 	c.mu.Lock()
 	sessionID := strings.TrimSpace(c.state.ActiveSessionID)
 	session, ok := SessionByID(c.state, sessionID, c.state.ActiveAgentID)
-	if ok && session.AgentID != "" && session.AgentID != ProtonmanAgentID {
-		c.mu.Unlock()
-		return
-	}
 	if ok {
-		client := c.client
+		client, _ := c.clientForSession(sessionID, session.AgentID)
 		if sess := desktopstateSessionPointer(&c.state, sessionID, session.AgentID); sess != nil {
 			sess.Runtime.PermissionMode = value
 			c.revision++
@@ -262,12 +261,13 @@ func (c *controller) startRuntimeMutation(method string, values map[string]any) 
 	sessionID := strings.TrimSpace(c.state.ActiveSessionID)
 	session, ok := SessionByID(c.state, sessionID, c.state.ActiveAgentID)
 	client, agentID := c.clientForSession(sessionID, c.state.ActiveAgentID)
-	if !ok || (session.AgentID != "" && session.AgentID != ProtonmanAgentID) || SessionBusy(session.Status) || client == nil || c.connection != ConnectionConnected || c.runtimeMutation != "" {
-		if session.AgentID == "" || session.AgentID == ProtonmanAgentID {
-			reason := runtimeBlockedReason(ok, client, c.connection, session)
-			c.status = "Runtime not updated \u00b7 " + reason
-			c.revision++
+	if !ok || SessionBusy(session.Status) || client == nil || !c.agentConnectedLocked(agentID, client) || c.runtimeMutation != "" {
+		reason := runtimeBlockedReason(ok, client, c.connection, session)
+		if agentID != ProtonmanAgentID && !c.agentConnectedLocked(agentID, client) {
+			reason = "remote connection is unavailable"
 		}
+		c.status = "Runtime not updated \u00b7 " + reason
+		c.revision++
 		c.mu.Unlock()
 		c.notify()
 		return
@@ -347,7 +347,7 @@ func (c *controller) startRuntimeMutation(method string, values map[string]any) 
 
 func (c *controller) finishRuntimeMutation(client *acpclient.Client, sessionID string) {
 	c.mu.Lock()
-	agentID := protonAgentIDForClient(c.client, client)
+	agentID := c.agentIDForClientLocked(client)
 	mutationKey := SessionRefStorageKey(desktopstate.SessionRef{AgentID: agentID, SessionID: sessionID})
 	if c.runtimeMutation == mutationKey || c.runtimeMutation == sessionID {
 		c.runtimeMutation = ""
@@ -359,7 +359,7 @@ func (c *controller) finishRuntimeMutation(client *acpclient.Client, sessionID s
 
 func (c *controller) setRuntimeStatus(client *acpclient.Client, sessionID, status string) {
 	c.mu.Lock()
-	agentID := protonAgentIDForClient(c.client, client)
+	agentID := c.agentIDForClientLocked(client)
 	session, ok := SessionByID(c.state, sessionID, agentID)
 	if !ok || !c.isCurrentClient(client) {
 		c.mu.Unlock()
@@ -386,8 +386,11 @@ func (c *controller) SetSessionConfigBoolean(configID string, value bool) {
 	sessionID := strings.TrimSpace(c.state.ActiveSessionID)
 	session, ok := SessionByID(c.state, sessionID, c.state.ActiveAgentID)
 	client, agentID := c.clientForSession(sessionID, c.state.ActiveAgentID)
-	if !ok || (session.AgentID != "" && session.AgentID != ProtonmanAgentID) || SessionBusy(session.Status) || client == nil || c.connection != ConnectionConnected || c.runtimeMutation != "" {
+	if !ok || SessionBusy(session.Status) || client == nil || !c.agentConnectedLocked(agentID, client) || c.runtimeMutation != "" {
 		reason := runtimeBlockedReason(ok, client, c.connection, session)
+		if agentID != ProtonmanAgentID && !c.agentConnectedLocked(agentID, client) {
+			reason = "remote connection is unavailable"
+		}
 		c.status = "Runtime not updated · " + reason
 		c.revision++
 		c.mu.Unlock()

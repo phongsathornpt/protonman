@@ -11,9 +11,15 @@ import (
 )
 
 func (s *Shell) openSettingsModal() {
+	if s.sshConnectOpen {
+		s.closeSSHConnect()
+	}
 	s.settingsComponent.Show()
 	s.closePopovers()
 	s.mentionActive = false
+	if s.bind.RefreshPermissionSettings != nil {
+		s.bind.RefreshPermissionSettings()
+	}
 }
 
 func (s *Shell) openSettingsModalAt(tab int) {
@@ -50,6 +56,8 @@ func (s *Shell) layoutSettingsContent(gtx layout.Context, snapshot controller.Sn
 		return s.layoutProvidersPanel(gtx, snapshot, compact)
 	case settingscomponent.MCPTab:
 		return s.layoutMCPIntegrationsPanel(gtx, snapshot, compact)
+	case settingscomponent.PermissionsTab:
+		return s.layoutPermissionsPanel(gtx, snapshot)
 	case settingscomponent.AboutTab:
 		return s.layoutSettingsAboutTab(gtx)
 	default:

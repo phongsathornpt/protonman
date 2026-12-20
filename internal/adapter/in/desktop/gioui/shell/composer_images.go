@@ -39,13 +39,16 @@ const (
 )
 
 type composerImageAttachment struct {
-	Path    string
-	Name    string
-	Width   int
-	Height  int
-	Temp    bool
-	Thumb   image.Image
-	ThumbOp paint.ImageOp
+	Path      string
+	Name      string
+	Width     int
+	Height    int
+	SizeBytes int64
+	MIME      string
+	Format    string
+	Temp      bool
+	Thumb     image.Image
+	ThumbOp   paint.ImageOp
 }
 
 const maxQueuedComposerImageJobs = 8
@@ -116,6 +119,22 @@ func supportedComposerImagePath(path string) bool {
 	return pathutil.IsSupportedImage(path)
 }
 
+func imageFormatLabel(mime string, path string) string {
+	value := strings.ToLower(strings.TrimSpace(mime))
+	switch {
+	case strings.Contains(value, "png") || strings.EqualFold(filepath.Ext(path), ".png"):
+		return "PNG"
+	case strings.Contains(value, "jpeg") || strings.Contains(value, "jpg") || strings.EqualFold(filepath.Ext(path), ".jpg") || strings.EqualFold(filepath.Ext(path), ".jpeg"):
+		return "JPEG"
+	case strings.Contains(value, "gif") || strings.EqualFold(filepath.Ext(path), ".gif"):
+		return "GIF"
+	case strings.Contains(value, "webp") || strings.EqualFold(filepath.Ext(path), ".webp"):
+		return "WEBP"
+	default:
+		return strings.ToUpper(strings.TrimPrefix(filepath.Ext(path), "."))
+	}
+}
+
 func prepareComposerImage(path string, temp bool) (composerImageAttachment, error) {
 	path = strings.TrimSpace(path)
 	if path == "" {
@@ -138,13 +157,16 @@ func prepareComposerImage(path string, temp bool) (composerImageAttachment, erro
 		thumbOp = paint.NewImageOp(thumb)
 	}
 	return composerImageAttachment{
-		Path:    path,
-		Name:    filepath.Base(path),
-		Width:   snapshot.Width,
-		Height:  snapshot.Height,
-		Temp:    temp,
-		Thumb:   thumb,
-		ThumbOp: thumbOp,
+		Path:      path,
+		Name:      filepath.Base(path),
+		Width:     snapshot.Width,
+		Height:    snapshot.Height,
+		SizeBytes: int64(len(snapshot.Bytes)),
+		MIME:      snapshot.MIMEType,
+		Format:    imageFormatLabel(snapshot.MIMEType, path),
+		Temp:      temp,
+		Thumb:     thumb,
+		ThumbOp:   thumbOp,
 	}, nil
 }
 
@@ -628,7 +650,15 @@ func (s *Shell) layoutComposerImageChip(gtx layout.Context, index int, widthDp i
 		return uikit.Inset{Top: 4, Bottom: 4, Left: 4, Right: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return s.layoutComposerImageThumb(gtx, attachment)
+					btn := &s.composerImageOpenButtons[index]
+					if btn.Clicked(gtx) {
+						s.openComposerImageViewer(index)
+					}
+					semantic.Button.Add(gtx.Ops)
+					semantic.DescriptionOp("Open image " + attachment.Name).Add(gtx.Ops)
+					return btn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return s.layoutComposerImageThumb(gtx, attachment)
+					})
 				}),
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 					return uikit.Inset{Left: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {

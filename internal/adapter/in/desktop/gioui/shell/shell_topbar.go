@@ -143,7 +143,22 @@ func (s *Shell) layoutConnectionPill(gtx layout.Context, snapshot controller.Sna
 		dotColor = s.theme.Colors.OnWarningContainer
 	}
 	label := connectionStatusLabel(snapshot.Status)
-	semantic.DescriptionOp(strings.TrimSpace(snapshot.Status)).Add(gtx.Ops)
+	description := strings.TrimSpace(snapshot.Status)
+	if connectionID, ok := activeRemoteConnection(snapshot); ok {
+		label = "Remote session"
+		description = "Remote session · " + connectionID
+		if s.remoteConnectionOnline(snapshot, connectionID) {
+			dotColor = s.theme.Colors.OnSuccessContainer
+			textColor = s.theme.Colors.OnSurfaceVariant
+		} else {
+			dotColor = s.theme.Colors.OnWarningContainer
+			textColor = s.theme.Colors.OnSurfaceVariant
+		}
+	} else if s.sshConnectOpen {
+		label = "Remote connection"
+		description = "SSH Connect"
+	}
+	semantic.DescriptionOp(description).Add(gtx.Ops)
 	return uikit.Inset{Left: 2, Right: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {

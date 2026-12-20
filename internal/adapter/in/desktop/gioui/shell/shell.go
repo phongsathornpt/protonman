@@ -21,11 +21,14 @@ import (
 	"gioui.org/x/markdown"
 
 	conversationcomponent "github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/component/conversation"
+	imageviewercomponent "github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/component/imageviewer"
 	inspectorcomponent "github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/component/inspector"
+	projectsettingscomponent "github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/component/projectsettings"
 	rightbarcomponent "github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/component/rightbar"
 	runtimecomponent "github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/component/runtime"
 	settingscomponent "github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/component/settings"
 	sidebarcomponent "github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/component/sidebar"
+	sshconnectcomponent "github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/component/sshconnect"
 	desktopstate "github.com/phongsathornpt/protonman/internal/feature/desktop"
 
 	"github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/component/uikit"
@@ -118,6 +121,7 @@ type Shell struct {
 	agentChipButtons             [3]widget.Clickable
 	composerImages               []composerImageAttachment
 	imageRemoveButtons           [maxComposerImages]widget.Clickable
+	composerImageOpenButtons     [maxComposerImages]widget.Clickable
 	attachImageButton            widget.Clickable
 	composerImageDrafts          map[string][]composerImageAttachment
 	composerImageDraftOrder      []string
@@ -180,20 +184,46 @@ type Shell struct {
 	chromeCache           uikit.Chrome
 	chromeCacheTheme      *Theme
 
-	settingsComponent *settingscomponent.Component
-	runtimeComponent  *runtimecomponent.Component
+	settingsComponent           *settingscomponent.Component
+	projectSettingsComponent    *projectsettingscomponent.Component
+	projectSettingsOpen         bool
+	projectSettingsProjectID    string
+	projectSettingsFocusPending bool
+	runtimeComponent            *runtimecomponent.Component
+
+	sshConnectComponent         *sshconnectcomponent.Component
+	sshConnectOpen              bool
+	sshConnectActiveID          string
+	sshConnectFocusPending      bool
+	shellRemoteConnectionButton widget.Clickable
+	browsePrivateKey            func() (string, error)
+
+	imageViewerComponent    *imageviewercomponent.Component
+	imageViewerOpen         bool
+	imageViewerOwner        string
+	imageViewerItems        []imageviewercomponent.Item
+	imageViewerIndex        int
+	imageViewerZoom         float64
+	imageViewerFit          bool
+	imageViewerRotation     int
+	imageViewerImageCache   map[string]viewerImageCacheEntry
+	imageViewerImageOrder   []string
+	viewerAttachmentButtons map[string]*widget.Clickable
+	openSystemPath          func(string)
+	activeSessionTitle      string
 
 	tailFollowBeforeOverlay bool
 
 	// Shell chrome state
-	shellProjectButtons      map[string]*widget.Clickable
-	shellPluginsButton       widget.Clickable
-	shellProjectsToggle      widget.Clickable
-	shellSessionsToggle      widget.Clickable
-	shellProjectsCollapsed   bool
-	shellSessionsCollapsed   bool
-	shellSessionList         layout.List
-	conversationLayoutButton widget.Clickable
+	shellProjectButtons         map[string]*widget.Clickable
+	shellProjectSettingsButtons map[string]*widget.Clickable
+	shellPluginsButton          widget.Clickable
+	shellProjectsToggle         widget.Clickable
+	shellSessionsToggle         widget.Clickable
+	shellProjectsCollapsed      bool
+	shellSessionsCollapsed      bool
+	shellSessionList            layout.List
+	conversationLayoutButton    widget.Clickable
 
 	// Settings Providers tab widgets
 	backgroundAttentionButton widget.Clickable
@@ -213,6 +243,12 @@ func New(theme *Theme, bind Bindings) *Shell {
 		rightBarComponent:            rightbarcomponent.New(),
 		rightBarToolCount:            make(map[string]int),
 		settingsComponent:            settingscomponent.New(),
+		projectSettingsComponent:     projectsettingscomponent.New(),
+		sshConnectComponent:          sshconnectcomponent.New(),
+		browsePrivateKey:             defaultBrowsePrivateKey,
+		imageViewerComponent:         imageviewercomponent.New(),
+		imageViewerImageCache:        make(map[string]viewerImageCacheEntry),
+		openSystemPath:               defaultOpenSystemPath,
 		runtimeComponent:             runtimecomponent.New(),
 		conversationMarkdown:         newMarkdownRenderer(theme),
 		conversationCache:            make(map[conversationCacheKey]conversationMarkdownCache),
@@ -245,6 +281,7 @@ func New(theme *Theme, bind Bindings) *Shell {
 		codeCopyButtons:              make(map[string]*widget.Clickable),
 		codeCopiedAt:                 make(map[string]time.Time),
 		shellProjectButtons:          make(map[string]*widget.Clickable),
+		shellProjectSettingsButtons:  make(map[string]*widget.Clickable),
 		shellSessionList:             layout.List{Axis: layout.Vertical},
 	}
 	shell.inspectorComponent.SetVisible(true)
@@ -275,6 +312,32 @@ func newMarkdownRenderer(theme *Theme) *markdown.Renderer {
 }
 
 func (s *Shell) handleGlobalShortcuts(gtx layout.Context, snapshot controller.Snapshot) {
+	if s.imageViewerOpen {
+		for {
+			event, ok := gtx.Event(
+				key.Filter{Name: key.NameEscape},
+				key.Filter{Name: key.NameLeftArrow},
+				key.Filter{Name: key.NameRightArrow},
+			)
+			if !ok {
+				break
+			}
+			ev, ok := event.(key.Event)
+			if !ok || ev.State != key.Press {
+				continue
+			}
+			switch ev.Name {
+			case key.NameEscape:
+				s.closeImageViewer()
+				gtx.Execute(key.FocusCmd{Tag: s.conversationUI.Editor()})
+			case key.NameLeftArrow:
+				s.imageViewerPrev()
+			case key.NameRightArrow:
+				s.imageViewerNext()
+			}
+		}
+		return
+	}
 	if s.rightBarComponent != nil && s.rightBarComponent.TerminalFocused() {
 		return
 	}
@@ -299,6 +362,18 @@ func (s *Shell) handleGlobalShortcuts(gtx layout.Context, snapshot controller.Sn
 			break
 		}
 		if ev, ok := event.(key.Event); ok && ev.State == key.Press {
+			if s.sshConnectOpen {
+				if ev.Name == key.NameEscape {
+					s.closeSSHConnect()
+				}
+				continue
+			}
+			if s.projectSettingsOpen {
+				if ev.Name == key.NameEscape {
+					s.closeProjectSettings()
+				}
+				continue
+			}
 			if s.settingsComponent.IsOpen() && ev.Name != "," && ev.Name != key.NameEscape {
 				continue
 			}
@@ -470,9 +545,17 @@ func (s *Shell) Layout(gtx layout.Context, snapshot controller.Snapshot) layout.
 	s.syncRightBar(snapshot)
 	s.syncRuntimeEditors(snapshot.State)
 	s.syncMCPIntegrationEditors(snapshot.State)
-	if s.focusComposerPending && !s.settingsComponent.IsOpen() {
+	if s.focusComposerPending && !s.settingsComponent.IsOpen() && !s.projectSettingsOpen && !s.sshConnectOpen {
 		s.focusComposerPending = false
 		gtx.Execute(key.FocusCmd{Tag: s.conversationUI.Editor()})
+	}
+	if s.sshConnectOpen && s.sshConnectFocusPending && s.sshConnectComponent != nil {
+		s.sshConnectFocusPending = false
+		gtx.Execute(key.FocusCmd{Tag: s.sshConnectComponent.NameEditor()})
+	}
+	if s.projectSettingsOpen && s.projectSettingsFocusPending && s.projectSettingsComponent != nil {
+		s.projectSettingsFocusPending = false
+		gtx.Execute(key.FocusCmd{Tag: s.projectSettingsComponent.NameEditor()})
 	}
 	s.handleGlobalShortcuts(gtx, snapshot)
 	paint.Fill(gtx.Ops, s.theme.Colors.Surface)
@@ -480,23 +563,42 @@ func (s *Shell) Layout(gtx layout.Context, snapshot controller.Snapshot) layout.
 	panes := s.resolvePanes(windowWidth)
 
 	workspace := func(gtx layout.Context) layout.Dimensions {
-		children := make([]layout.FlexChild, 0, 3)
-		if s.sidebarData.Visible() {
-			children = append(children,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					gtx.Constraints.Min.X = gtx.Dp(panes.sidebarWidth)
-					gtx.Constraints.Max.X = gtx.Dp(panes.sidebarWidth)
-					return s.layoutReferenceSidebar(gtx, snapshot, panes.sidebarWidth)
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return s.layoutVerticalDivider(gtx)
+		mainWorkspace := func(gtx layout.Context) layout.Dimensions {
+			children := make([]layout.FlexChild, 0, 3)
+			if s.sidebarData.Visible() {
+				children = append(children,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						gtx.Constraints.Min.X = gtx.Dp(panes.sidebarWidth)
+						gtx.Constraints.Max.X = gtx.Dp(panes.sidebarWidth)
+						return s.layoutReferenceSidebar(gtx, snapshot, panes.sidebarWidth)
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return s.layoutVerticalDivider(gtx)
+					}),
+				)
+			}
+			children = append(children, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				return s.layoutMainWithPanes(gtx, snapshot, windowWidth, panes)
+			}))
+			return layout.Flex{Axis: layout.Horizontal}.Layout(gtx, children...)
+		}
+		if s.projectSettingsOpen {
+			return layout.Stack{Alignment: layout.NW}.Layout(gtx,
+				layout.Stacked(mainWorkspace),
+				layout.Stacked(func(gtx layout.Context) layout.Dimensions {
+					return s.layoutProjectSettingsModal(gtx, snapshot)
 				}),
 			)
 		}
-		children = append(children, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			return s.layoutMainWithPanes(gtx, snapshot, windowWidth, panes)
-		}))
-		return layout.Flex{Axis: layout.Horizontal}.Layout(gtx, children...)
+		if s.sshConnectOpen {
+			return layout.Stack{Alignment: layout.NW}.Layout(gtx,
+				layout.Stacked(mainWorkspace),
+				layout.Stacked(func(gtx layout.Context) layout.Dimensions {
+					return s.layoutSSHConnectModal(gtx, snapshot)
+				}),
+			)
+		}
+		return mainWorkspace(gtx)
 	}
 	dims := layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -504,7 +606,7 @@ func (s *Shell) Layout(gtx layout.Context, snapshot controller.Snapshot) layout.
 		}),
 		layout.Flexed(1, workspace),
 	)
-	if !s.settingsComponent.IsOpen() && !s.sidebarData.HasDeleteTarget() {
+	if !s.settingsComponent.IsOpen() && !s.projectSettingsOpen && !s.sshConnectOpen && !s.sidebarData.HasDeleteTarget() {
 		s.layoutSidebarResizer(gtx, panes, windowWidth, dims.Size.Y)
 	}
 	s.maybePersistRightBarWidth(gtx)
@@ -554,6 +656,20 @@ func (s *Shell) layoutMain(gtx layout.Context, snapshot controller.Snapshot, win
 }
 
 func (s *Shell) layoutMainWithPanes(gtx layout.Context, snapshot controller.Snapshot, windowWidth unit.Dp, panes paneLayoutState) layout.Dimensions {
+	if !s.imageViewerOpen {
+		return s.layoutMainWithPanesContent(gtx, snapshot, windowWidth, panes)
+	}
+	return layout.Stack{Alignment: layout.NW}.Layout(gtx,
+		layout.Stacked(func(gtx layout.Context) layout.Dimensions {
+			return s.layoutMainWithPanesContent(gtx, snapshot, windowWidth, panes)
+		}),
+		layout.Stacked(func(gtx layout.Context) layout.Dimensions {
+			return s.layoutImageViewer(gtx, snapshot)
+		}),
+	)
+}
+
+func (s *Shell) layoutMainWithPanesContent(gtx layout.Context, snapshot controller.Snapshot, windowWidth unit.Dp, panes paneLayoutState) layout.Dimensions {
 	session, ok := selectedSession(snapshot.State)
 	if !ok {
 		return s.roundedSurface(gtx, shapeNone, s.theme.Colors.Surface, func(gtx layout.Context) layout.Dimensions {
@@ -581,7 +697,7 @@ func (s *Shell) layoutMainWithPanes(gtx layout.Context, snapshot controller.Snap
 			return s.layoutRightBarFixed(gtx, session, snapshot, rightBarWidth, false)
 		}),
 	)
-	if !s.settingsComponent.IsOpen() && !s.sidebarData.HasDeleteTarget() {
+	if !s.settingsComponent.IsOpen() && !s.projectSettingsOpen && !s.sshConnectOpen && !s.sidebarData.HasDeleteTarget() {
 		s.layoutInspectorResizer(gtx, panes, windowWidth, dims.Size.Y)
 	}
 	return dims

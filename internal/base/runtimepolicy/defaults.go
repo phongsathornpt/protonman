@@ -56,6 +56,14 @@ const (
 	TerminalReadBufferBytes = 32 * 1024
 	TerminalPasteMaxBytes   = 64 * 1024
 	TerminalMaxTitleBytes   = 64
+	// Desktop SSH connection bounds. Profiles persist without credential
+	// material; live status/log retention stays bounded per connection.
+	SSHConnectTimeout    = 20 * time.Second
+	SSHDialTimeout       = 15 * time.Second
+	SSHKeepAliveInterval = 30 * time.Second
+	SSHMaxProfiles       = 32
+	SSHMaxLogEntries     = 200
+	SSHMaxLogEntryBytes  = 2048
 )
 
 const (

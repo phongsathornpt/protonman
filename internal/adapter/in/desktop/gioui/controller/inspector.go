@@ -219,12 +219,12 @@ func (c *controller) beginSessionRefresh(sessionID string, force bool, kind sess
 		agentID = agentIDs[0]
 	}
 	if source != nil {
-		if sourceAgentID := protonAgentIDForClient(c.client, source); sourceAgentID != "" {
+		if sourceAgentID := c.agentIDForClientLocked(source); sourceAgentID != "" {
 			agentID = sourceAgentID
 		}
 	}
 	session, ok := SessionByID(c.state, sessionID, agentID)
-	if !ok || sessionID != c.state.ActiveSessionID || (c.state.ActiveAgentID != "" && c.state.ActiveAgentID != session.AgentID) || (session.AgentID != "" && session.AgentID != ProtonmanAgentID && kind != runtimeRefreshKind) {
+	if !ok || sessionID != c.state.ActiveSessionID || (c.state.ActiveAgentID != "" && c.state.ActiveAgentID != session.AgentID) {
 		return nil, nil, "", "", false
 	}
 	// Inspector refreshes sent while session/load is in flight queue behind
@@ -235,7 +235,7 @@ func (c *controller) beginSessionRefresh(sessionID string, force bool, kind sess
 		return nil, nil, "", "", false
 	}
 	client, agentID := c.clientForSession(sessionID, session.AgentID)
-	if client == nil || c.connection != ConnectionConnected || source != nil && !c.clientCurrentCompat(agentID, source) {
+	if client == nil || !c.agentConnectedLocked(agentID, client) || source != nil && !c.clientCurrentCompat(agentID, source) {
 		return nil, nil, "", "", false
 	}
 	var tracker *sessionRefreshTracker
@@ -332,15 +332,16 @@ func (c *controller) refreshSessionRuntime(sessionID string, force bool, agentID
 		if !hasSession {
 			return
 		}
-		if session.AgentID != "" && session.AgentID != ProtonmanAgentID {
-			return
-		}
-		if c.supportsSessionOptions() && strings.TrimSpace(session.Workspace) != "" {
+		c.mu.RLock()
+		supportsOptions := c.supportsSessionOptionsForAgentLocked(agentID)
+		dirs := c.additionalDirectoriesForAgentLocked(agentID, session.AdditionalDirectories)
+		c.mu.RUnlock()
+		if supportsOptions && strings.TrimSpace(session.Workspace) != "" {
 			params := map[string]any{
 				"sessionId": sessionID,
 				"cwd":       session.Workspace,
 			}
-			if dirs := c.additionalDirectories(session.AdditionalDirectories); len(dirs) > 0 {
+			if len(dirs) > 0 {
 				params["additionalDirectories"] = dirs
 			}
 			var options struct {
@@ -476,7 +477,7 @@ func (c *controller) applySessionContext(client *acpclient.Client, result sessio
 	}
 	c.mu.Lock()
 	if agentID == "" {
-		agentID = protonAgentIDForClient(c.client, client)
+		agentID = c.agentIDForClientLocked(client)
 	}
 	session, ok := SessionByID(c.state, sessionID, agentID)
 	if !ok || sessionID != c.state.ActiveSessionID || c.state.ActiveAgentID != "" && c.state.ActiveAgentID != session.AgentID || !c.isCurrentClient(client) {
@@ -502,7 +503,7 @@ func (c *controller) applySessionMemory(client *acpclient.Client, result session
 	}
 	c.mu.Lock()
 	if agentID == "" {
-		agentID = protonAgentIDForClient(c.client, client)
+		agentID = c.agentIDForClientLocked(client)
 	}
 	session, ok := SessionByID(c.state, sessionID, agentID)
 	if !ok || sessionID != c.state.ActiveSessionID || c.state.ActiveAgentID != "" && c.state.ActiveAgentID != session.AgentID || !c.isCurrentClient(client) {
@@ -528,7 +529,7 @@ func (c *controller) applySessionRuntime(client *acpclient.Client, result sessio
 	}
 	c.mu.Lock()
 	if agentID == "" {
-		agentID = protonAgentIDForClient(c.client, client)
+		agentID = c.agentIDForClientLocked(client)
 	}
 	session, ok := SessionByID(c.state, sessionID, agentID)
 	if !ok || sessionID != c.state.ActiveSessionID || c.state.ActiveAgentID != "" && c.state.ActiveAgentID != session.AgentID || !c.isCurrentClient(client) {
@@ -601,7 +602,7 @@ func (c *controller) applySessionSkills(client *acpclient.Client, result session
 	}
 	c.mu.Lock()
 	if agentID == "" {
-		agentID = protonAgentIDForClient(c.client, client)
+		agentID = c.agentIDForClientLocked(client)
 	}
 	session, ok := SessionByID(c.state, sessionID, agentID)
 	if !ok || sessionID != c.state.ActiveSessionID || c.state.ActiveAgentID != "" && c.state.ActiveAgentID != session.AgentID || !c.isCurrentClient(client) {

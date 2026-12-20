@@ -88,6 +88,8 @@ type SkillsConfig struct {
 type Snapshot struct {
 	// Permission is the static permission policy configuration.
 	Permission permission.Config
+	// Approval holds narrow interactive-permission behavior switches.
+	Approval permission.ApprovalConfig
 	// Mode is the configured initial permission mode.
 	Mode permission.Mode
 	// ProtectedPaths are workspace-relative paths that file tools must hide or reject.

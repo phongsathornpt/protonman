@@ -54,43 +54,48 @@ type acpSession struct {
 }
 
 type Snapshot struct {
-	State                 desktopstate.State
-	Connection            ConnectionPhase
-	Status                string
-	CreatingSession       bool
-	SessionsLoading       bool
-	SessionsError         string
-	HistoryState          HistoryState
-	RuntimeUpdating       bool
-	MCPUpdating           bool
-	MCPReconnecting       bool
-	MCPError              string
-	AuthState             string
-	AuthAccounts          []ACPAuthAccount
-	AuthMethods           []ACPAuthMethod
-	AuthStatusSupported   bool
-	LogoutSupported       bool
-	AuthBusy              bool
-	AuthProgress          string
-	AuthError             string
-	Revision              uint64
-	PinnedSessions        []string
-	CustomTitles          map[string]string
-	FilterMode            string
-	Theme                 string
-	AgentDefaultModels    map[string]string
-	AgentAvailableModels  map[string][]string
-	Providers             []desktopstate.ProviderState
-	ActiveProvider        string
-	ActiveModel           string
-	ProviderModels        map[string][]string
-	ProviderModelsLoading map[string]bool
-	ProviderUpdating      bool
-	ProviderError         string
-	RightBarStates        map[string]app.DesktopRightBarState
-	Terminals             []app.TerminalSnapshot
-	TerminalActiveID      string
-	TerminalError         string
+	State                    desktopstate.State
+	Connection               ConnectionPhase
+	Status                   string
+	CreatingSession          bool
+	SessionsLoading          bool
+	SessionsError            string
+	HistoryState             HistoryState
+	RuntimeUpdating          bool
+	MCPUpdating              bool
+	MCPReconnecting          bool
+	MCPError                 string
+	AuthState                string
+	AuthAccounts             []ACPAuthAccount
+	AuthMethods              []ACPAuthMethod
+	AuthStatusSupported      bool
+	LogoutSupported          bool
+	AuthBusy                 bool
+	AuthProgress             string
+	AuthError                string
+	Revision                 uint64
+	PinnedSessions           []string
+	CustomTitles             map[string]string
+	FilterMode               string
+	Theme                    string
+	AgentDefaultModels       map[string]string
+	AgentAvailableModels     map[string][]string
+	Providers                []desktopstate.ProviderState
+	ActiveProvider           string
+	ActiveModel              string
+	ProviderModels           map[string][]string
+	ProviderModelsLoading    map[string]bool
+	ProviderUpdating         bool
+	ProviderError            string
+	RightBarStates           map[string]app.DesktopRightBarState
+	ProjectSettingsError     string
+	PermissionSettings       PermissionSettingsSnapshot
+	PermissionSettingsLoaded bool
+	PermissionSettingsError  string
+	SSHConnections           []SSHConnectionSnapshot
+	Terminals                []app.TerminalSnapshot
+	TerminalActiveID         string
+	TerminalError            string
 }
 
 type SnapshotCache struct {
@@ -126,25 +131,39 @@ type controller struct {
 	client       *acpclient.Client
 	features     acpAgentFeatures
 	connection   ConnectionPhase
-	status       string
+	// Multi-client registry: the local CLI agent plus one ACP client per
+	// active SSH remote connection, keyed by agent identity.
+	agentClients     map[string]*acpclient.Client
+	clientAgents     map[*acpclient.Client]string
+	agentFeatures    map[string]acpAgentFeatures
+	agentConnections map[string]string
+	status           string
 
-	preferences           *app.DesktopPreferences
-	rightBarStates        map[string]app.DesktopRightBarState
-	userTerminals         *app.Terminals
-	terminalActive        map[string]string
-	terminalError         string
-	pinnedSessions        []string
-	customTitles          map[string]string
-	agentDefaultModels    map[string]string
-	agentAvailableModels  map[string][]string
-	activeProvider        string
-	activeModel           string
-	providerModelsCache   map[string][]string
-	providerModelsLoading map[string]bool
-	providerUpdating      bool
-	providerError         string
-	filterMode            string
-	theme                 string
+	preferences              *app.DesktopPreferences
+	projectSettings          app.ProjectSettings
+	projectSettingsValues    map[string]app.ProjectWorkspaceSettings
+	projectSettingsError     string
+	projectSettingsSaveMu    sync.Mutex
+	permissionSettings       PermissionSettingsSnapshot
+	permissionSettingsLoaded bool
+	permissionSettingsError  string
+	sshConnections           *app.SSHConnections
+	rightBarStates           map[string]app.DesktopRightBarState
+	userTerminals            *app.Terminals
+	terminalActive           map[string]string
+	terminalError            string
+	pinnedSessions           []string
+	customTitles             map[string]string
+	agentDefaultModels       map[string]string
+	agentAvailableModels     map[string][]string
+	activeProvider           string
+	activeModel              string
+	providerModelsCache      map[string][]string
+	providerModelsLoading    map[string]bool
+	providerUpdating         bool
+	providerError            string
+	filterMode               string
+	theme                    string
 
 	histories               map[string]HistoryState
 	historyLoads            map[string]*sessionHistoryLoad
@@ -234,6 +253,11 @@ func New(parent context.Context, onChange func(), integrations app.MCPIntegratio
 		skillsRefresh:           newSessionRefreshTracker(skillsRefreshInterval),
 		mcpIntegrations:         integrations,
 		preferences:             preferences,
+		permissionSettings:      defaultPermissionSettingsSnapshot(),
+		agentClients:            make(map[string]*acpclient.Client),
+		clientAgents:            make(map[*acpclient.Client]string),
+		agentFeatures:           make(map[string]acpAgentFeatures),
+		agentConnections:        make(map[string]string),
 		rightBarStates:          make(map[string]app.DesktopRightBarState),
 		terminalActive:          make(map[string]string),
 		pinnedSessions:          make([]string, 0),
@@ -465,7 +489,10 @@ func (c *controller) StartTerminal() {
 	c.mu.Lock()
 	session, ok := SessionByID(c.state, c.state.ActiveSessionID, c.state.ActiveAgentID)
 	service := c.userTerminals
+	sshService := c.sshConnections
 	storageKey := desktopSessionStorageKey(c.state, session.Ref())
+	agentID := strings.TrimSpace(session.AgentID)
+	connectionID := c.connectionIDForAgentLocked(agentID)
 	c.mu.Unlock()
 	if service == nil {
 		c.setTerminalError("Terminal support is not available in this build")
@@ -475,7 +502,17 @@ func (c *controller) StartTerminal() {
 		c.setTerminalError("Select a session with an authorized workspace to open a terminal")
 		return
 	}
-	started, err := service.Start(storageKey, strings.TrimSpace(session.Workspace), "", 0, 0)
+	var started app.TerminalSnapshot
+	var err error
+	if isSSHAgent(agentID) {
+		if sshService == nil || connectionID == "" {
+			c.setTerminalError("Remote terminal support is unavailable for this connection")
+			return
+		}
+		started, err = service.StartWithFactory(sshTerminalFactory{service: sshService, connectionID: connectionID}, storageKey, strings.TrimSpace(session.Workspace), "", 0, 0)
+	} else {
+		started, err = service.Start(storageKey, strings.TrimSpace(session.Workspace), "", 0, 0)
+	}
 	if err != nil {
 		c.setTerminalError(compactError(err))
 		return
@@ -564,12 +601,23 @@ func (c *controller) Close() {
 	}
 
 	c.mu.Lock()
-	client := c.client
-	closeSessions := c.features.SupportsSessionClose && client != nil && c.connection == ConnectionConnected
+	clients := make([]*acpclient.Client, 0, 1+len(c.agentClients))
+	if c.client != nil {
+		clients = append(clients, c.client)
+	}
+	for _, remote := range c.agentClients {
+		if remote != nil && remote != c.client {
+			clients = append(clients, remote)
+		}
+	}
+	var closeSessions bool
 	var sessionIDs []string
-	if closeSessions {
+	var localClient *acpclient.Client
+	if c.features.SupportsSessionClose && c.client != nil && c.connection == ConnectionConnected {
+		closeSessions = true
+		localClient = c.client
 		for _, session := range c.state.Sessions {
-			if strings.TrimSpace(session.ID) != "" {
+			if strings.TrimSpace(session.ID) != "" && (session.AgentID == "" || session.AgentID == ProtonmanAgentID) {
 				sessionIDs = append(sessionIDs, session.ID)
 			}
 		}
@@ -579,7 +627,7 @@ func (c *controller) Close() {
 	if closeSessions && len(sessionIDs) > 0 {
 		closeCtx, closeCancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
 		for _, sessionID := range sessionIDs {
-			_ = client.Call(closeCtx, "session/close", map[string]any{"sessionId": sessionID}, nil)
+			_ = localClient.Call(closeCtx, "session/close", map[string]any{"sessionId": sessionID}, nil)
 		}
 		closeCancel()
 	}
@@ -589,6 +637,10 @@ func (c *controller) Close() {
 		c.cancel()
 	}
 	c.client = nil
+	clear(c.agentClients)
+	clear(c.clientAgents)
+	clear(c.agentFeatures)
+	clear(c.agentConnections)
 	for sessionID, load := range c.historyLoads {
 		load.cancel()
 		delete(c.historyLoads, sessionID)
@@ -625,8 +677,10 @@ func (c *controller) Close() {
 	c.mu.Unlock()
 
 	c.bgTasks.Wait()
-	if client != nil {
-		_ = client.Close()
+	for _, client := range clients {
+		if client != nil {
+			_ = client.Close()
+		}
 	}
 }
 
@@ -648,42 +702,47 @@ func (c *controller) Snapshot() Snapshot {
 	}
 	activeStorageKey := desktopSessionStorageKey(c.state, desktopstate.SessionRef{AgentID: c.state.ActiveAgentID, SessionID: c.state.ActiveSessionID})
 	snapshot := Snapshot{
-		State:                 desktopstate.ClonePresentationStateWithActiveTimeline(c.state, activeTimeline),
-		Connection:            c.connection,
-		Status:                c.status,
-		CreatingSession:       c.creatingSession,
-		SessionsLoading:       c.sessionsLoading,
-		SessionsError:         c.sessionsError,
-		HistoryState:          HistoryStateUnloaded,
-		RuntimeUpdating:       c.runtimeMutation != "",
-		MCPUpdating:           c.mcpMutation,
-		MCPReconnecting:       c.mcpReconnect,
-		MCPError:              c.mcpError,
-		AuthState:             c.authState,
-		AuthAccounts:          append([]ACPAuthAccount(nil), c.authAccounts...),
-		AuthMethods:           cloneACPAuthMethods(c.features.AuthMethods),
-		AuthStatusSupported:   c.features.SupportsAuthStatus,
-		LogoutSupported:       c.features.SupportsLogout,
-		AuthBusy:              c.authBusy,
-		AuthProgress:          c.authProgress,
-		AuthError:             c.authError,
-		Revision:              c.revision,
-		PinnedSessions:        slices.Clone(c.pinnedSessions),
-		CustomTitles:          cloneCustomTitles(c.customTitles),
-		FilterMode:            c.filterMode,
-		Theme:                 c.theme,
-		AgentDefaultModels:    make(map[string]string, len(c.agentDefaultModels)),
-		AgentAvailableModels:  make(map[string][]string, len(c.agentAvailableModels)),
-		Providers:             slices.Clone(c.state.Providers),
-		ActiveProvider:        c.activeProvider,
-		ActiveModel:           c.activeModel,
-		ProviderModels:        cloneProviderModels(c.providerModelsCache),
-		ProviderModelsLoading: cloneBoolMap(c.providerModelsLoading),
-		ProviderUpdating:      c.providerUpdating,
-		ProviderError:         c.providerError,
-		RightBarStates:        cloneRightBarStates(c.rightBarStates),
-		TerminalError:         c.terminalError,
-		TerminalActiveID:      c.terminalActive[activeStorageKey],
+		State:                    desktopstate.ClonePresentationStateWithActiveTimeline(c.state, activeTimeline),
+		Connection:               c.connection,
+		Status:                   c.status,
+		CreatingSession:          c.creatingSession,
+		SessionsLoading:          c.sessionsLoading,
+		SessionsError:            c.sessionsError,
+		HistoryState:             HistoryStateUnloaded,
+		RuntimeUpdating:          c.runtimeMutation != "",
+		MCPUpdating:              c.mcpMutation,
+		MCPReconnecting:          c.mcpReconnect,
+		MCPError:                 c.mcpError,
+		AuthState:                c.authState,
+		AuthAccounts:             append([]ACPAuthAccount(nil), c.authAccounts...),
+		AuthMethods:              cloneACPAuthMethods(c.features.AuthMethods),
+		AuthStatusSupported:      c.features.SupportsAuthStatus,
+		LogoutSupported:          c.features.SupportsLogout,
+		AuthBusy:                 c.authBusy,
+		AuthProgress:             c.authProgress,
+		AuthError:                c.authError,
+		Revision:                 c.revision,
+		PinnedSessions:           slices.Clone(c.pinnedSessions),
+		CustomTitles:             cloneCustomTitles(c.customTitles),
+		FilterMode:               c.filterMode,
+		Theme:                    c.theme,
+		AgentDefaultModels:       make(map[string]string, len(c.agentDefaultModels)),
+		AgentAvailableModels:     make(map[string][]string, len(c.agentAvailableModels)),
+		Providers:                slices.Clone(c.state.Providers),
+		ActiveProvider:           c.activeProvider,
+		ActiveModel:              c.activeModel,
+		ProviderModels:           cloneProviderModels(c.providerModelsCache),
+		ProviderModelsLoading:    cloneBoolMap(c.providerModelsLoading),
+		ProviderUpdating:         c.providerUpdating,
+		ProviderError:            c.providerError,
+		RightBarStates:           cloneRightBarStates(c.rightBarStates),
+		ProjectSettingsError:     c.projectSettingsError,
+		PermissionSettings:       clonePermissionSettingsSnapshot(c.permissionSettings),
+		PermissionSettingsLoaded: c.permissionSettingsLoaded,
+		PermissionSettingsError:  c.permissionSettingsError,
+		SSHConnections:           c.sshConnectionSnapshotsLocked(),
+		TerminalError:            c.terminalError,
+		TerminalActiveID:         c.terminalActive[activeStorageKey],
 	}
 	for agentID, model := range c.agentDefaultModels {
 		snapshot.AgentDefaultModels[agentID] = model
@@ -781,9 +840,20 @@ func timelineItemsEqual(left, right desktopstate.TimelineItem) bool {
 			left.Status == right.Status &&
 			len(left.Text) == len(right.Text) &&
 			left.StartedAt.Equal(right.StartedAt) &&
-			left.FinishedAt.Equal(right.FinishedAt)
+			left.FinishedAt.Equal(right.FinishedAt) &&
+			slices.Equal(left.Attachments, right.Attachments)
 	}
-	return left == right
+	return left.Kind == right.Kind &&
+		left.ID == right.ID &&
+		left.Title == right.Title &&
+		left.Text == right.Text &&
+		left.Status == right.Status &&
+		left.Streaming == right.Streaming &&
+		left.Rev == right.Rev &&
+		left.Historical == right.Historical &&
+		left.StartedAt.Equal(right.StartedAt) &&
+		left.FinishedAt.Equal(right.FinishedAt) &&
+		slices.Equal(left.Attachments, right.Attachments)
 }
 
 // advanceSnapshotCacheForTimelineLocked reuses the cached presentation snapshot
@@ -949,11 +1019,18 @@ func (c *controller) DeleteSession(sessionID string, agentIDs ...string) {
 	if sessionID == "" {
 		return
 	}
-	targetAgentID := ProtonmanAgentID
-	if len(agentIDs) > 0 && strings.TrimSpace(agentIDs[0]) != "" {
-		targetAgentID = ProtonmanAgentID
+	targetAgentID := ""
+	if len(agentIDs) > 0 {
+		targetAgentID = strings.TrimSpace(agentIDs[0])
 	}
 	c.mu.Lock()
+	if targetAgentID == "" {
+		if session, ok := SessionByID(c.state, sessionID, c.state.ActiveAgentID); ok {
+			targetAgentID = session.AgentID
+		} else {
+			targetAgentID = ProtonmanAgentID
+		}
+	}
 	var (
 		targetProjectID string
 		storageKey      string
@@ -970,13 +1047,14 @@ func (c *controller) DeleteSession(sessionID string, agentIDs ...string) {
 		c.mu.Unlock()
 		return
 	}
-	client := c.client
-	supportsClose := c.features.SupportsSessionClose
-	supportsDelete := c.features.SupportsSessionDelete
+	client := c.clientForAgentLocked(targetAgentID)
+	connected := c.agentConnectedLocked(targetAgentID, client)
+	supportsClose := c.featuresForAgentLocked(targetAgentID).SupportsSessionClose
+	supportsDelete := c.featuresForAgentLocked(targetAgentID).SupportsSessionDelete
 	activeSessionDeleted := c.state.ActiveSessionID == sessionID
 	c.mu.Unlock()
 
-	if client != nil {
+	if client != nil && connected {
 		type sessionRefParams struct {
 			SessionID string `json:"sessionId"`
 		}
@@ -1000,20 +1078,25 @@ func (c *controller) DeleteSession(sessionID string, agentIDs ...string) {
 
 	c.mu.Lock()
 	newSessions := make([]desktopstate.SessionState, 0, len(c.state.Sessions))
-	var fallbackSessionID string
+	var fallbackSessionID, fallbackAgentID string
 	for _, sess := range c.state.Sessions {
-		if sess.ID != sessionID {
-			newSessions = append(newSessions, sess)
-			if activeSessionDeleted && sess.ProjectID == targetProjectID && fallbackSessionID == "" {
-				fallbackSessionID = sess.ID
-			}
+		if sess.ID == sessionID && (sess.AgentID == targetAgentID || (sess.AgentID == "" && targetAgentID == ProtonmanAgentID)) {
+			continue
+		}
+		newSessions = append(newSessions, sess)
+		if activeSessionDeleted && sess.ProjectID == targetProjectID && fallbackSessionID == "" {
+			fallbackSessionID = sess.ID
+			fallbackAgentID = sess.AgentID
 		}
 	}
 	c.state.Sessions = newSessions
 
 	if activeSessionDeleted {
 		c.state.ActiveSessionID = fallbackSessionID
-		c.state.ActiveAgentID = ProtonmanAgentID
+		c.state.ActiveAgentID = fallbackAgentID
+		if strings.TrimSpace(fallbackAgentID) == "" {
+			c.state.ActiveAgentID = ProtonmanAgentID
+		}
 	}
 
 	c.cleanupDeletedSessionRuntimeLocked(sessionID, "", storageKey)
@@ -1046,7 +1129,28 @@ func (c *controller) RenameSession(sessionID, newTitle string, agentIDs ...strin
 		return
 	}
 	c.mu.Lock()
-	session, ok := SessionByID(c.state, sessionID, ProtonmanAgentID)
+	resolveAgentID := ""
+	if len(agentIDs) > 0 {
+		resolveAgentID = strings.TrimSpace(agentIDs[0])
+	}
+	if resolveAgentID == "" {
+		session, ok := SessionByID(c.state, sessionID, c.state.ActiveAgentID)
+		if !ok {
+			for _, candidate := range c.state.Sessions {
+				if candidate.ID == sessionID {
+					session, ok = candidate, true
+					break
+				}
+			}
+		}
+		if ok {
+			resolveAgentID = session.AgentID
+		}
+	}
+	if resolveAgentID == "" {
+		resolveAgentID = ProtonmanAgentID
+	}
+	session, ok := SessionByID(c.state, sessionID, resolveAgentID)
 	storageKey := ""
 	if ok {
 		storageKey = desktopSessionStorageKey(c.state, session.Ref())
@@ -1073,9 +1177,9 @@ func (c *controller) RenameSession(sessionID, newTitle string, agentIDs ...strin
 		}
 	}
 	c.revision++
-	client := c.client
-	connected := c.connection == ConnectionConnected
-	supportsTitle := c.features.SupportsSessionTitle
+	client := c.clientForAgentLocked(resolveAgentID)
+	connected := c.agentConnectedLocked(resolveAgentID, client)
+	supportsTitle := c.featuresForAgentLocked(resolveAgentID).SupportsSessionTitle
 	c.mu.Unlock()
 	c.notify()
 	if client != nil && connected && supportsTitle && newTitle != "" {
@@ -1099,8 +1203,8 @@ func (c *controller) RenameSession(sessionID, newTitle string, agentIDs ...strin
 				stored = newTitle
 			}
 			c.mu.Lock()
-			if c.client == client {
-				if sess := desktopstateSessionPointer(&c.state, sessionID, ProtonmanAgentID); sess != nil {
+			if c.clientForAgentLocked(resolveAgentID) == client {
+				if sess := desktopstateSessionPointer(&c.state, sessionID, resolveAgentID); sess != nil {
 					sess.Title = stored
 					c.revision++
 				}
@@ -1128,8 +1232,24 @@ func (c *controller) ToggleSkill(sessionID string, skillName string) {
 		return
 	}
 	c.mu.Lock()
-	client := c.client
-	connected := c.connection == ConnectionConnected
+	session, hasSession := SessionByID(c.state, sessionID, c.state.ActiveAgentID)
+	resolveAgentID := ProtonmanAgentID
+	if hasSession && strings.TrimSpace(session.AgentID) != "" {
+		resolveAgentID = session.AgentID
+	}
+	if !hasSession {
+		for _, candidate := range c.state.Sessions {
+			if candidate.ID == sessionID {
+				session, hasSession = candidate, true
+				if strings.TrimSpace(candidate.AgentID) != "" {
+					resolveAgentID = candidate.AgentID
+				}
+				break
+			}
+		}
+	}
+	client := c.clientForAgentLocked(resolveAgentID)
+	connected := c.agentConnectedLocked(resolveAgentID, client)
 	c.mu.Unlock()
 	if client == nil || !connected {
 		return
@@ -1147,7 +1267,7 @@ func (c *controller) ToggleSkill(sessionID string, skillName string) {
 		}, &result); err != nil {
 			return
 		}
-		c.refreshSessionSkills(sessionID, true, ProtonmanAgentID)
+		c.refreshSessionSkills(sessionID, true, resolveAgentID)
 	})
 }
 
@@ -1157,7 +1277,22 @@ func (c *controller) TogglePinSession(sessionID string, agentIDs ...string) {
 		return
 	}
 	c.mu.Lock()
-	session, ok := SessionByID(c.state, sessionID, ProtonmanAgentID)
+	resolveAgentID := ""
+	if len(agentIDs) > 0 {
+		resolveAgentID = strings.TrimSpace(agentIDs[0])
+	}
+	if resolveAgentID == "" {
+		resolveAgentID = c.state.ActiveAgentID
+	}
+	session, ok := SessionByID(c.state, sessionID, resolveAgentID)
+	if !ok && resolveAgentID != "" {
+		for _, candidate := range c.state.Sessions {
+			if candidate.ID == sessionID {
+				session, ok = candidate, true
+				break
+			}
+		}
+	}
 	storageKey := ""
 	if ok {
 		storageKey = desktopSessionStorageKey(c.state, session.Ref())
@@ -1259,10 +1394,12 @@ func (c *controller) NewSession() {
 		return
 	}
 	projectID := c.state.ActiveProjectID
+	project, hasProject := projectByID(c.state, projectID)
+	project.Folders = slices.Clone(project.Folders)
 	candidates := workspaceCandidates(c.state, projectID)
 	c.mu.Unlock()
 
-	workspace, err := resolveSessionWorkspace(candidates)
+	workspace, err := newSessionWorkspaceForProject(project, hasProject)
 	if err != nil {
 		c.mu.Lock()
 		c.status = "New session unavailable \u00b7 " + compactError(err)
@@ -1486,8 +1623,17 @@ func (c *controller) superviseProtonman() {
 }
 
 func (c *controller) refreshSessions(client *acpclient.Client) error {
-	if !c.supportsSessionList() {
-		c.setStatus("Connected · session list unavailable")
+	return c.refreshSessionsForAgent(client, ProtonmanAgentID)
+}
+
+func (c *controller) refreshSessionsForAgent(client *acpclient.Client, agentID string) error {
+	c.mu.RLock()
+	supported := c.supportsSessionListForAgentLocked(agentID)
+	c.mu.RUnlock()
+	if !supported {
+		if agentID == ProtonmanAgentID {
+			c.setStatus("Connected · session list unavailable")
+		}
 		c.mu.Lock()
 		c.sessionsLoaded = true
 		c.sessionsLoading = false
@@ -1523,13 +1669,14 @@ func (c *controller) refreshSessions(client *acpclient.Client) error {
 	defaultWorkspace, _ := resolveSessionWorkspace(candidates)
 
 	c.mu.Lock()
-	if c.client != client {
+	if c.clientForAgentLocked(agentID) != client {
 		c.sessionsLoading = false
 		c.mu.Unlock()
 		return errSessionHistoryClientChanged
 	}
-	next := projectSessions(c.state, ProtonmanAgentID, remoteSessions, defaultWorkspace)
+	next := projectSessions(c.state, agentID, remoteSessions, defaultWorkspace)
 	c.state = next
+	c.applyProjectSettingsLocked()
 	c.sessionsLoaded = true
 	c.sessionsLoading = false
 	c.sessionsError = ""
@@ -1539,6 +1686,7 @@ func (c *controller) refreshSessions(client *acpclient.Client) error {
 	activeSessionID := c.state.ActiveSessionID
 	c.mu.Unlock()
 	c.notify()
+	c.refreshProjectAvailability()
 	c.loadSessionHistory(activeSessionID)
 	c.RefreshActiveSession(true)
 	return nil
@@ -1645,6 +1793,7 @@ func (c *controller) setFeatures(features acpAgentFeatures) {
 func (c *controller) setClient(client *acpclient.Client) {
 	c.mu.Lock()
 	c.client = client
+	c.registerAgentClientLocked(ProtonmanAgentID, c.features, client, "")
 	c.connection = ConnectionConnected
 	c.sessionsLoading = true
 	c.sessionsError = ""
@@ -1660,6 +1809,7 @@ func (c *controller) setClient(client *acpclient.Client) {
 	c.mu.Unlock()
 	c.notify()
 	c.spawn(c.RefreshProviders)
+	c.spawn(c.RefreshPermissionSettings)
 	if refreshAuth {
 		c.spawn(func() { c.queryAuthStatus(authClient) })
 	}
@@ -1668,10 +1818,27 @@ func (c *controller) setClient(client *acpclient.Client) {
 func (c *controller) markDisconnected(client *acpclient.Client) {
 	c.mu.Lock()
 	if c.client != client {
+		// Remote agents share the same disconnect path without touching the
+		// local connection or its sessions.
+		agentID, connectionID, ok := c.unregisterAgentClientLocked(client)
+		if !ok {
+			c.mu.Unlock()
+			return
+		}
+		c.state = desktopstate.MarkAgentDisconnected(c.state, agentID)
+		c.status = "Remote disconnected · " + strings.TrimPrefix(agentID, sshAgentPrefix)
+		c.revision++
+		sessionIDs := c.sessionIDsForAgentLocked(agentID)
 		c.mu.Unlock()
+		c.closeAgentTerminals(agentID, sessionIDs)
+		if connectionID != "" && c.sshConnections != nil {
+			_ = c.sshConnections.Disconnect(connectionID)
+		}
+		c.notify()
 		return
 	}
 	c.client = nil
+	c.unregisterAgentClientLocked(client)
 	c.features = acpAgentFeatures{}
 	c.authState = ""
 	c.authAccounts = nil
@@ -1730,10 +1897,32 @@ func initializeACPParams() map[string]any {
 }
 
 func initializeACP(ctx context.Context, client *acpclient.Client) (acpAgentFeatures, error) {
+	return initializeACPWithParams(ctx, client, initializeACPParams())
+}
+
+// initializeRemoteACPParams omits local filesystem and terminal client
+// capabilities so the remote CLI executes workspace tools and shells on the
+// remote host instead of falling back to the desktop machine.
+func initializeRemoteACPParams() map[string]any {
+	params := initializeACPParams()
+	caps, _ := params["clientCapabilities"].(map[string]any)
+	delete(caps, "fs")
+	delete(caps, "terminal")
+	if auth, ok := caps["auth"].(map[string]any); ok {
+		auth["terminal"] = false
+	}
+	return params
+}
+
+func initializeRemoteACP(ctx context.Context, client *acpclient.Client) (acpAgentFeatures, error) {
+	return initializeACPWithParams(ctx, client, initializeRemoteACPParams())
+}
+
+func initializeACPWithParams(ctx context.Context, client *acpclient.Client, params map[string]any) (acpAgentFeatures, error) {
 	callCtx, cancel := context.WithTimeout(ctx, reconnectRequestTimeout)
 	defer cancel()
 	var result initializeACPResponse
-	err := client.Call(callCtx, "initialize", initializeACPParams(), &result)
+	err := client.Call(callCtx, "initialize", params, &result)
 	if err != nil {
 		if errors.Is(err, io.EOF) {
 			return acpAgentFeatures{}, errors.New("connection closed unexpectedly (EOF)")
@@ -1860,6 +2049,7 @@ func deriveProjectsPreserving(previous []desktopstate.ProjectState, sessions []d
 			projects = append(projects, desktopstate.ProjectState{
 				ID:             session.ProjectID,
 				Name:           session.WorkspaceName,
+				WorkspaceKey:   firstNonEmpty(session.WorkspaceKey, session.ProjectID),
 				DefaultAgentID: session.AgentID,
 			})
 			index = len(projects) - 1
@@ -1869,12 +2059,21 @@ func deriveProjectsPreserving(previous []desktopstate.ProjectState, sessions []d
 		if project.Name == "" {
 			project.Name = session.WorkspaceName
 		}
+		if project.WorkspaceKey == "" {
+			project.WorkspaceKey = firstNonEmpty(session.WorkspaceKey, session.ProjectID)
+		}
 		if session.Workspace != "" && !slices.ContainsFunc(project.Folders, func(folder desktopstate.ProjectFolder) bool {
 			return folder.Path == session.Workspace
 		}) {
+			primary := len(project.Folders) == 0
+			label := "Folder"
+			if primary {
+				label = "Workspace"
+			}
 			project.Folders = append(project.Folders, desktopstate.ProjectFolder{
 				Path:    session.Workspace,
-				Primary: len(project.Folders) == 0,
+				Primary: primary,
+				Label:   label,
 			})
 		}
 		if session.AgentID != "" && !slices.Contains(project.AgentIDs, session.AgentID) {
@@ -1968,7 +2167,9 @@ func resolveSessionWorkspace(candidates []string) (string, error) {
 }
 
 func newSessionWorkspace(state desktopstate.State) (string, error) {
-	return resolveSessionWorkspace(workspaceCandidates(state, state.ActiveProjectID))
+	project, ok := projectByID(state, state.ActiveProjectID)
+	project.Folders = slices.Clone(project.Folders)
+	return newSessionWorkspaceForProject(project, ok)
 }
 
 // additionalDirectories resolves the project's remaining folders, excluding the
@@ -2228,26 +2429,18 @@ func shortID(id string) string {
 	return string(runes[:8])
 }
 
-func protonAgentIDForClient(current *acpclient.Client, source *acpclient.Client) string {
-	if source == nil || current == nil {
-		return ""
-	}
-	if source != current {
-		return ""
-	}
-	return ProtonmanAgentID
-}
-
 func (c *controller) isCurrentClient(client *acpclient.Client) bool {
-	return client != nil && c.client == client
+	return c.agentIDForClientLocked(client) != ""
 }
 
 func (c *controller) clientCurrentCompat(agentID string, client *acpclient.Client) bool {
-	return c.isCurrentClient(client)
-}
-
-func (c *controller) clientForSession(sessionID string, agentIDs ...string) (*acpclient.Client, string) {
-	return c.client, ProtonmanAgentID
+	if client == nil {
+		return false
+	}
+	if strings.TrimSpace(agentID) == "" {
+		return c.isCurrentClient(client)
+	}
+	return c.clientForAgentLocked(agentID) == client
 }
 
 func equalSubagentStates(a, b []desktopstate.SubagentState) bool {

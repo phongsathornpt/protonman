@@ -107,6 +107,7 @@ func TestSettingsModalOpenCloseAndLayout(t *testing.T) {
 		settingscomponent.AuthenticationTab,
 		settingscomponent.ProvidersTab,
 		settingscomponent.MCPTab,
+		settingscomponent.PermissionsTab,
 		settingscomponent.AboutTab,
 	} {
 		view.settingsComponent.SetActiveTab(tab)
@@ -212,6 +213,7 @@ func TestSettingsModalOwnsTheWindowAcrossEveryTab(t *testing.T) {
 		settingscomponent.AuthenticationTab,
 		settingscomponent.ProvidersTab,
 		settingscomponent.MCPTab,
+		settingscomponent.PermissionsTab,
 		settingscomponent.AboutTab,
 	} {
 		sh.settingsComponent.SetActiveTab(tab)

@@ -55,7 +55,7 @@ func applyLandlock(workspace string, readOnly bool) error {
 		return fmt.Errorf("%w: Landlock is unavailable", ErrUnavailable)
 	}
 	handled := landlockHandledAccess(abi)
-	attr := unix.LandlockRulesetAttr{Access_fs: handled}
+	attr := unix.LandlockRulesetAttr{Handled_access_fs: handled}
 	fd, _, errno := unix.Syscall(unix.SYS_LANDLOCK_CREATE_RULESET, uintptr(unsafe.Pointer(&attr)), unsafe.Sizeof(attr), 0)
 	if errno != 0 {
 		return fmt.Errorf("create Landlock ruleset: %w", errno)

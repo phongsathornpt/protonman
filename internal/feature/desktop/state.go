@@ -31,14 +31,29 @@ const (
 	TimelineStatus     TimelineKind = "status"
 )
 
+// AttachmentState is presentation-neutral metadata for one image attachment.
+type AttachmentState struct {
+	ID        string
+	Name      string
+	Path      string
+	Width     int
+	Height    int
+	SizeBytes int64
+	MIME      string
+	Format    string
+	Source    string
+	SessionID string
+}
+
 // TimelineItem is presentation-neutral desktop timeline state.
 type TimelineItem struct {
-	Kind      TimelineKind
-	ID        string
-	Title     string
-	Text      string
-	Status    string
-	Streaming bool
+	Kind        TimelineKind
+	ID          string
+	Title       string
+	Text        string
+	Status      string
+	Attachments []AttachmentState
+	Streaming   bool
 	// Rev identifies this item's content version. It is assigned by the
 	// reducer/controller on append (non-zero, unique per mutation) and bumped
 	// on every content change, so render caches can compare ints instead of
@@ -489,13 +504,17 @@ func cloneProviders(items []ProviderState) []ProviderState {
 }
 
 type ProjectFolder struct {
-	Path    string
-	Primary bool
+	Path        string
+	Primary     bool
+	Label       string
+	Description string
+	Available   bool
 }
 
 type ProjectState struct {
 	ID             string
 	Name           string
+	WorkspaceKey   string
 	Folders        []ProjectFolder
 	AgentIDs       []string
 	DefaultAgentID string
@@ -519,8 +538,19 @@ func cloneSessions(sessions []SessionState) []SessionState {
 }
 
 func cloneSession(session SessionState) SessionState {
-	session.Timeline = slices.Clone(session.Timeline)
+	session.Timeline = cloneTimelineItems(session.Timeline)
 	return cloneSessionFields(session)
+}
+
+func cloneTimelineItems(items []TimelineItem) []TimelineItem {
+	if len(items) == 0 {
+		return nil
+	}
+	out := slices.Clone(items)
+	for index := range out {
+		out[index].Attachments = slices.Clone(out[index].Attachments)
+	}
+	return out
 }
 
 // cloneSessionFields clones every presentation field except Timeline.

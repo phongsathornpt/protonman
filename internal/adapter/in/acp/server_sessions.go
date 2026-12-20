@@ -298,7 +298,7 @@ func (s *Server) newSession(ctx context.Context, sessionID string, cwd string, a
 	// Without a prompt, ask/auto mode denies every non-statically-allowed call
 	// with "no permission prompt is configured". Install the ACP reverse request
 	// for this session and its subagents so delegated work asks the same client.
-	if s.permissions != nil {
+	if s.permissions != nil && s.interactiveReviewEnabled() {
 		prompt := s.permissions.prompt(sessionID)
 		service.SetPrompt(prompt)
 		sess.agents.SetPrompt(prompt)

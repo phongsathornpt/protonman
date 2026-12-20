@@ -573,7 +573,7 @@ func (s *Shell) layoutTimelineItem(gtx layout.Context, sessionID string, index i
 						maxUserWidth = min(gtx.Constraints.Max.X, gtx.Dp(uikit.UserBubbleMaxWidth))
 					}
 					gtx.Constraints.Max.X = maxUserWidth
-					return layout.Flex{Axis: layout.Vertical, Alignment: layout.End}.Layout(gtx,
+					children := []layout.FlexChild{
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							return s.roundedBorderSurface(gtx, shapeLarge, s.theme.Colors.SurfaceContainerLow, uikit.WithAlpha(s.theme.Colors.OutlineVariant, 0.55), 1, func(gtx layout.Context) layout.Dimensions {
 								return uikit.Inset{Top: 9, Bottom: 9, Left: 14, Right: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -584,21 +584,27 @@ func (s *Shell) layoutTimelineItem(gtx layout.Context, sessionID string, index i
 								})
 							})
 						}),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return uikit.Inset{Top: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-										return s.layoutUserRetryButton(gtx, msgKey, item.Text)
-									}),
-									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-										return uikit.Inset{Left: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-											return s.layoutMessageCopyButton(gtx, msgKey, item.Text)
-										})
-									}),
-								)
-							})
-						}),
-					)
+					}
+					if len(item.Attachments) > 0 {
+						children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return s.layoutUserAttachmentStrip(gtx, sessionID, item, index)
+						}))
+					}
+					children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return uikit.Inset{Top: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									return s.layoutUserRetryButton(gtx, msgKey, item.Text)
+								}),
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									return uikit.Inset{Left: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+										return s.layoutMessageCopyButton(gtx, msgKey, item.Text)
+									})
+								}),
+							)
+						})
+					}))
+					return layout.Flex{Axis: layout.Vertical, Alignment: layout.End}.Layout(gtx, children...)
 				}),
 			)
 		})

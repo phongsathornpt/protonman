@@ -33,6 +33,7 @@ const (
 	AuthenticationTab
 	ProvidersTab
 	MCPTab
+	PermissionsTab
 	AboutTab
 )
 
@@ -44,7 +45,7 @@ const (
 	modalCompactWidthDp   = 820
 )
 
-var tabLabels = [...]string{"General", "Authentication", "Model Providers", "MCP Integrations", "About"}
+var tabLabels = [...]string{"General", "Authentication", "Model Providers", "MCP Integrations", "Permissions", "About"}
 
 // Chrome is the shared uikit surface; settings needs no extra primitives.
 type Chrome = uikit.Chrome
@@ -71,6 +72,7 @@ type Component struct {
 	themeButtons       map[string]*widget.Clickable
 	mcp                MCPWidgets
 	provider           ProviderWidgets
+	permissions        PermissionWidgets
 	authMethodButtons  map[string]*widget.Clickable
 	authRefreshButton  widget.Clickable
 	authLogoutButton   widget.Clickable
@@ -161,6 +163,7 @@ func New() *Component {
 			ArgsEditor: widget.Editor{MaxLen: 4096}, EnvEditor: widget.Editor{MaxLen: 4096},
 			IntegrationButtons: make(map[string]*widget.Clickable),
 		},
+		permissions:       newPermissionWidgets(),
 		authMethodButtons: make(map[string]*widget.Clickable),
 	}
 }
@@ -203,6 +206,9 @@ func (c *Component) SetActiveTab(tab int) { c.activeTab = max(0, min(tab, len(ta
 // GuardActive reports whether the unsaved-changes bar is waiting for a
 // Stay/Discard decision.
 func (c *Component) GuardActive() bool { return c.guardActive }
+
+// Dirty reports whether the active settings page has unsaved edits.
+func (c *Component) Dirty() bool { return c.isDirty() }
 
 // HandleEscape applies Escape semantics: dismiss an active guard (Stay), or
 // request closing the modal (which arms the guard when edits are dirty).
@@ -260,6 +266,9 @@ func (c *Component) isDirty() bool {
 	if c.mcp.FormVisible && c.mcp.dirty() {
 		return true
 	}
+	if c.activeTab == PermissionsTab && c.permissions.dirty {
+		return true
+	}
 	return false
 }
 
@@ -282,6 +291,9 @@ func (c *Component) discardDirty() {
 	}
 	if c.mcp.FormVisible && c.mcp.dirty() {
 		c.closeMCPForm()
+	}
+	if c.permissions.dirty {
+		c.discardPermissionsDraft()
 	}
 }
 
@@ -347,7 +359,11 @@ func (c *Component) Layout(gtx layout.Context, input ViewInput) layout.Dimension
 		}),
 		layout.Stacked(func(gtx layout.Context) layout.Dimensions {
 			width := min(gtx.Dp(modalMaxWidthDp), max(0, gtx.Constraints.Max.X-gtx.Dp(2*modalViewportMarginDp)))
-			height := min(gtx.Dp(modalMaxHeightDp), max(0, gtx.Constraints.Max.Y-gtx.Dp(2*modalViewportMarginDp)))
+			maxHeightDp := unit.Dp(modalMaxHeightDp)
+			if c.activeTab == PermissionsTab {
+				maxHeightDp = 850
+			}
+			height := min(gtx.Dp(maxHeightDp), max(0, gtx.Constraints.Max.Y-gtx.Dp(2*modalViewportMarginDp)))
 			gtx.Constraints.Min = image.Pt(width, height)
 			gtx.Constraints.Max = image.Pt(width, height)
 			compactDetail := gtx.Metric.PxToDp(width) < modalCompactWidthDp
@@ -532,6 +548,8 @@ func pageHeader(tab int) (string, string) {
 		return "Model Providers", "Configure API keys, endpoints, and default models for LLM providers."
 	case MCPTab:
 		return "MCP Integrations", "Connect external stdio tools to your sessions."
+	case PermissionsTab:
+		return "Permissions", "Choose how tools run, define allow/ask/deny rules, and protect workspace paths."
 	case AboutTab:
 		return "About", "Version and runtime information."
 	default:

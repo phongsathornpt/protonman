@@ -15,6 +15,7 @@ import (
 
 	desktopgio "github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui"
 	"github.com/phongsathornpt/protonman/internal/adapter/out/config"
+	sshout "github.com/phongsathornpt/protonman/internal/adapter/out/ssh"
 	terminaladapter "github.com/phongsathornpt/protonman/internal/adapter/out/terminal"
 	"github.com/phongsathornpt/protonman/internal/app"
 	"github.com/phongsathornpt/protonman/internal/base/buildinfo"
@@ -81,6 +82,8 @@ func main() {
 	maybeStartPProf()
 	integrations := app.NewMCPIntegrations(config.NewUserMCPIntegrationsStore(""))
 	preferences := app.NewDesktopPreferences(config.NewUserDesktopPreferencesStore(""))
+	projectSettings := app.NewProjectSettings(config.NewUserDesktopProjectSettingsStore(""))
+	sshConnections := app.NewSSHConnections(config.NewUserSSHConnectionsStore(""), sshout.NewConnector())
 	terminals := app.NewTerminals(terminaladapter.NewPTYFactory(), app.TerminalPolicy{
 		MaxInstances:    runtimepolicy.TerminalMaxInstances,
 		DefaultCols:     runtimepolicy.TerminalDefaultCols,
@@ -93,7 +96,7 @@ func main() {
 		ReadBufferBytes: runtimepolicy.TerminalReadBufferBytes,
 	})
 	go func() {
-		if err := desktopgio.Run(context.Background(), integrations, preferences, terminals); err != nil {
+		if err := desktopgio.Run(context.Background(), integrations, preferences, projectSettings, sshConnections, terminals); err != nil {
 			log.Fatal(err)
 		}
 		os.Exit(0)

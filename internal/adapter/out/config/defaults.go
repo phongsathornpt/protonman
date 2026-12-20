@@ -11,6 +11,7 @@ import (
 func DefaultSnapshot() Snapshot {
 	return Snapshot{
 		Permission:     permission.Config{Rules: make([]permission.Rule, 0), Default: permission.ActionAsk},
+		Approval:       permission.DefaultApprovalConfig(),
 		Mode:           permission.ModeAsk,
 		ProtectedPaths: make([]string, 0),
 		Sandbox:        sandbox.NameOff,

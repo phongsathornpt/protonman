@@ -40,6 +40,7 @@ func (s *Service) authorize(ctx context.Context, request permission.Request) (pe
 	_, granted := s.grants[request.Key()]
 	mode := s.mode
 	prompt := s.prompt
+	sessionGrantsEnabled := s.sessionGrantsEnabled
 	s.mu.RUnlock()
 	if mode == permission.ModeDeny {
 		return permission.Resolution{
@@ -53,7 +54,7 @@ func (s *Service) authorize(ctx context.Context, request permission.Request) (pe
 	if taskMetadataAutoAllowed(request) && (mode == permission.ModeAsk || mode == permission.ModeAuto) {
 		return permission.Resolution{Action: permission.ActionAllow, Reason: "safe task metadata transition is allowed"}, nil
 	}
-	if granted && request.Effect == tool.CommandEffectReadOnly && request.Risk == tool.CommandRiskNormal {
+	if granted && sessionGrantsEnabled && request.Effect == tool.CommandEffectReadOnly && request.Risk == tool.CommandRiskNormal {
 		return permission.Resolution{
 			Action: permission.ActionAllow,
 			Reason: "allowed by session grant",
@@ -95,7 +96,7 @@ func (s *Service) authorize(ctx context.Context, request permission.Request) (pe
 		if resolution.Scope != permission.GrantScopeOnce && resolution.Scope != permission.GrantScopeSession {
 			resolution.Scope = permission.GrantScopeOnce
 		}
-		if resolution.Scope == permission.GrantScopeSession && !permission.SessionGrantEligible(request) {
+		if resolution.Scope == permission.GrantScopeSession && (!sessionGrantsEnabled || !permission.SessionGrantEligible(request)) {
 			resolution.Scope = permission.GrantScopeOnce
 		}
 		return resolution, nil

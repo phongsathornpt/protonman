@@ -3,6 +3,7 @@
 package shell
 
 import (
+	"slices"
 	"strings"
 
 	"gioui.org/layout"
@@ -15,10 +16,21 @@ import (
 // Synchronizes controller snapshot state into the render caches and widget sets
 // before a frame is laid out.
 func (s *Shell) syncConversation(state desktopstate.State) {
+	s.activeSessionTitle = ""
+	for _, session := range state.Sessions {
+		if session.ID == state.ActiveSessionID && (state.ActiveAgentID == "" || session.AgentID == state.ActiveAgentID) {
+			s.activeSessionTitle = strings.TrimSpace(session.Title)
+			break
+		}
+	}
 	if state.ActiveSessionID == s.activeSessionID && state.ActiveAgentID == s.activeSessionAgentID {
 		s.syncPermissionButtons(state)
 		return
 	}
+	if s.activeSessionID != "" {
+		s.closeImageViewer()
+	}
+	clear(s.viewerAttachmentButtons)
 	if s.activeSessionID != "" {
 		previousRef := desktopstate.SessionRef{AgentID: s.activeSessionAgentID, SessionID: s.activeSessionID}
 		previousKey := controller.SessionRefStorageKey(previousRef)
@@ -137,7 +149,17 @@ func timelineItemRevMatches(a, b desktopstate.TimelineItem) bool {
 	if a.Rev != 0 && b.Rev != 0 {
 		return a.Rev == b.Rev && a.ID == b.ID
 	}
-	return a == b
+	return a.Kind == b.Kind &&
+		a.ID == b.ID &&
+		a.Title == b.Title &&
+		a.Text == b.Text &&
+		a.Status == b.Status &&
+		a.Streaming == b.Streaming &&
+		a.Rev == b.Rev &&
+		a.Historical == b.Historical &&
+		a.StartedAt.Equal(b.StartedAt) &&
+		a.FinishedAt.Equal(b.FinishedAt) &&
+		slices.Equal(a.Attachments, b.Attachments)
 }
 
 func (s *Shell) conversationDescription(key conversationCacheKey, item desktopstate.TimelineItem) string {

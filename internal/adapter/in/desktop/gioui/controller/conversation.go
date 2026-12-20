@@ -209,7 +209,7 @@ func (c *controller) handleACPEventFrom(source *acpclient.Client, event acpclien
 
 	c.mu.Lock()
 	if source != nil {
-		currentAgentID := protonAgentIDForClient(c.client, source)
+		currentAgentID := c.agentIDForClientLocked(source)
 		if currentAgentID == "" {
 			c.mu.Unlock()
 			return
@@ -1162,6 +1162,21 @@ func (c *controller) eventsForSessionUpdateLocked(payload sessionUpdatePayload, 
 			},
 		}, true
 	case "user_message_chunk", "agent_message_chunk", "agent_thought_chunk", "session_message_chunk":
+		if update.Kind == "user_message_chunk" {
+			if attachment, ok := attachmentFromImageContent(payload.Update.Content); ok {
+				attachment.SessionID = update.SessionID
+				return desktopstate.Event{
+					Kind:      desktopstate.EventTimelineAppended,
+					AgentID:   update.AgentID,
+					SessionID: update.SessionID,
+					Item: desktopstate.TimelineItem{
+						Kind:        desktopstate.TimelineUser,
+						ID:          c.nextTimelineIDLocked(update.SessionID, "attachment"),
+						Attachments: []desktopstate.AttachmentState{attachment},
+					},
+				}, true
+			}
+		}
 		if update.Text == "" {
 			return desktopstate.Event{}, false
 		}
@@ -1460,8 +1475,8 @@ func (c *controller) loadSessionHistory(sessionID string) {
 			sess.Workspace = workspace
 		}
 	}
-	client, agentID := c.clientForSession(sessionID)
-	if client == nil || c.connection != ConnectionConnected {
+	client, agentID := c.clientForSession(sessionID, agentID)
+	if client == nil || !c.agentConnectedLocked(agentID, client) {
 		c.mu.Unlock()
 		return
 	}
@@ -1487,7 +1502,7 @@ func (c *controller) loadSessionHistory(sessionID string) {
 	c.revision++
 	c.mu.Unlock()
 	c.notify()
-	additionalDirectories := c.additionalDirectories(session.AdditionalDirectories)
+	additionalDirectories := c.additionalDirectoriesForAgentLocked(agentID, session.AdditionalDirectories)
 	if workspace == "" {
 		additionalDirectories = nil
 	}
@@ -1518,7 +1533,10 @@ func (c *controller) loadSessionHistory(sessionID string) {
 			Meta          json.RawMessage   `json:"_meta,omitempty"`
 		}
 		request.startedAt = time.Now()
-		if !c.supportsLoadSession() {
+		c.mu.RLock()
+		supportsLoad := c.supportsLoadSessionForAgentLocked(agentID)
+		c.mu.RUnlock()
+		if !supportsLoad {
 			c.finishSessionHistoryLoadRequest(client, sessionID, request, nil, loadResult.ConfigOptions, loadResult.Models, nil)
 			return
 		}
@@ -1798,9 +1816,9 @@ func (c *controller) SendExpandedPrompt(prompt ExpandedPrompt) string {
 	// Keep the spawned prompt bound to the resolved workspace; session/resume
 	// takes its cwd from this snapshot.
 	session.Workspace = workspace
-	client, agentID := c.clientForSession(sessionID)
+	client, agentID := c.clientForSession(sessionID, c.state.ActiveAgentID)
 	storageKey := desktopSessionStorageKey(c.state, session.Ref())
-	connected := c.connection == ConnectionConnected
+	connected := c.agentConnectedLocked(agentID, client)
 	busy := ok && SessionBusy(session.Status)
 	historyLoading := c.histories[storageKey] == HistoryStateLoading
 	if ok && busy && session.Status == desktopstate.TaskWaitingUser && client != nil && connected && !historyLoading && workspace != "" {
@@ -1826,14 +1844,24 @@ func (c *controller) SendExpandedPrompt(prompt ExpandedPrompt) string {
 		current.LastActivityAt = time.Now().UTC()
 	}
 	desktopstate.Apply(&c.state, desktopstate.Event{Kind: desktopstate.EventPromptStarted, AgentID: agentID, SessionID: sessionID})
+	attachments := append([]desktopstate.AttachmentState(nil), prompt.Attachments...)
+	if len(attachments) == 0 && len(prompt.ImagePaths) > 0 {
+		attachments = PromptAttachmentsFromPaths(prompt.ImagePaths)
+	}
+	for index := range attachments {
+		if attachments[index].SessionID == "" {
+			attachments[index].SessionID = sessionID
+		}
+	}
 	c.applyTimelineEventLocked(desktopstate.Event{
 		Kind:      desktopstate.EventTimelineAppended,
 		AgentID:   agentID,
 		SessionID: sessionID,
 		Item: desktopstate.TimelineItem{
-			Kind: desktopstate.TimelineUser,
-			ID:   c.nextTimelineIDLocked(sessionID, "prompt"),
-			Text: prompt.DisplayText,
+			Kind:        desktopstate.TimelineUser,
+			ID:          c.nextTimelineIDLocked(sessionID, "prompt"),
+			Text:        prompt.DisplayText,
+			Attachments: attachments,
 		},
 	})
 	c.status = "Running · " + session.Title
@@ -1848,14 +1876,18 @@ func (c *controller) SendExpandedPrompt(prompt ExpandedPrompt) string {
 func (c *controller) runPrompt(client *acpclient.Client, session desktopstate.SessionState, prompt ExpandedPrompt, mcpServers []map[string]any) {
 	defer c.lockAgentSession()()
 	params := map[string]any{"sessionId": session.ID, "cwd": session.Workspace}
-	if additionalDirectories := c.additionalDirectories(session.AdditionalDirectories); len(additionalDirectories) > 0 {
+	c.mu.RLock()
+	supportsResume := c.supportsSessionResumeForAgentLocked(session.AgentID)
+	additionalDirectories := c.additionalDirectoriesForAgentLocked(session.AgentID, session.AdditionalDirectories)
+	c.mu.RUnlock()
+	if len(additionalDirectories) > 0 {
 		params["additionalDirectories"] = additionalDirectories
 	}
 	if len(mcpServers) > 0 {
 		params["mcpServers"] = mcpServers
 	}
 	var err error
-	if c.supportsSessionResume() {
+	if supportsResume {
 		var resumeResult struct {
 			Modes         *acpModeState     `json:"modes,omitempty"`
 			ConfigOptions []acpConfigOption `json:"configOptions,omitempty"`
@@ -1878,9 +1910,10 @@ func (c *controller) runPrompt(client *acpclient.Client, session desktopstate.Se
 	}
 	if err == nil {
 		c.mu.RLock()
-		profile := c.profile
-		authMethods := slices.Clone(c.features.AuthMethods)
-		supportsImages := c.features.SupportsPromptImage
+		profile := c.profileForAgentLocked(session.AgentID)
+		features := c.featuresForAgentLocked(session.AgentID)
+		authMethods := slices.Clone(features.AuthMethods)
+		supportsImages := features.SupportsPromptImage
 		c.mu.RUnlock()
 		promptBlocks := []map[string]any{
 			{"type": "text", "text": prompt.TurnPrompt},
@@ -1971,7 +2004,7 @@ func (c *controller) CancelPrompt() {
 	c.mu.RLock()
 	sessionID := c.state.ActiveSessionID
 	session, ok := SessionByID(c.state, sessionID, c.state.ActiveAgentID)
-	client, _ := c.clientForSession(sessionID)
+	client, _ := c.clientForSession(sessionID, c.state.ActiveAgentID)
 	c.mu.RUnlock()
 	if !ok || client == nil || !SessionBusy(session.Status) {
 		return
@@ -1982,7 +2015,7 @@ func (c *controller) CancelPrompt() {
 		defer cancel()
 		if err := client.Notify(callCtx, "session/cancel", map[string]any{"sessionId": sessionID}); err != nil && c.context().Err() == nil {
 			c.mu.Lock()
-			if c.client == client {
+			if c.isCurrentClient(client) {
 				c.status = "Cancel failed · " + compactError(err)
 				c.revision++
 			}
@@ -2373,8 +2406,19 @@ func sessionIndex(sessions []desktopstate.SessionState, sessionID string, agentI
 
 // SessionByID resolves a session by ID, optionally narrowed to one owning agent.
 func SessionByID(state desktopstate.State, sessionID string, agentIDs ...string) (desktopstate.SessionState, bool) {
+	wantAgent := ""
+	if len(agentIDs) > 0 {
+		wantAgent = strings.TrimSpace(agentIDs[0])
+	}
 	for _, session := range state.Sessions {
-		if session.ID == sessionID && (len(agentIDs) == 0 || agentIDs[0] == "" || session.AgentID == agentIDs[0]) {
+		if session.ID != sessionID {
+			continue
+		}
+		if wantAgent == "" || session.AgentID == wantAgent {
+			return session, true
+		}
+		// Legacy/test sessions omit AgentID and belong to the local runtime.
+		if session.AgentID == "" && wantAgent == ProtonmanAgentID {
 			return session, true
 		}
 	}

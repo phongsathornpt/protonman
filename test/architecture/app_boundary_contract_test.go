@@ -32,6 +32,7 @@ func appAllowedInternalImports() map[string]bool {
 		"core/permission",
 		"core/project",
 		"core/session",
+		"core/sshconnection",
 		"core/todo",
 		"core/tool",
 		"core/workspace",

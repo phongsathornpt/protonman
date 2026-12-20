@@ -94,6 +94,16 @@ func (t *Terminals) Start(sessionID, cwd, shellPath string, cols, rows int) (Ter
 	if t == nil || t.factory == nil {
 		return TerminalSnapshot{}, ErrTerminalsUnavailable
 	}
+	return t.StartWithFactory(t.factory, sessionID, cwd, shellPath, cols, rows)
+}
+
+// StartWithFactory launches a shell through a caller-supplied process factory,
+// letting a session route its PTY through a remote transport while sharing the
+// same bounded screen/scrollback/lifecycle ownership.
+func (t *Terminals) StartWithFactory(factory TerminalProcessFactory, sessionID, cwd, shellPath string, cols, rows int) (TerminalSnapshot, error) {
+	if t == nil || factory == nil {
+		return TerminalSnapshot{}, ErrTerminalsUnavailable
+	}
 	sessionID = strings.TrimSpace(sessionID)
 	cwd = strings.TrimSpace(cwd)
 	if sessionID == "" || cwd == "" {
@@ -121,7 +131,6 @@ func (t *Terminals) Start(sessionID, cwd, shellPath string, cols, rows int) (Ter
 	t.nextID++
 	id := fmt.Sprintf("term-%d", t.nextID)
 	title := fmt.Sprintf("Terminal %d", t.nextID)
-	factory := t.factory
 	t.mu.Unlock()
 
 	proc, err := factory.StartTerminal(TerminalStartOptions{Cwd: cwd, Cols: cols, Rows: rows})

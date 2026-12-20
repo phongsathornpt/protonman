@@ -78,13 +78,17 @@ func (c *controller) handlePermissionRequestFrom(source *acpclient.Client, ctx c
 
 	waiter := make(chan string, 1)
 	c.mu.Lock()
-	if source != nil && !c.isCurrentClient(source) {
-		c.mu.Unlock()
-		return nil, errors.New("ACP client changed before permission request")
+	if source != nil {
+		currentAgentID := c.agentIDForClientLocked(source)
+		if currentAgentID == "" {
+			c.mu.Unlock()
+			return nil, errors.New("ACP client changed before permission request")
+		}
+		agentID = currentAgentID
 	}
 	item.AgentID = agentID
 	item.RequestID = SessionRefStorageKey(desktopstate.SessionRef{AgentID: agentID, SessionID: item.RequestID})
-	session, sessionExists := SessionByID(c.state, params.SessionID)
+	session, sessionExists := SessionByID(c.state, params.SessionID, agentID)
 	if !sessionExists {
 		c.mu.Unlock()
 		return nil, errors.New("permission request references an unknown session")
@@ -147,7 +151,7 @@ func (c *controller) finishPermission(requestID, sessionID string, waiter chan s
 	}
 	delete(c.permissionWait, requestID)
 	resolveAgent := perm.AgentID
-	if sess, ok := SessionByID(c.state, sessionID); ok {
+	if sess, ok := SessionByID(c.state, sessionID, perm.AgentID); ok {
 		resolveAgent = sess.AgentID
 	}
 	desktopstate.Apply(&c.state, desktopstate.Event{
