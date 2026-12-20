@@ -11,8 +11,10 @@ import (
 	_ "image/jpeg"
 	_ "image/png"
 	"io"
+	"log/slog"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
@@ -32,7 +34,7 @@ import (
 )
 
 const (
-	maxViewerImageCacheEntries = 16
+	maxViewerImageCacheEntries = 64
 	maxViewerAttachmentKeys    = 1024
 )
 
@@ -44,22 +46,43 @@ type viewerImageCacheEntry struct {
 	ok      bool
 }
 
+func isAllowedViewerImageExtension(path string) bool {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".tiff":
+		return true
+	default:
+		return false
+	}
+}
+
 func defaultOpenSystemPath(path string) {
 	path = strings.TrimSpace(path)
 	if path == "" {
 		return
 	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		slog.Debug("resolve attachment path failed", "err", err)
+		return
+	}
+	info, err := os.Stat(abs)
+	if err != nil || !info.Mode().IsRegular() || !isAllowedViewerImageExtension(abs) {
+		slog.Debug("refusing to open non-image attachment path", "path", abs, "err", err)
+		return
+	}
 	var cmd *exec.Cmd
 	switch runtime.GOOS {
 	case "darwin":
-		cmd = exec.Command("open", path)
+		cmd = exec.Command("open", "--", abs)
 	case "windows":
-		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", path)
+		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", abs)
 	default:
-		cmd = exec.Command("xdg-open", path)
+		cmd = exec.Command("xdg-open", abs)
 	}
 	if cmd != nil {
-		_ = cmd.Start()
+		if err := cmd.Start(); err != nil {
+			slog.Debug("open attachment failed", "path", abs, "err", err)
+		}
 	}
 }
 
@@ -76,6 +99,7 @@ func (s *Shell) loadViewerImage(path string) (paint.ImageOp, bool) {
 		s.imageViewerImageCache = make(map[string]viewerImageCacheEntry)
 	}
 	if entry, ok := s.imageViewerImageCache[path]; ok && entry.modTime.Equal(info.ModTime()) && entry.size == info.Size() {
+		s.touchViewerImageOrder(path)
 		return entry.op, entry.ok
 	}
 	snapshot, err := imageprep.SnapshotLocal(path)
@@ -98,16 +122,35 @@ func (s *Shell) loadViewerImage(path string) (paint.ImageOp, bool) {
 	return op, true
 }
 
-func (s *Shell) rememberViewerImage(path string, modTime time.Time, size int64, op paint.ImageOp, ok bool) {
-	if len(s.imageViewerImageCache) >= maxViewerImageCacheEntries {
-		if len(s.imageViewerImageOrder) > 0 {
-			delete(s.imageViewerImageCache, s.imageViewerImageOrder[0])
-			s.imageViewerImageOrder = s.imageViewerImageOrder[1:]
+func (s *Shell) touchViewerImageOrder(path string) {
+	for index, key := range s.imageViewerImageOrder {
+		if key == path {
+			if index == len(s.imageViewerImageOrder)-1 {
+				return
+			}
+			s.imageViewerImageOrder = append(s.imageViewerImageOrder[:index], s.imageViewerImageOrder[index+1:]...)
+			s.imageViewerImageOrder = append(s.imageViewerImageOrder, path)
+			return
 		}
 	}
-	if _, exists := s.imageViewerImageCache[path]; !exists {
-		s.imageViewerImageOrder = append(s.imageViewerImageOrder, path)
+	s.imageViewerImageOrder = append(s.imageViewerImageOrder, path)
+}
+
+func (s *Shell) rememberViewerImage(path string, modTime time.Time, size int64, op paint.ImageOp, ok bool) {
+	if s.imageViewerImageCache == nil {
+		s.imageViewerImageCache = make(map[string]viewerImageCacheEntry)
 	}
+	if _, exists := s.imageViewerImageCache[path]; exists {
+		s.touchViewerImageOrder(path)
+		s.imageViewerImageCache[path] = viewerImageCacheEntry{path: path, modTime: modTime, size: size, op: op, ok: ok}
+		return
+	}
+	for len(s.imageViewerImageCache) >= maxViewerImageCacheEntries && len(s.imageViewerImageOrder) > 0 {
+		oldest := s.imageViewerImageOrder[0]
+		s.imageViewerImageOrder = s.imageViewerImageOrder[1:]
+		delete(s.imageViewerImageCache, oldest)
+	}
+	s.imageViewerImageOrder = append(s.imageViewerImageOrder, path)
 	s.imageViewerImageCache[path] = viewerImageCacheEntry{path: path, modTime: modTime, size: size, op: op, ok: ok}
 }
 
@@ -341,7 +384,11 @@ func (s *Shell) layoutUserAttachmentStrip(gtx layout.Context, sessionID string, 
 	for index := range item.Attachments {
 		index := index
 		attachment := item.Attachments[index]
-		btn := s.viewerAttachmentButton(fmt.Sprintf("%s:%s:%d", sessionID, item.ID, index))
+		itemKey := item.ID
+		if itemKey == "" {
+			itemKey = fmt.Sprintf("idx-%d", itemIndex)
+		}
+		btn := s.viewerAttachmentButton(fmt.Sprintf("%s:%s:%d", sessionID, itemKey, index))
 		if btn.Clicked(gtx) {
 			s.openTimelineImageViewer(item.Attachments, index)
 		}

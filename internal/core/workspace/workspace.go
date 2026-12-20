@@ -373,10 +373,36 @@ func (w *Workspace) RelRead(path string) (string, error) {
 
 // IsProtected reports whether an absolute workspace path is protected.
 func (w *Workspace) IsProtected(path string) bool {
-	if len(w.protected) == 0 {
+	return w.isProtected(path)
+}
+
+// IsWithinAuthorizedRoot reports whether path lies within the primary root or
+// any configured additional read/write workspace root.
+func (w *Workspace) IsWithinAuthorizedRoot(path string) bool {
+	if w == nil || strings.TrimSpace(path) == "" {
 		return false
 	}
-	return w.isProtected(path)
+	return w.isWithinPrimary(filepath.Clean(path))
+}
+
+// SetProtectedPaths atomically validates, compiles, and replaces the workspace
+// protected-path rules for subsequent path checks.
+func (w *Workspace) SetProtectedPaths(protectedPaths []string) error {
+	if w == nil {
+		return fmt.Errorf("%w: workspace is required", ErrInvalidWorkspace)
+	}
+	compiled := make([]protectedPath, 0, len(protectedPaths))
+	for _, rawPath := range protectedPaths {
+		entry, err := compileProtectedPath(w.root, rawPath)
+		if err != nil {
+			return err
+		}
+		compiled = append(compiled, entry)
+	}
+	w.mu.Lock()
+	w.protected = compiled
+	w.mu.Unlock()
+	return nil
 }
 
 func (w *Workspace) checkAbsolute(ctx context.Context, path string) error {
@@ -521,13 +547,21 @@ func (e boundaryError) FailureCode() tool.ErrorCode {
 }
 
 func (w *Workspace) isProtected(path string) bool {
+	w.mu.RLock()
+	entries := append([]protectedPath(nil), w.protected...)
+	w.mu.RUnlock()
+	if len(entries) == 0 {
+		return false
+	}
 	clean := filepath.Clean(path)
-	for _, entry := range w.protected {
+	if !isWithin(w.root, clean) && w.rawRoot != "" && isWithin(w.rawRoot, clean) {
+		if rel, err := filepath.Rel(w.rawRoot, clean); err == nil {
+			clean = filepath.Join(w.root, rel)
+		}
+	}
+	for _, entry := range entries {
 		if entry.glob {
 			relative, err := filepath.Rel(w.root, clean)
-			if err != nil && w.rawRoot != "" {
-				relative, err = filepath.Rel(w.rawRoot, clean)
-			}
 			if err == nil {
 				relative = filepath.ToSlash(relative)
 				if glob.Match(entry.pattern, relative) {

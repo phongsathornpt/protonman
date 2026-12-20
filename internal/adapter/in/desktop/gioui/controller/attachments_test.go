@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	desktopstate "github.com/phongsathornpt/protonman/internal/feature/desktop"
 )
@@ -103,5 +104,61 @@ func TestUserMessageImageChunkBecomesAttachmentTimelineItem(t *testing.T) {
 	}
 	if event.Item.Attachments[0].Name == "" || event.Item.Attachments[0].Path == "" {
 		t.Fatalf("attachment = %#v", event.Item.Attachments[0])
+	}
+}
+
+func TestAttachmentsFromImageContentSupportsMultipleAndBoundedDecode(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "shot.png")
+	writeTestPNG(t, path)
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded := base64.StdEncoding.EncodeToString(raw)
+	content, _ := json.Marshal([]map[string]any{
+		{"type": "text", "text": "ignore"},
+		{"type": "image", "name": "one.png", "mimeType": "image/png", "data": encoded},
+		{"type": "image", "name": "two.png", "mimeType": "image/png", "data": encoded},
+	})
+	attachments := attachmentsFromImageContent(content)
+	if len(attachments) != 2 || attachments[0].Name != "one.png" || attachments[1].Name != "two.png" {
+		t.Fatalf("attachments = %#v", attachments)
+	}
+	if _, err := decodeBase64Bounded(encoded, len(raw)-1); err == nil {
+		t.Fatal("expected bounded base64 decode failure")
+	}
+}
+
+func TestPruneAttachmentCachePreservesNewestAndEvictsExpiredAndOverLimit(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Now()
+	oldFile := filepath.Join(dir, "old.png")
+	midFile := filepath.Join(dir, "mid.png")
+	keepFile := filepath.Join(dir, "keep.png")
+	for _, spec := range []struct {
+		path string
+		age  time.Duration
+	}{
+		{oldFile, 20 * 24 * time.Hour},
+		{midFile, 2 * time.Hour},
+		{keepFile, 1 * time.Second},
+	} {
+		if err := os.WriteFile(spec.path, []byte("123456"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		mod := now.Add(-spec.age)
+		if err := os.Chtimes(spec.path, mod, mod); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pruneAttachmentCache(dir, keepFile, 1, 100, 14*24*time.Hour, now)
+	if _, err := os.Stat(oldFile); !os.IsNotExist(err) {
+		t.Fatalf("expired file was not removed: %v", err)
+	}
+	if _, err := os.Stat(midFile); !os.IsNotExist(err) {
+		t.Fatalf("over-limit older file was not removed: %v", err)
+	}
+	if _, err := os.Stat(keepFile); err != nil {
+		t.Fatalf("keepFile should be preserved: %v", err)
 	}
 }

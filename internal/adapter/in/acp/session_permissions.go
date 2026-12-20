@@ -116,6 +116,13 @@ func normalizePermissionsResult(result ProtonmanPermissionsResult) ProtonmanPerm
 	return result
 }
 
+func disabledInteractiveReviewPrompt(context.Context, permission.Request) (permission.Resolution, error) {
+	return permission.Resolution{
+		Action: permission.ActionDeny,
+		Reason: "interactive permission review is disabled",
+	}, nil
+}
+
 // applySessionPermissionState applies behavior switches that live on resident
 // per-session tool services. Rules and default action share the policy pointer
 // and are already live; mode applies to future sessions through the parent
@@ -132,9 +139,14 @@ func (s *Server) applySessionPermissionState(result ProtonmanPermissionsResult) 
 			continue
 		}
 		sess.service.SetSessionGrantsEnabled(result.Approval.SessionGrants)
+		sess.service.SetOutsideWorkspaceWritesAsk(result.Approval.OutsideWorkspaceWrites)
 		var prompt permission.Prompt
-		if result.Approval.InteractiveReview && s.permissions != nil {
-			prompt = s.permissions.prompt(sess.id)
+		if result.Approval.InteractiveReview {
+			if s.permissions != nil {
+				prompt = s.permissions.prompt(sess.id)
+			}
+		} else {
+			prompt = disabledInteractiveReviewPrompt
 		}
 		sess.service.SetPrompt(prompt)
 		sess.agents.SetPrompt(prompt)

@@ -281,6 +281,7 @@ func (s *Server) newSession(ctx context.Context, sessionID string, cwd string, a
 		}
 		return nil, fmt.Errorf("%w: clone session tool-call service: %v", ErrInvalidServer, err)
 	}
+	service.SetAuthorizedRoots(cwd, additionalDirectories...)
 	var runner app.Conversation
 	if s.runnerFactory != nil {
 		created, err := s.runnerFactory(service)
@@ -295,11 +296,14 @@ func (s *Server) newSession(ctx context.Context, sessionID string, cwd string, a
 	sess := NewSession(sessionID, cwd, service, registry, runner, s.sessionService, s.agents.ForSession(sessionID))
 	sess.skillRegistry = s.skillRegistry
 	bindSessionRuntime(s, sess)
-	// Without a prompt, ask/auto mode denies every non-statically-allowed call
-	// with "no permission prompt is configured". Install the ACP reverse request
-	// for this session and its subagents so delegated work asks the same client.
-	if s.permissions != nil && s.interactiveReviewEnabled() {
-		prompt := s.permissions.prompt(sessionID)
+	// Without a prompt, ask/auto mode denies every non-statically-allowed call.
+	// Install either the ACP reverse request or an explicit policy denial so
+	// disabled interactive review reports why the request was blocked.
+	if s.permissions != nil {
+		var prompt permission.Prompt = disabledInteractiveReviewPrompt
+		if s.interactiveReviewEnabled() {
+			prompt = s.permissions.prompt(sessionID)
+		}
 		service.SetPrompt(prompt)
 		sess.agents.SetPrompt(prompt)
 	}

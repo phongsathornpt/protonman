@@ -3,10 +3,13 @@
 package shell
 
 import (
+	"fmt"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"gioui.org/io/key"
+	"gioui.org/op/paint"
 
 	"github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/controller"
 	desktopstate "github.com/phongsathornpt/protonman/internal/feature/desktop"
@@ -149,5 +152,33 @@ func TestImageViewerClosedOnSessionSwitch(t *testing.T) {
 	})
 	if view.imageViewerOpen {
 		t.Fatal("session switch must close image viewer")
+	}
+}
+
+func TestRememberViewerImageUpdatesExistingKeyWithoutEvicting(t *testing.T) {
+	view := New(NewTheme("mocha"), Bindings{})
+	now := time.Now()
+	for i := 0; i < maxViewerImageCacheEntries; i++ {
+		view.rememberViewerImage(fmt.Sprintf("/img/%d.png", i), now, 10, paint.ImageOp{}, true)
+	}
+	view.rememberViewerImage("/img/0.png", now.Add(time.Second), 20, paint.ImageOp{}, true)
+	if len(view.imageViewerImageCache) != maxViewerImageCacheEntries {
+		t.Fatalf("cache len = %d, want %d", len(view.imageViewerImageCache), maxViewerImageCacheEntries)
+	}
+	if view.imageViewerImageOrder[len(view.imageViewerImageOrder)-1] != "/img/0.png" {
+		t.Fatalf("updated key was not moved to MRU back: last=%q", view.imageViewerImageOrder[len(view.imageViewerImageOrder)-1])
+	}
+	view.rememberViewerImage("/img/new.png", now, 10, paint.ImageOp{}, true)
+	if _, ok := view.imageViewerImageCache["/img/1.png"]; ok {
+		t.Fatal("LRU entry /img/1.png should have been evicted")
+	}
+	if _, ok := view.imageViewerImageCache["/img/0.png"]; !ok {
+		t.Fatal("recently updated /img/0.png should have been kept")
+	}
+	if isAllowedViewerImageExtension("/tmp/evil.sh") || isAllowedViewerImageExtension("/tmp/page.html") {
+		t.Fatal("non-image extension must not be allowed for external open")
+	}
+	if !isAllowedViewerImageExtension("/tmp/shot.PNG") || !isAllowedViewerImageExtension("/tmp/shot.webp") {
+		t.Fatal("valid image extensions should be allowed")
 	}
 }

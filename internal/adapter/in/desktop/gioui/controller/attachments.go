@@ -13,9 +13,12 @@ import (
 	_ "image/gif"
 	_ "image/jpeg"
 	_ "image/png"
+	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"time"
 
 	_ "golang.org/x/image/webp"
 
@@ -24,7 +27,12 @@ import (
 	"github.com/phongsathornpt/protonman/internal/feature/imageprep"
 )
 
-const maxReplayAttachmentBytes = imageprep.MaxSnapshotBytes
+const (
+	maxReplayAttachmentBytes = imageprep.MaxSnapshotBytes
+	maxAttachmentCacheFiles  = 128
+	maxAttachmentCacheBytes  = 64 << 20
+	maxAttachmentCacheAge    = 14 * 24 * time.Hour
+)
 
 func PromptAttachmentsFromPaths(paths []string) []desktopstate.AttachmentState {
 	if len(paths) == 0 {
@@ -114,44 +122,69 @@ type imageContentBlock struct {
 	Data     string `json:"data"`
 }
 
-// attachmentFromImageContent extracts an image block from ACP content JSON and
-// materializes it into the bounded desktop attachment cache so the viewer can
-// reopen replayed history images without retaining base64 in controller state.
+// attachmentFromImageContent extracts the first valid image block from ACP
+// content JSON and materializes it into the bounded desktop attachment cache.
 func attachmentFromImageContent(raw json.RawMessage) (desktopstate.AttachmentState, bool) {
+	attachments := attachmentsFromImageContent(raw)
+	if len(attachments) == 0 {
+		return desktopstate.AttachmentState{}, false
+	}
+	return attachments[0], true
+}
+
+// attachmentsFromImageContent extracts all valid image blocks from ACP content
+// JSON and materializes them into the bounded desktop attachment cache so the
+// viewer can reopen replayed history images without retaining base64 in state.
+func attachmentsFromImageContent(raw json.RawMessage) []desktopstate.AttachmentState {
 	raw = bytes.TrimSpace(raw)
 	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
-		return desktopstate.AttachmentState{}, false
+		return nil
 	}
 	var blocks []imageContentBlock
 	switch raw[0] {
 	case '{':
 		var block imageContentBlock
 		if json.Unmarshal(raw, &block) != nil || block.Type != "image" {
-			return desktopstate.AttachmentState{}, false
+			return nil
 		}
 		blocks = []imageContentBlock{block}
 	case '[':
 		if json.Unmarshal(raw, &blocks) != nil {
-			return desktopstate.AttachmentState{}, false
+			return nil
 		}
 	default:
-		return desktopstate.AttachmentState{}, false
+		return nil
 	}
+	out := make([]desktopstate.AttachmentState, 0, len(blocks))
 	for _, block := range blocks {
 		if block.Type != "image" || strings.TrimSpace(block.Data) == "" {
 			continue
 		}
-		attachment, ok := materializeImageContent(block)
-		if ok {
-			return attachment, true
+		if attachment, ok := materializeImageContent(block); ok {
+			out = append(out, attachment)
 		}
 	}
-	return desktopstate.AttachmentState{}, false
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func decodeBase64Bounded(encoded string, maxBytes int) ([]byte, error) {
+	decoder := base64.NewDecoder(base64.StdEncoding, strings.NewReader(strings.TrimSpace(encoded)))
+	raw, err := io.ReadAll(io.LimitReader(decoder, int64(maxBytes)+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) == 0 || len(raw) > maxBytes {
+		return nil, fmt.Errorf("decoded attachment exceeds %d bytes", maxBytes)
+	}
+	return raw, nil
 }
 
 func materializeImageContent(block imageContentBlock) (desktopstate.AttachmentState, bool) {
-	decoded, err := base64.StdEncoding.DecodeString(strings.TrimSpace(block.Data))
-	if err != nil || len(decoded) == 0 || len(decoded) > maxReplayAttachmentBytes {
+	decoded, err := decodeBase64Bounded(block.Data, maxReplayAttachmentBytes)
+	if err != nil {
 		return desktopstate.AttachmentState{}, false
 	}
 	config, format, err := image.DecodeConfig(bytes.NewReader(decoded))
@@ -177,6 +210,7 @@ func materializeImageContent(block imageContentBlock) (desktopstate.AttachmentSt
 		if err := writeAttachmentCacheFile(dir, path, decoded); err != nil {
 			return desktopstate.AttachmentState{}, false
 		}
+		pruneAttachmentCache(dir, path, maxAttachmentCacheFiles, maxAttachmentCacheBytes, maxAttachmentCacheAge, time.Now())
 	}
 	name := strings.TrimSpace(block.Name)
 	if name == "" {
@@ -231,7 +265,61 @@ func writeAttachmentCacheFile(dir, path string, raw []byte) (writeErr error) {
 	}
 	closed = true
 	if err := os.Rename(tempName, path); err != nil {
+		if info, statErr := os.Stat(path); statErr == nil && info.Mode().IsRegular() && info.Size() > 0 {
+			return nil
+		}
 		return fmt.Errorf("install attachment cache: %w", err)
 	}
 	return nil
+}
+
+func pruneAttachmentCache(dir, keepPath string, maxFiles int, maxBytes int64, maxAge time.Duration, now time.Time) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	type cachedFile struct {
+		path    string
+		size    int64
+		modTime time.Time
+	}
+	keepClean := filepath.Clean(keepPath)
+	files := make([]cachedFile, 0, len(entries))
+	var totalBytes int64
+	for _, entry := range entries {
+		if entry.IsDir() || strings.HasPrefix(entry.Name(), ".attachment-") {
+			continue
+		}
+		fullPath := filepath.Join(dir, entry.Name())
+		info, err := entry.Info()
+		if err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		files = append(files, cachedFile{path: fullPath, size: info.Size(), modTime: info.ModTime()})
+		totalBytes += info.Size()
+	}
+	slices.SortFunc(files, func(a, b cachedFile) int {
+		if a.modTime.Before(b.modTime) {
+			return -1
+		}
+		if a.modTime.After(b.modTime) {
+			return 1
+		}
+		return strings.Compare(a.path, b.path)
+	})
+	remaining := len(files)
+	for _, file := range files {
+		if filepath.Clean(file.path) == keepClean {
+			continue
+		}
+		expired := maxAge > 0 && now.Sub(file.modTime) > maxAge
+		overLimit := (maxFiles > 0 && remaining > maxFiles) || (maxBytes > 0 && totalBytes > maxBytes)
+		if !expired && !overLimit {
+			continue
+		}
+		if os.Remove(file.path) == nil {
+			remaining--
+			totalBytes -= file.size
+		}
+	}
 }

@@ -509,7 +509,7 @@ func (c *controller) StartTerminal() {
 			c.setTerminalError("Remote terminal support is unavailable for this connection")
 			return
 		}
-		started, err = service.StartWithFactory(sshTerminalFactory{service: sshService, connectionID: connectionID}, storageKey, strings.TrimSpace(session.Workspace), "", 0, 0)
+		started, err = service.StartWithFactory(sshTerminalFactory{ctx: c.context(), service: sshService, connectionID: connectionID}, storageKey, strings.TrimSpace(session.Workspace), "", 0, 0)
 	} else {
 		started, err = service.Start(storageKey, strings.TrimSpace(session.Workspace), "", 0, 0)
 	}
@@ -1830,7 +1830,7 @@ func (c *controller) markDisconnected(client *acpclient.Client) {
 		c.revision++
 		sessionIDs := c.sessionIDsForAgentLocked(agentID)
 		c.mu.Unlock()
-		c.closeAgentTerminals(agentID, sessionIDs)
+		c.closeAgentTerminals(sessionIDs)
 		if connectionID != "" && c.sshConnections != nil {
 			_ = c.sshConnections.Disconnect(connectionID)
 		}

@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -289,4 +290,35 @@ func logLines(entries []sshconnection.LogEntry) []string {
 		out = append(out, entry.Text)
 	}
 	return out
+}
+
+func TestReadPrivateKeyFileAndPasswordPromptValidation(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := readPrivateKeyFile(dir); err == nil {
+		t.Fatal("directory must be rejected as private key")
+	}
+	keyPath := filepath.Join(dir, "id_test")
+	if err := os.WriteFile(keyPath, []byte("dummy"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" {
+		if _, err := readPrivateKeyFile(keyPath); err == nil || !strings.Contains(err.Error(), "permissions") {
+			t.Fatalf("expected open permissions rejection, got %v", err)
+		}
+	}
+	if err := os.Chmod(keyPath, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if raw, err := readPrivateKeyFile(keyPath); err != nil || string(raw) != "dummy" {
+		t.Fatalf("valid 0600 key read = %q err=%v", raw, err)
+	}
+
+	if !isPasswordChallengePrompt("ubuntu@host's password:") {
+		t.Fatal("standard password prompt must be accepted")
+	}
+	for _, blocked := range []string{"", "Verification code:", "Enter OTP password:", "MFA passcode:", "2FA token password:"} {
+		if isPasswordChallengePrompt(blocked) {
+			t.Fatalf("prompt %q must not be answered automatically", blocked)
+		}
+	}
 }

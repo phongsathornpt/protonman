@@ -207,9 +207,7 @@ func (c *controller) clientForSession(sessionID string, agentIDs ...string) (*ac
 			}
 			return c.clientForAgentLocked(agentID), agentID
 		}
-		if sessionID == "" || len(agentIDs) > 0 {
-			return c.clientForAgentLocked(wanted), wanted
-		}
+		return c.clientForAgentLocked(wanted), wanted
 	}
 	if session, ok := SessionByID(c.state, sessionID, c.state.ActiveAgentID); ok {
 		agentID := strings.TrimSpace(session.AgentID)

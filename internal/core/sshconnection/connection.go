@@ -89,16 +89,13 @@ func NormalizeProfile(profile Profile) (Profile, error) {
 	profile.User = strings.TrimSpace(profile.User)
 	profile.PrivateKeyPath = strings.TrimSpace(profile.PrivateKeyPath)
 	profile.RemoteWorkspace = strings.TrimSpace(profile.RemoteWorkspace)
-	if profile.ID == "" || len(profile.ID) > maxProfileIDBytes {
-		return Profile{}, fmt.Errorf("connection id must be 1..%d bytes", maxProfileIDBytes)
-	}
-	if profile.ID != strings.TrimSpace(profile.ID) || strings.ContainsAny(profile.ID, " \t\r\n") {
+	if profile.ID == "" || len(profile.ID) > maxProfileIDBytes || strings.ContainsAny(profile.ID, " \t\r\n") || containsControlChar(profile.ID) {
 		return Profile{}, fmt.Errorf("invalid connection id %q", profile.ID)
 	}
-	if profile.Name == "" || utf8.RuneCountInString(profile.Name) > maxProfileNameRunes {
+	if profile.Name == "" || utf8.RuneCountInString(profile.Name) > maxProfileNameRunes || containsControlChar(profile.Name) {
 		return Profile{}, fmt.Errorf("connection name must be 1..%d characters", maxProfileNameRunes)
 	}
-	if profile.Host == "" || len(profile.Host) > maxHostBytes || strings.ContainsAny(profile.Host, " \t\r\n") {
+	if profile.Host == "" || len(profile.Host) > maxHostBytes || strings.ContainsAny(profile.Host, " \t\r\n") || containsControlChar(profile.Host) {
 		return Profile{}, fmt.Errorf("invalid SSH host %q", profile.Host)
 	}
 	if profile.Port == 0 {
@@ -107,14 +104,14 @@ func NormalizeProfile(profile Profile) (Profile, error) {
 	if profile.Port < 1 || profile.Port > 65535 {
 		return Profile{}, fmt.Errorf("SSH port must be between 1 and 65535")
 	}
-	if profile.User == "" || len(profile.User) > maxUserBytes || strings.ContainsAny(profile.User, " \t\r\n") {
+	if profile.User == "" || len(profile.User) > maxUserBytes || strings.ContainsAny(profile.User, " \t\r\n") || containsControlChar(profile.User) {
 		return Profile{}, fmt.Errorf("invalid SSH user %q", profile.User)
 	}
 	if !profile.AuthMethod.Valid() {
 		return Profile{}, fmt.Errorf("unsupported SSH authentication method %q", profile.AuthMethod)
 	}
-	if len(profile.PrivateKeyPath) > maxPrivateKeyPathLen {
-		return Profile{}, fmt.Errorf("private key path is too long")
+	if len(profile.PrivateKeyPath) > maxPrivateKeyPathLen || containsControlChar(profile.PrivateKeyPath) {
+		return Profile{}, fmt.Errorf("private key path is invalid")
 	}
 	if profile.AuthMethod == AuthKey && profile.PrivateKeyPath == "" {
 		return Profile{}, fmt.Errorf("private key path is required for key authentication")
@@ -122,7 +119,7 @@ func NormalizeProfile(profile Profile) (Profile, error) {
 	if profile.AuthMethod != AuthKey {
 		profile.PrivateKeyPath = ""
 	}
-	if profile.RemoteWorkspace == "" || len(profile.RemoteWorkspace) > maxRemotePathBytes {
+	if profile.RemoteWorkspace == "" || len(profile.RemoteWorkspace) > maxRemotePathBytes || containsControlChar(profile.RemoteWorkspace) {
 		return Profile{}, fmt.Errorf("remote workspace folder is required")
 	}
 	if !strings.HasPrefix(profile.RemoteWorkspace, "/") {
@@ -130,6 +127,15 @@ func NormalizeProfile(profile Profile) (Profile, error) {
 	}
 	profile.RemoteWorkspace = path.Clean(profile.RemoteWorkspace)
 	return profile, nil
+}
+
+func containsControlChar(value string) bool {
+	for _, r := range value {
+		if r < 0x20 || r == 0x7f {
+			return true
+		}
+	}
+	return false
 }
 
 // NormalizeProfiles validates, deduplicates by id, and returns defensive copies.

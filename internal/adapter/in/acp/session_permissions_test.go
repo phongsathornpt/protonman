@@ -3,6 +3,7 @@ package acp
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/phongsathornpt/protonman/internal/app"
@@ -69,6 +70,19 @@ func TestDispatchPermissionsGetAndSave(t *testing.T) {
 	server.applySessionPermissionState(got)
 	if sess.service.SessionGrantsEnabled() {
 		t.Fatal("session grants were not disabled on resident session")
+	}
+	if !sess.service.OutsideWorkspaceWritesAsk() {
+		t.Fatal("outside workspace writes setting was not propagated to resident session")
+	}
+	got.Approval.OutsideWorkspaceWrites = false
+	got.Approval.InteractiveReview = false
+	server.applySessionPermissionState(got)
+	if sess.service.OutsideWorkspaceWritesAsk() {
+		t.Fatal("outside workspace writes was not disabled on resident session")
+	}
+	_, err = sess.service.Call(context.Background(), tool.Call{ID: "c1", Name: "read", Arguments: json.RawMessage(`{}`)})
+	if err == nil || !strings.Contains(err.Error(), "interactive permission review is disabled") {
+		t.Fatalf("disabled interactive review err = %v, want explicit policy denial", err)
 	}
 }
 

@@ -4,9 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/phongsathornpt/protonman/internal/base/contextutil"
+	"github.com/phongsathornpt/protonman/internal/base/pathutil"
 	"github.com/phongsathornpt/protonman/internal/core/permission"
 	"github.com/phongsathornpt/protonman/internal/core/tool"
 )
@@ -41,6 +45,7 @@ func (s *Service) authorize(ctx context.Context, request permission.Request) (pe
 	mode := s.mode
 	prompt := s.prompt
 	sessionGrantsEnabled := s.sessionGrantsEnabled
+	outsideWorkspaceWritesAsk := s.outsideWorkspaceWritesAsk
 	s.mu.RUnlock()
 	if mode == permission.ModeDeny {
 		return permission.Resolution{
@@ -59,6 +64,10 @@ func (s *Service) authorize(ctx context.Context, request permission.Request) (pe
 			Action: permission.ActionAllow,
 			Reason: "allowed by session grant",
 		}, nil
+	}
+
+	if mode == permission.ModeAlwaysApprove && outsideWorkspaceWritesAsk && s.targetsOutsideWorkspace(request) {
+		mode = permission.ModeAsk
 	}
 
 	switch mode {
@@ -105,6 +114,114 @@ func (s *Service) authorize(ctx context.Context, request permission.Request) (pe
 			Action: permission.ActionDeny,
 			Reason: "invalid permission mode",
 		}, nil
+	}
+}
+
+func (s *Service) targetsOutsideWorkspace(request permission.Request) bool {
+	if len(request.Arguments) == 0 {
+		return false
+	}
+	s.mu.RLock()
+	roots := append([]string(nil), s.authorizedRoots...)
+	s.mu.RUnlock()
+	ws := s.mutationWorkspace
+	baseRoot := ""
+	switch {
+	case len(roots) > 0:
+		baseRoot = roots[0]
+	case ws != nil:
+		baseRoot = ws.Root()
+	default:
+		return false
+	}
+	withinAuthorized := func(candidate string) bool {
+		clean := filepath.Clean(candidate)
+		if len(roots) > 0 {
+			for _, root := range roots {
+				if pathutil.IsLexicallyWithin(clean, root) {
+					return true
+				}
+			}
+			if resolved, err := pathutil.Canonical(clean); err == nil {
+				for _, root := range roots {
+					if pathutil.IsLexicallyWithin(resolved, root) {
+						return true
+					}
+				}
+			}
+			return false
+		}
+		return ws.IsWithinAuthorizedRoot(clean)
+	}
+	resolve := func(base, target string) (string, bool) {
+		target = strings.TrimSpace(target)
+		if target == "" {
+			return "", false
+		}
+		if target == "~" || strings.HasPrefix(target, "~/") {
+			if home, err := os.UserHomeDir(); err == nil && home != "" {
+				if target == "~" {
+					target = home
+				} else {
+					target = filepath.Join(home, target[2:])
+				}
+			}
+		}
+		if !filepath.IsAbs(target) {
+			target = filepath.Join(base, target)
+		}
+		abs, err := filepath.Abs(target)
+		if err != nil {
+			return "", false
+		}
+		return filepath.Clean(abs), true
+	}
+	switch request.ToolKind {
+	case permission.ToolEdit:
+		var input struct {
+			FilePath string `json:"filePath"`
+			Path     string `json:"path"`
+		}
+		if err := json.Unmarshal(request.Arguments, &input); err != nil {
+			return false
+		}
+		target := input.FilePath
+		if strings.TrimSpace(target) == "" {
+			target = input.Path
+		}
+		abs, ok := resolve(baseRoot, target)
+		return ok && !withinAuthorized(abs)
+	case permission.ToolBash:
+		var input struct {
+			Command string `json:"command"`
+			Cwd     string `json:"cwd"`
+		}
+		if err := json.Unmarshal(request.Arguments, &input); err != nil {
+			return false
+		}
+		analysis := tool.AnalyzeCommand(input.Command)
+		if analysis.Effect == tool.CommandEffectReadOnly {
+			return false
+		}
+		base := baseRoot
+		if strings.TrimSpace(input.Cwd) != "" {
+			cwdAbs, ok := resolve(baseRoot, input.Cwd)
+			if !ok {
+				return false
+			}
+			if !withinAuthorized(cwdAbs) {
+				return true
+			}
+			base = cwdAbs
+		}
+		for _, affected := range tool.CommandMutationPaths(input.Command) {
+			if abs, ok := resolve(base, affected); ok && !withinAuthorized(abs) {
+				return true
+			}
+		}
+		return false
+	default:
+		return false
 	}
 }
 
