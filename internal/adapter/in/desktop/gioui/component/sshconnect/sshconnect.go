@@ -623,13 +623,13 @@ func (c *Component) layoutConnectionDetails(gtx layout.Context, chrome uikit.Chr
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
 		children := []layout.FlexChild{
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return uikit.Inset{Top: 11, Bottom: 11, Left: 14, Right: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return uikit.Inset{Top: 9, Bottom: 9, Left: 14, Right: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					return chrome.Label(gtx, "Connection details", uikit.TextLabelMedium, font.SemiBold, chrome.Colors.OnSurface, 1)
 				})
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return cardDivider(gtx, chrome) }),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return uikit.Inset{Top: 12, Bottom: 12, Left: 14, Right: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return uikit.Inset{Top: 10, Bottom: 8, Left: 14, Right: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
@@ -644,7 +644,7 @@ func (c *Component) layoutConnectionDetails(gtx layout.Context, chrome uikit.Chr
 							)
 						}),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return uikit.Inset{Top: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return uikit.Inset{Top: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 								return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
 									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 										gtx.Constraints.Min.X = gtx.Dp(110)
@@ -660,13 +660,13 @@ func (c *Component) layoutConnectionDetails(gtx layout.Context, chrome uikit.Chr
 							})
 						}),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return uikit.Inset{Top: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return uikit.Inset{Top: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 								return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 										return chrome.Label(gtx, "Authentication", unit.Sp(11), font.Medium, chrome.Colors.OnSurfaceVariant, 1)
 									}),
 									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-										return uikit.Inset{Top: 5}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+										return uikit.Inset{Top: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 											return c.layoutAuthSegment(gtx, chrome)
 										})
 									}),
@@ -680,26 +680,26 @@ func (c *Component) layoutConnectionDetails(gtx layout.Context, chrome uikit.Chr
 		if c.draft.AuthMethod == "key" {
 			children = append(children,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return uikit.Inset{Top: 2, Bottom: 8, Left: 14, Right: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return uikit.Inset{Top: 0, Bottom: 6, Left: 14, Right: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						return c.fieldEditorWithBrowse(gtx, chrome, input, "Private key", "~/.ssh/id_ed25519", &c.keyEditor)
 					})
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return uikit.Inset{Top: 0, Bottom: 8, Left: 14, Right: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return uikit.Inset{Top: 0, Bottom: 6, Left: 14, Right: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						return fieldEditor(gtx, chrome, "Passphrase (requested on connect, never stored)", "", &c.passphraseEditor)
 					})
 				}),
 			)
 		} else if c.draft.AuthMethod == "password" {
 			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return uikit.Inset{Top: 2, Bottom: 8, Left: 14, Right: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return uikit.Inset{Top: 0, Bottom: 6, Left: 14, Right: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					return fieldEditor(gtx, chrome, "Password (ephemeral, never stored)", "", &c.passwordEditor)
 				})
 			}))
 		}
 		children = append(children,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return uikit.Inset{Top: 2, Bottom: 10, Left: 14, Right: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return uikit.Inset{Top: 0, Bottom: 8, Left: 14, Right: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							return fieldEditor(gtx, chrome, "Remote workspace folder", "/srv/app/design-review", &c.workspaceEditor)
@@ -976,7 +976,8 @@ func (c *Component) layoutStatusCard(gtx layout.Context, chrome uikit.Chrome, in
 			state = "disconnected"
 		}
 		title := strings.ToUpper(state[:1]) + state[1:]
-		target := targetLabel(profile) + " · " + defaultText(profile.RemoteWorkspace, "/srv/app")
+		target := targetLabel(profile)
+		remoteDir := defaultText(profile.RemoteWorkspace, "/srv/app")
 		return uikit.Inset{Top: 12, Bottom: 12, Left: 14, Right: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -999,7 +1000,16 @@ func (c *Component) layoutStatusCard(gtx layout.Context, chrome uikit.Chrome, in
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return uikit.Inset{Top: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return monoLabel(gtx, chrome, target, unit.Sp(11), chrome.Colors.OnSurfaceVariant, 2)
+						return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return monoLabel(gtx, chrome, target, unit.Sp(11), chrome.Colors.OnSurfaceVariant, 1)
+							}),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return uikit.Inset{Top: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+									return monoLabel(gtx, chrome, remoteDir, unit.Sp(11), chrome.Colors.OnSurfaceVariant, 1)
+								})
+							}),
+						)
 					})
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {

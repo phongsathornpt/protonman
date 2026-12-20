@@ -737,7 +737,7 @@ func (c *Component) layoutWorkspaceBoundariesCard(gtx layout.Context, chrome Chr
 							}),
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 								return uikit.Inset{Top: 3}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-									return chrome.Label(gtx, "Hidden and rejected across file tools even when a grant exists.", unit.Sp(11), font.Normal, chrome.Colors.OnSurfaceVariant, 2)
+									return chrome.Label(gtx, "Workspace-relative paths and globs rejected across file tools even when a grant exists.", unit.Sp(11), font.Normal, chrome.Colors.OnSurfaceVariant, 2)
 								})
 							}),
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {

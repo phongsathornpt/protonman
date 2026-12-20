@@ -54,7 +54,7 @@ func phase2CaptureSnapshot() controller.Snapshot {
 				{Action: "ask", Tool: "bash", Pattern: "git push*"},
 				{Action: "allow", Tool: "read", Pattern: "**/*.md"},
 			},
-			ProtectedPaths: []string{".git/**", "~/.ssh/**", "*.pem"},
+			ProtectedPaths: []string{".git/**", "secrets/**", "*.pem"},
 			Approval: controller.PermissionApprovalSnapshot{
 				SessionGrants: true, InteractiveReview: true, OutsideWorkspaceWrites: true,
 			},

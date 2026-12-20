@@ -589,6 +589,17 @@ func compileProtectedPath(root string, rawPath string) (protectedPath, error) {
 	if trimmed == "" {
 		return protectedPath{}, fmt.Errorf("%w: empty protected path", ErrInvalidWorkspace)
 	}
+	if trimmed == "~" || strings.HasPrefix(trimmed, "~/") {
+		if home, err := os.UserHomeDir(); err == nil && strings.TrimSpace(home) != "" {
+			if trimmed == "~" {
+				trimmed = home
+			} else {
+				trimmed = filepath.Join(home, trimmed[2:])
+			}
+		} else {
+			return protectedPath{}, fmt.Errorf("%w: cannot resolve home directory for protected path %q", ErrInvalidWorkspace, rawPath)
+		}
+	}
 	glob := strings.ContainsAny(trimmed, "*?[")
 	if glob {
 		pattern := trimmed
