@@ -65,8 +65,10 @@ internal/core/                  pure domain contracts and policies (including me
 internal/engine/                prompt, tool-call, and turn orchestration
 internal/feature/               agent, desktop, imageprep, memory, project, skill, and todo features
 internal/platform/              checkpoint, sandbox, and telemetry infrastructure
-pkg/proton-sdk/                     provider-neutral model SDK
-pkg/proton-sdk/provider/            OpenAI-compatible and Anthropic protocol implementations
+pkg/                              reusable internal/first-party and external/vendored modules
+  gioui/                          vendored/patched Gio v0.10.3 module (see pkg/gioui/PATCHES.md)
+  proton-sdk/                     provider-neutral model SDK
+  proton-sdk/provider/            OpenAI-compatible and Anthropic protocol implementations
 test/architecture/              dependency and structure guards
 test/e2e/                       binary/provider/TUI integration tests
 test/unit/                      application/domain unit tests
@@ -124,6 +126,17 @@ Inbound adapters must not call config persistence, provider discovery, session
 filesystem stores, or coordinator methods directly. This rule covers the
 build-tag gated Gio desktop adapter as well (`test/architecture/desktop_contract_test.go`
 enforces it).
+
+### `pkg/*`
+
+`pkg/` stores both internal/first-party reusable modules (such as `pkg/proton-sdk`)
+and external/vendored or forked modules (including patched upstream Go modules
+with their own `go.mod`, wired through `replace` in the root `go.mod`).
+
+Keep each external/vendored module in its own subdirectory with its upstream
+`LICENSE` and patch notes (e.g., `PATCHES.md`). First-party modules under `pkg/`
+must remain independent from CLI internals (`pkg/proton-sdk` must not import
+`internal/*` or `cmd/*`, enforced by `test/architecture/dependency_test.go`).
 
 ### Composition Root
 
@@ -845,6 +858,7 @@ When implementing a change, place it according to ownership:
 | ACP client for the desktop frontend | `internal/adapter/out/acpclient` |
 | provider model discovery/adaptation | `internal/adapter/out/model` |
 | provider wire protocol | `pkg/proton-sdk/provider/*` |
+| reusable internal or external/vendored/forked modules | `pkg/*` |
 | session persistence | `internal/adapter/out/sessionfs` |
 | memory persistence and use cases | `internal/adapter/out/memoryfs` + `internal/feature/memory`, exposed via `internal/app.Memories` |
 | reusable low-level defaults/helpers | `internal/base/*` only if truly dependency-free |

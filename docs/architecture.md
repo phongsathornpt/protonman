@@ -38,7 +38,9 @@ cmd/protonman/                    composition root and mode selection
                checkpoint/ sandbox/ telemetry/
 
 internal/base/                    dependency-free internal leaf utilities
-pkg/proton-sdk/                       provider-neutral model SDK
+pkg/                              reusable internal/first-party and external/vendored modules
+  gioui/                          vendored/patched Gio v0.10.3 module (see pkg/gioui/PATCHES.md)
+  proton-sdk/                     provider-neutral model SDK
 ```
 
 ## 1. Composition Root (`cmd/protonman/`)
@@ -242,7 +244,7 @@ Key invariants include:
 2. Base packages have zero internal dependencies.
 3. Inbound adapters use application ports rather than concrete turn/config/session/model implementations.
 4. Tool implementations live under `internal/adapter/out/tool/`.
-5. `proton-sdk` has zero dependencies on CLI-owned `internal/*` or `cmd/*` packages.
+5. `pkg/` stores both internal/first-party reusable modules (such as `proton-sdk`) and external/vendored or forked modules (kept in isolated subdirectories with their own `go.mod` when replacing an upstream module, plus `LICENSE` and patch notes). First-party `proton-sdk` has zero dependencies on CLI-owned `internal/*` or `cmd/*` packages.
 6. Composition/wiring remains in `cmd/protonman` rather than leaking into domain packages.
 7. The TUI runtime root stays within its ratcheting production-file budget.
 8. Focused `tui/runtime/*` subpackages never import the root `tui/runtime` package.

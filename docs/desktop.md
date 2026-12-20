@@ -143,8 +143,8 @@ External drag-and-drop is supported on macOS (AppKit pasteboard) and Linux (X11
 XDND and Wayland `wl_data_device`), with hit-test targets and hover overlays for
 both the timeline and composer. On Windows, drag-and-drop is not part of this
 slice; the toolbar picker and clipboard paste remain available there. Native
-drop support lives in the vendored `third_party/gioui` fork pinned from the root
-`go.mod`; see `third_party/gioui/PATCHES.md` for the upstream base and patched
+drop support lives in the vendored `pkg/gioui` fork pinned from the root
+`go.mod`; see `pkg/gioui/PATCHES.md` for the upstream base, license audit, and patched
 files.
 
 ## Settings
