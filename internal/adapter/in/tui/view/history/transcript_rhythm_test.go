@@ -16,7 +16,7 @@ func TestTranscriptRhythmKeepsActivityGroupsDense(t *testing.T) {
 	state.Append(&UserCell{Text: "refactor session runtime"})
 	state.Append(&ReasoningCell{Duration: 1200 * time.Millisecond, Content: "plan"})
 	state.Append(&ToolCell{Name: "read", Target: "session.go", ToolKind: tool.KindRead, Summary: "84 lines", ShowDetail: true})
-	state.Append(&ExecCell{Command: "go test ./...", Stdout: "ok  example/pkg  0.1s", Duration: time.Second})
+	state.Append(&ExecCell{Command: "go test ./...", Stdout: "ok  example/pkg  0.1s", Duration: time.Second, Presentation: &ExecPresentation{Title: "Go test ./...", Summary: "1 package passed", SuppressRaw: true}})
 	state.Append(&AgentRunCell{AgentID: "str-1", Profile: agent.ProfileStrength, Task: "trace", State: agent.StateRunning, Activity: "Farming"})
 	state.Append(&AgentRunCell{AgentID: "agi-1", Profile: agent.ProfileAgility, Task: "inspect", State: agent.StateRunning, Activity: "Ganking"})
 	state.Append(&ToolCell{Name: "todo", Summary: "updated"})
@@ -44,7 +44,7 @@ func TestTranscriptRhythmSurvivesIncrementalWidthRebuild(t *testing.T) {
 	state.SetWidth(60)
 	state.Append(&ReasoningCell{Duration: 1200 * time.Millisecond})
 	state.Append(&ToolCell{Name: "read", Target: "session.go", ToolKind: tool.KindRead, Summary: "84 lines", ShowDetail: true})
-	state.Append(&ExecCell{Command: "go test ./...", Stdout: "ok  example/pkg  0.1s", Duration: time.Second})
+	state.Append(&ExecCell{Command: "go test ./...", Stdout: "ok  example/pkg  0.1s", Duration: time.Second, Presentation: &ExecPresentation{Title: "Go test ./...", Summary: "1 package passed", SuppressRaw: true}})
 	first := state.RenderContentLines()
 
 	state.SetWidth(80)

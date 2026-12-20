@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"charm.land/lipgloss/v2"
+	panecommon "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/pane/common"
 	tuistyle "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/style"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/textview"
 )
@@ -41,24 +42,13 @@ var Actions = []string{
 	"Cancel",
 }
 
-func joinPlanLine(left, right string, width int) string {
-	if right == "" {
-		return textview.TruncateEllipsis(left, width)
-	}
-	gap := width - textview.Width(left) - textview.Width(right)
-	if gap < 2 {
-		return textview.TruncateEllipsis(left, width)
-	}
-	return left + strings.Repeat(" ", gap) + right
-}
-
 func RenderRows(snap Snapshot) []string {
-	contentWidth := max(1, snap.Width-4)
+	contentWidth := panecommon.WideContentWidth(snap.Width)
 	modeBadge := tuistyle.MutedStyle.Render("active")
 	if snap.PlanMode {
 		modeBadge = tuistyle.WarningStyle.Render("plan mode")
 	}
-	titleRow := joinPlanLine(
+	titleRow := panecommon.JoinLeftRight(
 		tuistyle.PaneTitleStyle.Render("Review plan"),
 		modeBadge+tuistyle.MutedStyle.Render(" · read-only · waiting for approval"),
 		contentWidth,
@@ -83,7 +73,7 @@ func RenderRows(snap Snapshot) []string {
 				box = "[x]"
 			}
 			line := fmt.Sprintf("    %d  %s %s", i+1, box, t.Text)
-			body = append(body, joinPlanLine(textview.TruncateEllipsis(tuistyle.BodyStyle.Render(line), max(8, contentWidth-22)), tuistyle.MutedStyle.Render(t.Status), contentWidth))
+			body = append(body, panecommon.JoinLeftRight(textview.TruncateEllipsis(tuistyle.BodyStyle.Render(line), max(8, contentWidth-22)), tuistyle.MutedStyle.Render(t.Status), contentWidth))
 		}
 	}
 
@@ -102,7 +92,7 @@ func RenderRows(snap Snapshot) []string {
 					lipgloss.NewStyle().Foreground(tuistyle.ColorDanger).Render(fmt.Sprintf("-%d", ch.Deletions))
 			}
 			left := "  " + tuistyle.WarningStyle.Render(textview.PadRight(verb, 5)) + " " + tuistyle.FocusStyle.Render(textview.TruncateEllipsis(ch.Target, max(8, contentWidth-24)))
-			body = append(body, joinPlanLine(left, stats, contentWidth))
+			body = append(body, panecommon.JoinLeftRight(left, stats, contentWidth))
 		}
 	}
 

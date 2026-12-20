@@ -12,6 +12,8 @@ import (
 	"charm.land/bubbles/v2/key"
 	"charm.land/bubbles/v2/list"
 	tea "charm.land/bubbletea/v2"
+	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/cmdpolicy"
+	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/mentionexpand"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/paneutil"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/mentionview"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/slashview"
@@ -222,13 +224,13 @@ func (v *slashPaneView) HandlePaneKey(ctx paneRenderContext, message tea.KeyPres
 }
 
 func (m *bubbleModel) isCommandLine(line string) bool {
-	if !slashview.IsCommandLine(line) {
+	if !cmdpolicy.IsCommandLine(line) {
 		return false
 	}
 	trimmed := strings.TrimSpace(line)
 	if _, err := os.Stat(trimmed); err == nil {
-		parsed := slashview.ParseCommand(trimmed)
-		if _, ok := slashview.LookupCommand(parsed.Name); ok {
+		parsed := cmdpolicy.ParseCommand(trimmed)
+		if _, ok := cmdpolicy.Lookup(parsed.Name); ok {
 			return true
 		}
 		if m != nil && m.isSkillCommand(parsed.Name) {
@@ -239,8 +241,8 @@ func (m *bubbleModel) isCommandLine(line string) bool {
 	return true
 }
 
-func parseCommand(line string) slashview.ParsedCommand {
-	return slashview.ParseCommand(line)
+func parseCommand(line string) cmdpolicy.ParsedCommand {
+	return cmdpolicy.ParseCommand(line)
 }
 
 type slashContext = slashview.Context
@@ -899,7 +901,7 @@ func (m *bubbleModel) acceptMention() (applied bool, command tea.Cmd) {
 	fullVal := prompt.Value()
 	runes := []rune(fullVal)
 
-	if selected.Kind == mentionview.ItemKindFile && mentionview.IsImageFile(selected.Name) {
+	if selected.Kind == mentionview.ItemKindFile && mentionexpand.IsImageFile(selected.Name) {
 		fullPath := selected.Name
 		if !filepath.IsAbs(fullPath) && m.workDir != "" {
 			fullPath = filepath.Join(m.workDir, fullPath)

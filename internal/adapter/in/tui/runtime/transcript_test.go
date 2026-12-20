@@ -255,7 +255,7 @@ func TestToolCellRefinedRenderingReadFile(t *testing.T) {
 func TestExecCellFolding(t *testing.T) {
 	exit0 := 0
 	longOutput := "line 1\nline 2\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8\n"
-	cell := &ExecCell{Command: "npm test", Body: longOutput, ExitCode: &exit0}
+	cell := &ExecCell{Command: "npm test", Body: longOutput, ExitCode: &exit0, Presentation: presentExecCell("npm test", "", "", longOutput)}
 	rendered := testPlain(strings.Join(cell.RenderWidth(80), "\n"))
 	if !strings.Contains(rendered, "Npm test") || strings.Contains(rendered, "exit 0") {
 		t.Fatalf("expected semantic command title without redundant exit 0, got: %s", rendered)
@@ -270,7 +270,7 @@ func TestExecCellFolding(t *testing.T) {
 }
 
 func TestErrorCellDiagnosticRenderingIsInline(t *testing.T) {
-	cell := &ErrorCell{ErrorKind: ErrorKindModelNotFound, Title: "Model Not Supported", Badge: "MODEL_NOT_FOUND", Text: "Model not supported detail", Suggestions: []string{"Did you mean: fallback-model"}}
+	cell := &ErrorCell{ErrorKind: string(ErrorKindModelNotFound), ErrorCodeLabel: "MODEL_NOT_FOUND", Title: "Model Not Supported", Badge: "MODEL_NOT_FOUND", Text: "Model not supported detail", Suggestions: []string{"Did you mean: fallback-model"}}
 	rendered := ansi.Strip(strings.Join(cell.RenderWidth(80), "\n"))
 	if rendered != "× Model Not Supported · MODEL_NOT_FOUND" {
 		t.Fatalf("inline diagnostic = %q", rendered)
@@ -285,7 +285,7 @@ func TestErrorCellDiagnosticRenderingIsInline(t *testing.T) {
 }
 
 func TestErrorCellIncompleteStreamUsesDistinctStableCode(t *testing.T) {
-	cell := &ErrorCell{ErrorKind: ErrorKindStreamIncomplete, Title: "Provider Stream Ended Early", Badge: "STREAM_INCOMPLETE", Text: "provider closed before terminal event"}
+	cell := &ErrorCell{ErrorKind: string(ErrorKindStreamIncomplete), ErrorCodeLabel: "STREAM_INCOMPLETE", Title: "Provider Stream Ended Early", Badge: "STREAM_INCOMPLETE", Text: "provider closed before terminal event"}
 	rendered := ansi.Strip(strings.Join(cell.RenderWidth(80), "\n"))
 	if rendered != "× Provider Stream Ended Early · STREAM_INCOMPLETE" {
 		t.Fatalf("incomplete stream diagnostic = %q", rendered)
@@ -296,7 +296,7 @@ func TestErrorCellIncompleteStreamUsesDistinctStableCode(t *testing.T) {
 }
 
 func TestErrorCellServerOverloadedUsesStableCode(t *testing.T) {
-	cell := &ErrorCell{ErrorKind: ErrorKindServerOverloaded, Title: "Provider Server Overloaded", Badge: "503 SERVER_ERROR", Text: "upstream unavailable"}
+	cell := &ErrorCell{ErrorKind: string(ErrorKindServerOverloaded), ErrorCodeLabel: "PROVIDER_OVERLOADED", Title: "Provider Server Overloaded", Badge: "503 SERVER_ERROR", Text: "upstream unavailable"}
 	rendered := ansi.Strip(strings.Join(cell.RenderWidth(80), "\n"))
 	if rendered != "× Provider Server Overloaded · PROVIDER_OVERLOADED" {
 		t.Fatalf("server overload diagnostic = %q", rendered)
@@ -308,7 +308,7 @@ func TestErrorCellServerOverloadedUsesStableCode(t *testing.T) {
 
 func TestErrorCellToolFailureKeepsTargetAndDiscoveryCompact(t *testing.T) {
 	cell := &ErrorCell{
-		ErrorKind: ErrorKindToolFailed, Title: "Read", Target: "internal/base/runtimepolicy/runtimepolicy.go",
+		ErrorKind: string(ErrorKindToolFailed), IsToolFailure: true, Title: "Read", Target: "internal/base/runtimepolicy/runtimepolicy.go",
 		Code: tool.ErrorCodeNotFound, Badge: string(tool.ErrorCodeNotFound), Text: `not found: "internal/base/runtimepolicy/runtimepolicy.go"`,
 		Suggestions: []string{`searched "internal/base/runtimepolicy"`, "defaults.go", "doc.go", "hardcode_guard_test.go"},
 	}
@@ -331,11 +331,12 @@ func TestErrorCellToolFailureKeepsTargetAndDiscoveryCompact(t *testing.T) {
 
 func TestErrorCellToolFailureShowsDiagnosticAlongsideTarget(t *testing.T) {
 	cell := &ErrorCell{
-		ErrorKind: ErrorKindToolFailed,
-		Title:     "Read",
-		Target:    "internal/core/tool/tool.go",
-		Badge:     "invalid_arguments",
-		Text:      "read endLine must be greater than or equal to startLine",
+		ErrorKind:     string(ErrorKindToolFailed),
+		IsToolFailure: true,
+		Title:         "Read",
+		Target:        "internal/core/tool/tool.go",
+		Badge:         "invalid_arguments",
+		Text:          "read endLine must be greater than or equal to startLine",
 	}
 	rendered := ansi.Strip(strings.Join(cell.RenderWidth(80), "\n"))
 	for _, want := range []string{"invalid arguments", "internal/core/tool/tool.go", "endLine must be greater than or equal to startLine"} {
@@ -498,7 +499,7 @@ func TestHistoryStateRenderTailContentMatchesFullSuffixInsideOpenFence(t *testin
 
 func TestExecCellSeparatesStderrAndStreamTruncation(t *testing.T) {
 	exit1 := 1
-	cell := &ExecCell{Command: "go test ./...", Stdout: "package a ok\n", Stderr: "package b failed\n", ExitCode: &exit1, StdoutTruncated: true, Truncated: true, FailureCode: tool.ErrorCodeCommandFailed}
+	cell := &ExecCell{Command: "go test ./...", Stdout: "package a ok\n", Stderr: "package b failed\n", ExitCode: &exit1, StdoutTruncated: true, Truncated: true, FailureCode: tool.ErrorCodeCommandFailed, Presentation: presentExecCell("go test ./...", "package a ok\n", "package b failed\n", "")}
 	rendered := strings.Join(cell.RenderWidth(80), "\n")
 	for _, want := range []string{"Go test ./...", "exit 1", "package a ok", "stderr:", "package b failed", "stdout truncated"} {
 		if !strings.Contains(rendered, want) {
@@ -1026,10 +1027,12 @@ func TestTranscriptMouseClickTogglesCollapsible(t *testing.T) {
 
 func TestErrorCellRateLimitShowsFriendlyInlineGuidance(t *testing.T) {
 	cell := &ErrorCell{
-		ErrorKind: ErrorKindRateLimit,
-		Title:     "OpenCode Free Limit Reached",
-		Badge:     "FREE_USAGE_LIMIT",
-		Text:      "OpenCode's free usage limit has been reached. Wait for it to reset, switch to another model or provider, or subscribe to OpenCode Go: https://opencode.ai/go",
+		ErrorKind:      string(ErrorKindRateLimit),
+		ErrorCodeLabel: "RATE_LIMITED",
+		ShowInlineText: true,
+		Title:          "OpenCode Free Limit Reached",
+		Badge:          "FREE_USAGE_LIMIT",
+		Text:           "OpenCode's free usage limit has been reached. Wait for it to reset, switch to another model or provider, or subscribe to OpenCode Go: https://opencode.ai/go",
 	}
 	rendered := ansi.Strip(strings.Join(cell.RenderWidth(80), "\n"))
 	if !strings.Contains(rendered, "× OpenCode Free Limit Reached · RATE_LIMITED") {

@@ -1,10 +1,6 @@
 package cmdpolicy
 
-import (
-	"testing"
-
-	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/slashview"
-)
+import "testing"
 
 func TestClassifyCommands(t *testing.T) {
 	tests := []struct {
@@ -48,36 +44,58 @@ func TestCommandIsKnown(t *testing.T) {
 	}
 }
 
-// TestKindTableMatchesCatalog enforces exact set equality between the
-// cmdpolicy kind table and the slashview completion catalog, in both
-// directions, so a command added to only one registry fails loudly.
-func TestKindTableMatchesCatalog(t *testing.T) {
-	catalog := make(map[string]bool)
-	for _, command := range slashview.Catalog() {
-		catalog[command.Name] = true
-	}
-	for name := range kindsByName {
-		if !catalog[name] {
-			t.Errorf("kind table has %q but slashview.Catalog does not; add it to the catalog or drop the stale entry", name)
+func TestEverySpecClassifies(t *testing.T) {
+	for _, spec := range Specs() {
+		got := Classify("/" + spec.Name)
+		if got.Kind != spec.Kind || got.Kind == KindUnknown {
+			t.Errorf("Classify(%q) = %+v, want kind %v", spec.Name, got, spec.Kind)
 		}
-	}
-	for name := range catalog {
-		if _, ok := kindsByName[name]; !ok {
-			t.Errorf("catalog command %q has no cmdpolicy kind; add it to kindsByName", name)
+		if got.Name != spec.Name {
+			t.Errorf("Classify(%q).Name = %q, want %q", spec.Name, got.Name, spec.Name)
 		}
 	}
 }
 
-// TestEveryCatalogCommandClassifies walks the real classification pipeline
-// (ParseCommand -> kindsByName) for every catalog entry.
-func TestEveryCatalogCommandClassifies(t *testing.T) {
-	for _, command := range slashview.Catalog() {
-		got := Classify("/" + command.Name)
-		if got.Kind == KindUnknown {
-			t.Errorf("Classify(%q).Kind is KindUnknown; every catalog command needs a kind", command.Name)
-		}
-		if got.Name != command.Name {
-			t.Errorf("Classify(%q).Name = %q, want %q", command.Name, got.Name, command.Name)
-		}
+func TestParseCommandPreservesFullTrailingArgument(t *testing.T) {
+	parsed := ParseCommand("/goal implement model-aware compaction safely")
+	if parsed.Name != "goal" || parsed.Argument != "implement" || parsed.Rest != "implement model-aware compaction safely" {
+		t.Fatalf("parsed command = %#v", parsed)
+	}
+}
+
+func TestIsCommandLineDistinguishesFilePathsAndCommands(t *testing.T) {
+	tests := []struct {
+		input string
+		want  bool
+	}{
+		{"/help", true},
+		{":help", true},
+		{"/quit", true},
+		{":quit", true},
+		{"/skills active", true},
+		{"/model gpt-4o", true},
+		{"/definitely-missing", true},
+		{"/unknown-cmd arg1 arg2", true},
+		{"/Users/alice/Desktop/screenshot.png", false},
+		{"/home/user/pictures/photo.jpg", false},
+		{"/image.png", false},
+		{"/foo/bar", false},
+		{"/var/log/syslog", false},
+		{"/path/to/diagram.webp what is this?", false},
+		{"// comment", false},
+		{":: comment", false},
+		{"/", false},
+		{":", false},
+		{"/ ", false},
+		{"/:", false},
+		{"plain text", false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.input, func(t *testing.T) {
+			if got := IsCommandLine(tt.input); got != tt.want {
+				t.Errorf("IsCommandLine(%q) = %v, want %v", tt.input, got, tt.want)
+			}
+		})
 	}
 }

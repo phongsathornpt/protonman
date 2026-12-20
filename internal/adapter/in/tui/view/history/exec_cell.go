@@ -6,12 +6,20 @@ import (
 	"strings"
 	"time"
 
-	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/execview"
 	tuistyle "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/style"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/textview"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/toolview"
 	"github.com/phongsathornpt/protonman/internal/core/tool"
 )
+
+// ExecPresentation holds pre-classified command metadata for rendering ExecCell.
+type ExecPresentation struct {
+	Title          string
+	Summary        string
+	SuccessSummary string
+	Details        []string
+	SuppressRaw    bool
+}
 
 // ExecCell gives shell execution a compact, command-oriented presentation.
 type ExecCell struct {
@@ -21,6 +29,7 @@ type ExecCell struct {
 	Body            string
 	Stdout          string
 	Stderr          string
+	Presentation    *ExecPresentation
 	Running         bool
 	ExitCode        *int
 	Truncated       bool
@@ -139,7 +148,7 @@ func (c ExecCell) RenderWidth(width int) []string {
 
 		if !failed && !c.Denied {
 			meta := strings.TrimSpace(summary)
-			if duration := execview.FormatDuration(c.Duration); duration != "" {
+			if duration := formatDuration(c.Duration); duration != "" {
 				if meta != "" {
 					meta += tuistyle.GlyphSep + duration
 				} else {
@@ -257,7 +266,7 @@ func renderExecMetaLine(summary string, duration time.Duration, width int) strin
 	text := sanitizeBubbleText(strings.TrimSpace(summary))
 	durationText := ""
 	if duration > 0 {
-		durationText = execview.FormatDuration(duration)
+		durationText = formatDuration(duration)
 	}
 	if durationText == "" {
 		return tuistyle.ToolSummaryStyle.Render("  " + text)
@@ -274,12 +283,15 @@ func renderExecMetaLine(summary string, duration time.Duration, width int) strin
 	return tuistyle.ToolSummaryStyle.Render(left) + strings.Repeat(" ", gap) + tuistyle.ToolSummaryStyle.Render(durationText)
 }
 
-func (c ExecCell) presentation(command string) execview.Presentation {
-	stdout, stderr := c.Stdout, c.Stderr
-	if stdout == "" && stderr == "" {
-		stdout = c.Body
+func (c ExecCell) presentation(command string) ExecPresentation {
+	if c.Presentation != nil {
+		return *c.Presentation
 	}
-	return execview.Present(command, stdout, stderr)
+	trimmed := strings.TrimSpace(command)
+	if trimmed == "" {
+		trimmed = "shell command"
+	}
+	return ExecPresentation{Title: "$ " + trimmed}
 }
 
 func (c ExecCell) RawLines() []string {
@@ -291,7 +303,7 @@ func (c ExecCell) RawLines() []string {
 	out = append(out, c.outputLines(true)...)
 	return out
 }
-func (c ExecCell) renderOutputLines(presentation execview.Presentation) []string {
+func (c ExecCell) renderOutputLines(presentation ExecPresentation) []string {
 	failed := c.Denied || c.FailureCode != "" || (c.ExitCode != nil && *c.ExitCode != 0)
 	if !failed && presentation.SuppressRaw {
 		return append([]string(nil), presentation.Details...)

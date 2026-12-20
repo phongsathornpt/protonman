@@ -5,10 +5,10 @@ import (
 	"strings"
 
 	"charm.land/lipgloss/v2"
+	panecommon "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/pane/common"
 	tuistyle "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/style"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/textview"
 	coreperm "github.com/phongsathornpt/protonman/internal/core/permission"
-	"github.com/phongsathornpt/protonman/internal/platform/appdirs"
 )
 
 type RulesSnapshot struct {
@@ -37,17 +37,6 @@ func RulesByAction(rules []coreperm.Rule, action coreperm.Action) []coreperm.Rul
 	return out
 }
 
-func joinRuleHeader(left, right string, width int) string {
-	if right == "" {
-		return textview.TruncateEllipsis(left, width)
-	}
-	gap := width - textview.Width(left) - textview.Width(right)
-	if gap < 2 {
-		return textview.TruncateEllipsis(left, width)
-	}
-	return left + strings.Repeat(" ", gap) + right
-}
-
 func actionColor(action coreperm.Action) lipgloss.Style {
 	switch action {
 	case coreperm.ActionAllow:
@@ -60,17 +49,14 @@ func actionColor(action coreperm.Action) lipgloss.Style {
 }
 
 func RenderRulesRows(snap RulesSnapshot) []string {
-	contentWidth := max(1, snap.Width-4)
+	contentWidth := panecommon.WideContentWidth(snap.Width)
 	scope := strings.TrimSpace(snap.Scope)
 	if scope == "" {
 		scope = "user"
 	}
 	detail := strings.TrimSpace(snap.ScopeDetail)
-	if detail == "" {
-		detail = appdirs.UserConfigDisplay()
-	}
 	titleLeft := tuistyle.PaneTitleStyle.Render("Permission rules · " + scope)
-	titleRow := joinRuleHeader(titleLeft, tuistyle.MutedStyle.Render(detail), contentWidth)
+	titleRow := panecommon.JoinLeftRight(titleLeft, tuistyle.MutedStyle.Render(detail), contentWidth)
 
 	tabs := []struct {
 		action coreperm.Action

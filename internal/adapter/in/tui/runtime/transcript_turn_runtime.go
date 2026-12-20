@@ -178,7 +178,7 @@ func (m *bubbleModel) appendTurnFailure(err error) {
 	if last, ok := m.ensureHistoryState().LastCell().(*tuihistory.ErrorCell); ok && last.Text == classified.Message && last.Title == classified.Title {
 		return
 	}
-	m.ensureHistoryState().Append(&tuihistory.ErrorCell{ErrorKind: classified.Kind, Title: classified.Title, Badge: classified.Badge, Text: classified.Message, Suggestions: classified.Suggestions, RawDetails: classified.RawDetails, Retryable: classified.Retryable})
+	m.ensureHistoryState().Append(errorCellFromDiagnostic(classified))
 }
 
 func (m *bubbleModel) appendTurnResult(events []app.Event, result app.Result, err error) {

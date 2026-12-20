@@ -9,8 +9,10 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/state/agentui"
+	tuihistory "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/history"
 	agentpane "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/pane/agent"
 	tuistyle "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/style"
+	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/toolview"
 	"github.com/phongsathornpt/protonman/internal/adapter/out/config"
 	"github.com/phongsathornpt/protonman/internal/core/tool"
 	"github.com/phongsathornpt/protonman/internal/feature/agent"
@@ -30,7 +32,13 @@ type agentRuntimeState struct {
 }
 
 func newAgentRuntimeState(cfg config.AgentConfig, configured bool) agentRuntimeState {
-	state := agentRuntimeState{state: agentui.NewRuntimeState(cfg, configured)}
+	defaults := agentui.RuntimeDefaults{
+		MaxToolCalls:     cfg.MaxToolCalls,
+		Profile:          cfg.Profile,
+		SubagentsEnabled: cfg.SubagentsEnabled,
+		ReasoningEffort:  cfg.ReasoningEffort,
+	}
+	state := agentRuntimeState{state: agentui.NewRuntimeState(defaults, configured)}
 	if configured {
 		state.reasoningPreference = cfg.ReasoningEffort
 		state.reasoningPreferenceSet = true
@@ -67,26 +75,100 @@ func (s *agentRuntimeState) capture(m *bubbleModel) {
 	s.reasoningCompatibilityFallback = m.reasoningCompatibilityFallback
 }
 
-func agentActivityFromEvent(ev agent.Event) AgentActivity { return agentui.ActivityFromEvent(ev) }
+type historyRunStore struct {
+	state *tuihistory.HistoryState
+}
+
+func (s historyRunStore) AgentRun(agentID string) (agentui.RunRecord, bool) {
+	cell := s.state.AgentRun(agentID)
+	if cell == nil {
+		return agentui.RunRecord{}, false
+	}
+	return agentui.RunRecord{
+		AgentID:    cell.AgentID,
+		Profile:    cell.Profile,
+		Task:       cell.Task,
+		State:      cell.State,
+		Summary:    cell.Summary,
+		Reason:     cell.Reason,
+		Activity:   cell.Activity,
+		StartedAt:  cell.StartedAt,
+		FinishedAt: cell.FinishedAt,
+	}, true
+}
+
+func (s historyRunStore) AppendRun(rec agentui.RunRecord) {
+	cell := &tuihistory.AgentRunCell{
+		AgentID:    rec.AgentID,
+		Profile:    rec.Profile,
+		Task:       rec.Task,
+		State:      rec.State,
+		Summary:    rec.Summary,
+		Reason:     rec.Reason,
+		Activity:   rec.Activity,
+		StartedAt:  rec.StartedAt,
+		FinishedAt: rec.FinishedAt,
+	}
+	s.state.Append(cell)
+	s.state.TouchAgentRun(rec.AgentID)
+}
+
+func (s historyRunStore) UpdateRun(rec agentui.RunRecord) {
+	cell := s.state.AgentRun(rec.AgentID)
+	if cell == nil {
+		s.AppendRun(rec)
+		return
+	}
+	cell.Profile = rec.Profile
+	cell.Task = rec.Task
+	cell.State = rec.State
+	cell.Summary = rec.Summary
+	cell.Reason = rec.Reason
+	cell.Activity = rec.Activity
+	cell.StartedAt = rec.StartedAt
+	cell.FinishedAt = rec.FinishedAt
+	s.state.TouchAgentRun(rec.AgentID)
+}
+
+func (s historyRunStore) DiscardToolCall(callID string, name string) {
+	s.state.DiscardToolCall(callID, name)
+}
+
+func agentActivityFromEvent(ev agent.Event) AgentActivity {
+	return agentui.ActivityFromEvent(ev, toolview.ExtractTarget)
+}
 
 func (m *bubbleModel) rememberAgentRun(call tool.Call) {
 	m.agentHistory.RememberRun(call)
 }
 
 func (m *bubbleModel) touchAgentOperation(name string, call tool.Call) {
-	m.agentHistory.TouchOperation(name, call, m.ensureHistoryState())
+	m.agentHistory.TouchOperation(name, call, historyRunStore{state: m.ensureHistoryState()})
 }
 
 func (m *bubbleModel) applyAgentToolResult(name string, result tool.Result, body string) bool {
-	return m.agentHistory.ApplyToolResult(name, result, body, m.ensureHistoryState())
+	return m.agentHistory.ApplyToolResult(name, result, body, historyRunStore{state: m.ensureHistoryState()})
 }
 
 func (m *bubbleModel) syncAgentRunSnapshot(agentID string) {
-	m.agentHistory.SyncSnapshot(agentID, m.agentSnapshot, m.ensureHistoryState())
+	m.agentHistory.SyncSnapshot(agentID, m.agentSnapshot, historyRunStore{state: m.ensureHistoryState()})
 }
 
 func (m *bubbleModel) applyAgentToolFailure(name string, result tool.Result, err error) bool {
-	return m.agentHistory.ApplyToolFailure(name, result, err, m.ensureHistoryState())
+	return m.agentHistory.ApplyToolFailure(name, result, err, historyRunStore{state: m.ensureHistoryState()})
+}
+
+func populateAgentSnapshotMeta(snap agentpane.AgentsSnapshot) agentpane.AgentsSnapshot {
+	snap.StatusLegend = agentui.LegendCompact()
+	snap.IntegratedLabel = agentui.ActivityIntegrated.Label()
+	if len(snap.Retained) > 0 {
+		defaults := make(map[string]string, len(snap.Retained))
+		for _, st := range snap.Retained {
+			defaults[st.ID] = agentui.ActivityForState(st.Profile, st.State).String()
+		}
+		snap.DefaultActivity = defaults
+	}
+	return snap
 }
 
 type agentsPaneView struct {
@@ -115,12 +197,11 @@ func orderedAgentsList(snapshot []agent.AgentStatus) []agent.AgentStatus {
 func (v *agentsPaneView) HandlePaneKey(ctx paneRenderContext, message tea.KeyPressMsg) paneKeyResult {
 	all := orderedAgentsList(ctx.agentSnapshot)
 	if v.messaging {
-		switch message.Code {
-		case tea.KeyEscape:
-			v.messaging = false
-			v.messageDraft = ""
-			return paneKeyResult{handled: true}
-		case tea.KeyEnter:
+		next, act := paneutil.ApplyDraftKey(v.messageDraft, message)
+		switch act {
+		case paneutil.DraftCancel:
+			v.messaging, v.messageDraft = false, ""
+		case paneutil.DraftSubmit:
 			text := strings.TrimSpace(v.messageDraft)
 			var cmd tea.Cmd
 			if text != "" && len(all) > 0 && v.sendMessage != nil {
@@ -128,22 +209,12 @@ func (v *agentsPaneView) HandlePaneKey(ctx paneRenderContext, message tea.KeyPre
 				cmd = v.sendMessage(all[sel].ID, text)
 				v.statusNote = "message sent to " + all[sel].ID
 			}
-			v.messaging = false
-			v.messageDraft = ""
+			v.messaging, v.messageDraft = false, ""
 			return paneKeyResult{handled: true, cmd: cmd}
-		case tea.KeyBackspace:
-			if r := []rune(v.messageDraft); len(r) > 0 {
-				v.messageDraft = string(r[:len(r)-1])
-			}
-			return paneKeyResult{handled: true}
 		default:
-			if message.Text != "" {
-				v.messageDraft += message.Text
-			} else if message.Code == tea.KeySpace {
-				v.messageDraft += " "
-			}
-			return paneKeyResult{handled: true}
+			v.messageDraft = next
 		}
+		return paneKeyResult{handled: true}
 	}
 	if key.Matches(message, paneutil.Keys.Close) || message.String() == "q" {
 		return paneKeyResult{handled: true, action: paneAction{kind: paneActionClose, paneID: agentsViewID}}
@@ -220,7 +291,7 @@ func (v *agentsPaneView) Render(ctx paneRenderContext) string {
 		}
 		statusNote = "Message " + target + ": " + v.messageDraft + "█  (enter send · esc cancel)"
 	}
-	rows := agentpane.AgentRows(agentpane.AgentsSnapshot{
+	rows := agentpane.AgentRows(populateAgentSnapshotMeta(agentpane.AgentsSnapshot{
 		Width:            ctx.width,
 		Height:           ctx.height,
 		Retained:         ctx.agentSnapshot,
@@ -230,7 +301,7 @@ func (v *agentsPaneView) Render(ctx paneRenderContext) string {
 		ExpandedID:       v.expandedID,
 		ScrollOffset:     v.scrollOffset,
 		StatusNote:       statusNote,
-	})
+	}))
 	if layoutModeForHeight(ctx.height) != layoutTiny {
 		help := ""
 		if len(ctx.agentSnapshot) > 0 {
@@ -249,7 +320,7 @@ func (v *agentsPaneView) Render(ctx paneRenderContext) string {
 }
 
 func agentInspectionRows(ctx paneRenderContext) []string {
-	return agentpane.AgentRows(agentpane.AgentsSnapshot{Width: ctx.width, Height: ctx.height, Retained: ctx.agentSnapshot, SubagentsEnabled: ctx.subagentsEnabled, Activity: ctx.agentActivity})
+	return agentpane.AgentRows(populateAgentSnapshotMeta(agentpane.AgentsSnapshot{Width: ctx.width, Height: ctx.height, Retained: ctx.agentSnapshot, SubagentsEnabled: ctx.subagentsEnabled, Activity: ctx.agentActivity}))
 }
 
 func (m *bubbleModel) openAgentsPane() tea.Cmd {

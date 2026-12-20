@@ -5,12 +5,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/history"
 	"github.com/phongsathornpt/protonman/internal/core/tool"
 	"github.com/phongsathornpt/protonman/internal/feature/agent"
 )
 
-func (t *Tracker) ApplyToolResult(name string, result tool.Result, body string, state *history.HistoryState) bool {
+func (t *Tracker) ApplyToolResult(name string, result tool.Result, body string, store RunStore) bool {
+	if store == nil {
+		return false
+	}
 	publicName := strings.TrimSpace(name)
 	parsed, ok := ParseToolResult(body)
 	if !ok {
@@ -40,22 +42,21 @@ func (t *Tracker) ApplyToolResult(name string, result tool.Result, body string, 
 		if parsed.AgentID == "" {
 			return true
 		}
-		resumed := &history.AgentRunCell{AgentID: parsed.AgentID, Profile: parsed.Profile, State: parsed.State, StartedAt: time.Now()}
-		if prior := state.AgentRun(fromID); prior != nil {
+		resumed := RunRecord{AgentID: parsed.AgentID, Profile: parsed.Profile, State: parsed.State, StartedAt: time.Now()}
+		if prior, ok := store.AgentRun(fromID); ok {
 			if !resumed.Profile.Valid() {
 				resumed.Profile = prior.Profile
 			}
 			resumed.Task = prior.Task
 			prior.Activity = ""
-			state.TouchAgentRun(fromID)
+			store.UpdateRun(prior)
 		}
 		if resumed.State == "" {
 			resumed.State = agent.StateQueued
 		}
 		resumed.Activity = ActivityForState(resumed.Profile, resumed.State).String()
-		state.DiscardToolCall(result.CallID, publicName)
-		state.Append(resumed)
-		state.TouchAgentRun(parsed.AgentID)
+		store.DiscardToolCall(result.CallID, publicName)
+		store.AppendRun(resumed)
 		return true
 	}
 	delete(t.pendingOps, result.CallID)
@@ -65,7 +66,7 @@ func (t *Tracker) ApplyToolResult(name string, result tool.Result, body string, 
 		if parsed.AgentID == "" {
 			return false
 		}
-		if existing := state.AgentRun(parsed.AgentID); existing != nil {
+		if existing, ok := store.AgentRun(parsed.AgentID); ok {
 			if intent.Profile.Valid() {
 				existing.Profile = intent.Profile
 			}
@@ -81,49 +82,51 @@ func (t *Tracker) ApplyToolResult(name string, result tool.Result, body string, 
 			if parsed.Reason != "" {
 				existing.Reason = parsed.Reason
 			}
-			state.DiscardToolCall(result.CallID, publicName)
-			state.TouchAgentRun(parsed.AgentID)
+			store.DiscardToolCall(result.CallID, publicName)
+			store.UpdateRun(existing)
 			return true
 		}
-		cell := &history.AgentRunCell{AgentID: parsed.AgentID, Profile: intent.Profile, Task: intent.Task, State: parsed.State, Summary: parsed.Summary, Reason: parsed.Reason, StartedAt: time.Now()}
-		if cell.State == "" {
-			cell.State = agent.StateQueued
+		rec := RunRecord{AgentID: parsed.AgentID, Profile: intent.Profile, Task: intent.Task, State: parsed.State, Summary: parsed.Summary, Reason: parsed.Reason, StartedAt: time.Now()}
+		if rec.State == "" {
+			rec.State = agent.StateQueued
 		}
-		cell.Activity = ActivityForState(cell.Profile, cell.State).String()
-		state.DiscardToolCall(result.CallID, publicName)
-		state.Append(cell)
-		state.TouchAgentRun(parsed.AgentID)
+		rec.Activity = ActivityForState(rec.Profile, rec.State).String()
+		store.DiscardToolCall(result.CallID, publicName)
+		store.AppendRun(rec)
 		return true
 	}
 	if parsed.AgentID == "" {
 		return true
 	}
-	cell := state.AgentRun(parsed.AgentID)
-	if cell == nil {
-		cell = &history.AgentRunCell{AgentID: parsed.AgentID, State: parsed.State, StartedAt: time.Now()}
-		state.Append(cell)
+	rec, exists := store.AgentRun(parsed.AgentID)
+	if !exists {
+		rec = RunRecord{AgentID: parsed.AgentID, State: parsed.State, StartedAt: time.Now()}
 	}
 	if parsed.State != "" {
-		cell.State = parsed.State
-		cell.Activity = ActivityForState(cell.Profile, cell.State).String()
+		rec.State = parsed.State
+		rec.Activity = ActivityForState(rec.Profile, rec.State).String()
 	}
 	if parsed.Summary != "" {
-		cell.Summary = parsed.Summary
+		rec.Summary = parsed.Summary
 	}
 	if parsed.Reason != "" {
-		cell.Reason = parsed.Reason
+		rec.Reason = parsed.Reason
 	}
-	if cell.State.Terminal() {
-		if cell.FinishedAt.IsZero() {
-			cell.FinishedAt = time.Now()
+	if rec.State.Terminal() {
+		if rec.FinishedAt.IsZero() {
+			rec.FinishedAt = time.Now()
 		}
-		cell.Activity = ""
+		rec.Activity = ""
 	}
-	state.TouchAgentRun(parsed.AgentID)
+	if !exists {
+		store.AppendRun(rec)
+	} else {
+		store.UpdateRun(rec)
+	}
 	return true
 }
 
-func (t *Tracker) ApplyToolFailure(name string, result tool.Result, err error, state *history.HistoryState) bool {
+func (t *Tracker) ApplyToolFailure(name string, result tool.Result, err error, store RunStore) bool {
 	action := strings.ToLower(strings.TrimSpace(t.pendingActions[result.CallID]))
 	delete(t.pendingActions, result.CallID)
 	delete(t.pendingRuns, result.CallID)
@@ -132,11 +135,11 @@ func (t *Tracker) ApplyToolFailure(name string, result tool.Result, err error, s
 	}
 	id := t.pendingOps[result.CallID]
 	delete(t.pendingOps, result.CallID)
-	if id == "" {
+	if id == "" || store == nil {
 		return true
 	}
-	cell := state.AgentRun(id)
-	if cell == nil {
+	rec, ok := store.AgentRun(id)
+	if !ok {
 		return true
 	}
 	message := "status check failed"
@@ -150,7 +153,7 @@ func (t *Tracker) ApplyToolFailure(name string, result tool.Result, err error, s
 	} else if err != nil && strings.TrimSpace(err.Error()) != "" {
 		message += ": " + strings.TrimSpace(err.Error())
 	}
-	cell.Activity = message
-	state.TouchAgentRun(id)
+	rec.Activity = message
+	store.UpdateRun(rec)
 	return true
 }

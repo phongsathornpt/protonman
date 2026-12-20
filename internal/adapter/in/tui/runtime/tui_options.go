@@ -3,6 +3,7 @@ package runtime
 import (
 	"strings"
 
+	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/mentionexpand"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/projectconfig"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/questionbridge"
 	"github.com/phongsathornpt/protonman/internal/adapter/out/config"
@@ -55,10 +56,21 @@ func WithSkills(skills *skill.Registry) BubbleTeaOption {
 	}
 }
 
+// ReadResolver validates and resolves a user-mentioned path to an existing readable path.
+type ReadResolver = mentionexpand.ReadResolver
+
 // WithWorkDir sets the workspace path shown in the session header.
 func WithWorkDir(dir string) BubbleTeaOption {
 	return func(ui *BubbleTeaUI) error {
 		ui.workDir = dir
+		return nil
+	}
+}
+
+// WithReadResolver configures workspace-confined path resolution for @file mentions.
+func WithReadResolver(resolve ReadResolver) BubbleTeaOption {
+	return func(ui *BubbleTeaUI) error {
+		ui.readResolver = resolve
 		return nil
 	}
 }

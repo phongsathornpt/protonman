@@ -8,6 +8,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/workspaceio"
 	diffpane "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/pane/diff"
 	"github.com/phongsathornpt/protonman/internal/core/permission"
 	"github.com/phongsathornpt/protonman/internal/feature/agent"
@@ -197,10 +198,10 @@ func TestOpenArtifactFileRefusesTraversalOutsideArtifacts(t *testing.T) {
 	if err := os.WriteFile(secret, []byte("nope"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := openArtifactFile(dir, "../secret.txt"); err == nil {
+	if err := workspaceio.OpenArtifactFile(dir, "../secret.txt"); err == nil {
 		t.Fatal("expected traversal outside artifacts/ to fail")
 	}
-	if err := openArtifactFile(dir, "secret.txt"); err == nil {
+	if err := workspaceio.OpenArtifactFile(dir, "secret.txt"); err == nil {
 		t.Fatal("expected path outside artifacts/ to fail")
 	}
 }

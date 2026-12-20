@@ -166,6 +166,7 @@ func run(ctx context.Context, args []string) error {
 		tui.WithQuestionBridge(runtimeState.questionBridge),
 		tui.WithApplicationServices(runtimeState.application),
 		tui.WithWorkDir(runtimeState.workDir),
+		tui.WithReadResolver(runtimeState.workspaceRoot.ResolveExistingRead),
 		tui.WithSessionID(runtimeState.sessionID),
 		tui.WithSessions(app.NewSessions(runtimeState.stateStore).
 			WithSessionsRoot(runtimeState.sessionsRoot).

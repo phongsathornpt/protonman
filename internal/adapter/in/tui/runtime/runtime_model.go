@@ -140,6 +140,7 @@ type sessionModelState struct {
 
 type projectModelState struct {
 	workDir                 string
+	readResolver            ReadResolver
 	projectTrusted          bool
 	projectConfigSources    []string
 	projectConfigProvenance map[string]config.ValueSource

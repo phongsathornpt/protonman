@@ -55,6 +55,7 @@ type appRuntime struct {
 	runner          app.Conversation
 	application     app.Services
 	questionBridge  *questionbridge.Bridge
+	workspaceRoot   *workspace.Workspace
 }
 
 func reconcileDelegatedTaskStatus(ctx context.Context, sessionsRoot, sessionID, taskID string, status tododomain.Status) error {
@@ -406,7 +407,7 @@ func buildRuntime(ctx context.Context, options cliOptions) (*appRuntime, error) 
 		RequestTimeout: loadedConfig.Runtime.ModelRequestTimeout, TurnTimeout: loadedConfig.Runtime.TurnTimeout, RoundTimeout: loadedConfig.Runtime.RoundTimeout, ModelFactory: application.ModelFactory,
 	})
 	failed = false
-	return &appRuntime{workDir: workDir, config: loadedConfig, coordinator: coordinator, todoStore: todoStore, registry: registry, stateStore: stateStore, sessionsRoot: dirs.Sessions, checkpointsRoot: dirs.Checkpoints, sessionID: sessionID, state: state, service: service, skills: skillRegistry, runner: initialRunner, application: application, questionBridge: questionBridge}, nil
+	return &appRuntime{workDir: workDir, config: loadedConfig, coordinator: coordinator, todoStore: todoStore, registry: registry, stateStore: stateStore, sessionsRoot: dirs.Sessions, checkpointsRoot: dirs.Checkpoints, sessionID: sessionID, state: state, service: service, skills: skillRegistry, runner: initialRunner, application: application, questionBridge: questionBridge, workspaceRoot: workspaceRoot}, nil
 }
 
 // workspacePathResolver recovers legacy session workspace paths from checkpoint metadata.

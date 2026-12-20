@@ -55,10 +55,7 @@ func TestParseContext(t *testing.T) {
 	}
 }
 
-func TestCanonicalAndFuzzyMatching(t *testing.T) {
-	if got := CanonicalName("MODEL"); got != "model" {
-		t.Fatalf("CanonicalName = %q", got)
-	}
+func TestFuzzyMatching(t *testing.T) {
 	if !FuzzyContains("provider", "pvd") {
 		t.Fatal("expected subsequence fuzzy match")
 	}
@@ -90,21 +87,22 @@ func TestSkillMatchesCarryPresentationMetadata(t *testing.T) {
 	}
 }
 
-func TestParseCommandPreservesFullTrailingArgument(t *testing.T) {
-	parsed := ParseCommand("/goal implement model-aware compaction safely")
-	if parsed.Name != "goal" || parsed.Argument != "implement" || parsed.Rest != "implement model-aware compaction safely" {
-		t.Fatalf("parsed command = %#v", parsed)
-	}
-}
-
 func TestCatalogDeclaresArgumentModes(t *testing.T) {
-	goal, ok := LookupCommand("GOAL")
-	if !ok || goal.Argument != ArgumentRest {
-		t.Fatalf("goal spec = %#v, ok=%v", goal, ok)
+	var goal, clear Command
+	var foundGoal, foundClear bool
+	for _, cmd := range Catalog() {
+		if cmd.Name == "goal" {
+			goal, foundGoal = cmd, true
+		}
+		if cmd.Name == "clear" {
+			clear, foundClear = cmd, true
+		}
 	}
-	clear, ok := LookupCommand("clear")
-	if !ok || clear.Argument != ArgumentNone {
-		t.Fatalf("clear spec = %#v, ok=%v", clear, ok)
+	if !foundGoal || goal.Argument != ArgumentRest {
+		t.Fatalf("goal spec = %#v, ok=%v", goal, foundGoal)
+	}
+	if !foundClear || clear.Argument != ArgumentNone {
+		t.Fatalf("clear spec = %#v, ok=%v", clear, foundClear)
 	}
 }
 
@@ -129,49 +127,6 @@ func TestCommandPresentation(t *testing.T) {
 	}
 	if got := command.DisplayDescription(); got != "work with pdf files · user" {
 		t.Fatalf("DisplayDescription = %q", got)
-	}
-}
-
-func TestIsCommandLineDistinguishesFilePathsAndCommands(t *testing.T) {
-	tests := []struct {
-		input string
-		want  bool
-	}{
-		// Valid slash commands (known and unknown)
-		{"/help", true},
-		{":help", true},
-		{"/quit", true},
-		{":quit", true},
-		{"/skills active", true},
-		{"/model gpt-4o", true},
-		{"/definitely-missing", true},
-		{"/unknown-cmd arg1 arg2", true},
-
-		// File paths (Unix absolute paths, extensions, slashes)
-		{"/Users/alice/Desktop/screenshot.png", false},
-		{"/home/user/pictures/photo.jpg", false},
-		{"/image.png", false},
-		{"/foo/bar", false},
-		{"/var/log/syslog", false},
-		{"/path/to/diagram.webp what is this?", false},
-
-		// Non-command prefixes
-		{"// comment", false},
-		{":: comment", false},
-		{"/", false},
-		{":", false},
-		{"/ ", false},
-		{"/:", false},
-		{"plain text", false},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.input, func(t *testing.T) {
-			got := IsCommandLine(tt.input)
-			if got != tt.want {
-				t.Errorf("IsCommandLine(%q) = %v, want %v", tt.input, got, tt.want)
-			}
-		})
 	}
 }
 

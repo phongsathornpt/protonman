@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"charm.land/lipgloss/v2"
-	agentuistate "github.com/phongsathornpt/protonman/internal/adapter/in/tui/state/agentui"
 	panecommon "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/pane/common"
 	tuistyle "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/style"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/textview"
@@ -21,6 +20,9 @@ type AgentsSnapshot struct {
 	Retained         []agent.AgentStatus
 	SubagentsEnabled bool
 	Activity         map[string]string
+	DefaultActivity  map[string]string
+	StatusLegend     string
+	IntegratedLabel  string
 	Selected         int
 	ExpandedID       string
 	ScrollOffset     int
@@ -91,19 +93,8 @@ func profileBadgeStyle(profile string) lipgloss.Style {
 	}
 }
 
-func joinLeftRight(left, right string, width int) string {
-	if right == "" {
-		return textview.TruncateEllipsis(left, width)
-	}
-	gap := width - textview.Width(left) - textview.Width(right)
-	if gap < 2 {
-		return textview.TruncateEllipsis(left, width)
-	}
-	return left + strings.Repeat(" ", gap) + right
-}
-
 func AgentRows(snapshot AgentsSnapshot) []string {
-	contentWidth := max(1, snapshot.Width-4)
+	contentWidth := panecommon.WideContentWidth(snapshot.Width)
 	if snapshot.Width < 40 {
 		contentWidth = panecommon.PaneContentWidth(snapshot.Width)
 	}
@@ -124,7 +115,9 @@ func AgentRows(snapshot AgentsSnapshot) []string {
 		}
 		if panecommon.ModeForHeight(snapshot.Height) != panecommon.LayoutTiny && snapshot.Width >= 40 {
 			rows = append(rows, "")
-			rows = append(rows, textview.WrapLines(tuistyle.MutedStyle.Render("Status: "+agentuistate.LegendCompact()), contentWidth)...)
+			if legend := strings.TrimSpace(snapshot.StatusLegend); legend != "" {
+				rows = append(rows, textview.WrapLines(tuistyle.MutedStyle.Render("Status: "+legend), contentWidth)...)
+			}
 			rows = append(rows, tuistyle.MutedStyle.Render("Disabling subagents stops new admission only; existing children remain inspectable."))
 		}
 		return rows
@@ -141,7 +134,7 @@ func AgentRows(snapshot AgentsSnapshot) []string {
 	if snapshot.Width < 68 {
 		titleRight = fmt.Sprintf("%d live · %d ret", len(live), len(done))
 	}
-	rows := []string{joinLeftRight(titleLeft, tuistyle.MutedStyle.Render(titleRight), contentWidth)}
+	rows := []string{panecommon.JoinLeftRight(titleLeft, tuistyle.MutedStyle.Render(titleRight), contentWidth)}
 	if !snapshot.SubagentsEnabled {
 		rows = append(rows, tuistyle.WarningStyle.Render("New delegation disabled · existing agents remain manageable"))
 	}
@@ -165,9 +158,10 @@ func AgentRows(snapshot AgentsSnapshot) []string {
 		badge := profileBadgeStyle(profile).Render(badgeGlyph + profile)
 		idText := textview.TruncateEllipsis(st.ID, min(20, max(6, contentWidth/4)))
 
-		activityLabel := agentuistate.ActivityForState(st.Profile, st.State).String()
+		activityLabel := strings.TrimSpace(snapshot.DefaultActivity[st.ID])
 		currentActivity := strings.TrimSpace(snapshot.Activity[st.ID])
-		showCurrentActivity := currentActivity != "" && (!st.State.Terminal() || strings.HasPrefix(currentActivity, agentuistate.ActivityIntegrated.Label()))
+		integratedLabel := strings.TrimSpace(snapshot.IntegratedLabel)
+		showCurrentActivity := currentActivity != "" && (!st.State.Terminal() || (integratedLabel != "" && strings.HasPrefix(currentActivity, integratedLabel)))
 		if showCurrentActivity {
 			activityLabel = strings.TrimSpace(strings.SplitN(currentActivity, " · ", 2)[0])
 		}
@@ -191,7 +185,7 @@ func AgentRows(snapshot AgentsSnapshot) []string {
 		if contentWidth >= 52 {
 			budget := max(6, contentWidth-textview.Width(left)-textview.Width(right)-3)
 			summary := textview.TruncateEllipsis(detail, budget)
-			line = joinLeftRight(left+"  "+agentStateStyle(st.State).Render(summary), right, contentWidth)
+			line = panecommon.JoinLeftRight(left+"  "+agentStateStyle(st.State).Render(summary), right, contentWidth)
 		} else {
 			line = textview.TruncateEllipsis(marker+profile+" "+activityLabel+" "+elapsed, contentWidth)
 		}
@@ -269,7 +263,9 @@ func AgentRows(snapshot AgentsSnapshot) []string {
 
 	if panecommon.ModeForHeight(snapshot.Height) != panecommon.LayoutTiny && snapshot.Width >= 40 {
 		rows = append(rows, "")
-		rows = append(rows, textview.WrapLines(tuistyle.MutedStyle.Render("Status: "+agentuistate.LegendCompact()), contentWidth)...)
+		if legend := strings.TrimSpace(snapshot.StatusLegend); legend != "" {
+			rows = append(rows, textview.WrapLines(tuistyle.MutedStyle.Render("Status: "+legend), contentWidth)...)
+		}
 		rows = append(rows, tuistyle.MutedStyle.Render(textview.TruncateEllipsis("Results return automatically as runtime context · disabling stops new admission only.", contentWidth)))
 	}
 	return rows

@@ -1,10 +1,32 @@
 package agentui
 
 import (
-	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/history"
+	"time"
+
 	"github.com/phongsathornpt/protonman/internal/core/tool"
 	"github.com/phongsathornpt/protonman/internal/feature/agent"
 )
+
+// RunRecord is the view-neutral state snapshot of a delegated subagent run.
+type RunRecord struct {
+	AgentID    string
+	Profile    agent.Profile
+	Task       string
+	State      agent.State
+	Summary    string
+	Reason     string
+	Activity   string
+	StartedAt  time.Time
+	FinishedAt time.Time
+}
+
+// RunStore persists delegated run records without coupling state/agentui to view/history.
+type RunStore interface {
+	AgentRun(agentID string) (RunRecord, bool)
+	AppendRun(record RunRecord)
+	UpdateRun(record RunRecord)
+	DiscardToolCall(callID string, name string)
+}
 
 type PendingRun struct {
 	Profile agent.Profile
@@ -46,8 +68,8 @@ func (t *Tracker) RememberRun(call tool.Call) {
 	t.pendingActions[call.ID] = tool.ActionSpawn
 }
 
-func (t *Tracker) TouchOperation(name string, call tool.Call, state *history.HistoryState) {
-	if call.Name != "subagent" {
+func (t *Tracker) TouchOperation(name string, call tool.Call, store RunStore) {
+	if call.Name != "subagent" || store == nil {
 		return
 	}
 	action := extractStringArg(call.Arguments, "action")
@@ -71,17 +93,17 @@ func (t *Tracker) TouchOperation(name string, call tool.Call, state *history.His
 	if call.ID != "" && id != "" {
 		t.pendingOps[call.ID] = id
 	}
-	cell := state.AgentRun(id)
-	if cell == nil {
+	rec, ok := store.AgentRun(id)
+	if !ok {
 		return
 	}
 	switch action {
 	case tool.ActionGet:
-		cell.Activity = "checking status"
+		rec.Activity = "checking status"
 	case tool.ActionCancel:
-		cell.State, cell.Activity = agent.StateCanceling, "canceling"
+		rec.State, rec.Activity = agent.StateCanceling, "canceling"
 	case tool.ActionResume:
-		cell.Activity = "resuming"
+		rec.Activity = "resuming"
 	}
-	state.TouchAgentRun(id)
+	store.UpdateRun(rec)
 }

@@ -85,12 +85,12 @@ func (m *bubbleModel) applyToolResult(name string, result tool.Result, err error
 			text = "The task plan changed while this update was being prepared."
 			suggestions = []string{"Refresh tasks with todo action=get, then retry the update."}
 		}
-		errorCell := &tuihistory.ErrorCell{ErrorKind: ErrorKindToolFailed, Title: title, Target: target, Badge: badge, Text: text, Code: result.Failure.Code, Suggestions: suggestions}
+		errorCell := &tuihistory.ErrorCell{ErrorKind: string(ErrorKindToolFailed), IsToolFailure: true, Title: title, Target: target, Badge: badge, Text: text, Code: result.Failure.Code, Suggestions: suggestions}
 		state.CompleteToolCall(result.CallID, name, errorCell)
 		return
 	}
 	if err != nil && !errors.Is(err, context.Canceled) && transcriptutil.FailureCode(result) != tool.ErrorCodeCanceled {
-		errorCell := &tuihistory.ErrorCell{ErrorKind: ErrorKindToolFailed, Title: tool.DisplayName(name), Text: err.Error()}
+		errorCell := &tuihistory.ErrorCell{ErrorKind: string(ErrorKindToolFailed), IsToolFailure: true, Title: tool.DisplayName(name), Text: err.Error()}
 		if result.Failure != nil {
 			errorCell.Badge = string(result.Failure.Code)
 			detail := result.Failure.Message
@@ -149,7 +149,7 @@ func (m *bubbleModel) completedToolCell(callID string, name string, body string,
 			if !typed.StartedAt.IsZero() {
 				duration = time.Since(typed.StartedAt)
 			}
-			return &tuihistory.ExecCell{CallID: typed.CallID, Name: typed.Name, Command: typed.Command, StartedAt: typed.StartedAt, Duration: duration, Body: body, Stdout: result.Stdout, Stderr: result.Stderr, ExitCode: result.ExitCode, Truncated: result.Truncated, StdoutTruncated: result.StdoutTruncated, StderrTruncated: result.StderrTruncated, Denied: result.Denied, FailureCode: failureCode, Icons: typed.Icons}
+			return &tuihistory.ExecCell{CallID: typed.CallID, Name: typed.Name, Command: typed.Command, Presentation: presentExecCell(typed.Command, result.Stdout, result.Stderr, body), StartedAt: typed.StartedAt, Duration: duration, Body: body, Stdout: result.Stdout, Stderr: result.Stderr, ExitCode: result.ExitCode, Truncated: result.Truncated, StdoutTruncated: result.StdoutTruncated, StderrTruncated: result.StderrTruncated, Denied: result.Denied, FailureCode: failureCode, Icons: typed.Icons}
 		case *tuihistory.PatchCell:
 			diffText := ""
 			var adds, dels int

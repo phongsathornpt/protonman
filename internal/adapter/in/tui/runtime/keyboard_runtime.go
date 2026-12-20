@@ -12,8 +12,7 @@ import (
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/cmdpolicy"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/composer"
 	tuiconv "github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/conversation"
-	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/mentionview"
-	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/slashview"
+	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/mentionexpand"
 )
 
 const keyboardDebugEnv = "PROTONMAN_DEBUG_KEYS"
@@ -150,7 +149,7 @@ func (m *bubbleModel) submit() tea.Cmd {
 		return m.dispatch(input.Text)
 	}
 	if !m.isCommandLine(input.Text) {
-		expanded, err := mentionview.ExpandMentions(input.Text, m.workDir)
+		expanded, err := mentionexpand.ExpandMentions(m.ctx, input.Text, m.workDir, m.readResolver)
 		if err != nil {
 			m.appendError(err.Error())
 			m.refreshViewport()
@@ -237,7 +236,7 @@ func (m *bubbleModel) dispatchInput(input tuiconv.QueuedInput) tea.Cmd {
 		if history := submissionHistoryText(input); history != "" {
 			m.panes.bottom.recordHistory(history)
 		}
-		spec, ok := slashview.LookupCommand(parsed.Name)
+		spec, ok := cmdpolicy.Lookup(parsed.Name)
 		if (ok && spec.EchoUser) || m.isSkillCommand(parsed.Name) {
 			m.appendUser(input.Text)
 		}

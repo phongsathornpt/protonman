@@ -1,10 +1,17 @@
 package agentui
 
 import (
-	"github.com/phongsathornpt/protonman/internal/adapter/out/config"
 	"github.com/phongsathornpt/protonman/internal/base/runtimepolicy"
 	"github.com/phongsathornpt/protonman/pkg/proton-sdk/domain"
 )
+
+// RuntimeDefaults holds initial agent runtime controls copied from configuration.
+type RuntimeDefaults struct {
+	MaxToolCalls     int
+	Profile          string
+	SubagentsEnabled bool
+	ReasoningEffort  domain.ReasoningEffort
+}
 
 // RuntimeState owns TUI-local agent controls across Bubble Tea program restarts.
 type RuntimeState struct {
@@ -14,13 +21,13 @@ type RuntimeState struct {
 	ReasoningEffort  domain.ReasoningEffort
 }
 
-func NewRuntimeState(cfg config.AgentConfig, configured bool) RuntimeState {
+func NewRuntimeState(defaults RuntimeDefaults, configured bool) RuntimeState {
 	state := RuntimeState{MaxToolCalls: runtimepolicy.TurnMaxToolCalls, SubagentsEnabled: true}
 	if configured {
-		state.MaxToolCalls = cfg.MaxToolCalls
-		state.Profile = cfg.Profile
-		state.SubagentsEnabled = cfg.SubagentsEnabled
-		state.ReasoningEffort = cfg.ReasoningEffort
+		state.MaxToolCalls = defaults.MaxToolCalls
+		state.Profile = defaults.Profile
+		state.SubagentsEnabled = defaults.SubagentsEnabled
+		state.ReasoningEffort = defaults.ReasoningEffort
 	}
 	return state
 }

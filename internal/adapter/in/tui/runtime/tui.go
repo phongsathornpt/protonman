@@ -31,6 +31,7 @@ type BubbleTeaUI struct {
 	questionBridge          *questionbridge.Bridge
 	agents                  app.Agents
 	workDir                 string
+	readResolver            ReadResolver
 	initialMessages         []model.Message
 	activeGoal              string
 	finalActiveGoal         string
