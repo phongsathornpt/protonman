@@ -45,9 +45,11 @@ func TestPermissionsPageRendersAndSavesDraft(t *testing.T) {
 				OutsideWorkspaceWrites: true,
 			},
 		},
-		OnSave: func(draft PermissionsDraft) error {
+		OnSave: func(draft PermissionsDraft, onDone func(error)) {
 			saved = append(saved, draft)
-			return nil
+			if onDone != nil {
+				onDone(nil)
+			}
 		},
 	}
 	var router input.Router
@@ -103,6 +105,10 @@ func TestPermissionsPageRendersAndSavesDraft(t *testing.T) {
 	if len(p.draft.ProtectedPaths) != 1 || p.draft.ProtectedPaths[0] != "**/*.pem" {
 		t.Fatalf("protected paths after remove = %#v", p.draft.ProtectedPaths)
 	}
+	render()
+	if _, stillPresent := p.ProtectedRemoveButtons[".env"]; stillPresent {
+		t.Fatal("removed protected path button was not pruned")
+	}
 
 	// Toggle approval switches.
 	p.switchButton("session_grants").Click()
@@ -116,8 +122,10 @@ func TestPermissionsPageRendersAndSavesDraft(t *testing.T) {
 		t.Fatal("Interactive review switch did not toggle off")
 	}
 
-	// Save passes the edited draft and clears dirty state.
+	// Save passes the edited draft, clears dirty state, records Saved status,
+	// and updates loadedFingerprint so stale parent snapshots do not overwrite it.
 	p.SaveButton.Click()
+	render()
 	render()
 	if len(saved) != 1 {
 		t.Fatalf("saved calls = %d, want 1", len(saved))
@@ -128,12 +136,23 @@ func TestPermissionsPageRendersAndSavesDraft(t *testing.T) {
 	if component.isDirty() {
 		t.Fatal("successful save should clear permissions dirty state")
 	}
+	if p.saveStatus != "Saved" {
+		t.Fatalf("saveStatus = %q, want Saved", p.saveStatus)
+	}
+	if p.loadedFingerprint != permissionsFingerprint(saved[0]) {
+		t.Fatal("loadedFingerprint was not updated after successful save")
+	}
+	// Re-rendering with the old Draft must keep the saved draft active.
+	render()
+	if p.draft.Mode != "plan" {
+		t.Fatalf("draft reverted to %q after save", p.draft.Mode)
+	}
 
 	// Make another change, then Cancel restores the last saved draft.
 	p.modeButton("ask").Click()
 	render()
-	if !component.isDirty() {
-		t.Fatal("mode change should mark permissions dirty")
+	if !component.isDirty() || p.saveStatus != "" {
+		t.Fatalf("mode change should mark dirty and clear Saved status: dirty=%v status=%q", component.isDirty(), p.saveStatus)
 	}
 	p.CancelButton.Click()
 	render()
@@ -153,7 +172,11 @@ func TestPermissionsPageRejectsUnknownToolAndShowsSaveError(t *testing.T) {
 			Mode: "ask", DefaultAction: "ask",
 			Approval: PermissionApprovalInput{SessionGrants: true, InteractiveReview: true, OutsideWorkspaceWrites: true},
 		},
-		OnSave: func(PermissionsDraft) error { return saveErr },
+		OnSave: func(_ PermissionsDraft, onDone func(error)) {
+			if onDone != nil {
+				onDone(saveErr)
+			}
+		},
 	}
 	var router input.Router
 	render := func() { component.LayoutPermissions(permissionsTestLayoutContext(&router, 900, 820), pageInput) }
@@ -178,8 +201,34 @@ func TestPermissionsPageRejectsUnknownToolAndShowsSaveError(t *testing.T) {
 	saveErr = assertError("permission save failed")
 	p.SaveButton.Click()
 	render()
+	render()
 	if p.localError != "permission save failed" {
 		t.Fatalf("local error = %q", p.localError)
+	}
+	// Editing dismisses a stale upstream error.
+	pageInput.Error = "stale backend error"
+	p.modeButton("plan").Click()
+	render()
+	if p.dismissedError != "stale backend error" {
+		t.Fatalf("dismissedError = %q, want stale backend error", p.dismissedError)
+	}
+	// Pending unadded input blocks silent-drop save.
+	p.NewPatternEditor.SetText("git push*")
+	p.SaveButton.Click()
+	render()
+	if p.localError == "" || !p.dirty {
+		t.Fatalf("pending input save should error and keep dirty: err=%q dirty=%v", p.localError, p.dirty)
+	}
+	p.NewPatternEditor.SetText("")
+	// Client-side protected path validation rejects ~/ and absolute paths.
+	p.ShowAddProtected = true
+	p.ProtectedEditor.SetText("~/.ssh/**")
+	if component.addProtectedPath() {
+		t.Fatal("addProtectedPath must reject ~/.ssh/**")
+	}
+	p.ProtectedEditor.SetText("/etc/passwd")
+	if component.addProtectedPath() {
+		t.Fatal("addProtectedPath must reject absolute paths")
 	}
 }
 
@@ -223,9 +272,11 @@ func TestPermissionsSaveButtonRespondsToPointerClick(t *testing.T) {
 			Mode: "ask", DefaultAction: "ask",
 			Approval: PermissionApprovalInput{SessionGrants: true, InteractiveReview: true, OutsideWorkspaceWrites: true},
 		},
-		OnSave: func(PermissionsDraft) error {
+		OnSave: func(_ PermissionsDraft, onDone func(error)) {
 			saved++
-			return nil
+			if onDone != nil {
+				onDone(nil)
+			}
 		},
 	}
 	var router input.Router
@@ -237,6 +288,9 @@ func TestPermissionsSaveButtonRespondsToPointerClick(t *testing.T) {
 		component.LayoutPermissions(gtx, pageInput)
 		router.Frame(gtx.Ops)
 	}
+	render()
+	// Make a change so Save permissions is enabled.
+	component.PermissionWidgets().modeButton("plan").Click()
 	render()
 	// Sweep full width/height with pointer move to find SaveButton's real hit box.
 	found := false
@@ -259,7 +313,7 @@ func TestPermissionsSaveButtonRespondsToPointerClick(t *testing.T) {
 	if !found {
 		t.Fatalf("Save permissions never hovered anywhere in (0..900, 0..820)")
 	}
-	if saved != 1 {
-		t.Fatalf("pointer click on Save permissions called OnSave %d times, want 1", saved)
+	if saved != 1 || component.permissions.saveStatus != "Saved" {
+		t.Fatalf("pointer click on Save permissions called OnSave %d times status=%q, want 1 and Saved", saved, component.permissions.saveStatus)
 	}
 }

@@ -48,4 +48,14 @@ func TestSavePermissionSettingsRequiresConnectedRuntime(t *testing.T) {
 	if ctrl.permissionSettings.Mode != "ask" {
 		t.Fatalf("default mode = %q, want ask", ctrl.permissionSettings.Mode)
 	}
+	done := make(chan error, 1)
+	ctrl.SavePermissionSettingsAsync(defaultPermissionSettingsSnapshot(), func(err error) {
+		done <- err
+	})
+	if err := <-done; err == nil {
+		t.Fatal("expected unavailable runtime error from async save")
+	}
+	if ctrl.permissionSettingsSaving {
+		t.Fatal("permissionSettingsSaving should remain false after failed async save")
+	}
 }

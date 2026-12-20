@@ -36,10 +36,12 @@ func TestPermissionSettingsViewRendersAndSavesThroughBindings(t *testing.T) {
 	var refreshes int
 	var saved *controller.PermissionSettingsSnapshot
 	view.bind.RefreshPermissionSettings = func() { refreshes++ }
-	view.bind.SavePermissionSettings = func(settings controller.PermissionSettingsSnapshot) error {
+	view.bind.SavePermissionSettings = func(settings controller.PermissionSettingsSnapshot, onDone func(error)) {
 		copied := settings
 		saved = &copied
-		return nil
+		if onDone != nil {
+			onDone(nil)
+		}
 	}
 	view.openSettingsModal()
 	if refreshes != 1 {
@@ -67,6 +69,7 @@ func TestPermissionSettingsViewRendersAndSavesThroughBindings(t *testing.T) {
 	}
 	widgets.SaveButton.Click()
 	render()
+	render()
 	if saved == nil {
 		t.Fatal("Save permissions did not call SavePermissionSettings binding")
 	}
@@ -81,8 +84,10 @@ func TestPermissionSettingsViewRendersAndSavesThroughBindings(t *testing.T) {
 func TestPermissionSettingsViewSurfacesBindingError(t *testing.T) {
 	view := New(NewTheme("mocha"), Bindings{})
 	snapshot := permissionsTestSnapshot(t)
-	view.bind.SavePermissionSettings = func(controller.PermissionSettingsSnapshot) error {
-		return errors.New("runtime rejected permissions")
+	view.bind.SavePermissionSettings = func(_ controller.PermissionSettingsSnapshot, onDone func(error)) {
+		if onDone != nil {
+			onDone(errors.New("runtime rejected permissions"))
+		}
 	}
 	view.openSettingsModal()
 	view.settingsComponent.SetActiveTab(settingscomponent.PermissionsTab)
@@ -98,6 +103,7 @@ func TestPermissionSettingsViewSurfacesBindingError(t *testing.T) {
 	widgets.ModeButtons["always-approve"].Click()
 	render()
 	widgets.SaveButton.Click()
+	render()
 	render()
 	if !view.settingsComponent.Dirty() {
 		t.Fatal("failed save should keep the permissions draft dirty")

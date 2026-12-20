@@ -91,6 +91,7 @@ type Snapshot struct {
 	ProjectSettingsError     string
 	PermissionSettings       PermissionSettingsSnapshot
 	PermissionSettingsLoaded bool
+	PermissionSettingsSaving bool
 	PermissionSettingsError  string
 	SSHConnections           []SSHConnectionSnapshot
 	Terminals                []app.TerminalSnapshot
@@ -146,6 +147,7 @@ type controller struct {
 	projectSettingsSaveMu    sync.Mutex
 	permissionSettings       PermissionSettingsSnapshot
 	permissionSettingsLoaded bool
+	permissionSettingsSaving bool
 	permissionSettingsError  string
 	sshConnections           *app.SSHConnections
 	rightBarStates           map[string]app.DesktopRightBarState
@@ -739,6 +741,7 @@ func (c *controller) Snapshot() Snapshot {
 		ProjectSettingsError:     c.projectSettingsError,
 		PermissionSettings:       clonePermissionSettingsSnapshot(c.permissionSettings),
 		PermissionSettingsLoaded: c.permissionSettingsLoaded,
+		PermissionSettingsSaving: c.permissionSettingsSaving,
 		PermissionSettingsError:  c.permissionSettingsError,
 		SSHConnections:           c.sshConnectionSnapshotsLocked(),
 		TerminalError:            c.terminalError,

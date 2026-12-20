@@ -56,7 +56,7 @@ type Bindings struct {
 	SaveRightBarState          func(agentID, sessionID string, state app.DesktopRightBarState)
 	SaveProjectSettings        func(app.ProjectWorkspaceSettings) error
 	RefreshProjectAvailability func()
-	SavePermissionSettings     func(controller.PermissionSettingsSnapshot) error
+	SavePermissionSettings     func(controller.PermissionSettingsSnapshot, func(error))
 	RefreshPermissionSettings  func()
 	StartTerminal              func()
 	WriteTerminal              func(id string, data []byte)
@@ -184,7 +184,11 @@ func (b Bindings) withDefaults() Bindings {
 		b.RefreshProjectAvailability = func() {}
 	}
 	if b.SavePermissionSettings == nil {
-		b.SavePermissionSettings = func(controller.PermissionSettingsSnapshot) error { return nil }
+		b.SavePermissionSettings = func(_ controller.PermissionSettingsSnapshot, onDone func(error)) {
+			if onDone != nil {
+				onDone(nil)
+			}
+		}
 	}
 	if b.RefreshPermissionSettings == nil {
 		b.RefreshPermissionSettings = func() {}

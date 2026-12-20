@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"path/filepath"
 	"strings"
 	"unicode"
 
@@ -43,11 +44,19 @@ type PermissionsDraft struct {
 	Approval       PermissionApprovalInput
 }
 
+type permissionSaveResult struct {
+	seq   uint64
+	draft PermissionsDraft
+	err   error
+}
+
 type PermissionsInput struct {
-	Chrome Chrome
-	Draft  PermissionsDraft
-	Error  string
-	OnSave func(PermissionsDraft) error
+	Chrome  Chrome
+	Draft   PermissionsDraft
+	Error   string
+	Saving  bool
+	Loading bool
+	OnSave  func(PermissionsDraft, func(error))
 }
 
 type PermissionWidgets struct {
@@ -71,10 +80,17 @@ type PermissionWidgets struct {
 	ShowAddProtected       bool
 	loaded                 bool
 	loadedFingerprint      string
+	inputFingerprint       string
 	loadedDraft            PermissionsDraft
 	draft                  PermissionsDraft
 	dirty                  bool
 	localError             string
+	lastInputError         string
+	dismissedError         string
+	saveStatus             string
+	saveSeq                uint64
+	savePending            bool
+	saveResult             chan permissionSaveResult
 }
 
 func newPermissionWidgets() PermissionWidgets {
@@ -196,33 +212,115 @@ func (c *Component) PermissionWidgets() *PermissionWidgets { return &c.permissio
 
 func (c *Component) permissionsDirty() bool { return c != nil && c.permissions.dirty }
 
+func (w *PermissionWidgets) hasPendingInput() bool {
+	if strings.TrimSpace(w.NewPatternEditor.Text()) != "" {
+		return true
+	}
+	return w.ShowAddProtected && strings.TrimSpace(w.ProtectedEditor.Text()) != ""
+}
+
+func (w *PermissionWidgets) markDirty() {
+	w.dirty = true
+	w.localError = ""
+	w.saveStatus = ""
+	w.dismissedError = w.lastInputError
+}
+
 func (c *Component) discardPermissionsDraft() {
 	p := &c.permissions
 	if !p.loaded {
 		p.dirty = false
 		p.localError = ""
+		p.saveStatus = ""
+		p.dismissedError = p.lastInputError
 		return
 	}
 	p.draft = clonePermissionsDraft(p.loadedDraft)
 	p.dirty = false
 	p.localError = ""
+	p.saveStatus = ""
+	p.dismissedError = p.lastInputError
 	p.ShowAddProtected = false
 	p.ProtectedEditor.SetText("")
+	p.NewPatternEditor.SetText("")
+	p.NewToolEditor.SetText("bash")
+	p.NewTool = "bash"
+	p.NewAction = "allow"
+}
+
+func (c *Component) submitPermissionSave(input PermissionsInput) {
+	p := &c.permissions
+	if input.OnSave == nil || p.savePending || input.Saving {
+		return
+	}
+	if p.hasPendingInput() {
+		p.localError = "Add or clear the pending rule or protected path before saving."
+		p.saveStatus = ""
+		return
+	}
+	draft := clonePermissionsDraft(p.draft)
+	p.saveSeq++
+	seq := p.saveSeq
+	result := make(chan permissionSaveResult, 1)
+	p.saveResult = result
+	p.savePending = true
+	p.saveStatus = ""
+	p.localError = ""
+	p.dismissedError = p.lastInputError
+	input.OnSave(draft, func(err error) {
+		select {
+		case result <- permissionSaveResult{seq: seq, draft: draft, err: err}:
+		default:
+		}
+	})
+}
+
+func (c *Component) drainPermissionSaveResult() {
+	p := &c.permissions
+	if !p.savePending || p.saveResult == nil {
+		return
+	}
+	select {
+	case res := <-p.saveResult:
+		if res.seq != p.saveSeq {
+			return
+		}
+		p.savePending = false
+		p.saveResult = nil
+		if res.err != nil {
+			p.saveStatus = ""
+			p.localError = res.err.Error()
+			return
+		}
+		p.saveStatus = "Saved"
+		p.localError = ""
+		p.dirty = false
+		p.loadedDraft = clonePermissionsDraft(res.draft)
+		p.loadedFingerprint = permissionsFingerprint(res.draft)
+		p.dismissedError = p.lastInputError
+	default:
+	}
 }
 
 // LayoutPermissions renders the dedicated permission settings page. It owns a
-// local draft and calls input.OnSave only when the user saves.
+// local draft and calls input.OnSave asynchronously when the user saves.
 func (c *Component) LayoutPermissions(gtx layout.Context, input PermissionsInput) layout.Dimensions {
 	if c == nil {
 		return layout.Dimensions{}
 	}
 	gtx = fillSettingsConstraints(gtx)
 	p := &c.permissions
+	p.lastInputError = strings.TrimSpace(input.Error)
+	if p.dismissedError != "" && p.lastInputError != p.dismissedError {
+		p.dismissedError = ""
+	}
+	c.drainPermissionSaveResult()
 	fingerprint := permissionsFingerprint(input.Draft)
-	if !p.loaded || (p.loadedFingerprint != fingerprint && !p.dirty) {
+	if !p.loaded || (p.inputFingerprint != fingerprint && !p.dirty && !p.savePending) {
 		p.draft = clonePermissionsDraft(input.Draft)
 		p.loadedDraft = clonePermissionsDraft(input.Draft)
 		p.loadedFingerprint = fingerprint
+		p.inputFingerprint = fingerprint
 		p.loaded = true
 		p.dirty = false
 		p.localError = ""
@@ -297,8 +395,7 @@ func (c *Component) layoutPermissionModes(gtx layout.Context, chrome Chrome) lay
 					btn := p.modeButton(mode.mode)
 					if btn.Clicked(gtx) {
 						p.draft.Mode = mode.mode
-						p.dirty = true
-						p.localError = ""
+						p.markDirty()
 					}
 					selected := strings.EqualFold(p.draft.Mode, mode.mode) || mode.mode == "plan" && strings.EqualFold(p.draft.Mode, "deny")
 					background := chrome.Colors.SurfaceContainer
@@ -500,14 +597,17 @@ func (c *Component) layoutPermissionRules(gtx layout.Context, chrome Chrome) lay
 									})
 								}),
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return chrome.Label(gtx, "all scopes", unit.Sp(11), font.Normal, chrome.Colors.OnSurfaceVariant, 1)
+									scopeLabel := "all scopes"
+									if strings.EqualFold(strings.TrimSpace(rule.PatternMode), "domain") {
+										scopeLabel = "domain"
+									}
+									return chrome.Label(gtx, scopeLabel, unit.Sp(11), font.Normal, chrome.Colors.OnSurfaceVariant, 1)
 								}),
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 									btn := p.ruleRemoveButton(key)
 									if btn.Clicked(gtx) {
 										p.draft.Rules = append(p.draft.Rules[:index], p.draft.Rules[index+1:]...)
-										p.dirty = true
-										p.localError = ""
+										p.markDirty()
 									}
 									return uikit.Inset{Left: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 										return layoutSettingsIconButton(gtx, chrome, btn, uikit.IconTrash, unit.Dp(24), "Remove permission rule", true)
@@ -687,8 +787,7 @@ func (c *Component) addPermissionRule() {
 	p.NewToolEditor.SetText("bash")
 	p.NewTool = "bash"
 	p.NewAction = "allow"
-	p.dirty = true
-	p.localError = ""
+	p.markDirty()
 }
 
 func validPermissionTool(tool string) bool {
@@ -765,8 +864,7 @@ func (c *Component) layoutWorkspaceBoundariesCard(gtx layout.Context, chrome Chr
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return c.layoutPermissionSwitchRow(gtx, chrome, "Session grants", "Allow reuse only for normal-risk, read-only calls with matching semantics.", "session_grants", p.draft.Approval.SessionGrants, func(next bool) {
 						p.draft.Approval.SessionGrants = next
-						p.dirty = true
-						p.localError = ""
+						p.markDirty()
 					})
 				}),
 			)
@@ -777,43 +875,82 @@ func (c *Component) layoutWorkspaceBoundariesCard(gtx layout.Context, chrome Chr
 func (c *Component) layoutProtectedPathChips(gtx layout.Context, chrome Chrome) layout.Dimensions {
 	p := &c.permissions
 	if len(p.draft.ProtectedPaths) == 0 {
+		clear(p.ProtectedRemoveButtons)
 		return chrome.Label(gtx, "No protected paths configured.", unit.Sp(11), font.Normal, chrome.Colors.OnSurfaceVariant, 1)
 	}
-	children := make([]layout.FlexChild, 0, len(p.draft.ProtectedPaths))
+	maxWidth := gtx.Constraints.Max.X
+	live := make(map[string]struct{}, len(p.draft.ProtectedPaths))
+	type measuredChip struct {
+		call op.CallOp
+		dims layout.Dimensions
+	}
+	rows := make([]layout.FlexChild, 0, 2)
+	rowChips := make([]layout.FlexChild, 0, len(p.draft.ProtectedPaths))
+	rowWidth := 0
+	flushRow := func() {
+		if len(rowChips) == 0 {
+			return
+		}
+		chips := append([]layout.FlexChild(nil), rowChips...)
+		rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Horizontal}.Layout(gtx, chips...)
+		}))
+		rowChips = rowChips[:0]
+		rowWidth = 0
+	}
+	removeIndex := -1
 	for index := range p.draft.ProtectedPaths {
-		index := index
 		path := p.draft.ProtectedPaths[index]
-		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			btn := p.protectedRemoveButton(path)
-			if btn.Clicked(gtx) {
-				p.draft.ProtectedPaths = append(p.draft.ProtectedPaths[:index], p.draft.ProtectedPaths[index+1:]...)
-				p.dirty = true
-				p.localError = ""
-			}
-			return uikit.Inset{Right: 5, Bottom: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return btn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return chrome.BorderSurface(gtx, uikit.ShapeFull, chrome.Colors.SurfaceContainerHigh, uikit.WithAlpha(chrome.Colors.OutlineVariant, 0.7), 1, func(gtx layout.Context) layout.Dimensions {
-						return uikit.Inset{Top: 3, Bottom: 3, Left: 8, Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return monoPermissionLabel(gtx, chrome, path, unit.Sp(10), chrome.Colors.OnSurfaceVariant, 1)
-								}),
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									if chrome.ActionIcon == nil {
-										return layout.Dimensions{}
-									}
-									return uikit.Inset{Left: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-										return chrome.ActionIcon(gtx, uikit.IconClose, 9, chrome.Colors.OnSurfaceVariant)
-									})
-								}),
-							)
-						})
+		live[path] = struct{}{}
+		btn := p.protectedRemoveButton(path)
+		if removeIndex < 0 && btn.Clicked(gtx) {
+			removeIndex = index
+		}
+		chipGtx := gtx
+		chipGtx.Constraints.Min = image.Point{}
+		macro := op.Record(chipGtx.Ops)
+		dims := uikit.Inset{Right: 5, Bottom: 4}.Layout(chipGtx, func(gtx layout.Context) layout.Dimensions {
+			return btn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return chrome.BorderSurface(gtx, uikit.ShapeFull, chrome.Colors.SurfaceContainerHigh, uikit.WithAlpha(chrome.Colors.OutlineVariant, 0.7), 1, func(gtx layout.Context) layout.Dimensions {
+					return uikit.Inset{Top: 3, Bottom: 3, Left: 8, Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return monoPermissionLabel(gtx, chrome, path, unit.Sp(10), chrome.Colors.OnSurfaceVariant, 1)
+							}),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								if chrome.ActionIcon == nil {
+									return layout.Dimensions{}
+								}
+								return uikit.Inset{Left: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+									return chrome.ActionIcon(gtx, uikit.IconClose, 9, chrome.Colors.OnSurfaceVariant)
+								})
+							}),
+						)
 					})
 				})
 			})
+		})
+		chip := measuredChip{call: macro.Stop(), dims: dims}
+		if maxWidth > 0 && rowWidth > 0 && rowWidth+chip.dims.Size.X > maxWidth {
+			flushRow()
+		}
+		rowWidth += chip.dims.Size.X
+		rowChips = append(rowChips, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			chip.call.Add(gtx.Ops)
+			return chip.dims
 		}))
 	}
-	return layout.Flex{Axis: layout.Horizontal}.Layout(gtx, children...)
+	flushRow()
+	if removeIndex >= 0 {
+		p.draft.ProtectedPaths = append(p.draft.ProtectedPaths[:removeIndex], p.draft.ProtectedPaths[removeIndex+1:]...)
+		p.markDirty()
+	}
+	for key := range p.ProtectedRemoveButtons {
+		if _, ok := live[key]; !ok {
+			delete(p.ProtectedRemoveButtons, key)
+		}
+	}
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
 }
 
 func (c *Component) layoutProtectedPathEditor(gtx layout.Context, chrome Chrome) layout.Dimensions {
@@ -850,6 +987,10 @@ func (c *Component) addProtectedPath() bool {
 		p.localError = "Protected path is required"
 		return false
 	}
+	if path == "~" || strings.HasPrefix(path, "~/") || filepath.IsAbs(path) {
+		p.localError = "Protected paths must be workspace-relative (e.g. .env or secrets/**)"
+		return false
+	}
 	for _, existing := range p.draft.ProtectedPaths {
 		if existing == path {
 			p.localError = "Protected path already exists"
@@ -857,8 +998,7 @@ func (c *Component) addProtectedPath() bool {
 		}
 	}
 	p.draft.ProtectedPaths = append(p.draft.ProtectedPaths, path)
-	p.dirty = true
-	p.localError = ""
+	p.markDirty()
 	return true
 }
 
@@ -872,16 +1012,14 @@ func (c *Component) layoutApprovalBehaviorCard(gtx layout.Context, chrome Chrome
 		*children = append(*children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return c.layoutPermissionSwitchRow(gtx, chrome, "Interactive review", "Show permission requests inline and in the cross-session inbox.", "interactive_review", p.draft.Approval.InteractiveReview, func(next bool) {
 				p.draft.Approval.InteractiveReview = next
-				p.dirty = true
-				p.localError = ""
+				p.markDirty()
 			})
 		}))
 		*children = append(*children, layout.Rigid(func(gtx layout.Context) layout.Dimensions { return layoutSettingsCardDivider(gtx, chrome) }))
 		*children = append(*children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return c.layoutPermissionSwitchRow(gtx, chrome, "Outside workspace writes", "Always ask before creating or editing files outside the project folders.", "outside_workspace_writes", p.draft.Approval.OutsideWorkspaceWrites, func(next bool) {
 				p.draft.Approval.OutsideWorkspaceWrites = next
-				p.dirty = true
-				p.localError = ""
+				p.markDirty()
 			})
 		}))
 	})
@@ -980,9 +1118,24 @@ func permissionSwitch(gtx layout.Context, chrome Chrome, btn *widget.Clickable, 
 
 func (c *Component) layoutPermissionsFooter(gtx layout.Context, chrome Chrome, input PermissionsInput) layout.Dimensions {
 	p := &c.permissions
+	saving := p.savePending || input.Saving
+	hasPending := p.hasPendingInput()
+	canSave := (p.dirty || hasPending) && !saving
+	canCancel := (p.dirty || hasPending) && !saving
+
 	errorText := strings.TrimSpace(p.localError)
 	if errorText == "" {
-		errorText = strings.TrimSpace(input.Error)
+		rawInputErr := strings.TrimSpace(input.Error)
+		if rawInputErr != "" && rawInputErr != p.dismissedError {
+			errorText = rawInputErr
+		}
+	}
+	saveLabel := "Save permissions"
+	switch {
+	case saving:
+		saveLabel = "Saving…"
+	case !p.dirty && !hasPending && p.saveStatus == "Saved":
+		saveLabel = "Saved"
 	}
 	children := []layout.FlexChild{
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -999,40 +1152,73 @@ func (c *Component) layoutPermissionsFooter(gtx layout.Context, chrome Chrome, i
 						}
 						return chrome.ActionIcon(gtx, uikit.IconWarning, 12, chrome.Colors.OnErrorContainer)
 					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 						return uikit.Inset{Left: 5}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return chrome.Label(gtx, errorText, uikit.TextLabelSmall, font.Normal, chrome.Colors.OnErrorContainer, 2)
+							return chrome.Label(gtx, errorText, uikit.TextLabelSmall, font.Normal, chrome.Colors.OnErrorContainer, 4)
 						})
 					}),
 				)
 			})
 		}))
 	}
+	status := func(gtx layout.Context) layout.Dimensions {
+		switch {
+		case saving:
+			return chrome.Label(gtx, "Saving permission settings…", unit.Sp(11), font.Medium, chrome.Colors.OnSurfaceVariant, 2)
+		case p.dirty || hasPending:
+			text := "Unsaved changes · Changes apply to new tool calls."
+			if !p.dirty && hasPending {
+				text = "Pending input not yet added to the list."
+			}
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					if chrome.ActionIcon == nil {
+						return layout.Dimensions{}
+					}
+					return chrome.ActionIcon(gtx, uikit.IconWarning, 12, chrome.Colors.OnWarningContainer)
+				}),
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					return uikit.Inset{Left: 5}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return chrome.Label(gtx, text, unit.Sp(11), font.Medium, chrome.Colors.OnWarningContainer, 2)
+					})
+				}),
+			)
+		case p.saveStatus == "Saved":
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					if chrome.ActionIcon == nil {
+						return layout.Dimensions{}
+					}
+					return chrome.ActionIcon(gtx, uikit.IconCheck, 12, chrome.Colors.OnSuccessContainer)
+				}),
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					return uikit.Inset{Left: 5}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return chrome.Label(gtx, "Saved · Changes apply to new tool calls.", unit.Sp(11), font.Medium, chrome.Colors.OnSuccessContainer, 2)
+					})
+				}),
+			)
+		case input.Loading:
+			return chrome.Label(gtx, "Loading permission settings…", unit.Sp(11), font.Normal, chrome.Colors.OnSurfaceVariant, 2)
+		default:
+			return chrome.Label(gtx, "Changes apply to new tool calls. Active requests keep their original decision options.", unit.Sp(11), font.Normal, chrome.Colors.OnSurfaceVariant, 2)
+		}
+	}
 	children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 		return uikit.Inset{Top: 9, Bottom: 9, Left: 20, Right: 16}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Min.X = gtx.Constraints.Max.X
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					return chrome.Label(gtx, "Changes apply to new tool calls. Active requests keep their original decision options.", unit.Sp(11), font.Normal, chrome.Colors.OnSurfaceVariant, 1)
+					return uikit.Inset{Right: 10}.Layout(gtx, status)
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layoutSettingsActionButton(gtx, chrome, &p.CancelButton, "Cancel", true, 30, settingsActionGhost, func() {
+					return layoutSettingsActionButton(gtx, chrome, &p.CancelButton, "Cancel", canCancel, 30, settingsActionGhost, func() {
 						c.discardPermissionsDraft()
 					})
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return uikit.Inset{Left: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return layoutSettingsActionButton(gtx, chrome, &p.SaveButton, "Save permissions", true, 30, settingsActionPrimary, func() {
-							if input.OnSave == nil {
-								return
-							}
-							draft := clonePermissionsDraft(p.draft)
-							if err := input.OnSave(draft); err != nil {
-								p.localError = err.Error()
-								return
-							}
-							p.localError = ""
-							p.dirty = false
-							p.loadedDraft = clonePermissionsDraft(draft)
+						return layoutSettingsActionButton(gtx, chrome, &p.SaveButton, saveLabel, canSave, 30, settingsActionPrimary, func() {
+							c.submitPermissionSave(input)
 						})
 					})
 				}),
