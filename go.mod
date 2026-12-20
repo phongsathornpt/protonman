@@ -48,5 +48,5 @@ require (
 )
 
 // External desktop drag-and-drop support is implemented inside the Gio
-// backend fork; see third_party/gioui/PATCHES.md.
-replace gioui.org => ./third_party/gioui
+// backend fork; see pkg/gioui/PATCHES.md.
+replace gioui.org => ./pkg/gioui
