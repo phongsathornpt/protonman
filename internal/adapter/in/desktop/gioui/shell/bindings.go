@@ -5,6 +5,7 @@ package shell
 import (
 	"github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/controller"
 	"github.com/phongsathornpt/protonman/internal/app"
+	"github.com/phongsathornpt/protonman/internal/core/sshconnection"
 	desktopstate "github.com/phongsathornpt/protonman/internal/feature/desktop"
 )
 
@@ -22,43 +23,55 @@ type WindowBindings struct {
 // unbound action a compile error at wiring time rather than a nil call at click
 // time.
 type Bindings struct {
-	Window                   WindowBindings
-	SetTheme                 func(string)
-	SelectSession            func(string, string)
-	SelectProject            func(string)
-	NewSession               func()
-	DeleteSession            func(string, string)
-	RenameSession            func(string, string, string)
-	TogglePinSession         func(string, string)
-	ToggleSkill              func(string, string)
-	SetFilterMode            func(string)
-	RefreshSessions          func()
-	SendPrompt               func(controller.ExpandedPrompt) string
-	CancelPrompt             func()
-	ResolvePermission        func(string, string)
-	ResolveQuestion          func(string, desktopstate.QuestionResponse)
-	SetRuntimeModel          func(string, string)
-	SetRuntimeReasoning      func(string)
-	SetRuntimeLow            func(string)
-	SetRuntimePermissionMode func(string)
-	RefreshRuntime           func()
-	SaveMCPIntegration       func(string, string, string, string)
-	RemoveMCPIntegration     func(string)
-	ReconnectMCP             func()
-	SaveProvider             func(controller.ProvidersSaveParams, func(error))
-	DeleteProvider           func(string, func(error))
-	FetchProviderModels      func(string, string, string, string, func([]string, error))
-	RefreshProviders         func()
-	Authenticate             func(string)
-	Logout                   func()
-	RefreshAuthStatus        func()
-	SaveRightBarState        func(agentID, sessionID string, state app.DesktopRightBarState)
-	StartTerminal            func()
-	WriteTerminal            func(id string, data []byte)
-	ResizeTerminal           func(id string, cols, rows int)
-	KillTerminal             func(id string)
-	ClearTerminal            func(id string)
-	CloseTerminal            func(id string)
+	Window                     WindowBindings
+	SetTheme                   func(string)
+	SelectSession              func(string, string)
+	SelectProject              func(string)
+	NewSession                 func()
+	DeleteSession              func(string, string)
+	RenameSession              func(string, string, string)
+	TogglePinSession           func(string, string)
+	ToggleSkill                func(string, string)
+	SetFilterMode              func(string)
+	RefreshSessions            func()
+	SendPrompt                 func(controller.ExpandedPrompt) string
+	CancelPrompt               func()
+	ResolvePermission          func(string, string)
+	ResolveQuestion            func(string, desktopstate.QuestionResponse)
+	SetRuntimeModel            func(string, string)
+	SetRuntimeReasoning        func(string)
+	SetRuntimeLow              func(string)
+	SetRuntimePermissionMode   func(string)
+	RefreshRuntime             func()
+	SaveMCPIntegration         func(string, string, string, string)
+	RemoveMCPIntegration       func(string)
+	ReconnectMCP               func()
+	SaveProvider               func(controller.ProvidersSaveParams, func(error))
+	DeleteProvider             func(string, func(error))
+	FetchProviderModels        func(string, string, string, string, func([]string, error))
+	RefreshProviders           func()
+	Authenticate               func(string)
+	Logout                     func()
+	RefreshAuthStatus          func()
+	SaveRightBarState          func(agentID, sessionID string, state app.DesktopRightBarState)
+	SaveProjectSettings        func(app.ProjectWorkspaceSettings) error
+	RefreshProjectAvailability func()
+	SavePermissionSettings     func(controller.PermissionSettingsSnapshot) error
+	RefreshPermissionSettings  func()
+	StartTerminal              func()
+	WriteTerminal              func(id string, data []byte)
+	ResizeTerminal             func(id string, cols, rows int)
+	KillTerminal               func(id string)
+	ClearTerminal              func(id string)
+	CloseTerminal              func(id string)
+	OpenSSHConnect             func()
+	SaveSSHConnection          func(sshconnection.Profile) (sshconnection.Profile, error)
+	DeleteSSHConnection        func(id string) error
+	TestSSHConnection          func(id, password, passphrase string) error
+	ConnectSSH                 func(id, password, passphrase string) error
+	DisconnectSSH              func(id string) error
+	OpenSSHRemoteSession       func(id string) error
+	BrowsePrivateKey           func() (string, error)
 }
 
 // withDefaults returns a copy of the bindings with every unset action replaced
@@ -164,6 +177,18 @@ func (b Bindings) withDefaults() Bindings {
 	if b.SaveRightBarState == nil {
 		b.SaveRightBarState = func(string, string, app.DesktopRightBarState) {}
 	}
+	if b.SaveProjectSettings == nil {
+		b.SaveProjectSettings = func(app.ProjectWorkspaceSettings) error { return nil }
+	}
+	if b.RefreshProjectAvailability == nil {
+		b.RefreshProjectAvailability = func() {}
+	}
+	if b.SavePermissionSettings == nil {
+		b.SavePermissionSettings = func(controller.PermissionSettingsSnapshot) error { return nil }
+	}
+	if b.RefreshPermissionSettings == nil {
+		b.RefreshPermissionSettings = func() {}
+	}
 	if b.StartTerminal == nil {
 		b.StartTerminal = func() {}
 	}
@@ -181,6 +206,32 @@ func (b Bindings) withDefaults() Bindings {
 	}
 	if b.CloseTerminal == nil {
 		b.CloseTerminal = func(string) {}
+	}
+	if b.OpenSSHConnect == nil {
+		b.OpenSSHConnect = func() {}
+	}
+	if b.SaveSSHConnection == nil {
+		b.SaveSSHConnection = func(profile sshconnection.Profile) (sshconnection.Profile, error) {
+			return profile, nil
+		}
+	}
+	if b.DeleteSSHConnection == nil {
+		b.DeleteSSHConnection = func(string) error { return nil }
+	}
+	if b.TestSSHConnection == nil {
+		b.TestSSHConnection = func(string, string, string) error { return nil }
+	}
+	if b.ConnectSSH == nil {
+		b.ConnectSSH = func(string, string, string) error { return nil }
+	}
+	if b.DisconnectSSH == nil {
+		b.DisconnectSSH = func(string) error { return nil }
+	}
+	if b.OpenSSHRemoteSession == nil {
+		b.OpenSSHRemoteSession = func(string) error { return nil }
+	}
+	if b.BrowsePrivateKey == nil {
+		b.BrowsePrivateKey = defaultBrowsePrivateKey
 	}
 	return b
 }

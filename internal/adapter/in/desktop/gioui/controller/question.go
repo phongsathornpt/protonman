@@ -119,7 +119,7 @@ func (c *controller) handleElicitationRequestFrom(source *acpclient.Client, ctx 
 			c.mu.Lock()
 			agentID := ProtonmanAgentID
 			if source != nil {
-				currentAgentID := protonAgentIDForClient(c.client, source)
+				currentAgentID := c.agentIDForClientLocked(source)
 				if currentAgentID == "" {
 					c.mu.Unlock()
 					return nil, errors.New("ACP client changed before elicitation request")
@@ -299,13 +299,17 @@ func (c *controller) promptQuestionsInternal(agentID string, source *acpclient.C
 
 	waiter := make(chan desktopstate.QuestionResponse, 1)
 	c.mu.Lock()
-	if source != nil && !c.isCurrentClient(source) {
-		c.mu.Unlock()
-		return desktopstate.QuestionResponse{}, errors.New("ACP client changed before question request")
+	if source != nil {
+		currentAgentID := c.agentIDForClientLocked(source)
+		if currentAgentID == "" {
+			c.mu.Unlock()
+			return desktopstate.QuestionResponse{}, errors.New("ACP client changed before question request")
+		}
+		agentID = currentAgentID
 	}
 	item.AgentID = agentID
 	item.RequestID = SessionRefStorageKey(desktopstate.SessionRef{AgentID: agentID, SessionID: item.RequestID})
-	session, sessionExists := SessionByID(c.state, sessionID)
+	session, sessionExists := SessionByID(c.state, sessionID, agentID)
 	if !sessionExists {
 		c.mu.Unlock()
 		return desktopstate.QuestionResponse{}, errors.New("question request references an unknown session")
@@ -365,7 +369,7 @@ func (c *controller) finishQuestion(requestID, sessionID string, waiter chan des
 	}
 	delete(c.questionWait, requestID)
 	resolveAgent := question.AgentID
-	if sess, ok := SessionByID(c.state, sessionID); ok {
+	if sess, ok := SessionByID(c.state, sessionID, question.AgentID); ok {
 		resolveAgent = sess.AgentID
 	}
 	desktopstate.Apply(&c.state, desktopstate.Event{

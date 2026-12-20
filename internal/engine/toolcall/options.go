@@ -62,6 +62,15 @@ func WithObserver(observer Observer) Option {
 	}
 }
 
+// WithSessionGrantsEnabled controls whether session-scoped grants may be
+// remembered and reused. The default is enabled for behavior compatibility.
+func WithSessionGrantsEnabled(enabled bool) Option {
+	return func(service *Service) error {
+		service.sessionGrantsEnabled = enabled
+		return nil
+	}
+}
+
 // WithPrompt sets the interactive resolver used by ask and auto modes.
 func WithPrompt(prompt PermissionPrompt) Option {
 	return func(service *Service) error {

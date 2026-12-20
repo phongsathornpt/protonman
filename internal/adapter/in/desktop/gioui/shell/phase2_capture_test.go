@@ -1,0 +1,226 @@
+//go:build desktop || desktop_gio
+
+package shell
+
+import (
+	"image"
+	"image/color"
+	"image/png"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"gioui.org/gpu/headless"
+	"gioui.org/io/input"
+	"gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/unit"
+
+	settingscomponent "github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/component/settings"
+	"github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/controller"
+	"github.com/phongsathornpt/protonman/internal/core/sshconnection"
+	desktopstate "github.com/phongsathornpt/protonman/internal/feature/desktop"
+)
+
+func phase2CaptureSnapshot() controller.Snapshot {
+	return controller.Snapshot{
+		Connection: controller.ConnectionConnected, Status: "Connected", HistoryState: controller.HistoryStateLoaded, Revision: 1,
+		State: desktopstate.State{
+			ActiveProjectID: "workspace-design-review", ActiveSessionID: "session", ActiveAgentID: controller.ProtonmanAgentID,
+			Projects: []desktopstate.ProjectState{{
+				ID: "workspace-design-review", Name: "design-review", WorkspaceKey: "workspace-7f9c2a",
+				Folders: []desktopstate.ProjectFolder{
+					{Path: "/workspaces/design-review", Primary: true, Label: "Workspace", Description: "ACP cwd · project root", Available: true},
+					{Path: "/workspaces/design-review/frontend", Label: "Frontend", Description: "Web client", Available: true},
+					{Path: "/workspaces/design-review/backend", Label: "Backend", Description: "API service", Available: true},
+				},
+			}},
+			Sessions: []desktopstate.SessionState{{
+				ID: "session", ProjectID: "workspace-design-review", AgentID: controller.ProtonmanAgentID,
+				Title: "Debug staging frontend", Workspace: "/workspaces/design-review", WorkspaceName: "design-review",
+				Status: desktopstate.TaskCompleted, LastActivityAt: time.Unix(400, 0),
+				Runtime: desktopstate.RuntimeSettingsState{Provider: "protonman", Model: "coding-model", Reasoning: "high", LowConcurrency: "auto"},
+				Timeline: []desktopstate.TimelineItem{
+					{ID: "u1", Kind: desktopstate.TimelineUser, Text: "Compare these screenshots and refine the desktop experience."},
+					{ID: "a1", Kind: desktopstate.TimelineAssistant, Text: "I checked the staging workspace and captured both themes for comparison."},
+				},
+			}},
+		},
+		PermissionSettings: controller.PermissionSettingsSnapshot{
+			Mode: "ask", DefaultAction: "ask",
+			Rules: []controller.PermissionRuleSnapshot{
+				{Action: "deny", Tool: "bash", Pattern: "rm -rf*"},
+				{Action: "ask", Tool: "bash", Pattern: "git push*"},
+				{Action: "allow", Tool: "read", Pattern: "**/*.md"},
+			},
+			ProtectedPaths: []string{".git/**", "~/.ssh/**", "*.pem"},
+			Approval: controller.PermissionApprovalSnapshot{
+				SessionGrants: true, InteractiveReview: true, OutsideWorkspaceWrites: true,
+			},
+		},
+		PermissionSettingsLoaded: true,
+		SSHConnections: []controller.SSHConnectionSnapshot{
+			{
+				Profile: sshconnection.Profile{
+					ID: "staging", Name: "staging-frontend", Host: "staging.example.com", Port: 22, User: "ubuntu",
+					AuthMethod: sshconnection.AuthKey, PrivateKeyPath: "~/.ssh/id_ed25519",
+					RemoteWorkspace: "/srv/app/design-review", KeepAlive: true,
+				},
+				State: "connected", LatencyMs: 42, AuthMethod: "publickey", HostKey: "SHA256:8f2c…a91d",
+				ConnectedAt: time.Now().Add(-14*time.Minute - 32*time.Second),
+				Logs: []controller.SSHLogSnapshot{
+					{At: time.Now(), Text: "Connected to ubuntu@staging.example.com:22"},
+					{At: time.Now(), Text: "Host key verified (SHA256:8f2c…a91d)"},
+					{At: time.Now(), Text: "Authenticated with publickey"},
+					{At: time.Now(), Text: "Shell ready · /srv/app/design-review"},
+					{At: time.Now(), Text: "port forwards: none"},
+				},
+			},
+			{
+				Profile: sshconnection.Profile{
+					ID: "prod", Name: "production-api", Host: "prod.example.com", Port: 2222, User: "deploy",
+					AuthMethod: sshconnection.AuthKey, PrivateKeyPath: "~/.ssh/id_ed25519", RemoteWorkspace: "/srv/api",
+				},
+				State: "disconnected",
+			},
+			{
+				Profile: sshconnection.Profile{
+					ID: "devbox", Name: "local-devbox", Host: "192.168.1.24", Port: 22, User: "dev",
+					AuthMethod: sshconnection.AuthAgent, RemoteWorkspace: "/home/dev/app",
+				},
+				State: "disconnected",
+			},
+		},
+	}
+}
+
+func writePhase2CaptureImage(t *testing.T, path string) {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, 420, 280))
+	for y := 0; y < 280; y++ {
+		for x := 0; x < 420; x++ {
+			dx := float64(x-210) / 210
+			dy := float64(y-140) / 140
+			dist := dx*dx + dy*dy
+			glow := 1 - dist
+			if glow < 0 {
+				glow = 0
+			}
+			if glow > 1 {
+				glow = 1
+			}
+			img.SetRGBA(x, y, color.RGBA{
+				R: uint8(30 + 40*glow),
+				G: uint8(70 + 120*glow),
+				B: uint8(95 + 130*glow),
+				A: 255,
+			})
+		}
+	}
+	file, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := png.Encode(file, img); err != nil {
+		file.Close()
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPhase2Capture(t *testing.T) {
+	captureDir := os.Getenv("PROTONMAN_CAPTURE_DIR")
+	if captureDir == "" {
+		t.Skip("PROTONMAN_CAPTURE_DIR not set")
+	}
+	if err := os.MkdirAll(captureDir, 0o755); err != nil {
+		t.Fatalf("mkdir capture dir: %v", err)
+	}
+
+	const width, height = 1600, 1000
+	capture := func(name string, setup func(view *Shell, snapshot *controller.Snapshot)) {
+		t.Helper()
+		win, err := headless.NewWindow(width, height)
+		if err != nil {
+			t.Skipf("headless window unavailable: %v", err)
+		}
+		defer win.Release()
+		snapshot := phase2CaptureSnapshot()
+		view := New(NewTheme("mocha"), Bindings{})
+		view.SetWindowChromeStyle(WindowChromeMacOS)
+		var ops op.Ops
+		var router input.Router
+		gtx := layout.Context{
+			Ops:         &ops,
+			Constraints: layout.Exact(image.Pt(width, height)),
+			Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+			Now:         time.Unix(1, 0),
+			Source:      router.Source(),
+		}
+		render := func() {
+			ops.Reset()
+			view.Layout(gtx, snapshot)
+			router.Frame(gtx.Ops)
+			if err := win.Frame(gtx.Ops); err != nil {
+				t.Fatalf("win.Frame failed: %v", err)
+			}
+		}
+		render()
+		setup(view, &snapshot)
+		render()
+		render()
+		img := image.NewRGBA(image.Rect(0, 0, width, height))
+		if err := win.Screenshot(img); err != nil {
+			t.Fatalf("win.Screenshot failed: %v", err)
+		}
+		path := filepath.Join(captureDir, name+".png")
+		file, err := os.Create(path)
+		if err != nil {
+			t.Fatalf("create capture: %v", err)
+		}
+		if err := png.Encode(file, img); err != nil {
+			file.Close()
+			t.Fatalf("encode capture: %v", err)
+		}
+		if err := file.Close(); err != nil {
+			t.Fatalf("close capture: %v", err)
+		}
+	}
+
+	capture("m1-project-settings-our", func(view *Shell, _ *controller.Snapshot) {
+		view.openProjectSettings("workspace-design-review")
+	})
+	capture("m3-permissions-our", func(view *Shell, _ *controller.Snapshot) {
+		view.openSettingsModalAt(settingscomponent.PermissionsTab)
+	})
+	dir := t.TempDir()
+	capture("m2-image-show-our", func(view *Shell, snapshot *controller.Snapshot) {
+		snapshot.State.Sessions[0].Title = "Compare visual diffs"
+		path := filepath.Join(dir, "mocha.png")
+		writePhase2CaptureImage(t, path)
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		attachments := []desktopstate.AttachmentState{{
+			ID: "att-1", Name: "mocha.png", Path: path, Width: 420, Height: 280, SizeBytes: info.Size(),
+			MIME: "image/png", Format: "PNG", Source: "Composer attachment", SessionID: "session",
+		}}
+		snapshot.State.Sessions[0].Timeline[0].Attachments = attachments
+		snapshot.State.Sessions[0].Timeline[0].Text = "Compare these screenshots"
+		view.openTimelineImageViewer(attachments, 0)
+	})
+	capture("m4-ssh-connect-our", func(view *Shell, snapshot *controller.Snapshot) {
+		remote := snapshot.State.Sessions[0]
+		remote.ID = "session-remote"
+		remote.AgentID = "ssh:staging"
+		remote.Workspace = "/srv/app/design-review"
+		snapshot.State.Sessions[0] = remote
+		snapshot.State.ActiveSessionID = "session-remote"
+		snapshot.State.ActiveAgentID = "ssh:staging"
+		view.openSSHConnect()
+	})
+}

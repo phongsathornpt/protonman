@@ -38,7 +38,13 @@ func (r *appRuntime) registryForACPSession(sessionID, cwd string, additionalDire
 	if err != nil {
 		return nil, fmt.Errorf("resolve ACP session layout: %w", err)
 	}
-	ws, err := workspace.New(cwd, r.config.ProtectedPaths)
+	r.configMu.RLock()
+	protectedPaths := append([]string(nil), r.config.ProtectedPaths...)
+	webFetchTimeout := r.config.Runtime.WebFetchTimeout
+	sandboxName := r.config.Sandbox
+	agentDefinitions := r.config.Agent.Definitions
+	r.configMu.RUnlock()
+	ws, err := workspace.New(cwd, protectedPaths)
 	if err != nil {
 		return nil, fmt.Errorf("create ACP session workspace: %w", err)
 	}
@@ -69,7 +75,7 @@ func (r *appRuntime) registryForACPSession(sessionID, cwd string, additionalDire
 	if err != nil {
 		return nil, fmt.Errorf("create ACP session checkpoint store: %w", err)
 	}
-	sandboxProfile, err := sandbox.NewProfile(r.config.Sandbox, cwd)
+	sandboxProfile, err := sandbox.NewProfile(sandboxName, cwd)
 	if err != nil {
 		return nil, fmt.Errorf("create ACP session sandbox profile: %w", err)
 	}
@@ -102,10 +108,10 @@ func (r *appRuntime) registryForACPSession(sessionID, cwd string, additionalDire
 		builtin.WithCheckpointStore(checkpointStore),
 		builtin.WithSandbox(launcher),
 		builtin.WithAdditionalHandlers(
-			webtool.NewWebFetch(sandboxProfile.Network, webtool.WithWebFetchTimeout(r.config.Runtime.WebFetchTimeout)),
+			webtool.NewWebFetch(sandboxProfile.Network, webtool.WithWebFetchTimeout(webFetchTimeout)),
 			todotool.NewTodoForSession(todoStore, sessionID),
 			skilltool.NewActivateSkill(r.skills, ws),
-			agenttool.NewSubagentWithCatalog(r.coordinator, buildAgentCatalog(r.config.Agent.Definitions)),
+			agenttool.NewSubagentWithCatalog(r.coordinator, buildAgentCatalog(agentDefinitions)),
 			agenttool.NewWaitTool(r.coordinator),
 			agenttool.NewCancelTool(r.coordinator),
 		),

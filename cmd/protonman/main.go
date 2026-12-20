@@ -123,6 +123,7 @@ func run(ctx context.Context, args []string) error {
 			acpSessionRuntimeOption(runtimeState),
 			acp.WithSessionConfigModelOptions(acpSessionModelOptionsProvider(runtimeState)),
 			acp.WithProvidersControl(acpProvidersControl(runtimeState)),
+			acp.WithPermissionsControl(acpPermissionsControl(runtimeState)),
 			acp.WithSessionRegistryFactory(func(sessionID, cwd string, additionalDirectories []string) (tool.Registry, error) {
 				return runtimeState.registryForACPSession(sessionID, cwd, additionalDirectories)
 			}),

@@ -96,8 +96,15 @@ type fileSandbox struct {
 }
 
 type filePermission struct {
-	Default string     `json:"default,omitempty"`
-	Rules   []fileRule `json:"rules,omitempty"`
+	Default  string                  `json:"default,omitempty"`
+	Rules    []fileRule              `json:"rules,omitempty"`
+	Approval *filePermissionApproval `json:"approval,omitempty"`
+}
+
+type filePermissionApproval struct {
+	SessionGrants          *bool `json:"session_grants,omitempty"`
+	InteractiveReview      *bool `json:"interactive_review,omitempty"`
+	OutsideWorkspaceWrites *bool `json:"outside_workspace_writes,omitempty"`
 }
 
 type fileWorkspace struct {

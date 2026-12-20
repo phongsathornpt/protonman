@@ -319,6 +319,21 @@ func TestApplyCopiesEventOwnedSlices(t *testing.T) {
 	}
 }
 
+func TestCloneStateClonesTimelineAttachments(t *testing.T) {
+	original := State{Sessions: []SessionState{{
+		ID: "s1",
+		Timeline: []TimelineItem{{
+			ID: "u1", Kind: TimelineUser,
+			Attachments: []AttachmentState{{Name: "mocha.png", Path: "/tmp/mocha.png"}},
+		}},
+	}}}
+	clone := CloneState(original)
+	clone.Sessions[0].Timeline[0].Attachments[0].Name = "changed"
+	if original.Sessions[0].Timeline[0].Attachments[0].Name != "mocha.png" {
+		t.Fatal("CloneState aliased timeline attachments")
+	}
+}
+
 func assertStatus(t *testing.T, state State, id string, want TaskStatus) {
 	t.Helper()
 	for _, session := range state.Sessions {

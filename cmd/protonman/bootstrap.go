@@ -42,6 +42,7 @@ import (
 
 type appRuntime struct {
 	workDir         string
+	homeDir         string
 	configMu        sync.RWMutex
 	config          config.Snapshot
 	coordinator     *agent.Coordinator
@@ -392,6 +393,7 @@ func buildRuntime(ctx context.Context, options cliOptions) (*appRuntime, error) 
 		toolcall.WithPermissionTimeout(loadedConfig.Runtime.ToolPermissionTimeout),
 		toolcall.WithExecutionTimeout(loadedConfig.Runtime.ToolExecutionTimeout),
 		toolcall.WithWorkspaceMutationGate(workspaceRoot),
+		toolcall.WithSessionGrantsEnabled(loadedConfig.Approval.SessionGrants),
 	}
 	if observer != nil {
 		serviceOptions = append(serviceOptions, toolcall.WithObserver(observer))
@@ -412,7 +414,7 @@ func buildRuntime(ctx context.Context, options cliOptions) (*appRuntime, error) 
 		return nil, fmt.Errorf("build initial conversation: %w", err)
 	}
 	failed = false
-	return &appRuntime{workDir: workDir, config: loadedConfig, coordinator: coordinator, todoStore: todoStore, registry: registry, stateStore: stateStore, sessionsRoot: dirs.Sessions, checkpointsRoot: dirs.Checkpoints, sessionID: sessionID, state: state, service: service, skills: skillRegistry, runner: initialRunner, application: application, questionBridge: questionBridge, workspaceRoot: workspaceRoot}, nil
+	return &appRuntime{workDir: workDir, homeDir: homeDir, config: loadedConfig, coordinator: coordinator, todoStore: todoStore, registry: registry, stateStore: stateStore, sessionsRoot: dirs.Sessions, checkpointsRoot: dirs.Checkpoints, sessionID: sessionID, state: state, service: service, skills: skillRegistry, runner: initialRunner, application: application, questionBridge: questionBridge, workspaceRoot: workspaceRoot}, nil
 }
 
 // workspacePathResolver recovers legacy session workspace paths from checkpoint metadata.

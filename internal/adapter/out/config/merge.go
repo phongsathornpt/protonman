@@ -98,6 +98,17 @@ func mergeDocument(document fileDocument, snapshot *Snapshot, source ValueSource
 		}
 		snapshot.Permission.Rules = append(snapshot.Permission.Rules, rule)
 	}
+	if approval := document.Permission.Approval; approval != nil {
+		if approval.SessionGrants != nil {
+			snapshot.Approval.SessionGrants = *approval.SessionGrants
+		}
+		if approval.InteractiveReview != nil {
+			snapshot.Approval.InteractiveReview = *approval.InteractiveReview
+		}
+		if approval.OutsideWorkspaceWrites != nil {
+			snapshot.Approval.OutsideWorkspaceWrites = *approval.OutsideWorkspaceWrites
+		}
+	}
 	for _, protectedPath := range document.Workspace.ProtectedPaths {
 		protectedPath = strings.TrimSpace(protectedPath)
 		if protectedPath == "" {

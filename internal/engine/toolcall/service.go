@@ -21,11 +21,12 @@ type Service struct {
 	policy   *permission.Policy
 	observer Observer
 
-	mu     sync.RWMutex
-	mode   permission.Mode
-	prompt PermissionPrompt
-	guard  CallGuard
-	grants map[permission.GrantKey]struct{}
+	mu                   sync.RWMutex
+	mode                 permission.Mode
+	prompt               PermissionPrompt
+	guard                CallGuard
+	grants               map[permission.GrantKey]struct{}
+	sessionGrantsEnabled bool
 
 	permissionTimeout time.Duration
 	executionTimeout  time.Duration
@@ -43,13 +44,14 @@ func NewService(registry tool.Registry, policy *permission.Policy, options ...Op
 	}
 
 	service := &Service{
-		registry:          registry,
-		policy:            policy,
-		mode:              permission.ModeAsk,
-		grants:            make(map[permission.GrantKey]struct{}),
-		permissionTimeout: DefaultPermissionTimeout,
-		executionTimeout:  DefaultExecutionTimeout,
-		validators:        make(map[string]compiledToolValidators),
+		registry:             registry,
+		policy:               policy,
+		mode:                 permission.ModeAsk,
+		grants:               make(map[permission.GrantKey]struct{}),
+		sessionGrantsEnabled: true,
+		permissionTimeout:    DefaultPermissionTimeout,
+		executionTimeout:     DefaultExecutionTimeout,
+		validators:           make(map[string]compiledToolValidators),
 	}
 	for _, option := range options {
 		if option == nil {
@@ -82,17 +84,18 @@ func (s *Service) Clone() *Service {
 		validators[name] = compiled
 	}
 	return &Service{
-		registry:          s.registry,
-		policy:            s.policy,
-		observer:          s.observer,
-		mode:              s.mode,
-		prompt:            s.prompt,
-		guard:             s.guard,
-		grants:            make(map[permission.GrantKey]struct{}),
-		permissionTimeout: s.permissionTimeout,
-		executionTimeout:  s.executionTimeout,
-		mutationWorkspace: s.mutationWorkspace,
-		validators:        validators,
+		registry:             s.registry,
+		policy:               s.policy,
+		observer:             s.observer,
+		mode:                 s.mode,
+		prompt:               s.prompt,
+		guard:                s.guard,
+		grants:               make(map[permission.GrantKey]struct{}),
+		sessionGrantsEnabled: s.sessionGrantsEnabled,
+		permissionTimeout:    s.permissionTimeout,
+		executionTimeout:     s.executionTimeout,
+		mutationWorkspace:    s.mutationWorkspace,
+		validators:           validators,
 	}
 }
 
@@ -115,6 +118,7 @@ func (s *Service) CloneWithRegistry(registry tool.Registry) (*Service, error) {
 	permissionTimeout := s.permissionTimeout
 	executionTimeout := s.executionTimeout
 	mutationWorkspace := s.mutationWorkspace
+	sessionGrantsEnabled := s.sessionGrantsEnabled
 	s.mu.RUnlock()
 	clone, err := NewService(registry, policy,
 		WithMode(mode),
@@ -128,6 +132,7 @@ func (s *Service) CloneWithRegistry(registry tool.Registry) (*Service, error) {
 	clone.prompt = prompt
 	clone.guard = guard
 	clone.mutationWorkspace = mutationWorkspace
+	clone.sessionGrantsEnabled = sessionGrantsEnabled
 	return clone, nil
 }
 
@@ -136,6 +141,24 @@ func (s *Service) Mode() permission.Mode {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.mode
+}
+
+// SetSessionGrantsEnabled controls whether interactive session-scoped grants
+// may be remembered and reused for future matching calls.
+func (s *Service) SetSessionGrantsEnabled(enabled bool) {
+	s.mu.Lock()
+	s.sessionGrantsEnabled = enabled
+	if !enabled {
+		clear(s.grants)
+	}
+	s.mu.Unlock()
+}
+
+// SessionGrantsEnabled reports whether session grant reuse is enabled.
+func (s *Service) SessionGrantsEnabled() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.sessionGrantsEnabled
 }
 
 // SetMode changes the permission mode for subsequent calls.
@@ -337,7 +360,7 @@ func (s *Service) call(ctx context.Context, call tool.Call, recoveryDepth int) (
 		s.observeCallResult(ctx, telemetry, result, permissionErr)
 		return result, permissionErr
 	}
-	if resolution.Scope == permission.GrantScopeSession && permission.SessionGrantEligible(request) {
+	if resolution.Scope == permission.GrantScopeSession && permission.SessionGrantEligible(request) && s.SessionGrantsEnabled() {
 		s.rememberGrant(request.Key())
 	}
 

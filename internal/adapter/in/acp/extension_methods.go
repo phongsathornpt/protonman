@@ -19,6 +19,8 @@ var legacyExtensionMethods = map[string]string{
 	"protonman/providers/save":              methodProvidersSave,
 	"protonman/providers/delete":            methodProvidersDelete,
 	"protonman/providers/models":            methodProvidersModels,
+	"protonman/permissions/get":             methodPermissionsGet,
+	"protonman/permissions/save":            methodPermissionsSave,
 }
 
 func canonicalMethodName(method string) string {

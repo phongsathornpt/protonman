@@ -81,6 +81,7 @@ type Server struct {
 	clientTerminals    map[string][]string
 
 	providersControl     *ProvidersControl
+	permissionsControl   *PermissionsControl
 	runtimeControl       *sessionRuntimeControl
 	modelOptionsProvider SessionModelOptionsProvider
 }
@@ -362,6 +363,9 @@ func (s *Server) route(ctx context.Context, request RPCRequest, output io.Writer
 		return result, nil, err
 	}
 	if result, handled, err := s.dispatchProviders(ctx, request); handled {
+		return result, nil, err
+	}
+	if result, handled, err := s.dispatchPermissions(ctx, request); handled {
 		return result, nil, err
 	}
 	return s.dispatch(ctx, request, output)

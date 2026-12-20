@@ -331,6 +331,38 @@ func StartCommand(ctx context.Context, spec CommandSpec, onEvent func(Event)) (*
 	return client, nil
 }
 
+// StartStream attaches an ACP JSON-RPC client to an already-established
+// bidirectional stream, such as an SSH exec channel. It owns the stream and
+// closes it exactly once during shutdown.
+func StartStream(ctx context.Context, stream io.ReadWriteCloser, onEvent func(Event)) (*Client, error) {
+	if stream == nil {
+		return nil, errors.New("ACP stream is required")
+	}
+	streamCtx, cancel := context.WithCancel(ctx)
+	client := &Client{
+		ctx:      streamCtx,
+		stdin:    stream,
+		cancel:   cancel,
+		onEvent:  onEvent,
+		pending:  make(map[uint64]chan response),
+		requests: make(chan incomingRequest, incomingRequestQueueCapacity),
+		closed:   make(chan struct{}),
+	}
+	for range incomingRequestWorkers {
+		goroutine.Go("acpclient.requestLoop", nil, client.requestLoop)
+	}
+	goroutine.Go("acpclient.readLoop", func(any) {
+		client.shutdown(errors.New("ACP reader panicked"))
+	}, func() {
+		client.readLoop(stream)
+	})
+	goroutine.Go("acpclient.streamClose", nil, func() {
+		<-streamCtx.Done()
+		_ = stream.Close()
+	})
+	return client, nil
+}
+
 // SetRequestHandler installs the handler for server-to-client JSON-RPC requests.
 // It may be replaced while the client is running.
 func (c *Client) SetRequestHandler(handler RequestHandler) {

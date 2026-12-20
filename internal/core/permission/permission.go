@@ -291,6 +291,35 @@ type Config struct {
 	Default Action
 }
 
+// ApprovalConfig controls narrow permission-behavior switches exposed by
+// native clients. Defaults are intentionally safe and behavior-preserving.
+type ApprovalConfig struct {
+	SessionGrants          bool
+	InteractiveReview      bool
+	OutsideWorkspaceWrites bool
+}
+
+// DefaultApprovalConfig returns the behavior-preserving defaults: session
+// grant reuse, interactive review prompts, and outside-workspace review are all
+// enabled.
+func DefaultApprovalConfig() ApprovalConfig {
+	return ApprovalConfig{
+		SessionGrants:          true,
+		InteractiveReview:      true,
+		OutsideWorkspaceWrites: true,
+	}
+}
+
+// Settings is the complete permissions configuration surfaced by the desktop
+// settings page and persisted in user configuration.
+type Settings struct {
+	Mode           Mode
+	Default        Action
+	Rules          []Rule
+	ProtectedPaths []string
+	Approval       ApprovalConfig
+}
+
 // Request is the context a permission policy evaluates.
 type Request struct {
 	// CallID identifies the call being authorized.
@@ -687,6 +716,38 @@ func (p *Policy) Rules() []Rule {
 	out := make([]Rule, len(p.rules))
 	copy(out, p.rules)
 	return out
+}
+
+// Default returns the policy's default action when no rule matches.
+func (p *Policy) Default() Action {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.defaultAction
+}
+
+// SetDefault atomically replaces the default action for future evaluations.
+func (p *Policy) SetDefault(action Action) error {
+	if !validAction(action) {
+		return fmt.Errorf("%w: invalid default action %d", ErrInvalidConfig, action)
+	}
+	p.mu.Lock()
+	p.defaultAction = action
+	p.mu.Unlock()
+	return nil
+}
+
+// SetRules validates a complete rule set and atomically replaces the current
+// rules. Existing evaluations already holding the lock finish with either the
+// old or new complete set, never a partial update.
+func (p *Policy) SetRules(rules []Rule) error {
+	next, err := NewPolicy(Config{Default: p.Default(), Rules: rules})
+	if err != nil {
+		return err
+	}
+	p.mu.Lock()
+	p.rules = append([]Rule(nil), next.rules...)
+	p.mu.Unlock()
+	return nil
 }
 
 func ruleMatches(rule Rule, request Request) bool {

@@ -15,6 +15,7 @@ import (
 
 	"github.com/phongsathornpt/protonman/internal/base/pathutil"
 	"github.com/phongsathornpt/protonman/internal/core/workspace"
+	desktopstate "github.com/phongsathornpt/protonman/internal/feature/desktop"
 )
 
 // Bounds on inlining @-mentioned content into the turn prompt. Mentions stay a
@@ -30,6 +31,7 @@ type ExpandedPrompt struct {
 	DisplayText     string
 	TurnPrompt      string
 	ImagePaths      []string
+	Attachments     []desktopstate.AttachmentState
 	MentionedAgents []string
 	MentionedFiles  []string
 }
@@ -210,7 +212,14 @@ func ExpandPrompt(text string, workDir string, attachmentPaths []string) (Expand
 	if err != nil {
 		return ExpandedPrompt{}, err
 	}
-	return appendPromptAttachments(expanded, workDir, attachmentPaths)
+	expanded, err = appendPromptAttachments(expanded, workDir, attachmentPaths)
+	if err != nil {
+		return ExpandedPrompt{}, err
+	}
+	if len(expanded.ImagePaths) > 0 {
+		expanded.Attachments = PromptAttachmentsFromPaths(expanded.ImagePaths)
+	}
+	return expanded, nil
 }
 
 func appendPromptAttachments(expanded ExpandedPrompt, workDir string, attachmentPaths []string) (ExpandedPrompt, error) {
