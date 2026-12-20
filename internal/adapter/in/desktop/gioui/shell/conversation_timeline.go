@@ -390,17 +390,17 @@ func (s *Shell) layoutActivityGroup(gtx layout.Context, session desktopstate.Ses
 					}))
 				}
 				for _, agent := range agents {
-					if rendered >= limit {
-						break
+					if rendered >= limit && !isRunningAgentStatus(agent.Status) {
+						continue
 					}
 					rendered++
 					body = append(body, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return s.layoutSubagentItem(gtx, session.ID, agent, true)
 					}))
 				}
-				if steps > activityGroupPageSize {
+				if steps > activityGroupPageSize && rendered < steps {
 					pageBtn := s.activityButton(key + ":page")
-					label := fmt.Sprintf("Show %d more steps", steps-limit)
+					label := fmt.Sprintf("Show %d more steps", steps-rendered)
 					if showAll {
 						label = "Show less"
 					}
@@ -416,6 +416,23 @@ func (s *Shell) layoutActivityGroup(gtx layout.Context, session desktopstate.Ses
 							gtx.Constraints.Min.Y = gtx.Dp(32)
 							return uikit.Inset{Top: 4, Bottom: 4, Left: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 								return s.layoutLabel(gtx, label, textLabelSmall, font.Medium, s.theme.Colors.Secondary, 1)
+							})
+						})
+					}))
+				} else if showAll && steps > activityGroupPageSize {
+					pageBtn := s.activityButton(key + ":page")
+					if pageBtn.Clicked(gtx) {
+						if s.activityPageAll == nil {
+							s.activityPageAll = make(map[string]bool)
+						}
+						pruneButtonMap(s.activityPageAll)
+						s.activityPageAll[key] = false
+					}
+					body = append(body, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return pageBtn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							gtx.Constraints.Min.Y = gtx.Dp(32)
+							return uikit.Inset{Top: 4, Bottom: 4, Left: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return s.layoutLabel(gtx, "Show less", textLabelSmall, font.Medium, s.theme.Colors.Secondary, 1)
 							})
 						})
 					}))
@@ -447,7 +464,7 @@ func isRunningAgentStatus(status string) bool {
 }
 
 func summarizeActivitySteps(tools []desktopstate.TimelineItem, agents []desktopstate.SubagentState) string {
-	explored, commands, edits := 0, 0, 0
+	explored, commands, edits, otherTools := 0, 0, 0, 0
 	for _, tool := range tools {
 		verb, _ := splitToolAction(tool.Title)
 		switch strings.ToLower(verb) {
@@ -457,9 +474,11 @@ func summarizeActivitySteps(tools []desktopstate.TimelineItem, agents []desktops
 			commands++
 		case "edited", "wrote":
 			edits++
+		default:
+			otherTools++
 		}
 	}
-	parts := make([]string, 0, 4)
+	parts := make([]string, 0, 5)
 	if explored > 0 {
 		parts = append(parts, fmt.Sprintf("Explored %d file%s", explored, pluralSuffix(explored)))
 	}
@@ -469,13 +488,24 @@ func summarizeActivitySteps(tools []desktopstate.TimelineItem, agents []desktops
 	if edits > 0 {
 		parts = append(parts, fmt.Sprintf("edited %d file%s", edits, pluralSuffix(edits)))
 	}
-	if len(agents) > 0 && len(tools) == 0 {
+	if otherTools > 0 {
+		label := fmt.Sprintf("%d step%s", otherTools, pluralSuffix(otherTools))
+		if len(parts) == 0 {
+			label = fmt.Sprintf("Ran %d step%s", otherTools, pluralSuffix(otherTools))
+		}
+		parts = append(parts, label)
+	}
+	if len(agents) > 0 {
 		parts = append(parts, fmt.Sprintf("%d subagent%s", len(agents), pluralSuffix(len(agents))))
 	}
 	if len(parts) == 0 {
 		return activitySummary(len(tools), len(agents))
 	}
-	return strings.Join(parts, ", ")
+	joined := strings.Join(parts, ", ")
+	if joined[0] >= 'a' && joined[0] <= 'z' {
+		joined = strings.ToUpper(joined[:1]) + joined[1:]
+	}
+	return joined
 }
 
 func activityElapsed(tools []desktopstate.TimelineItem, now time.Time) string {

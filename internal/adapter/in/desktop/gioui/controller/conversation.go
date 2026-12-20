@@ -959,10 +959,12 @@ func (c *controller) upsertSubagentStepLocked(session *desktopstate.SessionState
 		return
 	}
 	status := strings.TrimSpace(update.Status)
-	if event.Kind == "tool_call" {
-		status = "running"
-	} else if status == "" {
-		status = "completed"
+	if status == "" {
+		if event.Kind == "tool_call" {
+			status = "running"
+		} else {
+			status = "completed"
+		}
 	}
 	if status == "in_progress" {
 		status = "running"
@@ -1213,10 +1215,12 @@ func (c *controller) eventsForSessionUpdateLocked(payload sessionUpdatePayload, 
 		streamKey := messageStreamKey{agentID: update.AgentID, sessionID: update.SessionID, kind: update.Kind, messageID: update.MessageID}
 		itemID := c.messageStreams[streamKey]
 		eventKind := desktopstate.EventTimelineUpserted
+		var startedAt time.Time
 		if itemID == "" {
 			eventKind = desktopstate.EventTimelineAppended
 			itemID = c.nextTimelineIDLocked(update.SessionID, update.Kind)
 			c.messageStreams[streamKey] = itemID
+			startedAt = time.Now().UTC()
 		}
 		return desktopstate.Event{
 			Kind:      eventKind,
@@ -1229,6 +1233,7 @@ func (c *controller) eventsForSessionUpdateLocked(payload sessionUpdatePayload, 
 				Text:      update.Text,
 				Status:    status,
 				Streaming: true,
+				StartedAt: startedAt,
 			},
 		}, true
 	case "tool_call", "tool_call_update":
@@ -2347,6 +2352,9 @@ func (c *controller) clearMessageStreamsLocked(sessionID string, agentIDs ...str
 			}
 			if index >= 0 && session.Timeline[index].Streaming {
 				session.Timeline[index].Streaming = false
+				if !session.Timeline[index].StartedAt.IsZero() && session.Timeline[index].FinishedAt.IsZero() {
+					session.Timeline[index].FinishedAt = time.Now().UTC()
+				}
 				session.Timeline[index].Rev = c.nextItemRev()
 			}
 		}
