@@ -584,29 +584,11 @@ func compileProtectedPath(root string, rawPath string) (protectedPath, error) {
 }
 
 func nearestExistingAncestor(path string) (string, error) {
-	candidate := filepath.Clean(path)
-	for {
-		_, err := os.Lstat(candidate)
-		if err == nil {
-			return candidate, nil
-		}
-		if !errors.Is(err, os.ErrNotExist) {
-			return "", err
-		}
-		parent := filepath.Dir(candidate)
-		if parent == candidate {
-			return "", fmt.Errorf("no existing ancestor for %q", path)
-		}
-		candidate = parent
-	}
+	return pathutil.NearestExistingAncestor(path)
 }
 
 func isWithin(root string, path string) bool {
-	relative, err := filepath.Rel(root, path)
-	if err != nil {
-		return false
-	}
-	return relative == "." || (relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator)))
+	return pathutil.IsLexicallyWithin(path, root)
 }
 
 // AcquireMutation serializes workspace mutations while allowing read-only work to remain concurrent.

@@ -4,12 +4,17 @@ package controller
 
 import (
 	"bufio"
+	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"unicode"
+
+	"github.com/phongsathornpt/protonman/internal/base/pathutil"
+	"github.com/phongsathornpt/protonman/internal/core/workspace"
 )
 
 // Bounds on inlining @-mentioned content into the turn prompt. Mentions stay a
@@ -181,26 +186,15 @@ func isAgentMention(token string) (string, bool) {
 
 // isImageFile returns true if the path has a supported image extension.
 func isImageFile(path string) bool {
-	switch strings.ToLower(filepath.Ext(path)) {
-	case ".png", ".jpg", ".jpeg", ".gif", ".webp":
-		return true
-	default:
-		return false
-	}
+	return pathutil.IsSupportedImage(path)
 }
 
 // detectImageMIME returns the MIME type corresponding to the image path's extension.
 func detectImageMIME(path string) string {
-	switch strings.ToLower(filepath.Ext(path)) {
-	case ".jpg", ".jpeg":
-		return "image/jpeg"
-	case ".gif":
-		return "image/gif"
-	case ".webp":
-		return "image/webp"
-	default:
-		return "image/png"
+	if mime := pathutil.ImageMIMEForPath(path); mime != "" {
+		return mime
 	}
+	return "image/png"
 }
 
 // ExpandMentions processes all @file and @agent mentions in the prompt text.
@@ -298,16 +292,39 @@ func expandMentionsOnly(text string, workDir string) (ExpandedPrompt, error) {
 	}
 	var displayReplacements []replacement
 
+	var ws *workspace.Workspace
+	resolveMentionPath := func(input string) (string, error) {
+		if strings.TrimSpace(workDir) == "" {
+			return "", fmt.Errorf("workspace directory unavailable for mention %s", input)
+		}
+		if ws == nil {
+			created, err := workspace.New(workDir, nil)
+			if err != nil {
+				return "", fmt.Errorf("create workspace boundary: %w", err)
+			}
+			ws = created
+		}
+		return ws.ResolveExistingRead(context.Background(), input)
+	}
+
 	for _, m := range tokens {
 		if agentName, ok := isAgentMention(m.token); ok {
 			mentionedAgents = append(mentionedAgents, agentName)
 			continue
 		}
 
+		fullPath, err := resolveMentionPath(m.token)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return ExpandedPrompt{}, fmt.Errorf("file not found: %s", m.token)
+			}
+			return ExpandedPrompt{}, fmt.Errorf("cannot access %s: %w", m.token, err)
+		}
 		relPath := filepath.Clean(m.token)
-		fullPath := relPath
-		if !filepath.IsAbs(fullPath) && workDir != "" {
-			fullPath = filepath.Join(workDir, fullPath)
+		if filepath.IsAbs(relPath) {
+			if rel, relErr := filepath.Rel(workDir, fullPath); relErr == nil {
+				relPath = rel
+			}
 		}
 
 		info, err := os.Stat(fullPath)

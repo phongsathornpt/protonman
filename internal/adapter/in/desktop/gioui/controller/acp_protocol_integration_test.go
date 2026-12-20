@@ -157,19 +157,9 @@ func TestDesktopACPSessionTitleDeleteCloseAuthAndRuntimeMethods(t *testing.T) {
 	if !strings.Contains(record, `"title":"Requested title"`) {
 		t.Fatalf("set_title params missing: %s", record)
 	}
-	deadline := time.Now().Add(2 * time.Second)
-	for {
-		controller.mu.RLock()
-		title := controller.state.Sessions[0].Title
-		controller.mu.RUnlock()
-		if title == "Normalized Title" {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("session title = %q, want server-normalized title", title)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitForControllerSnapshot(t, controller, func(snapshot Snapshot) bool {
+		return snapshot.State.Sessions[0].Title == "Normalized Title"
+	})
 
 	// session/options runtime refresh
 	controller.refreshSessionRuntime("session-1", true, ProtonmanAgentID)
@@ -177,20 +167,10 @@ func TestDesktopACPSessionTitleDeleteCloseAuthAndRuntimeMethods(t *testing.T) {
 	if !strings.Contains(record, `"sessionId":"session-1"`) || !strings.Contains(record, `"cwd":`) {
 		t.Fatalf("session/options params missing: %s", record)
 	}
-	deadline = time.Now().Add(2 * time.Second)
-	for {
-		controller.mu.RLock()
-		runtime := controller.state.Sessions[0].Runtime
-		options := append([]desktopstate.ConfigOptionState(nil), controller.state.Sessions[0].ConfigOptions...)
-		controller.mu.RUnlock()
-		if runtime.Model == "gpt-options" && len(options) == 2 && options[1].Type == "boolean" && !options[1].BoolValue {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("runtime/config options after session/options = %+v / %#v", runtime, options)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitForControllerSnapshot(t, controller, func(snapshot Snapshot) bool {
+		session := snapshot.State.Sessions[0]
+		return session.Runtime.Model == "gpt-options" && len(session.ConfigOptions) == 2 && session.ConfigOptions[1].Type == "boolean" && !session.ConfigOptions[1].BoolValue
+	})
 
 	// boolean session/set_config_option
 	controller.SetSessionConfigBoolean("autoApprove", true)
@@ -198,33 +178,16 @@ func TestDesktopACPSessionTitleDeleteCloseAuthAndRuntimeMethods(t *testing.T) {
 	if !strings.Contains(record, `"type":"boolean"`) || !strings.Contains(record, `"value":true`) || !strings.Contains(record, `"configId":"autoApprove"`) {
 		t.Fatalf("boolean set_config_option params = %s", record)
 	}
-	deadline = time.Now().Add(2 * time.Second)
-	for {
-		controller.mu.RLock()
-		mode := controller.state.Sessions[0].Runtime.PermissionMode
-		controller.mu.RUnlock()
-		if mode == "always-approve" {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("runtime mode after boolean config = %q", mode)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitForControllerSnapshot(t, controller, func(snapshot Snapshot) bool {
+		return snapshot.State.Sessions[0].Runtime.PermissionMode == "always-approve"
+	})
 
 	// auth/status and logout
 	controller.RefreshAuthStatus()
 	waitForRecordedMethod(t, recordPath, "auth/status")
-	deadline = time.Now().Add(2 * time.Second)
-	for {
-		if controller.Snapshot().AuthState == "unauthenticated" {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("auth/status result was not projected")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitForControllerSnapshot(t, controller, func(snapshot Snapshot) bool {
+		return snapshot.AuthState == "unauthenticated"
+	})
 	controller.Logout()
 	waitForRecordedMethod(t, recordPath, "logout")
 

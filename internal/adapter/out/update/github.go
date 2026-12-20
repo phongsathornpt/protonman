@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"strings"
@@ -41,51 +40,12 @@ func updatePolicy() sandbox.NetworkPolicy {
 }
 
 func newUpdateClient() *http.Client {
-	policy := updatePolicy()
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.Proxy = nil
-	transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
-		host, port, err := net.SplitHostPort(address)
-		if err != nil {
-			return nil, fmt.Errorf("split update dial address %q: %w", address, err)
-		}
-		var ips []net.IP
-		if literal := net.ParseIP(host); literal != nil {
-			ips = []net.IP{literal}
-		} else {
-			resolved, err := net.DefaultResolver.LookupIP(ctx, "ip", host)
-			if err != nil {
-				return nil, fmt.Errorf("resolve update host %q: %w", host, err)
-			}
-			ips = resolved
-		}
-		if err := policy.ValidateResolvedAddresses(ips); err != nil {
-			return nil, err
-		}
-		dialer := &net.Dialer{}
-		var lastErr error
-		for _, ip := range ips {
-			conn, dialErr := dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
-			if dialErr == nil {
-				return conn, nil
-			}
-			lastErr = dialErr
-		}
-		return nil, fmt.Errorf("dial update destination %q: %w", address, lastErr)
-	}
-	return &http.Client{
-		Timeout:   runtimepolicy.UpdateHTTPTimeout,
-		Transport: transport,
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) >= 10 {
-				return fmt.Errorf("stopped after 10 redirects")
-			}
-			if req.URL.Scheme != "https" {
-				return fmt.Errorf("redirect to unsupported scheme %q", req.URL.Scheme)
-			}
-			return policy.AllowURL(req.URL.String())
-		},
-	}
+	return sandbox.NewHTTPClient(sandbox.HTTPClientOptions{
+		Policy:         updatePolicy(),
+		Timeout:        runtimepolicy.UpdateHTTPTimeout,
+		AllowedSchemes: []string{"https"},
+		ErrorPrefix:    "update",
+	})
 }
 
 func authToken() string {
@@ -115,9 +75,12 @@ func latestTagFromAPI(ctx context.Context, client *http.Client) (string, error) 
 	if response.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("resolve latest release: unexpected status %d", response.StatusCode)
 	}
-	body, err := io.ReadAll(io.LimitReader(response.Body, runtimepolicy.UpdateMaxChecksumsBytes))
+	body, err := io.ReadAll(io.LimitReader(response.Body, runtimepolicy.UpdateMaxChecksumsBytes+1))
 	if err != nil {
 		return "", fmt.Errorf("read latest release: %w", err)
+	}
+	if int64(len(body)) > runtimepolicy.UpdateMaxChecksumsBytes {
+		return "", fmt.Errorf("latest release response exceeds %d bytes", runtimepolicy.UpdateMaxChecksumsBytes)
 	}
 	var payload struct {
 		TagName string `json:"tag_name"`

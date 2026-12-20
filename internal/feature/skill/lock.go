@@ -1,18 +1,22 @@
 package skill
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 
+	"github.com/phongsathornpt/protonman/internal/base/safeio"
 	"github.com/phongsathornpt/protonman/internal/platform/appdirs"
+	"github.com/phongsathornpt/protonman/internal/platform/fsutil"
 )
 
 const (
@@ -117,10 +121,24 @@ func ResolveProjectLockPath(workDir string, projectScope *appdirs.ProjectScope) 
 	return defaultPath, false
 }
 
+const (
+	// maxLockFileBytes bounds skills-lock.json reads.
+	maxLockFileBytes = 10 << 20
+	// maxSkillHashFileBytes bounds any single file streamed into a skill hash.
+	maxSkillHashFileBytes = 64 << 20
+)
+
+func readBoundedRegularFile(filePath string, maxBytes int64) ([]byte, error) {
+	return safeio.ReadFileBounded(filePath, maxBytes, safeio.ReadOptions{
+		RejectSymlink:  true,
+		RequireRegular: true,
+	})
+}
+
 // MigrateLockFile reads a lock file from disk, upgrades older or unversioned schemas
 // to CurrentLockVersion, and rewrites the file atomically if migrated.
 func MigrateLockFile(filePath string) (LockFile, bool, error) {
-	data, err := os.ReadFile(filePath)
+	data, err := readBoundedRegularFile(filePath, maxLockFileBytes)
 	if err != nil {
 		return NewLockFile(), false, fmt.Errorf("read skill lock file %q for migration: %w", filePath, err)
 	}
@@ -185,6 +203,9 @@ func MigrateProjectLockLocation(workDir string, projectScope *appdirs.ProjectSco
 		if sErr == nil && !sInfo.IsDir() {
 			lock, _, mErr := MigrateLockFile(sourcePath)
 			if mErr != nil {
+				if errors.Is(mErr, ErrInvalidLockVersion) {
+					return "", false, fmt.Errorf("migrate skill lock %q: %w", sourcePath, mErr)
+				}
 				var rErr error
 				lock, rErr = ReadLockFile(sourcePath)
 				if rErr != nil {
@@ -194,7 +215,19 @@ func MigrateProjectLockLocation(workDir string, projectScope *appdirs.ProjectSco
 			if err := WriteLockFile(targetPath, lock); err != nil {
 				return "", false, fmt.Errorf("write migrated lock to %q: %w", targetPath, err)
 			}
-			_ = os.Rename(sourcePath, sourcePath+".bak")
+			backupPath := sourcePath + ".bak"
+			if _, statErr := os.Lstat(backupPath); statErr == nil {
+				backupPath = fmt.Sprintf("%s.bak.%d", sourcePath, 1)
+				for idx := 2; ; idx++ {
+					if _, nextErr := os.Lstat(backupPath); errors.Is(nextErr, os.ErrNotExist) {
+						break
+					}
+					backupPath = fmt.Sprintf("%s.bak.%d", sourcePath, idx)
+				}
+			}
+			if err := os.Rename(sourcePath, backupPath); err != nil {
+				return "", false, fmt.Errorf("back up migrated lock %q: %w", sourcePath, err)
+			}
 			return targetPath, true, nil
 		}
 	}
@@ -204,7 +237,7 @@ func MigrateProjectLockLocation(workDir string, projectScope *appdirs.ProjectSco
 
 // ReadLockFile reads and parses a skills-lock.json file.
 func ReadLockFile(filePath string) (LockFile, error) {
-	data, err := os.ReadFile(filePath)
+	data, err := readBoundedRegularFile(filePath, maxLockFileBytes)
 	if err != nil {
 		return NewLockFile(), fmt.Errorf("read skill lock file %q: %w", filePath, err)
 	}
@@ -214,8 +247,8 @@ func ReadLockFile(filePath string) (LockFile, error) {
 		return NewLockFile(), fmt.Errorf("parse skill lock file %q: %w", filePath, err)
 	}
 
-	if lock.Version < CurrentLockVersion {
-		return NewLockFile(), fmt.Errorf("%w: got %d, want >= %d", ErrInvalidLockVersion, lock.Version, CurrentLockVersion)
+	if lock.Version < CurrentLockVersion || lock.Version > CurrentLockVersion {
+		return NewLockFile(), fmt.Errorf("%w: got %d, want %d", ErrInvalidLockVersion, lock.Version, CurrentLockVersion)
 	}
 
 	if lock.Skills == nil {
@@ -254,25 +287,11 @@ func WriteLockFile(filePath string, lock LockFile) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("create skill lock directory %q: %w", dir, err)
 	}
-
-	// Atomic write via temporary file
-	tmpFile, err := os.CreateTemp(dir, "skills-lock-*.tmp")
-	if err != nil {
-		return fmt.Errorf("create temporary skill lock file: %w", err)
-	}
-	tmpName := tmpFile.Name()
-	defer func() { _ = os.Remove(tmpName) }()
-
-	if _, err := tmpFile.Write(data); err != nil {
-		_ = tmpFile.Close()
-		return fmt.Errorf("write temporary skill lock file: %w", err)
-	}
-	if err := tmpFile.Close(); err != nil {
-		return fmt.Errorf("close temporary skill lock file: %w", err)
-	}
-
-	if err := os.Rename(tmpName, filePath); err != nil {
-		return fmt.Errorf("replace skill lock file %q: %w", filePath, err)
+	if err := fsutil.WriteAtomic(context.Background(), filePath, data, fsutil.WriteOptions{
+		FileMode:    0o644,
+		TempPattern: "skills-lock-*.tmp",
+	}); err != nil {
+		return fmt.Errorf("write skill lock file %q: %w", filePath, err)
 	}
 
 	return nil
@@ -280,12 +299,13 @@ func WriteLockFile(filePath string, lock LockFile) error {
 
 type fileHashEntry struct {
 	relPath string
-	content []byte
+	absPath string
 }
 
 // ComputeSkillFolderHash computes a deterministic SHA-256 hash over the contents of a skill directory.
-// It skips .git and node_modules directories, sorts file paths lexicographically using forward slashes,
-// and feeds the normalized relative path followed by file content bytes into the digest.
+// It skips .git and node_modules directories, rejects symlinks and non-regular files, sorts file paths
+// lexicographically using forward slashes, and streams normalized relative path + content bytes into
+// the v1 digest (length-prefixed framing is deferred to a lockfile v2 schema bump to preserve v1 hashes).
 func ComputeSkillFolderHash(skillDir string) (string, error) {
 	info, err := os.Stat(skillDir)
 	if err != nil {
@@ -307,20 +327,19 @@ func ComputeSkillFolderHash(skillDir string) (string, error) {
 			}
 			return nil
 		}
+		if d.Type()&os.ModeSymlink != 0 {
+			return fmt.Errorf("refusing symlink %q in skill directory", path)
+		}
+		if !d.Type().IsRegular() {
+			return fmt.Errorf("refusing non-regular file %q in skill directory", path)
+		}
 		rel, err := filepath.Rel(skillDir, path)
 		if err != nil {
 			return fmt.Errorf("relative path for %q: %w", path, err)
 		}
-		relSlash := filepath.ToSlash(rel)
-
-		content, err := os.ReadFile(path)
-		if err != nil {
-			return fmt.Errorf("read file %q for hashing: %w", path, err)
-		}
-
 		files = append(files, fileHashEntry{
-			relPath: relSlash,
-			content: content,
+			relPath: filepath.ToSlash(rel),
+			absPath: path,
 		})
 		return nil
 	})
@@ -333,12 +352,52 @@ func ComputeSkillFolderHash(skillDir string) (string, error) {
 	})
 
 	h := sha256.New()
-	for _, f := range files {
-		h.Write([]byte(f.relPath))
-		h.Write(f.content)
+	for _, entry := range files {
+		if err := hashRegularFile(h, entry.relPath, entry.absPath); err != nil {
+			return "", err
+		}
 	}
 
 	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+func hashRegularFile(dst io.Writer, relPath, absPath string) error {
+	linfo, err := os.Lstat(absPath)
+	if err != nil {
+		return fmt.Errorf("stat file %q for hashing: %w", absPath, err)
+	}
+	if linfo.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("refusing symlink %q in skill directory", absPath)
+	}
+	if !linfo.Mode().IsRegular() {
+		return fmt.Errorf("refusing non-regular file %q in skill directory", absPath)
+	}
+	f, err := os.Open(absPath)
+	if err != nil {
+		return fmt.Errorf("read file %q for hashing: %w", absPath, err)
+	}
+	defer func() { _ = f.Close() }()
+	finfo, err := f.Stat()
+	if err != nil {
+		return fmt.Errorf("stat opened file %q for hashing: %w", absPath, err)
+	}
+	if !finfo.Mode().IsRegular() || !os.SameFile(linfo, finfo) {
+		return fmt.Errorf("file %q changed during hashing", absPath)
+	}
+	if finfo.Size() > maxSkillHashFileBytes {
+		return fmt.Errorf("file %q exceeds %d bytes", absPath, maxSkillHashFileBytes)
+	}
+	if _, err := io.WriteString(dst, relPath); err != nil {
+		return fmt.Errorf("hash relative path %q: %w", relPath, err)
+	}
+	written, err := io.Copy(dst, io.LimitReader(f, maxSkillHashFileBytes+1))
+	if err != nil {
+		return fmt.Errorf("hash file %q: %w", absPath, err)
+	}
+	if written > maxSkillHashFileBytes {
+		return fmt.Errorf("file %q exceeds %d bytes", absPath, maxSkillHashFileBytes)
+	}
+	return nil
 }
 
 // SkillCheckResult reports the lock status and hash comparison of a skill.

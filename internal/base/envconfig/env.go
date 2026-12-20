@@ -29,6 +29,8 @@ const (
 	// ACP session/load and the desktop history-load sequence. It only affects
 	// diagnostics; behavior and the default wire payload are unchanged when unset.
 	Timing = "PROTONMAN_TIMING"
+	// Pprof enables an optional localhost pprof listener for the desktop client.
+	Pprof = "PROTONMAN_PPROF"
 )
 
 // Value reads one canonical Protonman environment variable.

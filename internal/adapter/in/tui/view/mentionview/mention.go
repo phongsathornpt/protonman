@@ -6,6 +6,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/phongsathornpt/protonman/internal/base/strutil"
 	"github.com/phongsathornpt/protonman/internal/core/agentprofile"
 )
 
@@ -142,28 +143,7 @@ func DefaultAgents() []Item {
 
 // FuzzyContains returns true if query characters appear in target in sequence.
 func FuzzyContains(target, query string) bool {
-	target = strings.ToLower(target)
-	query = strings.ToLower(query)
-	if strings.Contains(target, query) {
-		return true
-	}
-	targetRunes := []rune(target)
-	ti := 0
-	for _, q := range query {
-		found := false
-		for ti < len(targetRunes) {
-			if targetRunes[ti] == q {
-				ti++
-				found = true
-				break
-			}
-			ti++
-		}
-		if !found {
-			return false
-		}
-	}
-	return true
+	return strutil.FuzzyContains(target, query)
 }
 
 type scoredItem struct {

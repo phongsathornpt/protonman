@@ -5,6 +5,7 @@ import (
 	"unicode"
 
 	tuistyle "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/style"
+	"github.com/phongsathornpt/protonman/internal/base/diffutil"
 )
 
 var (
@@ -136,14 +137,14 @@ func highlightDiff(line string) string {
 	if line == "" {
 		return ""
 	}
-	switch {
-	case strings.HasPrefix(line, "+++") || strings.HasPrefix(line, "---") || strings.HasPrefix(line, "diff ") || strings.HasPrefix(line, "index "):
+	switch diffutil.ClassifyLine(line) {
+	case diffutil.LineMeta:
 		return tuistyle.ToolTargetStyle.Render(line)
-	case strings.HasPrefix(line, "@@"):
+	case diffutil.LineHunk:
 		return tuistyle.DiffHunkStyle.Render(line)
-	case strings.HasPrefix(line, "+"):
+	case diffutil.LineAdd:
 		return tuistyle.DiffAddStyle.Render(line)
-	case strings.HasPrefix(line, "-"):
+	case diffutil.LineDelete:
 		return tuistyle.DiffDeleteStyle.Render(line)
 	default:
 		var b strings.Builder
@@ -338,7 +339,7 @@ func highlightYAML(line string, state *MarkdownState) string {
 			}
 			word := string(runes[start:idx])
 			lower := strings.ToLower(word)
-			if lower == "true" || lower == "false" || lower == "yes" || lower == "no" || lower == "null" || lower == "~" {
+			if lower == "true" || lower == "false" || lower == "yes" || lower == "no" || lower == "null" {
 				renderToken(&b, tokKeyword, word)
 			} else {
 				renderToken(&b, tokPlain, word)
@@ -630,15 +631,11 @@ func highlightGenericConfig(line string, cfg langConfig, state *MarkdownState) s
 		}
 
 		// Single line comment
-		commentFound := false
 		for _, prefix := range cfg.lineComments {
 			if strings.HasPrefix(string(runes[idx:]), prefix) {
 				renderToken(&b, tokComment, string(runes[idx:]))
 				return b.String()
 			}
-		}
-		if commentFound {
-			break
 		}
 
 		// Block comment
@@ -820,10 +817,9 @@ func isWordChar(r rune) bool {
 	return r == '_' || unicode.IsLetter(r) || unicode.IsDigit(r)
 }
 
-func languageConfig(lang string) langConfig {
-	switch lang {
-	case "go":
-		return langConfig{
+var (
+	builtinLanguageConfigs = map[string]langConfig{
+		"go": {
 			lineComments:    []string{"//"},
 			hasBlockComment: true,
 			hasBackticks:    true,
@@ -842,9 +838,8 @@ func languageConfig(lang string) langConfig {
 				"append", "cap", "clear", "close", "complex", "copy", "delete", "imag",
 				"len", "make", "max", "min", "new", "panic", "print", "println", "real", "recover",
 			),
-		}
-	case "python":
-		return langConfig{
+		},
+		"python": {
 			lineComments:    []string{"#"},
 			hasTripleQuotes: true,
 			keywords: toSet(
@@ -861,9 +856,8 @@ func languageConfig(lang string) langConfig {
 				"print", "len", "range", "enumerate", "zip", "map", "filter", "sorted",
 				"reversed", "open", "super", "isinstance", "issubclass", "sum", "min", "max",
 			),
-		}
-	case "javascript", "typescript":
-		return langConfig{
+		},
+		"typescript": {
 			lineComments:    []string{"//"},
 			hasBlockComment: true,
 			hasBackticks:    true,
@@ -883,9 +877,8 @@ func languageConfig(lang string) langConfig {
 			builtins: toSet(
 				"console", "window", "document", "process", "Math", "JSON", "require",
 			),
-		}
-	case "bash":
-		return langConfig{
+		},
+		"bash": {
 			lineComments: []string{"#"},
 			hasBashVars:  true,
 			keywords: toSet(
@@ -894,15 +887,10 @@ func languageConfig(lang string) langConfig {
 				"export", "source", "local", "alias", "read", "echo", "cd", "pwd", "ls",
 				"grep", "sed", "awk", "find", "cat", "rm", "cp", "mv", "chmod", "curl", "git",
 			),
-			types: toSet(
-				"true", "false",
-			),
-			builtins: toSet(
-				"set", "unset", "shift", "test", "exec",
-			),
-		}
-	case "sql":
-		return langConfig{
+			types:    toSet("true", "false"),
+			builtins: toSet("set", "unset", "shift", "test", "exec"),
+		},
+		"sql": {
 			lineComments:    []string{"--"},
 			hasBlockComment: true,
 			caseInsensitive: true,
@@ -914,19 +902,14 @@ func languageConfig(lang string) langConfig {
 				"VALUES", "PRIMARY", "KEY", "FOREIGN", "REFERENCES", "INDEX", "VIEW",
 				"CASE", "WHEN", "THEN", "ELSE", "END", "EXISTS", "BETWEEN", "LIKE", "DISTINCT", "WITH",
 			),
-			types: toSet(
-				"INT", "INTEGER", "VARCHAR", "CHAR", "TEXT", "BOOLEAN", "DATE", "TIMESTAMP", "FLOAT", "DOUBLE",
-			),
-			builtins: toSet(
-				"COUNT", "SUM", "AVG", "MIN", "MAX", "COALESCE", "NOW", "LOWER", "UPPER",
-			),
-		}
-	case "rust":
-		return langConfig{
+			types:    toSet("INT", "INTEGER", "VARCHAR", "CHAR", "TEXT", "BOOLEAN", "DATE", "TIMESTAMP", "FLOAT", "DOUBLE"),
+			builtins: toSet("COUNT", "SUM", "AVG", "MIN", "MAX", "COALESCE", "NOW", "LOWER", "UPPER"),
+		},
+		"rust": {
 			lineComments:    []string{"//"},
 			hasBlockComment: true,
 			keywords: toSet(
-				"as", "break", "const", "continue", "crate", "else", "enum", "extern",
+				"as", "break", "const", "continue", "crate", "dyn", "else", "enum", "extern",
 				"false", "fn", "for", "if", "impl", "in", "let", "loop", "match", "mod",
 				"move", "mut", "pub", "ref", "return", "self", "Self", "static", "struct",
 				"super", "trait", "true", "type", "unsafe", "use", "where", "while", "async", "await",
@@ -936,12 +919,9 @@ func languageConfig(lang string) langConfig {
 				"f32", "f64", "str", "bool", "char", "Option", "Result", "Some", "None", "Ok", "Err",
 				"String", "Vec", "Box",
 			),
-			builtins: toSet(
-				"println", "print", "format", "panic", "vec",
-			),
-		}
-	case "c", "cpp":
-		return langConfig{
+			builtins: toSet("println", "print", "format", "panic", "vec"),
+		},
+		"cpp": {
 			lineComments:    []string{"//"},
 			hasBlockComment: true,
 			keywords: toSet(
@@ -956,12 +936,9 @@ func languageConfig(lang string) langConfig {
 				"size_t", "uint8_t", "uint16_t", "uint32_t", "uint64_t",
 				"int8_t", "int16_t", "int32_t", "int64_t", "string", "vector", "map",
 			),
-			builtins: toSet(
-				"printf", "scanf", "cout", "cin", "endl", "malloc", "free",
-			),
-		}
-	case "java":
-		return langConfig{
+			builtins: toSet("printf", "scanf", "cout", "cin", "endl", "malloc", "free"),
+		},
+		"java": {
 			lineComments:    []string{"//"},
 			hasBlockComment: true,
 			keywords: toSet(
@@ -977,25 +954,33 @@ func languageConfig(lang string) langConfig {
 				"String", "Integer", "Long", "Boolean", "Double", "Float", "Object", "List",
 				"Map", "Set", "true", "false", "null",
 			),
-			builtins: toSet(
-				"System", "out", "println", "print",
-			),
-		}
-	default:
-		return langConfig{
-			lineComments:    []string{"//", "#", "--"},
-			hasBlockComment: true,
-			hasBackticks:    true,
-			keywords: toSet(
-				"if", "else", "for", "while", "return", "func", "function", "class",
-				"def", "var", "let", "const", "true", "false", "nil", "null", "import", "export",
-			),
-			types: toSet(
-				"int", "string", "bool", "float",
-			),
-			builtins: toSet(),
-		}
+			builtins: toSet("System", "out", "println", "print"),
+		},
 	}
+	defaultLanguageConfig = langConfig{
+		lineComments:    []string{"//", "#", "--"},
+		hasBlockComment: true,
+		hasBackticks:    true,
+		keywords: toSet(
+			"if", "else", "for", "while", "return", "func", "function", "class",
+			"def", "var", "let", "const", "true", "false", "nil", "null", "import", "export",
+		),
+		types:    toSet("int", "string", "bool", "float"),
+		builtins: toSet(),
+	}
+)
+
+func languageConfig(lang string) langConfig {
+	switch lang {
+	case "javascript":
+		lang = "typescript"
+	case "c":
+		lang = "cpp"
+	}
+	if cfg, ok := builtinLanguageConfigs[lang]; ok {
+		return cfg
+	}
+	return defaultLanguageConfig
 }
 
 func toSet(items ...string) map[string]bool {

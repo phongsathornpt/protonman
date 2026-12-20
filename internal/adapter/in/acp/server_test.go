@@ -194,11 +194,7 @@ func TestACPSessionsHaveIndependentPermissionState(t *testing.T) {
 }
 
 func TestACPSessionListAndDelete(t *testing.T) {
-	tmpDir, err := os.MkdirTemp("", "acp-store-*")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.RemoveAll(tmpDir)
+	tmpDir := t.TempDir()
 
 	store, err := sessionfs.NewFileStore(tmpDir)
 	if err != nil {
@@ -302,11 +298,7 @@ func TestACPSessionListRejectsMalformedParams(t *testing.T) {
 }
 
 func TestACPSessionLoadAndReplay(t *testing.T) {
-	tmpDir, err := os.MkdirTemp("", "acp-replay-*")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.RemoveAll(tmpDir)
+	tmpDir := t.TempDir()
 
 	store, err := sessionfs.NewFileStore(tmpDir)
 	if err != nil {

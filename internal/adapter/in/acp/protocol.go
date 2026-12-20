@@ -452,10 +452,20 @@ type SessionLoadParams struct {
 	ConfigOptions         []InitialSessionConfigOption `json:"configOptions,omitempty"`
 }
 
-func (p SessionLoadParams) MarshalJSON() ([]byte, error) {
-	servers := p.MCPServers
-	if servers == nil {
+func marshalSessionOpenParams(meta MetaCarrier, sessionID, cwd string, additionalDirs []string, servers []MCPServerConfig, systemPrompt *SystemPrompt, configOptions []InitialSessionConfigOption, omitEmptyMCP bool) ([]byte, error) {
+	if !omitEmptyMCP && servers == nil {
 		servers = []MCPServerConfig{}
+	}
+	if omitEmptyMCP {
+		return json.Marshal(struct {
+			MetaCarrier
+			SessionID             string                       `json:"sessionId"`
+			Cwd                   string                       `json:"cwd"`
+			AdditionalDirectories []string                     `json:"additionalDirectories,omitempty"`
+			MCPServers            []MCPServerConfig            `json:"mcpServers,omitempty"`
+			SystemPrompt          *SystemPrompt                `json:"systemPrompt,omitempty"`
+			ConfigOptions         []InitialSessionConfigOption `json:"configOptions,omitempty"`
+		}{MetaCarrier: meta, SessionID: sessionID, Cwd: cwd, AdditionalDirectories: additionalDirs, MCPServers: servers, SystemPrompt: systemPrompt, ConfigOptions: configOptions})
 	}
 	return json.Marshal(struct {
 		MetaCarrier
@@ -465,7 +475,11 @@ func (p SessionLoadParams) MarshalJSON() ([]byte, error) {
 		MCPServers            []MCPServerConfig            `json:"mcpServers"`
 		SystemPrompt          *SystemPrompt                `json:"systemPrompt,omitempty"`
 		ConfigOptions         []InitialSessionConfigOption `json:"configOptions,omitempty"`
-	}{MetaCarrier: p.MetaCarrier, SessionID: p.SessionID, Cwd: p.Cwd, AdditionalDirectories: p.AdditionalDirectories, MCPServers: servers, SystemPrompt: p.SystemPrompt, ConfigOptions: p.ConfigOptions})
+	}{MetaCarrier: meta, SessionID: sessionID, Cwd: cwd, AdditionalDirectories: additionalDirs, MCPServers: servers, SystemPrompt: systemPrompt, ConfigOptions: configOptions})
+}
+
+func (p SessionLoadParams) MarshalJSON() ([]byte, error) {
+	return marshalSessionOpenParams(p.MetaCarrier, p.SessionID, p.Cwd, p.AdditionalDirectories, p.MCPServers, p.SystemPrompt, p.ConfigOptions, false)
 }
 
 type SessionLoadResult struct {
@@ -485,19 +499,7 @@ type SessionResumeParams struct {
 }
 
 func (p SessionResumeParams) MarshalJSON() ([]byte, error) {
-	servers := p.MCPServers
-	if servers == nil {
-		servers = []MCPServerConfig{}
-	}
-	return json.Marshal(struct {
-		MetaCarrier
-		SessionID             string                       `json:"sessionId"`
-		Cwd                   string                       `json:"cwd"`
-		AdditionalDirectories []string                     `json:"additionalDirectories,omitempty"`
-		MCPServers            []MCPServerConfig            `json:"mcpServers"`
-		SystemPrompt          *SystemPrompt                `json:"systemPrompt,omitempty"`
-		ConfigOptions         []InitialSessionConfigOption `json:"configOptions,omitempty"`
-	}{MetaCarrier: p.MetaCarrier, SessionID: p.SessionID, Cwd: p.Cwd, AdditionalDirectories: p.AdditionalDirectories, MCPServers: servers, SystemPrompt: p.SystemPrompt, ConfigOptions: p.ConfigOptions})
+	return marshalSessionOpenParams(p.MetaCarrier, p.SessionID, p.Cwd, p.AdditionalDirectories, p.MCPServers, p.SystemPrompt, p.ConfigOptions, true)
 }
 
 type SessionResumeResult struct {

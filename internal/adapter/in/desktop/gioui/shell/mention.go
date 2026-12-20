@@ -80,6 +80,16 @@ func (c *workspaceMentionCache) get(workDir string) []MentionItem {
 }
 
 func (c *workspaceMentionCache) refresh(workDir string, generation uint64) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			c.mu.Lock()
+			if c.generation == generation && c.refreshingWorkDir == workDir {
+				c.refreshing = false
+				c.refreshingWorkDir = ""
+			}
+			c.mu.Unlock()
+		}
+	}()
 	items := scanWorkspaceFiles(workDir)
 	c.mu.Lock()
 	if c.generation != generation || c.refreshingWorkDir != workDir {

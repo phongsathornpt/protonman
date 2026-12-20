@@ -1997,12 +1997,7 @@ func additionalDirectories(candidates []string, primary string) []string {
 }
 
 func projectByID(state desktopstate.State, projectID string) (desktopstate.ProjectState, bool) {
-	for _, project := range state.Projects {
-		if project.ID == projectID {
-			return project, true
-		}
-	}
-	return desktopstate.ProjectState{}, false
+	return desktopstate.ProjectByID(state, projectID)
 }
 
 func cloneProjectStates(projects []desktopstate.ProjectState) []desktopstate.ProjectState {

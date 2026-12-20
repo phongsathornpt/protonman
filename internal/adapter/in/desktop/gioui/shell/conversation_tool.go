@@ -19,6 +19,8 @@ import (
 
 	conversationcomponent "github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/component/conversation"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/component/uikit"
+	"github.com/phongsathornpt/protonman/internal/base/diffutil"
+	"github.com/phongsathornpt/protonman/internal/base/strutil"
 	desktopstate "github.com/phongsathornpt/protonman/internal/feature/desktop"
 )
 
@@ -160,30 +162,16 @@ func (s *Shell) layoutToolItem(gtx layout.Context, sessionID string, index int, 
 	headerBorder := s.theme.Colors.OutlineVariant
 	borderWidth := 1
 	radius := shapeMedium
-	if nested {
-		headerBg = color.NRGBA{}
-		headerBorder = color.NRGBA{}
-		borderWidth = 0
-		radius = shapeSmall
-	}
 	if btn.Hovered() {
-		headerBg = s.theme.Colors.SurfaceContainerHigh
-		if nested {
-			headerBorder = color.NRGBA{}
-		} else {
-			headerBg = s.theme.Colors.SurfaceContainerHighest
-			headerBorder = s.theme.Colors.Primary
-		}
+		headerBg = s.theme.Colors.SurfaceContainerHighest
+		headerBorder = s.theme.Colors.Primary
 	}
 
 	return itemInset.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				dims := btn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					gtx.Constraints.Min.Y = gtx.Dp(30)
-					if !nested {
-						gtx.Constraints.Min.Y = gtx.Dp(36)
-					}
+					gtx.Constraints.Min.Y = gtx.Dp(36)
 					semantic.Button.Add(gtx.Ops)
 					return s.roundedBorderSurface(gtx, radius, headerBg, headerBorder, borderWidth, func(gtx layout.Context) layout.Dimensions {
 						semantic.DescriptionOp(s.conversationDescription(cacheKey, item)).Add(gtx.Ops)
@@ -581,35 +569,7 @@ func (s *Shell) renderToolText(gtx layout.Context, entry toolTextCacheEntry, max
 // Gio's shaper drops tab glyphs, which collapses column-separated output such
 // as `du -sh` directory sizes into unreadable adjacent text.
 func expandToolTabs(text string, tabWidth int) string {
-	if tabWidth <= 0 {
-		tabWidth = 8
-	}
-	if !strings.ContainsRune(text, '\t') {
-		return text
-	}
-	var out strings.Builder
-	out.Grow(len(text) + 16)
-	column := 0
-	for _, r := range text {
-		switch r {
-		case '\n':
-			out.WriteRune(r)
-			column = 0
-		case '\t':
-			spaces := tabWidth - column%tabWidth
-			if spaces == 0 {
-				spaces = tabWidth
-			}
-			out.WriteString(strings.Repeat(" ", spaces))
-			column += spaces
-		default:
-			out.WriteRune(r)
-			if r != '\r' {
-				column++
-			}
-		}
-	}
-	return out.String()
+	return strutil.ExpandTabs(text, tabWidth)
 }
 
 // breakOpportunities inserts zero-width spaces after slashes in long text so
@@ -787,20 +747,9 @@ func (s *Shell) layoutDiffToolItem(gtx layout.Context, cacheKey conversationCach
 	headerBorder := s.theme.Colors.OutlineVariant
 	borderWidth := 1
 	radius := shapeMedium
-	if embedded {
-		headerBg = color.NRGBA{}
-		headerBorder = color.NRGBA{}
-		borderWidth = 0
-		radius = shapeSmall
-	}
 	if btn.Hovered() {
-		headerBg = s.theme.Colors.SurfaceContainerHigh
-		if embedded {
-			headerBorder = color.NRGBA{}
-		} else {
-			headerBg = s.theme.Colors.SurfaceContainerHighest
-			headerBorder = s.theme.Colors.Primary
-		}
+		headerBg = s.theme.Colors.SurfaceContainerHighest
+		headerBorder = s.theme.Colors.Primary
 	}
 
 	previewLines, omitted := diff.preview, diff.omitted
@@ -809,21 +758,14 @@ func (s *Shell) layoutDiffToolItem(gtx layout.Context, cacheKey conversationCach
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				dims := btn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					gtx.Constraints.Min.Y = gtx.Dp(34)
-					if !embedded {
-						gtx.Constraints.Min.Y = gtx.Dp(36)
-					}
+					gtx.Constraints.Min.Y = gtx.Dp(36)
 					semantic.Button.Add(gtx.Ops)
 					return s.roundedBorderSurface(gtx, radius, headerBg, headerBorder, borderWidth, func(gtx layout.Context) layout.Dimensions {
 						semantic.DescriptionOp(s.conversationDescription(cacheKey, item)).Add(gtx.Ops)
 						return uikit.Inset{Top: 6, Bottom: 6, Left: 10, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 							children := []layout.FlexChild{
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									iconColor := s.theme.Colors.Primary
-									if embedded {
-										iconColor = s.theme.Colors.OnSurfaceVariant
-									}
-									return uikit.LayoutActionIcon(gtx, uikit.KindEdit, 15, iconColor)
+									return uikit.LayoutActionIcon(gtx, uikit.KindEdit, 15, s.theme.Colors.Primary)
 								}),
 								layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 									return uikit.Inset{Left: 8, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -923,15 +865,15 @@ func (s *Shell) layoutDiffToolItem(gtx layout.Context, cacheKey conversationCach
 func (s *Shell) layoutDiffLine(gtx layout.Context, line string) layout.Dimensions {
 	lineColor := s.theme.Colors.OnSurfaceVariant
 	lineBg := color.NRGBA{}
-	trimmed := strings.TrimSpace(line)
 
-	if strings.HasPrefix(line, "+") && !strings.HasPrefix(line, "+++") {
+	switch diffutil.ClassifyLine(line) {
+	case diffutil.LineAdd:
 		lineColor = s.theme.Colors.DiffAdded
 		lineBg = s.theme.Colors.DiffAddedContainer
-	} else if strings.HasPrefix(line, "-") && !strings.HasPrefix(line, "---") {
+	case diffutil.LineDelete:
 		lineColor = s.theme.Colors.DiffDeleted
 		lineBg = s.theme.Colors.DiffDeletedContainer
-	} else if strings.HasPrefix(trimmed, "@@") {
+	case diffutil.LineHunk:
 		lineColor = s.theme.Colors.Tertiary
 	}
 

@@ -2,14 +2,13 @@ package builtin
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 
 	"github.com/phongsathornpt/protonman/internal/core/workspace"
+	"github.com/phongsathornpt/protonman/internal/platform/fsutil"
 )
 
 const maxEditFileBytes = 16 * 1024 * 1024
@@ -141,21 +140,7 @@ func atomicWriteResolved(ctx context.Context, workspaceRoot *workspace.Workspace
 }
 
 func createRootTemp(root *os.Root, prefix string) (*os.File, string, error) {
-	for attempt := 0; attempt < 16; attempt++ {
-		var random [8]byte
-		if _, err := rand.Read(random[:]); err != nil {
-			return nil, "", fmt.Errorf("generate temporary name: %w", err)
-		}
-		name := prefix + hex.EncodeToString(random[:])
-		file, err := root.OpenFile(name, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
-		if err == nil {
-			return file, name, nil
-		}
-		if !errors.Is(err, os.ErrExist) {
-			return nil, "", err
-		}
-	}
-	return nil, "", fmt.Errorf("could not allocate a unique temporary file")
+	return fsutil.CreateRootTemp(root, prefix)
 }
 
 func removeWorkspaceFile(ctx context.Context, workspaceRoot *workspace.Workspace, path string) error {

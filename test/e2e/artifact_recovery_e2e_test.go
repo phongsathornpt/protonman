@@ -1,7 +1,6 @@
 package e2e_test
 
 import (
-	"fmt"
 	"image"
 	"image/color"
 	"image/png"
@@ -15,7 +14,7 @@ func TestE2EGeminiStyleImageProbeRecoversToReadFile(t *testing.T) {
 	ws := newTestWorkspace(t)
 	home := newTestHome(t)
 	server := newMockLLMServer(t)
-	setupMockModelConfig(t, server, home, "gemini-3.8-flash")
+	server.SetupWorkspaceConfigForModel(t, home, "gemini-3.8-flash")
 	writeE2ETestPNG(t, filepath.Join(ws, "screen.png"))
 
 	server.AddToolCallResponse(
@@ -54,26 +53,6 @@ func TestE2EGeminiStyleImageProbeRecoversToReadFile(t *testing.T) {
 		if requestMessagesContain(requests[1], unwanted) {
 			t.Fatalf("second request leaked intermediate recovery failure %q: %#v", unwanted, requests[1]["messages"])
 		}
-	}
-}
-
-func setupMockModelConfig(t *testing.T, server *mockLLMServer, home, model string) {
-	t.Helper()
-	config := fmt.Sprintf(`{
-  "model": {
-    "default": %q,
-    "provider": "protonman"
-  },
-  "providers": {
-    "protonman": {
-      "api_key": "mock-api-key",
-      "base_url": %q
-    }
-  }
-}`, model, server.URL())
-	path := filepath.Join(home, ".protonman", "config.json")
-	if err := os.WriteFile(path, []byte(config), 0o644); err != nil {
-		t.Fatalf("write mock model config: %v", err)
 	}
 }
 

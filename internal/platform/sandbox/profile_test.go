@@ -75,10 +75,23 @@ func TestNetworkPolicyValidateResolvedIPs(t *testing.T) {
 		t.Fatalf("public destination rejected: %v", err)
 	}
 
-	blocked := []string{"127.0.0.1", "10.0.0.1", "169.254.169.254", "::1", "fc00::1", "::"}
+	blocked := []string{
+		"127.0.0.1", "10.0.0.1", "169.254.169.254", "::1", "fc00::1", "::",
+		"100.100.100.200", "198.18.0.1", "240.0.0.1", "255.255.255.255", "224.0.0.1", "64:ff9b::1",
+	}
 	for _, raw := range blocked {
 		if err := policy.ValidateResolvedIPs("https://example.com", []net.IP{net.ParseIP(raw)}); err == nil {
 			t.Fatalf("resolved destination %s was allowed", raw)
+		}
+	}
+
+	for _, blockedURL := range []string{
+		"http://metadata.google.internal./computeMetadata/v1/",
+		"http://instance-data./latest/meta-data/",
+		"http://localhost./secret",
+	} {
+		if err := policy.AllowURL(blockedURL); err == nil {
+			t.Fatalf("AllowURL(%q) was allowed", blockedURL)
 		}
 	}
 

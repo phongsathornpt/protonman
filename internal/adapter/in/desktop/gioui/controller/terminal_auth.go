@@ -15,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/phongsathornpt/protonman/internal/base/goroutine"
 )
 
 type terminalAuthLauncherFunc func(context.Context, ACPAgentProfile, ACPAuthMethod) (int, error)
@@ -96,7 +98,11 @@ func startTerminalCommand(ctx context.Context, name string, args ...string) (<-c
 		return nil, fmt.Errorf("open interactive terminal: %w", err)
 	}
 	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
+	goroutine.Go("desktop.terminalAuth.wait", func(r any) {
+		done <- fmt.Errorf("interactive terminal wait panicked: %v", r)
+	}, func() {
+		done <- cmd.Wait()
+	})
 	return done, nil
 }
 

@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
@@ -296,6 +298,12 @@ func (d *requestDispatcher) submit(request RPCRequest) error {
 		defer d.wg.Done()
 		defer d.release(entry)
 		defer finish()
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				slog.Error("acp request panic recovered", "method", request.Method, "panic", recovered, "stack", string(debug.Stack()))
+				d.report(d.server.writeResponse(d.output, request.ID, nil, nil, fmt.Errorf("internal error handling %s", request.Method)))
+			}
+		}()
 		if !awaitTurn(reqCtx, prev) {
 			if entry.cancelled.Load() {
 				d.report(d.server.writeResponse(d.output, request.ID, nil, nil, errRequestCancelled))
@@ -322,6 +330,12 @@ func (d *requestDispatcher) submitPrompt(request RPCRequest, sess *Session, bloc
 	go func() {
 		defer d.wg.Done()
 		defer d.release(entry)
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				slog.Error("acp prompt panic recovered", "session_id", sess.ID(), "panic", recovered, "stack", string(debug.Stack()))
+				d.report(d.server.writeResponse(d.output, request.ID, nil, nil, errors.New("internal error handling session/prompt")))
+			}
+		}()
 		if !awaitTurn(reqCtx, prev) {
 			if entry.cancelled.Load() {
 				d.report(d.server.writeResponse(d.output, request.ID, SessionPromptResult{StopReason: StopReasonCancelled}, nil, nil))

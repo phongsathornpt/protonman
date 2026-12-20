@@ -11,6 +11,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/phongsathornpt/protonman/internal/base/strutil"
 	"github.com/phongsathornpt/protonman/internal/core/tool"
 	"github.com/phongsathornpt/protonman/pkg/proton-sdk/domain"
 	"github.com/phongsathornpt/protonman/pkg/proton-sdk/usecase"
@@ -235,15 +236,15 @@ func newHandler(
 	catalogGeneration uint64,
 ) (tool.Handler, error) {
 	description := normalizedMCPDescription(serverName, name, manifest)
-	inputSchema, err := cloneMCPSchema(manifest.InputSchema)
+	inputSchema, _, err := cloneMCPSchema(manifest.InputSchema)
 	if err != nil {
 		return nil, fmt.Errorf("input schema: %w", err)
 	}
-	outputSchema, err := cloneMCPSchema(manifest.OutputSchema)
+	outputSchema, outputBytes, err := cloneMCPSchema(manifest.OutputSchema)
 	if err != nil {
 		return nil, fmt.Errorf("output schema: %w", err)
 	}
-	fingerprint := schemaFingerprint(outputSchema)
+	fingerprint := schemaFingerprintBytes(outputBytes)
 	return serverToolHandler{
 		server: server, serverName: serverName, manifest: manifest, callSlots: callSlots,
 		catalogGeneration: catalogGeneration, schemaFingerprint: fingerprint,
@@ -260,9 +261,7 @@ func normalizedMCPDescription(serverName, namespacedName string, manifest Tool) 
 		purpose = "No purpose was declared by the server."
 	}
 	const maxPurposeBytes = 2048
-	if len(purpose) > maxPurposeBytes {
-		purpose = purpose[:maxPurposeBytes] + "..."
-	}
+	purpose = strutil.TruncateBytes(purpose, maxPurposeBytes, "...")
 	stateEffect := "unspecified; Protonman treats this tool as potentially mutating"
 	switch manifest.Mutability {
 	case tool.MutabilityReadOnly:
@@ -356,31 +355,27 @@ func effectiveMCPMutability(declared tool.Mutability, trusted bool) tool.Mutabil
 	return tool.MutabilityUnspecified
 }
 
-func schemaFingerprint(schema map[string]any) string {
-	if len(schema) == 0 {
+func schemaFingerprintBytes(data []byte) string {
+	if len(data) == 0 {
 		return "none"
-	}
-	data, err := json.Marshal(schema)
-	if err != nil {
-		return "invalid"
 	}
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:6])
 }
 
-func cloneMCPSchema(schema map[string]any) (map[string]any, error) {
-	if schema == nil {
-		return map[string]any{}, nil
+func cloneMCPSchema(schema map[string]any) (map[string]any, []byte, error) {
+	if len(schema) == 0 {
+		return map[string]any{}, nil, nil
 	}
 	data, err := json.Marshal(schema)
 	if err != nil {
-		return nil, fmt.Errorf("schema is not JSON-compatible: %w", err)
+		return nil, nil, fmt.Errorf("schema is not JSON-compatible: %w", err)
 	}
 	var clone map[string]any
 	if err := json.Unmarshal(data, &clone); err != nil {
-		return nil, fmt.Errorf("decode cloned schema: %w", err)
+		return nil, nil, fmt.Errorf("decode cloned schema: %w", err)
 	}
-	return clone, nil
+	return clone, data, nil
 }
 
 var _ tool.Handler = serverToolHandler{}

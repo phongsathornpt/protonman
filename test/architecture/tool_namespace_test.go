@@ -25,6 +25,14 @@ func TestLegacyToolIdentifiersDoNotReturn(t *testing.T) {
 			return walkErr
 		}
 		if entry.IsDir() {
+			switch entry.Name() {
+			case ".git":
+				return filepath.SkipDir
+			case "gioui":
+				if filepath.Base(filepath.Dir(path)) == "pkg" {
+					return filepath.SkipDir
+				}
+			}
 			return nil
 		}
 		if filepath.Ext(path) != ".go" || filepath.Base(path) == "tool_namespace_test.go" {

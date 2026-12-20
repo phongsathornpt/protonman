@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	baseanalysis "github.com/phongsathornpt/protonman/internal/base/analysis"
+	"github.com/phongsathornpt/protonman/internal/base/strutil"
 	"github.com/phongsathornpt/protonman/internal/core/tool"
 )
 
@@ -236,7 +237,7 @@ func previewObject(object map[string]any, fields []string) map[string]any {
 			continue
 		}
 		if text, ok := value.(string); ok && len(text) > 256 {
-			value = text[:256] + "…"
+			value = strutil.TruncateBytes(text, 256, "…")
 		}
 		preview[field] = value
 	}

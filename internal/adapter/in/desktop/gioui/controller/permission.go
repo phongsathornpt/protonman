@@ -8,9 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/phongsathornpt/protonman/internal/adapter/out/acpclient"
+	"github.com/phongsathornpt/protonman/internal/base/strutil"
 	desktopstate "github.com/phongsathornpt/protonman/internal/feature/desktop"
 )
 
@@ -281,17 +281,7 @@ func permissionDetail(toolCall map[string]any) string {
 }
 
 func truncateUTF8Prefix(value string, maxBytes int) string {
-	if maxBytes <= 0 {
-		return ""
-	}
-	if len(value) <= maxBytes {
-		return value
-	}
-	value = value[:maxBytes]
-	for len(value) > 0 && !utf8.ValidString(value) {
-		value = value[:len(value)-1]
-	}
-	return value
+	return strutil.TruncateBytes(value, maxBytes, "")
 }
 
 func permissionOptionAllowed(state desktopstate.State, requestID, optionID string) bool {

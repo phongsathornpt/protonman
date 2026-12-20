@@ -184,8 +184,12 @@ func TestExpandMentions(t *testing.T) {
 		if err != nil {
 			t.Fatalf("controller.ExpandMentions error: %v", err)
 		}
-		if len(expanded.ImagePaths) != 1 || expanded.ImagePaths[0] != imgPath {
-			t.Errorf("ImagePaths = %#v, want [%s]", expanded.ImagePaths, imgPath)
+		wantImgPath, err := filepath.EvalSymlinks(imgPath)
+		if err != nil {
+			wantImgPath = imgPath
+		}
+		if len(expanded.ImagePaths) != 1 || expanded.ImagePaths[0] != wantImgPath {
+			t.Errorf("ImagePaths = %#v, want [%s]", expanded.ImagePaths, wantImgPath)
 		}
 	})
 

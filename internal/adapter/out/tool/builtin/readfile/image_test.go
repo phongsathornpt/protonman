@@ -16,18 +16,11 @@ import (
 	"github.com/phongsathornpt/protonman/internal/core/tool"
 )
 
-func TestReadFileAutoAnalyzesPNG(t *testing.T) {
-	ws := newTestWorkspace(t, nil)
-	path := filepath.Join(ws.Root(), "screen.png")
+func writeTestPNG(t *testing.T, path string, img image.Image) {
+	t.Helper()
 	file, err := os.Create(path)
 	if err != nil {
 		t.Fatal(err)
-	}
-	img := image.NewRGBA(image.Rect(0, 0, 4, 2))
-	for y := 0; y < 2; y++ {
-		for x := 0; x < 4; x++ {
-			img.Set(x, y, color.RGBA{R: 80, G: 80, B: 112, A: 255})
-		}
 	}
 	if err := png.Encode(file, img); err != nil {
 		_ = file.Close()
@@ -36,6 +29,18 @@ func TestReadFileAutoAnalyzesPNG(t *testing.T) {
 	if err := file.Close(); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestReadFileAutoAnalyzesPNG(t *testing.T) {
+	ws := newTestWorkspace(t, nil)
+	path := filepath.Join(ws.Root(), "screen.png")
+	img := image.NewRGBA(image.Rect(0, 0, 4, 2))
+	for y := 0; y < 2; y++ {
+		for x := 0; x < 4; x++ {
+			img.Set(x, y, color.RGBA{R: 80, G: 80, B: 112, A: 255})
+		}
+	}
+	writeTestPNG(t, path, img)
 
 	result, err := New(ws).Execute(context.Background(), newJSONCall(t, "image", "read", map[string]any{"path": "screen.png"}))
 	if err != nil {
@@ -134,10 +139,6 @@ func TestImageSampleGridHonorsBudgetForExtremeAspectRatios(t *testing.T) {
 func TestReadImageReportsExactOpacityOutsideSamplingGrid(t *testing.T) {
 	ws := newTestWorkspace(t, nil)
 	path := filepath.Join(ws.Root(), "alpha.png")
-	file, err := os.Create(path)
-	if err != nil {
-		t.Fatal(err)
-	}
 	img := image.NewNRGBA(image.Rect(0, 0, 512, 512))
 	for y := 0; y < 512; y++ {
 		for x := 0; x < 512; x++ {
@@ -145,13 +146,7 @@ func TestReadImageReportsExactOpacityOutsideSamplingGrid(t *testing.T) {
 		}
 	}
 	img.SetNRGBA(511, 511, color.NRGBA{R: 255, A: 0})
-	if err := png.Encode(file, img); err != nil {
-		_ = file.Close()
-		t.Fatal(err)
-	}
-	if err := file.Close(); err != nil {
-		t.Fatal(err)
-	}
+	writeTestPNG(t, path, img)
 
 	result, err := New(ws).Execute(context.Background(), newJSONCall(t, "alpha", "read", map[string]any{"path": "alpha.png", "view": "image"}))
 	if err != nil {
@@ -238,22 +233,12 @@ func TestContextReaderStopsAfterCancellation(t *testing.T) {
 func TestReadImageIgnoresFullyTransparentPixelsInVisualStats(t *testing.T) {
 	ws := newTestWorkspace(t, nil)
 	path := filepath.Join(ws.Root(), "transparent.png")
-	file, err := os.Create(path)
-	if err != nil {
-		t.Fatal(err)
-	}
 	img := image.NewNRGBA(image.Rect(0, 0, 4, 1))
 	for x := 0; x < 3; x++ {
 		img.SetNRGBA(x, 0, color.NRGBA{R: 255, A: 0})
 	}
 	img.SetNRGBA(3, 0, color.NRGBA{R: 255, A: 255})
-	if err := png.Encode(file, img); err != nil {
-		_ = file.Close()
-		t.Fatal(err)
-	}
-	if err := file.Close(); err != nil {
-		t.Fatal(err)
-	}
+	writeTestPNG(t, path, img)
 	result, err := New(ws).Execute(context.Background(), newJSONCall(t, "transparent", "read", map[string]any{"path": "transparent.png", "view": "image"}))
 	if err != nil {
 		t.Fatal(err)
@@ -348,23 +333,13 @@ func TestReadFileAutoAnalyzesWebP(t *testing.T) {
 func TestReadImageFullyTransparentOutputsNotice(t *testing.T) {
 	ws := newTestWorkspace(t, nil)
 	path := filepath.Join(ws.Root(), "all_transparent.png")
-	file, err := os.Create(path)
-	if err != nil {
-		t.Fatal(err)
-	}
 	img := image.NewNRGBA(image.Rect(0, 0, 4, 4))
 	for y := 0; y < 4; y++ {
 		for x := 0; x < 4; x++ {
 			img.SetNRGBA(x, y, color.NRGBA{R: 255, G: 0, B: 0, A: 0})
 		}
 	}
-	if err := png.Encode(file, img); err != nil {
-		_ = file.Close()
-		t.Fatal(err)
-	}
-	if err := file.Close(); err != nil {
-		t.Fatal(err)
-	}
+	writeTestPNG(t, path, img)
 
 	result, err := New(ws).Execute(context.Background(), newJSONCall(t, "all-trans", "read", map[string]any{"path": "all_transparent.png", "view": "image"}))
 	if err != nil {
@@ -381,22 +356,12 @@ func TestReadImageFullyTransparentOutputsNotice(t *testing.T) {
 func TestReadImageContextCancellationClassifiesAsCanceled(t *testing.T) {
 	ws := newTestWorkspace(t, nil)
 	path := filepath.Join(ws.Root(), "cancel.png")
-	file, err := os.Create(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := png.Encode(file, image.NewRGBA(image.Rect(0, 0, 10, 10))); err != nil {
-		_ = file.Close()
-		t.Fatal(err)
-	}
-	if err := file.Close(); err != nil {
-		t.Fatal(err)
-	}
+	writeTestPNG(t, path, image.NewRGBA(image.Rect(0, 0, 10, 10)))
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel() // cancel immediately before execution
 
-	_, err = New(ws).Execute(ctx, newJSONCall(t, "cancel", "read", map[string]any{"path": "cancel.png", "view": "image"}))
+	_, err := New(ws).Execute(ctx, newJSONCall(t, "cancel", "read", map[string]any{"path": "cancel.png", "view": "image"}))
 	if err == nil {
 		t.Fatal("expected error on canceled context, got nil")
 	}
@@ -470,23 +435,13 @@ func TestImageASCIIPreviewPreservesAspectRatio(t *testing.T) {
 func TestReadImageEnrichesOutputWithVisionAttachmentMetadata(t *testing.T) {
 	ws := newTestWorkspace(t, nil)
 	path := filepath.Join(ws.Root(), "meta_vision.png")
-	file, err := os.Create(path)
-	if err != nil {
-		t.Fatal(err)
-	}
 	img := image.NewRGBA(image.Rect(0, 0, 10, 10))
 	for y := 0; y < 10; y++ {
 		for x := 0; x < 10; x++ {
 			img.Set(x, y, color.RGBA{R: 10, G: 20, B: 30, A: 255})
 		}
 	}
-	if err := png.Encode(file, img); err != nil {
-		_ = file.Close()
-		t.Fatal(err)
-	}
-	if err := file.Close(); err != nil {
-		t.Fatal(err)
-	}
+	writeTestPNG(t, path, img)
 
 	result, err := New(ws).Execute(context.Background(), newJSONCall(t, "call-meta", "read", map[string]any{"path": "meta_vision.png", "view": "image"}))
 	if err != nil {

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/phongsathornpt/protonman/internal/base/pathutil"
 	"github.com/phongsathornpt/protonman/internal/platform/telemetry"
 )
 
@@ -53,7 +54,7 @@ func (l *OSLauncher) CommandInDir(ctx context.Context, workspaceRoot string, cwd
 	startedAt := time.Now()
 	dir := filepath.Clean(workspaceRoot)
 	cwd = filepath.Clean(cwd)
-	if rel, err := filepath.Rel(dir, cwd); err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+	if !pathutil.IsLexicallyWithin(cwd, dir) {
 		return nil, fmt.Errorf("%w: working directory escapes workspace", ErrUnavailable)
 	}
 	trimmedCommand := strings.TrimSpace(command)

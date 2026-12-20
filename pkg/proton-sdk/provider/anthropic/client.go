@@ -2,7 +2,6 @@ package anthropic
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
@@ -39,9 +38,7 @@ func (m *LanguageModel) Stream(ctx context.Context, request domain.Request) (por
 			if base.APIKey != "" {
 				httpReq.Header.Set("x-api-key", base.APIKey)
 			}
-			if base.UserAgent != "" {
-				httpReq.Header.Set("User-Agent", base.UserAgent)
-			}
+			providerutil.SetUserAgent(httpReq, base.UserAgent)
 		},
 		ParseError: func(status int, body []byte, headers http.Header) *domain.ProviderError {
 			err := anthropicHTTPError(status, body)
@@ -55,25 +52,9 @@ func (m *LanguageModel) Stream(ctx context.Context, request domain.Request) (por
 }
 
 func anthropicResponseMetadata(headers http.Header) domain.ProviderMetadata {
-	values := map[string]any{}
-	requestID := strings.TrimSpace(headers.Get("request-id"))
-	if requestID == "" {
-		requestID = strings.TrimSpace(headers.Get("x-request-id"))
-	}
-	if requestID != "" {
-		values["request_id"] = requestID
-	}
-	if rateLimit := providerutil.ParseRateLimitHeaders(headers, time.Now()); rateLimit != nil {
-		values["rate_limit"] = rateLimit
-	}
-	if len(values) == 0 {
-		return nil
-	}
-	raw, err := json.Marshal(values)
-	if err != nil {
-		return nil
-	}
-	return domain.ProviderMetadata{"anthropic": raw}
+	return providerutil.BuildResponseMetadata("anthropic", headers, map[string]string{
+		"request_id": "request-id",
+	}, "x-request-id")
 }
 
 func messagesEndpoint(baseURL string) string {

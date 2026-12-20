@@ -176,6 +176,11 @@ func (c *Coordinator) runEntry(runCtx context.Context, entry *agentEntry, req Re
 	defer entry.cancel()
 	defer close(entry.done)
 	defer entry.inbox.close()
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			c.finishEntry(entry, req, queuedAt, time.Time{}, time.Time{}, fmt.Errorf("subagent %s panicked: %v", entry.status.ID, recovered))
+		}
+	}()
 
 	if err := c.waitDependencies(runCtx, entry.dependencies); err != nil {
 		c.finishEntry(entry, req, queuedAt, time.Time{}, time.Time{}, err)
@@ -400,7 +405,6 @@ func truncateTerminalReason(value string) string {
 	return msg[:cut] + "..."
 }
 
-// Cancel explicitly requests cancellation of one subagent.
 // CancelByParent requests cancellation for all non-terminal subagents owned by parentID.
 // It returns the number of cancellation requests issued.
 func (c *Coordinator) CancelByParent(parentID string) int {
@@ -507,8 +511,6 @@ func (c *Coordinator) blockingResult(id string, profile Profile) (Result, error)
 	}
 	return *wr.Result, wr.Result.Err
 }
-
-// Close cancels all non-terminal subagents and waits for workers to exit.
 
 func profileForDefinition(def agentcatalog.Definition) Profile {
 	switch def.ID {

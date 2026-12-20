@@ -124,10 +124,15 @@ func stdoutIsTerminal() bool {
 	return term.IsTerminal(int(os.Stdout.Fd()))
 }
 
+const maxStdinPromptBytes = 10 << 20
+
 func readStdinPrompt() (string, error) {
-	body, err := io.ReadAll(os.Stdin)
+	body, err := io.ReadAll(io.LimitReader(os.Stdin, maxStdinPromptBytes+1))
 	if err != nil {
 		return "", fmt.Errorf("read stdin: %w", err)
+	}
+	if len(body) > maxStdinPromptBytes {
+		return "", fmt.Errorf("headless prompt exceeds %d bytes", maxStdinPromptBytes)
 	}
 	prompt := strings.TrimSpace(string(body))
 	if prompt == "" {

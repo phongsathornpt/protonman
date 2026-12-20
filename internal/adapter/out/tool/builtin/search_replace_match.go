@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strings"
 	"unicode"
+
+	"github.com/phongsathornpt/protonman/internal/base/strutil"
 )
 
 type replaceMatch struct {
@@ -477,12 +479,8 @@ func describeDifference(fileLines, oldLines []string, startLine int) string {
 		if strings.TrimSpace(fileLines[i]) != strings.TrimSpace(oldLines[i]) {
 			f := strings.TrimSpace(fileLines[i])
 			o := strings.TrimSpace(oldLines[i])
-			if len(f) > 40 {
-				f = f[:37] + "..."
-			}
-			if len(o) > 40 {
-				o = o[:37] + "..."
-			}
+			f = strutil.TruncateBytes(f, 40, "...")
+			o = strutil.TruncateBytes(o, 40, "...")
 			return fmt.Sprintf("line %d differed: file has %q vs oldString %q", startLine+i, f, o)
 		}
 	}

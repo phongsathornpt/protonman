@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 
 	"github.com/phongsathornpt/protonman/internal/core/permission"
+	tododomain "github.com/phongsathornpt/protonman/internal/core/todo"
 	"github.com/phongsathornpt/protonman/internal/core/tool"
-	tododomain "github.com/phongsathornpt/protonman/internal/feature/todo"
 )
 
 func taskMetadataAutoAllowed(request permission.Request) bool {

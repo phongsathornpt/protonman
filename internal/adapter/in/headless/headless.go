@@ -11,6 +11,7 @@ import (
 
 	"github.com/phongsathornpt/protonman/internal/app"
 	"github.com/phongsathornpt/protonman/internal/base/envconfig"
+	"github.com/phongsathornpt/protonman/internal/base/strutil"
 	"github.com/phongsathornpt/protonman/internal/core/conversation"
 	"github.com/phongsathornpt/protonman/internal/core/permission"
 	"github.com/phongsathornpt/protonman/internal/core/session"
@@ -563,10 +564,7 @@ func (r *Runner) runTurn(
 }
 
 func shortHash(h string) string {
-	if len(h) <= 12 {
-		return h
-	}
-	return h[:12]
+	return strutil.ShortHash(h)
 }
 
 // EventKind identifies one headless output record.

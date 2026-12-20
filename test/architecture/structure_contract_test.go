@@ -66,9 +66,7 @@ func TestApplicationStructureIsNotFilenameLocked(t *testing.T) {
 	}
 	for _, entry := range entries {
 		if entry.IsDir() {
-			if entry.Name() != "appdirs" {
-				t.Errorf("unexpected application subpackage %s; add a deliberate architecture boundary before introducing it", entry.Name())
-			}
+			t.Errorf("unexpected application subpackage %s; add a deliberate architecture boundary before introducing it", entry.Name())
 			continue
 		}
 		if !strings.HasSuffix(entry.Name(), ".go") {

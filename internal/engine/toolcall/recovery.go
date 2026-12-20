@@ -48,25 +48,39 @@ func (s *Service) recoverPagination(ctx context.Context, telemetry callTelemetry
 	return result, retryErr, true
 }
 
-func (s *Service) recoverResourceEvidence(ctx context.Context, telemetry callTelemetry, call tool.Call, originalErr error, recovery *tool.Recovery, recoveryDepth int) (tool.Result, error, bool) {
+func (s *Service) prepareRecoveryCall(call tool.Call, recovery *tool.Recovery, recoveryDepth int, idSuffix string, requireDifferentTool, requireWorkspaceRead bool) (tool.Definition, tool.Call, bool) {
 	if recoveryDepth > 0 || recovery == nil || strings.TrimSpace(recovery.Tool) == "" {
-		return tool.Result{}, nil, false
+		return tool.Definition{}, tool.Call{}, false
+	}
+	if requireDifferentTool && recovery.Tool == call.Name {
+		return tool.Definition{}, tool.Call{}, false
 	}
 	handler, ok := s.registry.Lookup(recovery.Tool)
 	if !ok {
-		return tool.Result{}, nil, false
+		return tool.Definition{}, tool.Call{}, false
 	}
 	definition := handler.Definition()
 	recoveryArgs := tool.NormalizeArguments(definition, recovery.Arguments)
 	if tool.EffectiveCallMutability(definition, recoveryArgs) != tool.MutabilityReadOnly {
-		return tool.Result{}, nil, false
+		return tool.Definition{}, tool.Call{}, false
+	}
+	if requireWorkspaceRead && tool.EffectiveCallSafety(definition, recoveryArgs).Boundary != tool.BoundaryPolicyWorkspaceRead {
+		return tool.Definition{}, tool.Call{}, false
 	}
 	validators, err := s.validatorsFor(definition)
 	if err != nil || (validators.input != nil && validators.input.Validate(recoveryArgs) != nil) {
-		return tool.Result{}, nil, false
+		return tool.Definition{}, tool.Call{}, false
 	}
-	recoveryCall, err := tool.NewCall(call.ID+":refresh", definition.Name, recoveryArgs)
+	recoveryCall, err := tool.NewCall(call.ID+idSuffix, definition.Name, recoveryArgs)
 	if err != nil {
+		return tool.Definition{}, tool.Call{}, false
+	}
+	return definition, recoveryCall, true
+}
+
+func (s *Service) recoverResourceEvidence(ctx context.Context, telemetry callTelemetry, call tool.Call, originalErr error, recovery *tool.Recovery, recoveryDepth int) (tool.Result, error, bool) {
+	definition, recoveryCall, ok := s.prepareRecoveryCall(call, recovery, recoveryDepth, ":refresh", false, false)
+	if !ok {
 		return tool.Result{}, nil, false
 	}
 	s.observeRecovery(ctx, telemetry, EventRecoveryAttempted, recovery.Action, nil)
@@ -97,25 +111,8 @@ func (s *Service) recoverResourceEvidence(ctx context.Context, telemetry callTel
 }
 
 func (s *Service) recoverDedicatedTool(ctx context.Context, telemetry callTelemetry, call tool.Call, recovery *tool.Recovery, recoveryDepth int) (tool.Result, error, bool) {
-	if recoveryDepth > 0 || recovery == nil || strings.TrimSpace(recovery.Tool) == "" || recovery.Tool == call.Name {
-		return tool.Result{}, nil, false
-	}
-	handler, ok := s.registry.Lookup(recovery.Tool)
+	_, recoveryCall, ok := s.prepareRecoveryCall(call, recovery, recoveryDepth, ":recovery", true, true)
 	if !ok {
-		return tool.Result{}, nil, false
-	}
-	definition := handler.Definition()
-	recoveryArgs := tool.NormalizeArguments(definition, recovery.Arguments)
-	if tool.EffectiveCallMutability(definition, recoveryArgs) != tool.MutabilityReadOnly ||
-		tool.EffectiveCallSafety(definition, recoveryArgs).Boundary != tool.BoundaryPolicyWorkspaceRead {
-		return tool.Result{}, nil, false
-	}
-	validators, err := s.validatorsFor(definition)
-	if err != nil || (validators.input != nil && validators.input.Validate(recoveryArgs) != nil) {
-		return tool.Result{}, nil, false
-	}
-	recoveryCall, err := tool.NewCall(call.ID+":recovery", definition.Name, recoveryArgs)
-	if err != nil {
 		return tool.Result{}, nil, false
 	}
 	s.observeRecovery(ctx, telemetry, EventRecoveryAttempted, recovery.Action, nil)

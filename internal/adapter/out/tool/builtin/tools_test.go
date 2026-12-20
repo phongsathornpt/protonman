@@ -14,6 +14,7 @@ import (
 
 	skilltool "github.com/phongsathornpt/protonman/internal/adapter/out/tool/skill"
 	todotool "github.com/phongsathornpt/protonman/internal/adapter/out/tool/todo"
+	"github.com/phongsathornpt/protonman/internal/base/bufutil"
 	"github.com/phongsathornpt/protonman/internal/core/tool"
 	"github.com/phongsathornpt/protonman/internal/core/workspace"
 	"github.com/phongsathornpt/protonman/internal/feature/agent"
@@ -460,14 +461,14 @@ func TestGitStatusRejectsNonRepository(t *testing.T) {
 
 func TestGitStatusBoundedBufferCapsMemoryAndSignalsLimit(t *testing.T) {
 	limited := false
-	buffer := &boundedBuffer{limit: 8, onLimit: func() { limited = true }}
+	buffer := bufutil.NewBoundedBuffer(8, bufutil.KeepHead, func() { limited = true })
 	if _, err := buffer.Write([]byte("1234567890")); err != nil {
 		t.Fatal(err)
 	}
 	if got := buffer.String(); got != "12345678" {
 		t.Fatalf("bounded buffer = %q, want first 8 bytes", got)
 	}
-	if !buffer.IsTruncated() || !limited {
+	if !buffer.Truncated() || !limited {
 		t.Fatal("bounded buffer did not report output limit")
 	}
 }

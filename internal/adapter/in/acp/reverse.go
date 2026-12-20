@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"sync"
 )
 
 type reverseRPCError struct {
@@ -29,66 +28,37 @@ type reverseResult struct {
 // reverseBroker manages Agent-initiated JSON-RPC requests and the client
 // responses routed back by Serve.
 type reverseBroker struct {
-	server  *Server
-	mu      sync.Mutex
-	waiters map[uint64]chan reverseResult
-	closed  bool
+	server *Server
+	inner  *waiterBroker[chan reverseResult]
 }
 
 func newReverseBroker(server *Server) *reverseBroker {
-	return &reverseBroker{server: server, waiters: make(map[uint64]chan reverseResult)}
+	return &reverseBroker{
+		server: server,
+		inner: newWaiterBroker[chan reverseResult](
+			"ACP reverse request broker is closed",
+			server.nextServerRequestID,
+			func(ch chan reverseResult, err error) { ch <- reverseResult{err: err} },
+		),
+	}
 }
 
 func (b *reverseBroker) register() (uint64, chan reverseResult, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.closed {
-		return 0, nil, errors.New("ACP reverse request broker is closed")
-	}
-	id := b.server.nextServerRequestID()
-	waiter := make(chan reverseResult, 1)
-	b.waiters[id] = waiter
-	return id, waiter, nil
+	return b.inner.register(func() chan reverseResult { return make(chan reverseResult, 1) })
 }
 
-func (b *reverseBroker) unregister(id uint64) {
-	b.mu.Lock()
-	delete(b.waiters, id)
-	b.mu.Unlock()
-}
+func (b *reverseBroker) unregister(id uint64) { b.inner.unregister(id) }
 
-func (b *reverseBroker) hasWaiter(id uint64) bool {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	_, ok := b.waiters[id]
-	return ok
-}
+func (b *reverseBroker) hasWaiter(id uint64) bool { return b.inner.hasWaiter(id) }
 
 func (b *reverseBroker) resolve(id uint64, result reverseResult) {
-	b.mu.Lock()
-	waiter, ok := b.waiters[id]
-	if ok {
-		delete(b.waiters, id)
-	}
-	b.mu.Unlock()
-	if ok {
+	if waiter, ok := b.inner.take(id); ok {
 		waiter <- result
 	}
 }
 
 func (b *reverseBroker) close() {
-	b.mu.Lock()
-	if b.closed {
-		b.mu.Unlock()
-		return
-	}
-	b.closed = true
-	waiters := b.waiters
-	b.waiters = make(map[uint64]chan reverseResult)
-	b.mu.Unlock()
-	for _, waiter := range waiters {
-		waiter <- reverseResult{err: errors.New("ACP connection closed before the client response arrived")}
-	}
+	b.inner.close("ACP connection closed before the client response arrived")
 }
 
 func (b *reverseBroker) Call(ctx context.Context, method string, params any, result any) error {

@@ -323,19 +323,22 @@ func TestServicesSaveActiveSkills(t *testing.T) {
 }
 
 func TestModelsUseCase(t *testing.T) {
-	models := app.NewModels(model.Catalog{})
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
-	defer cancel()
+	var zeroModels app.Models
+	if _, err := zeroModels.Discover(context.Background(), app.ModelDiscoveryRequest{}); err == nil {
+		t.Fatal("expected nil discovery to return an error")
+	}
 
-	// Provider with invalid URL should fail gracefully
+	models := app.NewModels(model.Catalog{})
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
 	_, err := models.Discover(ctx, app.ModelDiscoveryRequest{
 		ProviderName: "unknown-provider",
 		ProviderType: "openai",
-		BaseURL:      "http://127.0.0.1:54321/nonexistent",
+		BaseURL:      "http://127.0.0.1:0/nonexistent",
 		APIKey:       "dummy",
-		Timeout:      50 * time.Millisecond,
+		Timeout:      100 * time.Millisecond,
 	})
 	if err == nil {
-		t.Log("Models.Discover succeeded or skipped network call")
+		t.Fatal("expected unreachable provider discovery to return an error")
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/phongsathornpt/protonman/internal/base/strutil"
 	"github.com/phongsathornpt/protonman/internal/core/agentprofile"
 	"github.com/phongsathornpt/protonman/internal/core/tool"
 	"github.com/phongsathornpt/protonman/internal/feature/agent"
@@ -102,9 +103,7 @@ func (h delegateTaskHandler) PermissionDetail(arguments json.RawMessage) string 
 	if task == "" {
 		task = "unspecified task"
 	}
-	if len(task) > 80 {
-		task = task[:77] + "..."
-	}
+	task = strutil.TruncateBytes(task, 80, "...")
 	return fmt.Sprintf("[%s] %s", profile, task)
 }
 

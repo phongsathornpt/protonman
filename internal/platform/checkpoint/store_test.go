@@ -1,6 +1,7 @@
 package checkpoint
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -318,6 +319,30 @@ func TestFileStorePrunesOldestCheckpointByBytes(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(storeRoot, secondID+".json")); err != nil {
 		t.Fatalf("new checkpoint missing: %v", err)
+	}
+}
+
+func TestFileStoreOversizedCheckpointPreservesHistory(t *testing.T) {
+	workspaceRoot := newTestWorkspace(t, nil)
+	target := filepath.Join(workspaceRoot.Root(), "note.txt")
+	if err := os.WriteFile(target, []byte("small"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	storeRoot := filepath.Join(t.TempDir(), "checkpoints")
+	store := newTestStore(t, storeRoot, workspaceRoot)
+	store.retention = RetentionPolicy{MaxBytes: 4096}
+	firstID, err := store.Capture(context.Background(), []string{target})
+	if err != nil {
+		t.Fatalf("first Capture() error = %v", err)
+	}
+	if err := os.WriteFile(target, bytes.Repeat([]byte("x"), 8192), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Capture(context.Background(), []string{target}); err == nil {
+		t.Fatal("expected oversized Capture() to fail")
+	}
+	if _, err := os.Stat(filepath.Join(storeRoot, firstID+".json")); err != nil {
+		t.Fatalf("existing checkpoint %s was wiped by oversized capture: %v", firstID, err)
 	}
 }
 

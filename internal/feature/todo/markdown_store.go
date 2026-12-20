@@ -5,7 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"sync"
+
+	"github.com/phongsathornpt/protonman/internal/base/safeio"
 )
 
 const (
@@ -210,8 +213,13 @@ func (s *MarkdownStore) CompareAndReplace(ctx context.Context, expectedRevision 
 	return out, err
 }
 
+const maxTodoMarkdownBytes = 4 << 20
+
 func readMarkdownSnapshot(path string) (uint64, []Item, string, error) {
-	content, err := os.ReadFile(path)
+	content, err := safeio.ReadFileBounded(path, maxTodoMarkdownBytes, safeio.ReadOptions{
+		RejectSymlink:  true,
+		RequireRegular: true,
+	})
 	if errors.Is(err, os.ErrNotExist) {
 		content = nil
 	} else if err != nil {
@@ -228,13 +236,5 @@ func readMarkdownSnapshot(path string) (uint64, []Item, string, error) {
 }
 
 func itemsEqual(a, b []Item) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
+	return slices.Equal(a, b)
 }

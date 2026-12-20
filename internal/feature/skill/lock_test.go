@@ -209,9 +209,15 @@ func TestReadWriteLockFile(t *testing.T) {
 		if err := os.WriteFile(invalidPath, []byte(`{"version": 0, "skills": {}}`), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		_, err := ReadLockFile(invalidPath)
-		if err == nil {
+		if _, err := ReadLockFile(invalidPath); err == nil {
 			t.Fatal("expected error for version 0")
+		}
+		futurePath := filepath.Join(dir, "future-version.json")
+		if err := os.WriteFile(futurePath, []byte(`{"version": 99, "skills": {}}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ReadLockFile(futurePath); err == nil {
+			t.Fatal("expected error for future version 99")
 		}
 	})
 }
@@ -516,5 +522,54 @@ func TestMigrateProjectLockLocation(t *testing.T) {
 	}
 	if _, err := os.Stat(rootLockPath); !os.IsNotExist(err) {
 		t.Fatalf("expected original %s to be moved: err=%v", rootLockPath, err)
+	}
+}
+
+func TestComputeSkillFolderHashRejectsSymlink(t *testing.T) {
+	dir := t.TempDir()
+	skillDir := filepath.Join(dir, "skill")
+	outside := filepath.Join(dir, "secret.txt")
+	if err := os.MkdirAll(skillDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(outside, []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(skillDir, "link.txt")); err != nil {
+		t.Skipf("symlink unsupported: %v", err)
+	}
+	if _, err := ComputeSkillFolderHash(skillDir); err == nil {
+		t.Fatal("expected ComputeSkillFolderHash to reject symlink")
+	}
+}
+
+func TestMigrateProjectLockLocationPreservesExistingBackup(t *testing.T) {
+	workDir := t.TempDir()
+	scope := appdirs.ProjectScope{
+		Root:      filepath.Join(workDir, ".protonman"),
+		Available: true,
+	}
+	if err := os.MkdirAll(scope.Root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rootLockPath := filepath.Join(workDir, "skills-lock.json")
+	existingBak := rootLockPath + ".bak"
+	if err := os.WriteFile(existingBak, []byte("keep-me"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	lock := NewLockFile()
+	lock.Skills["foo"] = LockEntry{Source: "foo", ComputedHash: "abcd"}
+	if err := WriteLockFile(rootLockPath, lock); err != nil {
+		t.Fatal(err)
+	}
+	if _, migrated, err := MigrateProjectLockLocation(workDir, &scope); err != nil || !migrated {
+		t.Fatalf("MigrateProjectLockLocation() = %v, %v", migrated, err)
+	}
+	got, err := os.ReadFile(existingBak)
+	if err != nil || string(got) != "keep-me" {
+		t.Fatalf("existing backup overwritten: %q, %v", got, err)
+	}
+	if _, err := os.Stat(rootLockPath + ".bak.1"); err != nil {
+		t.Fatalf("expected non-colliding backup .bak.1: %v", err)
 	}
 }

@@ -97,7 +97,7 @@ func (l *Loop) executeConcurrent(ctx context.Context, calls []tool.Call) []execu
 					}
 					results <- indexedResult{
 						index: job.index,
-						call:  l.executeOne(ctx, job.call),
+						call:  l.executeOneSafe(ctx, job.call),
 					}
 				}
 			}
@@ -130,6 +130,24 @@ sending:
 		}
 	}
 	return executions
+}
+
+func (l *Loop) executeOneSafe(ctx context.Context, call tool.Call) (exec executedCall) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			panicErr := fmt.Errorf("tool %s panicked: %v", call.Name, recovered)
+			exec = executedCall{
+				call: call,
+				result: tool.Result{
+					CallID:   call.ID,
+					ToolName: call.Name,
+					Failure:  tool.FailureFromError(panicErr),
+				},
+				err: panicErr,
+			}
+		}
+	}()
+	return l.executeOne(ctx, call)
 }
 
 func (l *Loop) executeOne(ctx context.Context, call tool.Call) executedCall {

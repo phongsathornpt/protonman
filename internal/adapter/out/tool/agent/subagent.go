@@ -202,7 +202,7 @@ func (h legacySubagentHandler) resolve(arguments json.RawMessage) (string, json.
 	action = strings.ToLower(strings.TrimSpace(action))
 	child, ok := h.child(action)
 	if !ok {
-		return "", nil, nil, tool.NewToolError(tool.ErrorCodeInvalidArguments, "subagent action must be spawn, wait, get, list, cancel, or resume")
+		return "", nil, nil, tool.NewToolError(tool.ErrorCodeInvalidArguments, "subagent action must be spawn, wait, get, list, cancel, resume, or message")
 	}
 	delete(object, "action")
 	childArgs, err := json.Marshal(object)

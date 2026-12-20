@@ -31,9 +31,6 @@ func peerAllowedImports() map[string][]string {
 			modulePath + "/internal/feature/imageprep",
 			modulePath + "/internal/adapter/out/model",
 		},
-		modulePath + "/internal/engine/toolcall": allow(
-			"feature/todo",
-		),
 		modulePath + "/internal/feature/agent": {
 			modulePath + "/internal/engine/prompt",
 			modulePath + "/internal/engine/toolcall",
@@ -41,8 +38,9 @@ func peerAllowedImports() map[string][]string {
 			modulePath + "/internal/feature/skill",
 			modulePath + "/internal/adapter/out/model",
 		},
-		modulePath + "/internal/feature/project": allow("platform/appdirs"),
-		modulePath + "/internal/feature/skill":   allow("platform/appdirs"),
+		modulePath + "/internal/feature/project":     allow("platform/appdirs"),
+		modulePath + "/internal/feature/skill":       allow("platform/appdirs", "platform/fsutil"),
+		modulePath + "/internal/platform/checkpoint": allow("platform/fsutil"),
 	}
 }
 
@@ -71,11 +69,12 @@ func TestPeerArchitectureEdgesStayDeclared(t *testing.T) {
 	packages := listPackages(t)
 	allowed := peerAllowedImports()
 	peerSources := map[string]bool{
-		modulePath + "/internal/engine/turn":     true,
-		modulePath + "/internal/engine/toolcall": true,
-		modulePath + "/internal/feature/agent":   true,
-		modulePath + "/internal/feature/project": true,
-		modulePath + "/internal/feature/skill":   true,
+		modulePath + "/internal/engine/turn":         true,
+		modulePath + "/internal/engine/toolcall":     true,
+		modulePath + "/internal/feature/agent":       true,
+		modulePath + "/internal/feature/project":     true,
+		modulePath + "/internal/feature/skill":       true,
+		modulePath + "/internal/platform/checkpoint": true,
 	}
 	observed := map[string]bool{}
 	for sourcePath := range peerSources {
@@ -117,18 +116,20 @@ func TestPeerFamiliesDoNotGainUnlistedSources(t *testing.T) {
 			strings.HasPrefix(path, modulePath+"/internal/platform/")
 	}
 	known := map[string]bool{
-		modulePath + "/internal/engine/turn":        true,
-		modulePath + "/internal/engine/toolcall":    true,
-		modulePath + "/internal/engine/prompt":      true,
-		modulePath + "/internal/feature/agent":      true,
-		modulePath + "/internal/feature/project":    true,
-		modulePath + "/internal/feature/skill":      true,
-		modulePath + "/internal/feature/memory":     true,
-		modulePath + "/internal/feature/todo":       true,
-		modulePath + "/internal/feature/imageprep":  true,
-		modulePath + "/internal/feature/desktop":    true,
-		modulePath + "/internal/platform/sandbox":   true,
-		modulePath + "/internal/platform/telemetry": true,
+		modulePath + "/internal/engine/turn":         true,
+		modulePath + "/internal/engine/toolcall":     true,
+		modulePath + "/internal/engine/prompt":       true,
+		modulePath + "/internal/feature/agent":       true,
+		modulePath + "/internal/feature/project":     true,
+		modulePath + "/internal/feature/skill":       true,
+		modulePath + "/internal/feature/memory":      true,
+		modulePath + "/internal/feature/todo":        true,
+		modulePath + "/internal/feature/imageprep":   true,
+		modulePath + "/internal/feature/desktop":     true,
+		modulePath + "/internal/platform/sandbox":    true,
+		modulePath + "/internal/platform/telemetry":  true,
+		modulePath + "/internal/platform/checkpoint": true,
+		modulePath + "/internal/platform/fsutil":     true,
 	}
 	for sourcePath, pkg := range packages {
 		if !scope(sourcePath) || known[sourcePath] {

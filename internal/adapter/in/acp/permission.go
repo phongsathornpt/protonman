@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
-	"sync"
 
 	"github.com/phongsathornpt/protonman/internal/core/permission"
 )
@@ -31,16 +30,18 @@ type permissionDecision struct {
 // resolved on response, cancellation, or Serve shutdown, so no goroutine blocks
 // on a channel that is never written.
 type permissionBroker struct {
-	server  *Server
-	waiters map[uint64]chan permissionDecision
-	mu      sync.Mutex
-	closed  bool
+	server *Server
+	inner  *waiterBroker[chan permissionDecision]
 }
 
 func newPermissionBroker(server *Server) *permissionBroker {
 	return &permissionBroker{
-		server:  server,
-		waiters: make(map[uint64]chan permissionDecision),
+		server: server,
+		inner: newWaiterBroker[chan permissionDecision](
+			"ACP permission broker is closed",
+			server.nextServerRequestID,
+			func(ch chan permissionDecision, err error) { ch <- permissionDecision{err: err} },
+		),
 	}
 }
 
@@ -105,60 +106,25 @@ func (b *permissionBroker) request(
 // register allocates a request ID and its waiter channel. A closed broker refuses
 // new work so shutdown cannot race a late tool call into a blocked wait.
 func (b *permissionBroker) register() (uint64, chan permissionDecision, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.closed {
-		return 0, nil, errors.New("ACP permission broker is closed")
-	}
-	id := b.nextPermissionID()
-	waiter := make(chan permissionDecision, 1)
-	b.waiters[id] = waiter
-	return id, waiter, nil
+	return b.inner.register(func() chan permissionDecision { return make(chan permissionDecision, 1) })
 }
 
-func (b *permissionBroker) unregister(id uint64) {
-	b.mu.Lock()
-	delete(b.waiters, id)
-	b.mu.Unlock()
-}
+func (b *permissionBroker) unregister(id uint64) { b.inner.unregister(id) }
 
-func (b *permissionBroker) hasWaiter(id uint64) bool {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	_, ok := b.waiters[id]
-	return ok
-}
+func (b *permissionBroker) hasWaiter(id uint64) bool { return b.inner.hasWaiter(id) }
 
 // resolve routes a client response to its waiter. Unknown IDs are ignored
 // because a late reply can outlive its cancelled request.
 func (b *permissionBroker) resolve(id uint64, decision permissionDecision) {
-	b.mu.Lock()
-	waiter, ok := b.waiters[id]
-	if ok {
-		delete(b.waiters, id)
+	if waiter, ok := b.inner.take(id); ok {
+		waiter <- decision
 	}
-	b.mu.Unlock()
-	if !ok {
-		return
-	}
-	waiter <- decision
 }
 
 // close releases every blocked tool call so Serve shutdown cannot leave a turn
 // waiting on a permission answer that can no longer arrive.
 func (b *permissionBroker) close() {
-	b.mu.Lock()
-	if b.closed {
-		b.mu.Unlock()
-		return
-	}
-	b.closed = true
-	waiters := b.waiters
-	b.waiters = make(map[uint64]chan permissionDecision)
-	b.mu.Unlock()
-	for _, waiter := range waiters {
-		waiter <- permissionDecision{err: errors.New("ACP connection closed before the permission request was answered")}
-	}
+	b.inner.close("ACP connection closed before the permission request was answered")
 }
 
 // permissionOptions are the choices offered to the client. Session-scoped allow is

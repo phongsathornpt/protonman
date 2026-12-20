@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	tuistyle "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/style"
+	"github.com/phongsathornpt/protonman/internal/base/strutil"
 )
 
 type ArgumentMode uint8
@@ -68,28 +69,7 @@ func isValidCommandRune(r rune) bool {
 }
 
 func FuzzyContains(target, query string) bool {
-	target = strings.ToLower(target)
-	query = strings.ToLower(query)
-	if strings.Contains(target, query) {
-		return true
-	}
-	targetRunes := []rune(target)
-	ti := 0
-	for _, q := range query {
-		found := false
-		for ti < len(targetRunes) {
-			if targetRunes[ti] == q {
-				ti++
-				found = true
-				break
-			}
-			ti++
-		}
-		if !found {
-			return false
-		}
-	}
-	return true
+	return strutil.FuzzyContains(target, query)
 }
 
 func (c Command) Matches(query string) bool {

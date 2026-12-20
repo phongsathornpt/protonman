@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -941,12 +940,7 @@ func activeProjectID(state desktopstate.State) string {
 }
 
 func projectByID(state desktopstate.State, projectID string) (desktopstate.ProjectState, bool) {
-	for _, project := range state.Projects {
-		if project.ID == projectID {
-			return project, true
-		}
-	}
-	return desktopstate.ProjectState{}, false
+	return desktopstate.ProjectByID(state, projectID)
 }
 
 func projectSessionCount(state desktopstate.State, projectID string) int {
@@ -1004,17 +998,7 @@ func customTitle(titles map[string]string, storageKey, sessionID string) string 
 }
 
 func sessionRefStorageKey(ref desktopstate.SessionRef) string {
-	if ref.AgentID == "" {
-		return ref.SessionID
-	}
-	key := make([]byte, 0, len(ref.AgentID)+len(ref.SessionID)+42)
-	key = strconv.AppendInt(key, int64(len(ref.AgentID)), 10)
-	key = append(key, ':')
-	key = append(key, ref.AgentID...)
-	key = strconv.AppendInt(key, int64(len(ref.SessionID)), 10)
-	key = append(key, ':')
-	key = append(key, ref.SessionID...)
-	return string(key)
+	return desktopstate.SessionRefStorageKey(ref)
 }
 
 func normalizedTaskStatus(status string) desktopstate.TaskStatus {

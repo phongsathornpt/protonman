@@ -10,9 +10,14 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+
+	"github.com/phongsathornpt/protonman/internal/base/bufutil"
+	"github.com/phongsathornpt/protonman/internal/base/buildinfo"
+	"github.com/phongsathornpt/protonman/internal/base/goroutine"
 )
 
 const stdioProtocolVersion = "2025-06-18"
@@ -61,7 +66,7 @@ type StdioServer struct {
 	nextID         atomic.Uint64
 	done           chan struct{}
 	waitErr        error
-	stderr         limitedBuffer
+	stderr         *bufutil.BoundedBuffer
 	notifyMu       sync.RWMutex
 	onToolsChanged func()
 }
@@ -86,7 +91,7 @@ func NewStdioServerWithLimits(name, command string, args, env []string, cwd stri
 		name: name, command: command, limits: limits,
 		args: append([]string(nil), args...), env: append([]string(nil), env...), cwd: cwd,
 		pending: make(map[uint64]chan rpcReply), done: make(chan struct{}),
-		stderr: limitedBuffer{limit: limits.MaxStderrBytes},
+		stderr: bufutil.NewBoundedBuffer(limits.MaxStderrBytes, bufutil.KeepTail, nil),
 	}, nil
 }
 
@@ -190,7 +195,7 @@ func (s *StdioServer) ensureInitialized(ctx context.Context) error {
 	params := map[string]any{
 		"protocolVersion": stdioProtocolVersion,
 		"capabilities":    map[string]any{},
-		"clientInfo":      map[string]any{"name": "proton", "version": "dev"},
+		"clientInfo":      map[string]any{"name": "proton", "version": buildinfo.Version()},
 	}
 	if err := s.request(ctx, "initialize", params, &response); err != nil {
 		return fmt.Errorf("initialize MCP server %q: %w", s.name, err)
@@ -223,18 +228,22 @@ func (s *StdioServer) ensureStarted() error {
 	if err != nil {
 		return fmt.Errorf("open MCP stdin: %w", err)
 	}
-	stdout, err := cmd.StdoutPipe()
+	stdoutRead, stdoutWrite, err := os.Pipe()
 	if err != nil {
 		_ = stdin.Close()
 		return fmt.Errorf("open MCP stdout: %w", err)
 	}
-	cmd.Stderr = &s.stderr
+	cmd.Stdout = stdoutWrite
+	cmd.Stderr = s.stderr
 	if err := cmd.Start(); err != nil {
 		_ = stdin.Close()
+		_ = stdoutRead.Close()
+		_ = stdoutWrite.Close()
 		return fmt.Errorf("start MCP server %q: %w", s.name, err)
 	}
+	_ = stdoutWrite.Close()
 	s.cmd, s.stdin, s.started = cmd, stdin, true
-	go s.readLoop(stdout)
+	go s.readLoop(stdoutRead)
 	go s.waitLoop()
 	return nil
 }
@@ -298,23 +307,40 @@ func (s *StdioServer) writeEnvelope(message rpcEnvelope) error {
 	return err
 }
 
-func (s *StdioServer) readLoop(reader io.Reader) {
-	scanner := bufio.NewScanner(reader)
-	scanner.Buffer(make([]byte, 64*1024), s.limits.MaxMessageBytes)
-	for scanner.Scan() {
+func (s *StdioServer) readLoop(reader io.ReadCloser) {
+	defer goroutine.Recover("mcp.stdio.readLoop", func(recovered any) {
+		s.failPending(classifyFailure(FailureTransport, s.name, "", "read", fmt.Errorf("panic: %v", recovered)))
+	})
+	defer func() { _ = reader.Close() }()
+	bufReader := bufio.NewReaderSize(reader, 64*1024)
+	for {
+		line, err := readBoundedLine(bufReader, s.limits.MaxMessageBytes)
+		if errors.Is(err, io.EOF) && len(line) == 0 {
+			break
+		}
+		if err != nil && !errors.Is(err, io.EOF) {
+			s.failPending(classifyFailure(FailureTransport, s.name, "", "read", err))
+			return
+		}
+		if len(bytes.TrimSpace(line)) == 0 {
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			continue
+		}
 		var message rpcEnvelope
-		if err := json.Unmarshal(scanner.Bytes(), &message); err != nil {
-			s.failPending(classifyFailure(FailureProtocol, s.name, "", "read", fmt.Errorf("decode JSON-RPC message: %w", err)))
+		if unmarshalErr := json.Unmarshal(line, &message); unmarshalErr != nil {
+			s.failPending(classifyFailure(FailureProtocol, s.name, "", "read", fmt.Errorf("decode JSON-RPC message: %w", unmarshalErr)))
 			continue
 		}
 		if len(message.ID) == 0 {
 			if message.Method == "notifications/tools/list_changed" {
-				s.notifyToolsChanged()
+				goroutine.Go("mcp.stdio.notifyToolsChanged", nil, s.notifyToolsChanged)
 			}
 			continue
 		}
-		var id uint64
-		if _, err := fmt.Sscanf(string(message.ID), "%d", &id); err != nil {
+		id, parseErr := strconv.ParseUint(strings.TrimSpace(string(message.ID)), 10, 64)
+		if parseErr != nil {
 			continue
 		}
 		s.pendingMu.Lock()
@@ -324,13 +350,41 @@ func (s *StdioServer) readLoop(reader io.Reader) {
 		if ch != nil {
 			ch <- rpcReply{result: append(json.RawMessage(nil), message.Result...), rpcErr: message.Error}
 		}
+		if errors.Is(err, io.EOF) {
+			break
+		}
 	}
-	if err := scanner.Err(); err != nil {
-		s.failPending(classifyFailure(FailureTransport, s.name, "", "read", err))
+}
+
+func readBoundedLine(reader *bufio.Reader, maxBytes int) ([]byte, error) {
+	var out []byte
+	for {
+		chunk, err := reader.ReadSlice('\n')
+		if len(out)+len(chunk) > maxBytes {
+			return nil, fmt.Errorf("JSON-RPC message exceeds %d bytes", maxBytes)
+		}
+		out = append(out, chunk...)
+		if err == nil {
+			return out, nil
+		}
+		if errors.Is(err, bufio.ErrBufferFull) {
+			continue
+		}
+		return out, err
 	}
 }
 
 func (s *StdioServer) waitLoop() {
+	defer goroutine.Recover("mcp.stdio.waitLoop", func(recovered any) {
+		s.startMu.Lock()
+		select {
+		case <-s.done:
+		default:
+			close(s.done)
+		}
+		s.startMu.Unlock()
+		s.failPending(classifyFailure(FailureDisconnected, s.name, "", "wait", fmt.Errorf("panic: %v", recovered)))
+	})
 	err := s.cmd.Wait()
 	s.startMu.Lock()
 	s.waitErr = err
@@ -398,31 +452,6 @@ func (s *StdioServer) Close() error {
 func mustRaw(value any) json.RawMessage {
 	data, _ := json.Marshal(value)
 	return data
-}
-
-type limitedBuffer struct {
-	mu    sync.Mutex
-	limit int
-	data  []byte
-}
-
-func (b *limitedBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	original := len(p)
-	if remaining := b.limit - len(b.data); remaining > 0 {
-		if len(p) > remaining {
-			p = p[:remaining]
-		}
-		b.data = append(b.data, p...)
-	}
-	return original, nil
-}
-
-func (b *limitedBuffer) String() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return string(append([]byte(nil), b.data...))
 }
 
 var _ Server = (*StdioServer)(nil)

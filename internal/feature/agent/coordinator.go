@@ -473,7 +473,3 @@ func NewCoordinator(
 	}
 	return c
 }
-
-// Spawn validates and schedules a subagent whose lifetime is owned by the coordinator.
-// The caller context only bounds submission; canceling it after Spawn returns does not
-// cancel the child. Use Cancel for explicit cancellation.

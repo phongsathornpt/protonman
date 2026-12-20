@@ -337,11 +337,12 @@ jobs:
         run: |
           set -euo pipefail
           release_repository='phongsathornpt/protonman'
+          installer_tmp="$RUNNER_TEMP/protonman-install.sh"
           curl -fsSL --retry 6 --retry-all-errors --retry-delay 2 \
             "https://github.com/$release_repository/releases/latest/download/install.sh" \
-            >/tmp/protonman-install.sh
-          test -s /tmp/protonman-install.sh
-          grep -q 'Install Protonman from GitHub Releases.' /tmp/protonman-install.sh
+            >"$installer_tmp"
+          test -s "$installer_tmp"
+          grep -q 'Install Protonman from GitHub Releases.' "$installer_tmp"
 
   install-smoke-desktop:
     needs: release

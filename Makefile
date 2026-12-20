@@ -7,7 +7,7 @@ BIN_DIR := bin
 BIN_NAME := protonman
 BINARY := $(BIN_DIR)/$(BIN_NAME)
 DESKTOP_GIO_BINARY := $(BIN_DIR)/protonman-desktop-gio
-DESKTOP_DATA_HOME ?= $(HOME)/.local/share
+DESKTOP_DATA_HOME ?= $(or $(XDG_DATA_HOME),$(HOME)/.local/share)
 DESKTOP_APP_ID := dev.protonman.desktop
 INSTALL_DIR ?= $(HOME)/.local/bin
 INSTALL_BINARY := $(INSTALL_DIR)/$(BIN_NAME)
@@ -83,9 +83,10 @@ install-desktop: build desktop
 ifeq ($(shell uname -s),Linux)
 	@mkdir -p "$(DESKTOP_DATA_HOME)/applications" "$(DESKTOP_DATA_HOME)/icons/hicolor/scalable/apps"
 	@exec_path="$(INSTALL_DIR)/protonman-desktop"; \
+		escaped=$$(printf '%s' "$$exec_path" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/`/\\`/g' -e 's/\$$/\\\$$/g'); \
 		while IFS= read -r line || [ -n "$$line" ]; do \
 			case "$$line" in \
-			Exec=*) printf 'Exec="%s"\n' "$$exec_path" ;; \
+			Exec=*) printf 'Exec="%s"\n' "$$escaped" ;; \
 			TryExec=*) ;; \
 			*) printf '%s\n' "$$line" ;; \
 			esac; \
@@ -112,7 +113,7 @@ test-architecture-desktop:
 
 ## test-desktop: Run the Gio desktop frontend tests (build-tag gated)
 test-desktop:
-	go test -tags desktop ./internal/feature/desktop ./internal/adapter/in/desktop/gioui/... ./cmd/protonman-desktop-gio
+	go test -tags desktop ./internal/feature/desktop ./internal/adapter/in/desktop/gioui/... ./cmd/protonman-desktop-gio ./test/e2e/...
 
 ## test-desktop-gio: Alias for the Gio desktop tests
 test-desktop-gio: test-desktop

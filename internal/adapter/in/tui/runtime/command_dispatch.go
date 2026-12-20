@@ -13,6 +13,7 @@ import (
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/state/runtimeui"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/textview"
 	"github.com/phongsathornpt/protonman/internal/app"
+	"github.com/phongsathornpt/protonman/internal/base/strutil"
 	"github.com/phongsathornpt/protonman/internal/core/modelcatalog"
 	"github.com/phongsathornpt/protonman/internal/core/modelconfig"
 	"github.com/phongsathornpt/protonman/internal/core/permission"
@@ -957,8 +958,5 @@ func (m *bubbleModel) persistActiveSkills() {
 }
 
 func shortHash(h string) string {
-	if len(h) <= 12 {
-		return h
-	}
-	return h[:12]
+	return strutil.ShortHash(h)
 }

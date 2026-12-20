@@ -11,6 +11,14 @@ fail() {
 	exit 1
 }
 
+sha256_file() {
+	if command -v sha256sum >/dev/null 2>&1; then
+		sha256sum "$1"
+	else
+		shasum -a 256 "$1"
+	fi
+}
+
 make_fake_tools() {
 	fake_bin=$1
 	mkdir -p "$fake_bin"
@@ -94,7 +102,7 @@ SCRIPT
 	chmod +x "$release_dir/package/protonman"
 	archive="protonman_${version}_${os_name}_${arch}.tar.gz"
 	(cd "$release_dir/package" && tar -czf "../$archive" protonman)
-	(cd "$release_dir" && sha256sum "$archive" > checksums.txt)
+	(cd "$release_dir" && sha256_file "$archive" > checksums.txt)
 }
 
 make_desktop_release() {
@@ -147,7 +155,7 @@ SVG
 	else
 		(cd "$package" && tar -czf "../$archive" protonman-desktop-gio libexec run.sh)
 	fi
-	(cd "$release_dir" && sha256sum "$archive" > checksums.txt)
+	(cd "$release_dir" && sha256_file "$archive" > checksums.txt)
 }
 
 run_installer() {
@@ -211,7 +219,7 @@ make_fake_tools "$case_dir/bin"
 make_desktop_release "$case_dir/release" 1.2.3
 printf 'extra\n' > "$case_dir/release/package/extra.txt"
 (cd "$case_dir/release/package" && tar -czf ../protonman-desktop_1.2.3_linux_amd64.tar.gz protonman-desktop-gio libexec run.sh dev.protonman.desktop dev.protonman.desktop.svg extra.txt)
-(cd "$case_dir/release" && sha256sum protonman-desktop_1.2.3_linux_amd64.tar.gz > checksums.txt)
+(cd "$case_dir/release" && sha256_file protonman-desktop_1.2.3_linux_amd64.tar.gz > checksums.txt)
 mkdir -p "$case_dir/home"
 if run_installer "$case_dir/bin" "$case_dir/release" "$case_dir/home" 	--desktop --version v1.2.3 --bin-dir "$case_dir/install" >/dev/null 2>&1; then
 	fail 'desktop archive with unexpected entry succeeded'
@@ -239,7 +247,7 @@ make_fake_tools "$case_dir/bin"
 make_release "$case_dir/release" 1.2.3
 printf 'extra\n' > "$case_dir/release/package/extra.txt"
 (cd "$case_dir/release/package" && tar -czf ../protonman_1.2.3_linux_amd64.tar.gz protonman extra.txt)
-(cd "$case_dir/release" && sha256sum protonman_1.2.3_linux_amd64.tar.gz > checksums.txt)
+(cd "$case_dir/release" && sha256_file protonman_1.2.3_linux_amd64.tar.gz > checksums.txt)
 mkdir -p "$case_dir/home"
 if run_installer "$case_dir/bin" "$case_dir/release" "$case_dir/home" \
 	--version v1.2.3 --bin-dir "$case_dir/install" >/dev/null 2>&1; then

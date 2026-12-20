@@ -28,6 +28,9 @@ func NewSlogObserver(logger *slog.Logger) (*SlogObserver, error) {
 
 // Observe writes one event without adding private request or result data.
 func (o *SlogObserver) Observe(ctx context.Context, event coretelemetry.Event) {
+	if o == nil || o.logger == nil {
+		return
+	}
 	attrs := []slog.Attr{
 		slog.String("event_kind", string(event.Kind)),
 		slog.Time("event_time", event.Time),
@@ -78,6 +81,9 @@ func (o *SlogObserver) Observe(ctx context.Context, event coretelemetry.Event) {
 
 // ObserveProtection records redacted loop-safety telemetry and structured logs.
 func (o *SlogObserver) ObserveProtection(ctx context.Context, event coretelemetry.ProtectionEvent) {
+	if o == nil || o.logger == nil {
+		return
+	}
 	metric := protectionMetric(event.Kind)
 	if metric != "" {
 		o.increment(metric)

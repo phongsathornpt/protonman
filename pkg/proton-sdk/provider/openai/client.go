@@ -2,11 +2,9 @@ package openai
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/phongsathornpt/protonman/pkg/proton-sdk/domain"
 	"github.com/phongsathornpt/protonman/pkg/proton-sdk/internal/providerutil"
@@ -39,9 +37,7 @@ func (m *LanguageModel) Stream(ctx context.Context, request domain.Request) (por
 			if base.APIKey != "" {
 				httpReq.Header.Set("Authorization", "Bearer "+base.APIKey)
 			}
-			if base.UserAgent != "" {
-				httpReq.Header.Set("User-Agent", base.UserAgent)
-			}
+			providerutil.SetUserAgent(httpReq, base.UserAgent)
 		},
 		ParseError: func(status int, body []byte, headers http.Header) *domain.ProviderError {
 			return providerError(m.Provider(), status, body, headers)
@@ -53,26 +49,10 @@ func (m *LanguageModel) Stream(ctx context.Context, request domain.Request) (por
 }
 
 func responseMetadata(provider string, headers http.Header) domain.ProviderMetadata {
-	values := map[string]any{}
-	for key, header := range map[string]string{
+	return providerutil.BuildResponseMetadata(provider, headers, map[string]string{
 		"request_id":    "x-request-id",
 		"organization":  "openai-organization",
 		"project":       "openai-project",
 		"processing_ms": "openai-processing-ms",
-	} {
-		if value := strings.TrimSpace(headers.Get(header)); value != "" {
-			values[key] = value
-		}
-	}
-	if rateLimit := providerutil.ParseRateLimitHeaders(headers, time.Now()); rateLimit != nil {
-		values["rate_limit"] = rateLimit
-	}
-	if len(values) == 0 {
-		return nil
-	}
-	raw, err := json.Marshal(values)
-	if err != nil {
-		return nil
-	}
-	return domain.ProviderMetadata{provider: raw}
+	}, "")
 }

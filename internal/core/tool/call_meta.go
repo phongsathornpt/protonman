@@ -3,7 +3,6 @@ package tool
 import (
 	"encoding/json"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/phongsathornpt/protonman/internal/base/strutil"
 )
@@ -168,6 +167,3 @@ func ParsePatchPaths(patch string) []string {
 	}
 	return paths
 }
-
-// Ensure utf8 package is referenced if needed, or suppress unused import.
-var _ = utf8.ValidString

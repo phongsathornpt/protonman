@@ -32,3 +32,19 @@ jobs:
         with:
           go-version-file: go.mod
           go-package: ./...
+      - name: Install Linux desktop dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gcc pkg-config libffi-dev \
+            libegl1-mesa-dev libgl1-mesa-dev libgles2-mesa-dev \
+            libvulkan-dev libwayland-dev \
+            libx11-dev libx11-xcb-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev \
+            libxcursor-dev libxrandr-dev libxinerama-dev libxi-dev libxxf86vm-dev \
+            wayland-protocols xorg-dev
+      - name: govulncheck (desktop build tag)
+        env:
+          CGO_ENABLED: "1"
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest -tags desktop ./...

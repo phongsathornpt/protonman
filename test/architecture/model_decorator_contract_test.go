@@ -14,7 +14,6 @@ func TestModelDecoratorsPreserveMetadataBoundary(t *testing.T) {
 	root := repositoryRoot(t)
 	contracts := map[string][]string{
 		filepath.Join(root, "internal", "adapter", "out", "model"): {
-			"sessionBoundModel",
 			"profiledLanguageModel",
 			"lowConcurrencyModel",
 			"emptyStreamRetryModel",
@@ -56,7 +55,7 @@ func packageMethods(t *testing.T, dir string) map[string]map[string]struct{} {
 			if !ok || fn.Recv == nil || len(fn.Recv.List) != 1 {
 				continue
 			}
-			typeName := receiverTypeName(fn.Recv.List[0].Type)
+			typeName := receiverBaseName(fn.Recv.List[0].Type)
 			if typeName == "" {
 				continue
 			}
@@ -67,16 +66,4 @@ func packageMethods(t *testing.T, dir string) map[string]map[string]struct{} {
 		}
 	}
 	return result
-}
-
-func receiverTypeName(expr ast.Expr) string {
-	switch node := expr.(type) {
-	case *ast.Ident:
-		return node.Name
-	case *ast.StarExpr:
-		if ident, ok := node.X.(*ast.Ident); ok {
-			return ident.Name
-		}
-	}
-	return ""
 }

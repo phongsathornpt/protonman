@@ -32,6 +32,8 @@ jobs:
         run: make test-architecture
       - name: Test
         run: make test
+      - name: Test Install
+        run: make test-install
       - name: Build
         run: make build
 
@@ -52,6 +54,8 @@ jobs:
           cache: true
       - name: Lint
         run: make lint
+      - name: Vet Desktop
+        run: go vet -tags desktop ./...
       - name: Test
         run: make test
       - name: Test Desktop
@@ -63,7 +67,6 @@ jobs:
 
   race:
     name: race
-    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

@@ -18,6 +18,7 @@ import (
 
 	"github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/component/uikit"
 	"github.com/phongsathornpt/protonman/internal/app"
+	"github.com/phongsathornpt/protonman/internal/base/diffutil"
 	"github.com/phongsathornpt/protonman/internal/base/runtimepolicy"
 )
 
@@ -452,10 +453,10 @@ func (c *Component) layoutDiffPreview(gtx layout.Context, chrome Chrome, output 
 		}
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			lineColor := chrome.Colors.OnSurfaceVariant
-			switch {
-			case strings.HasPrefix(line, "+") && !strings.HasPrefix(line, "+++"):
+			switch diffutil.ClassifyLine(line) {
+			case diffutil.LineAdd:
 				lineColor = chrome.Colors.OnDiffAddedContainer
-			case strings.HasPrefix(line, "-") && !strings.HasPrefix(line, "---"):
+			case diffutil.LineDelete:
 				lineColor = chrome.Colors.OnDiffDeletedContainer
 			}
 			return c.layoutMonoLabel(gtx, chrome, line, uikit.TextLabelSmall, font.Normal, lineColor, 1)

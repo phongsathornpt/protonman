@@ -5,8 +5,6 @@ package conversation
 import (
 	"strings"
 	"unicode/utf8"
-
-	"gioui.org/widget"
 )
 
 const (
@@ -15,12 +13,6 @@ const (
 	MaxStreamingTextBytes     = 1 << 10
 	MaxToolOutputUnpagedBytes = 8 << 10
 )
-
-type ToolOutputPageButtons struct {
-	Previous widget.Clickable
-	Next     widget.Clickable
-	Collapse widget.Clickable
-}
 
 // ToolOutputWindow returns the visible page text and paging facts for a tool output.
 func ToolOutputWindow(source string, page int) (text string, pageCount, current int) {

@@ -8,6 +8,7 @@ import (
 	panecommon "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/pane/common"
 	tuistyle "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/style"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/textview"
+	"github.com/phongsathornpt/protonman/internal/base/diffutil"
 )
 
 type Tab uint8
@@ -49,14 +50,14 @@ func totals(files []FileSummary) (adds, dels int) {
 
 func colorPatchLine(line string, width int) string {
 	clipped := textview.TruncateEllipsis(line, width)
-	switch {
-	case strings.HasPrefix(line, "@@"):
+	switch diffutil.ClassifyLine(line) {
+	case diffutil.LineHunk:
 		return tuistyle.InfoStyle.Render(clipped)
-	case strings.HasPrefix(line, "+") && !strings.HasPrefix(line, "+++"):
+	case diffutil.LineAdd:
 		return tuistyle.SuccessStyle.Render(clipped)
-	case strings.HasPrefix(line, "-") && !strings.HasPrefix(line, "---"):
+	case diffutil.LineDelete:
 		return tuistyle.ErrorStyle.Render(clipped)
-	case strings.HasPrefix(line, "diff --git"), strings.HasPrefix(line, "index "), strings.HasPrefix(line, "---"), strings.HasPrefix(line, "+++"):
+	case diffutil.LineMeta:
 		return tuistyle.MutedStyle.Render(clipped)
 	default:
 		return tuistyle.BodyStyle.Render(clipped)

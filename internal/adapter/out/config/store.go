@@ -1,10 +1,14 @@
 package config
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
+
+	"github.com/phongsathornpt/protonman/internal/base/safeio"
+	"github.com/phongsathornpt/protonman/internal/platform/fsutil"
 )
 
 func decodeDocument(data []byte, path, label string) (fileDocument, error) {
@@ -28,7 +32,8 @@ func readDocument(path, label string, rejectSymlink bool) (fileDocument, bool, e
 			return fileDocument{}, false, fmt.Errorf("refusing %s write through symlink: %s", label, path)
 		}
 	}
-	data, err := os.ReadFile(path)
+	const maxConfigBytes = 4 << 20
+	data, err := safeio.ReadFileBounded(path, maxConfigBytes, safeio.ReadOptions{RejectSymlink: rejectSymlink, RequireRegular: true})
 	if errors.Is(err, os.ErrNotExist) {
 		return fileDocument{}, false, nil
 	}
@@ -48,24 +53,10 @@ func writeDocumentAtomic(dir, path, label string, mode os.FileMode, doc fileDocu
 		return fmt.Errorf("encode %s json: %w", label, err)
 	}
 	encoded = append(encoded, '\n')
-	temp, err := os.CreateTemp(dir, ".config-*.tmp")
-	if err != nil {
-		return fmt.Errorf("create temporary %s: %w", label, err)
-	}
-	tempPath := temp.Name()
-	defer func() { _ = os.Remove(tempPath) }()
-	if _, err := temp.Write(encoded); err != nil {
-		_ = temp.Close()
-		return fmt.Errorf("write temporary %s: %w", label, err)
-	}
-	if err := temp.Chmod(mode); err != nil {
-		_ = temp.Close()
-		return fmt.Errorf("set %s permissions: %w", label, err)
-	}
-	if err := temp.Close(); err != nil {
-		return fmt.Errorf("close temporary %s: %w", label, err)
-	}
-	if err := os.Rename(tempPath, path); err != nil {
+	if err := fsutil.WriteAtomic(context.Background(), path, encoded, fsutil.WriteOptions{
+		FileMode:    mode,
+		TempPattern: ".config-*.tmp",
+	}); err != nil {
 		return fmt.Errorf("persist %s: %w", label, err)
 	}
 	return nil

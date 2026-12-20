@@ -110,6 +110,24 @@ func TestExpandPromptAppendsAttachedImagesAndDedupes(t *testing.T) {
 	}
 }
 
+func TestExpandPromptMentionRejectsOutsideWorkspace(t *testing.T) {
+	parent := t.TempDir()
+	workspaceDir := filepath.Join(parent, "ws")
+	if err := os.MkdirAll(workspaceDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	secret := filepath.Join(parent, "secret.txt")
+	if err := os.WriteFile(secret, []byte("top-secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := controller.ExpandPrompt("read @../secret.txt", workspaceDir, nil); err == nil {
+		t.Fatal("expected @mention outside workspace to be rejected")
+	}
+	if _, err := controller.ExpandPrompt("read @"+secret, workspaceDir, nil); err == nil {
+		t.Fatal("expected absolute @mention outside workspace to be rejected")
+	}
+}
+
 func TestPrepareAndAddComposerImages(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "shot.png")
