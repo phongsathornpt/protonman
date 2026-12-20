@@ -7,6 +7,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	panecommon "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/pane/common"
 	tuistyle "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/style"
+	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/textview"
 )
 
 func TestQuestionViewRendering(t *testing.T) {
@@ -171,7 +172,7 @@ func TestQuestionViewCardRowsShareWidth(t *testing.T) {
 		t.Fatalf("rows = %d, want card rows", len(res.Rows))
 	}
 	for i, row := range res.Rows {
-		if got := ansi.StringWidth(row); got >= 108 {
+		if got := textview.Width(row); got >= 108 {
 			t.Fatalf("row %d width = %d, expected < 108: %q", i, got, ansi.Strip(row))
 		}
 	}
@@ -187,7 +188,7 @@ func TestQuestionViewTinyHasNoBorderOverflow(t *testing.T) {
 	}
 	res := QuestionView(snap)
 	for i, row := range res.Rows {
-		if got := ansi.StringWidth(row); got > 24 {
+		if got := textview.Width(row); got > 24 {
 			t.Fatalf("tiny row %d width = %d > 24: %q", i, got, ansi.Strip(row))
 		}
 	}

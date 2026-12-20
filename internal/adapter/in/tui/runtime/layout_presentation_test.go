@@ -7,6 +7,7 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/state/runtimeui"
+	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/textview"
 	"github.com/phongsathornpt/protonman/internal/core/permission"
 	domain "github.com/phongsathornpt/protonman/pkg/proton-sdk/domain"
 )
@@ -135,7 +136,7 @@ func TestStatusViewFitsDisplayCellWidth(t *testing.T) {
 
 	got := m.statusView()
 	wantMax := m.layoutProfile().ContentWidth(m.layout.width)
-	if width := ansi.StringWidth(got); width > wantMax {
+	if width := textview.Width(got); width > wantMax {
 		t.Fatalf("status width = %d, want <= %d: %q", width, wantMax, ansi.Strip(got))
 	}
 }

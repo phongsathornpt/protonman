@@ -3,23 +3,23 @@ package provider
 import (
 	"strings"
 
-	"github.com/phongsathornpt/protonman/internal/adapter/out/model"
+	"github.com/phongsathornpt/protonman/internal/core/modelconfig"
 )
 
 func NormalizePresetID(raw string) string {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "1":
-		return model.DefaultProtonmanName
+		return modelconfig.DefaultProtonmanName
 	case "2":
-		return model.DefaultOpenCodeName
+		return modelconfig.DefaultOpenCodeName
 	case "3":
-		return model.DefaultOpenCodeGoName
+		return modelconfig.DefaultOpenCodeGoName
 	default:
 		return strings.ToLower(strings.TrimSpace(raw))
 	}
 }
 
-func KeyPlaceholder(p model.SupportedProviderPreset) string {
+func KeyPlaceholder(p modelconfig.SupportedProviderPreset) string {
 	if strings.TrimSpace(p.KeyPlaceholder) != "" {
 		return p.KeyPlaceholder
 	}
@@ -32,9 +32,9 @@ func KeyPlaceholder(p model.SupportedProviderPreset) string {
 func ProtocolLabel(providerType, presetID string) string {
 	label := strings.ToLower(strings.TrimSpace(providerType))
 	if label == "" {
-		label = string(model.ProviderProtocolOpenAI)
+		label = string(modelconfig.ProviderProtocolOpenAI)
 	}
-	if strings.TrimSpace(presetID) == "" && label == string(model.ProviderProtocolOpenAI) {
+	if strings.TrimSpace(presetID) == "" && label == string(modelconfig.ProviderProtocolOpenAI) {
 		return "openai-compatible"
 	}
 	return label

@@ -8,17 +8,17 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	questiontool "github.com/phongsathornpt/protonman/internal/adapter/out/tool/question"
+	corequestion "github.com/phongsathornpt/protonman/internal/core/question"
 )
 
 // Request wraps an interactive question request with a response delivery channel.
 type Request struct {
-	Request  questiontool.Request
+	Request  corequestion.Request
 	Response chan Response
 }
 
 // Respond delivers the response (and optional error) to the blocking caller.
-func (r *Request) Respond(res questiontool.Response, err ...error) {
+func (r *Request) Respond(res corequestion.Response, err ...error) {
 	if r == nil || r.Response == nil {
 		return
 	}
@@ -31,7 +31,7 @@ func (r *Request) Respond(res questiontool.Response, err ...error) {
 
 // Response holds the resolution returned from the UI to the waiting tool runner.
 type Response struct {
-	Response questiontool.Response
+	Response corequestion.Response
 	Err      error
 }
 
@@ -50,7 +50,7 @@ type Bridge struct {
 	once     sync.Once
 }
 
-var _ questiontool.Prompter = (*Bridge)(nil)
+var _ corequestion.Prompter = (*Bridge)(nil)
 
 // New creates a new question bridge.
 func New() *Bridge {
@@ -61,23 +61,23 @@ func New() *Bridge {
 }
 
 // PromptQuestion blocks waiting for the Bubble Tea UI to resolve the request.
-func (b *Bridge) PromptQuestion(ctx context.Context, request questiontool.Request) (questiontool.Response, error) {
+func (b *Bridge) PromptQuestion(ctx context.Context, request corequestion.Request) (corequestion.Response, error) {
 	response := make(chan Response, 1)
 	pending := Request{Request: request, Response: response}
 	select {
 	case b.requests <- pending:
 	case <-ctx.Done():
-		return questiontool.Response{}, fmt.Errorf("question prompt canceled: %w", ctx.Err())
+		return corequestion.Response{}, fmt.Errorf("question prompt canceled: %w", ctx.Err())
 	case <-b.done:
-		return questiontool.Response{}, errors.New("question prompt closed")
+		return corequestion.Response{}, errors.New("question prompt closed")
 	}
 	select {
 	case result := <-response:
 		return result.Response, result.Err
 	case <-ctx.Done():
-		return questiontool.Response{}, fmt.Errorf("question prompt canceled: %w", ctx.Err())
+		return corequestion.Response{}, fmt.Errorf("question prompt canceled: %w", ctx.Err())
 	case <-b.done:
-		return questiontool.Response{}, errors.New("question prompt closed")
+		return corequestion.Response{}, errors.New("question prompt closed")
 	}
 }
 

@@ -12,13 +12,13 @@ import (
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/transientnotice"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/state/runtimeui"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/textview"
-	"github.com/phongsathornpt/protonman/internal/adapter/out/model"
 	"github.com/phongsathornpt/protonman/internal/app"
+	"github.com/phongsathornpt/protonman/internal/core/modelcatalog"
+	"github.com/phongsathornpt/protonman/internal/core/modelconfig"
 	"github.com/phongsathornpt/protonman/internal/core/permission"
 	"github.com/phongsathornpt/protonman/internal/core/tool"
 	"github.com/phongsathornpt/protonman/internal/feature/skill"
 	tododomain "github.com/phongsathornpt/protonman/internal/feature/todo"
-	"github.com/phongsathornpt/protonman/internal/platform/appdirs"
 	"github.com/phongsathornpt/protonman/pkg/proton-sdk/domain"
 )
 
@@ -350,7 +350,7 @@ func (m *bubbleModel) saveOutgoingSession() {
 	if m.reasoningEffort != "" {
 		effortStr = string(m.reasoningEffort)
 	}
-	var currentMsgs []model.Message
+	var currentMsgs []domain.Message
 	if m.conversation != nil {
 		currentMsgs = m.conversation.SnapshotMessages()
 	}
@@ -383,7 +383,7 @@ func (m *bubbleModel) restoreSessionControls(detail *app.SessionDetail) {
 		}
 	}
 	if detail.LowConcurrencyMode != "" {
-		if setting, parseErr := model.ParseLowConcurrencySetting(detail.LowConcurrencyMode); parseErr == nil {
+		if setting, parseErr := modelconfig.ParseLowConcurrencySetting(detail.LowConcurrencyMode); parseErr == nil {
 			m.lowConcurrencyMode = setting
 		}
 	}
@@ -475,7 +475,7 @@ func (m *bubbleModel) handleLowConcurrencyCommand(argument string) tea.Cmd {
 		return nil
 	}
 
-	next, err := model.ParseLowConcurrencySetting(raw)
+	next, err := modelconfig.ParseLowConcurrencySetting(raw)
 	if err != nil {
 		m.appendError(err.Error())
 		return nil
@@ -483,7 +483,7 @@ func (m *bubbleModel) handleLowConcurrencyCommand(argument string) tea.Cmd {
 	return m.applyLowConcurrencySetting(next)
 }
 
-func (m *bubbleModel) applyLowConcurrencySetting(next model.LowConcurrencySetting) tea.Cmd {
+func (m *bubbleModel) applyLowConcurrencySetting(next modelconfig.LowConcurrencySetting) tea.Cmd {
 	if m.busy {
 		m.appendError("cannot change low concurrency mode while a turn is running")
 		return nil
@@ -502,22 +502,22 @@ func (m *bubbleModel) lowConcurrencyEffective() bool {
 	if strings.TrimSpace(m.activeModel) == "" {
 		return false
 	}
-	if m.lowConcurrencyMode == model.LowConcurrencyOn {
+	if m.lowConcurrencyMode == modelconfig.LowConcurrencyOn {
 		return true
 	}
-	if m.lowConcurrencyMode == model.LowConcurrencyOff {
+	if m.lowConcurrencyMode == modelconfig.LowConcurrencyOff {
 		return false
 	}
 	providerName := strings.TrimSpace(m.activeProvider)
 	if providerName == "" {
-		providerName = model.DefaultOpenCodeName
+		providerName = modelconfig.DefaultOpenCodeName
 	}
 	provider, ok := m.providers[strings.ToLower(providerName)]
 	baseURL := ""
 	if ok {
 		baseURL = provider.BaseURL
 	}
-	return model.IsProvider(model.DefaultOpenCodeName, providerName, baseURL) && model.IsFreeModel(m.activeModel)
+	return modelconfig.IsProvider(modelconfig.DefaultOpenCodeName, providerName, baseURL) && modelcatalog.IsFreeModel(m.activeModel)
 }
 
 func (m *bubbleModel) showTransientNotice(text string) tea.Cmd {
@@ -536,7 +536,7 @@ func (m *bubbleModel) showTransientNotice(text string) tea.Cmd {
 func (m *bubbleModel) selectModelDirect(modelID string) tea.Cmd {
 	providerName := strings.TrimSpace(m.activeProvider)
 	if providerName == "" {
-		providerName = model.DefaultOpenCodeName
+		providerName = modelconfig.DefaultOpenCodeName
 	}
 	return m.beginModelSetup(providerName, modelID, !m.modelIDKnown(providerName, modelID))
 }
@@ -551,7 +551,7 @@ func (m *bubbleModel) executeModelCommand(argument string) tea.Cmd {
 		return nil
 	case "free":
 		if !m.panes.bottom.has(providerViewID) {
-			m.pushProviderPane(newProviderPaneViewWithPreset(model.DefaultOpenCodeName))
+			m.pushProviderPane(newProviderPaneViewWithPreset(modelconfig.DefaultOpenCodeName))
 			m.requestRelayout()
 		}
 		return nil
@@ -602,7 +602,7 @@ func (m *bubbleModel) executeProviderCommand(line, rawName string) tea.Cmd {
 			return m.beginProviderSelect(name)
 		}
 	}
-	if p := model.LookupPreset(subCmd); p != nil {
+	if p := modelconfig.LookupPreset(subCmd); p != nil {
 		if !m.panes.bottom.has(providerViewID) {
 			m.pushProviderPane(newProviderPaneViewWithPreset(p.ID))
 			m.requestRelayout()
@@ -700,7 +700,7 @@ func (m *bubbleModel) handleSkillsCommand(argument string, parts []string) tea.C
 // /skills and the skills pane opener.
 func (m *bubbleModel) appendNoSkillsDiscovered() {
 	m.appendLine("No agent skills discovered.")
-	m.appendLine(fmt.Sprintf("Place skills in %s or .protonman/skills/ (with PROTONMAN_TRUST_PROJECT=1).", appdirs.UserSkillsDisplay()))
+	m.appendLine(fmt.Sprintf("Place skills in %s or .protonman/skills/ (with PROTONMAN_TRUST_PROJECT=1).", app.DefaultDisplayPaths().UserSkills))
 	m.refreshViewport()
 }
 

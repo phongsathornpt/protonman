@@ -3,7 +3,7 @@ package reasoningpolicy
 import (
 	"strings"
 
-	"github.com/phongsathornpt/protonman/internal/adapter/out/model"
+	"github.com/phongsathornpt/protonman/internal/core/modelcatalog"
 	"github.com/phongsathornpt/protonman/internal/core/modelprofile"
 	"github.com/phongsathornpt/protonman/pkg/proton-sdk/domain"
 )
@@ -25,8 +25,8 @@ func EffortLabel(effort domain.ReasoningEffort) string {
 	return string(effort)
 }
 
-func Summary(providerName string, md model.RemoteModel, includeDefault bool) string {
-	return SummaryForProfile(model.ResolveModelProfile(providerName, md.ID, &md), includeDefault)
+func Summary(providerName string, md modelcatalog.RemoteModel, includeDefault bool) string {
+	return SummaryForProfile(modelcatalog.ResolveModelProfile(providerName, md.ID, &md), includeDefault)
 }
 
 // SummaryForProfile formats reasoning metadata from an already-resolved

@@ -10,12 +10,13 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/state/runtimeui"
-	"github.com/phongsathornpt/protonman/internal/adapter/out/config"
-	"github.com/phongsathornpt/protonman/internal/adapter/out/model"
 	"github.com/phongsathornpt/protonman/internal/app"
 	corememory "github.com/phongsathornpt/protonman/internal/core/memory"
+	"github.com/phongsathornpt/protonman/internal/core/modelcatalog"
+	"github.com/phongsathornpt/protonman/internal/core/modelconfig"
 	"github.com/phongsathornpt/protonman/internal/core/permission"
 	"github.com/phongsathornpt/protonman/internal/core/tool"
+	"github.com/phongsathornpt/protonman/pkg/proton-sdk/domain"
 )
 
 type toolResultMsg struct {
@@ -26,7 +27,7 @@ type toolResultMsg struct {
 
 func (m *bubbleModel) startTool(call tool.Call) tea.Cmd {
 	slog.DebugContext(m.ctx, "tui direct tool started", "call_id", call.ID, "tool_name", call.Name, "argument_bytes", len(call.Arguments))
-	m.conversation.AppendMessages(model.Message{ID: model.NewMessageID(), Role: model.RoleAssistant, ToolCalls: []model.ToolCall{{ID: call.ID, Name: call.Name, Arguments: append([]byte(nil), call.Arguments...)}}})
+	m.conversation.AppendMessages(domain.Message{ID: domain.NewMessageID(), Role: domain.RoleAssistant, ToolCalls: []domain.ToolCall{{ID: call.ID, Name: call.Name, Arguments: append([]byte(nil), call.Arguments...)}}})
 	ctx, cancel := context.WithCancel(m.ctx)
 	m.turnModelState.beginTool("running "+call.Name, time.Now(), cancel)
 	m.appendToolCall(call)
@@ -55,7 +56,7 @@ func (m *bubbleModel) appendModelToolResult(call tool.Call, result tool.Result) 
 	if err != nil {
 		content = []byte(fmt.Sprintf(`{"call_id":%q,"tool_name":%q,"error":{"code":"execution_error","message":%q}}`, call.ID, call.Name, err.Error()))
 	}
-	m.conversation.AppendMessages(model.Message{ID: model.NewMessageID(), Role: model.RoleTool, Content: string(content), ToolCallID: result.CallID, ToolName: result.ToolName})
+	m.conversation.AppendMessages(domain.Message{ID: domain.NewMessageID(), Role: domain.RoleTool, Content: string(content), ToolCallID: result.CallID, ToolName: result.ToolName})
 }
 
 func (m *bubbleModel) reconfigureRunner() {
@@ -66,21 +67,21 @@ func (m *bubbleModel) reconfigureRunner() {
 	}
 	provName := m.activeProvider
 	if provName == "" {
-		provName = model.DefaultOpenCodeName
+		provName = modelconfig.DefaultOpenCodeName
 	}
 	prov, ok := m.providers[strings.ToLower(provName)]
-	hasValidAuth := ok && model.ProviderHasUsableAuth(provName, prov.BaseURL, prov.APIKey)
+	hasValidAuth := ok && modelconfig.ProviderHasUsableAuth(provName, prov.BaseURL, prov.APIKey)
 	if !hasValidAuth {
 		loaded, err := m.application.Providers.LoadConfigured(m.ctx, m.workDir)
 		if err == nil {
 			if m.providers == nil {
-				m.providers = make(map[string]config.ProviderConfig)
+				m.providers = make(map[string]modelconfig.Provider)
 			}
 			for key, value := range loaded {
 				m.providers[key] = value
 			}
 			prov, ok = m.providers[strings.ToLower(provName)]
-			hasValidAuth = ok && model.ProviderHasUsableAuth(provName, prov.BaseURL, prov.APIKey)
+			hasValidAuth = ok && modelconfig.ProviderHasUsableAuth(provName, prov.BaseURL, prov.APIKey)
 		}
 	}
 	if !hasValidAuth {
@@ -96,7 +97,7 @@ func (m *bubbleModel) reconfigureRunner() {
 	// actually active. A no-op when the app factory does not own root memory.
 	app.BindRootMemory(m.application.ModelFactory, m.sessionID, m.workspaceKey)
 	app.ObserveRootMemory(m.application.ModelFactory, m.queueMemoryActivity)
-	var remote *model.RemoteModel
+	var remote *modelcatalog.RemoteModel
 	if resolved, ok := m.activeRemoteModel(); ok {
 		remote = &resolved
 	}

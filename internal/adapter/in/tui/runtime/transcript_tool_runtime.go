@@ -12,7 +12,7 @@ import (
 	tuihistory "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/history"
 	tuipresentation "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/presentation"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/toolview"
-	questiontool "github.com/phongsathornpt/protonman/internal/adapter/out/tool/question"
+	questiontool "github.com/phongsathornpt/protonman/internal/core/question"
 	"github.com/phongsathornpt/protonman/internal/core/tool"
 )
 

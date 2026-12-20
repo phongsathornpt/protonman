@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/charmbracelet/x/ansi"
+	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/textview"
 	featureagent "github.com/phongsathornpt/protonman/internal/feature/agent"
 )
 
@@ -58,7 +59,7 @@ func TestAgentRowsTruncatesOverlongIdentifier(t *testing.T) {
 		}},
 	})
 	for _, row := range rows {
-		if width := ansi.StringWidth(row); width > 40 {
+		if width := textview.Width(row); width > 40 {
 			t.Fatalf("agent row exceeded snapshot width (%d): %q", width, row)
 		}
 		if strings.Contains(row, longID) {

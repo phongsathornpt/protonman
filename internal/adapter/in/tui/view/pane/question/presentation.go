@@ -40,7 +40,7 @@ func QuestionView(snapshot QuestionSnapshot) QuestionRender {
 	mode := panecommon.ModeForSize(width, height)
 	tiny := mode == panecommon.LayoutTiny
 
-	innerWidth := max(1, width-4)
+	innerWidth := panecommon.WideContentWidth(width)
 	if tiny {
 		innerWidth = max(1, width-2)
 	}

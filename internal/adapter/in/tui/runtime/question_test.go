@@ -9,8 +9,8 @@ import (
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/questionbridge"
 	turnmsg "github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/turn"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/state/runtimeui"
-	questiontool "github.com/phongsathornpt/protonman/internal/adapter/out/tool/question"
 	"github.com/phongsathornpt/protonman/internal/core/permission"
+	questiontool "github.com/phongsathornpt/protonman/internal/core/question"
 )
 
 func newTestQuestionModel(t *testing.T) *bubbleModel {

@@ -3,7 +3,7 @@ package provider
 import (
 	"strings"
 
-	"github.com/phongsathornpt/protonman/internal/adapter/out/model"
+	"github.com/phongsathornpt/protonman/internal/core/modelconfig"
 )
 
 type EditorDraft struct {
@@ -20,10 +20,10 @@ func NewEditorDraft(preset string) EditorDraft {
 	preset = strings.ToLower(strings.TrimSpace(preset))
 	draft := EditorDraft{
 		KeyPlaceholder: "API key (optional)…",
-		ProviderType:   string(model.ProviderProtocolOpenAI),
+		ProviderType:   string(modelconfig.ProviderProtocolOpenAI),
 		FocusField:     FieldName,
 	}
-	if p := model.LookupPreset(preset); p != nil {
+	if p := modelconfig.LookupPreset(preset); p != nil {
 		draft.PresetID = p.ID
 		draft.Name = p.ID
 		draft.Endpoint = p.BaseURL
@@ -31,9 +31,9 @@ func NewEditorDraft(preset string) EditorDraft {
 		draft.ProviderType = string(p.Protocol)
 		draft.RequiresAPIKey = p.RequiresKey
 	} else if preset == "opencode-free" || preset == "free" {
-		draft.PresetID = model.DefaultOpenCodeName
-		draft.Name = model.DefaultOpenCodeName
-		draft.Endpoint = model.DefaultOpenCodeEndpoint
+		draft.PresetID = modelconfig.DefaultOpenCodeName
+		draft.Name = modelconfig.DefaultOpenCodeName
+		draft.Endpoint = modelconfig.DefaultOpenCodeEndpoint
 	} else if preset != "" {
 		draft.Name = preset
 	}

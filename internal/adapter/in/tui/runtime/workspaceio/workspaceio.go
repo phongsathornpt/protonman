@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/phongsathornpt/protonman/internal/platform/appdirs"
+	"github.com/phongsathornpt/protonman/internal/app"
 )
 
 // GitRunner executes read-only git commands inside workDir.
@@ -78,13 +78,14 @@ type ContextProbe struct {
 
 // DiscoverSystemContextItems detects optional project/user context files for /context.
 func DiscoverSystemContextItems(probe ContextProbe) []string {
+	paths := app.DefaultDisplayPaths()
 	var items []string
 	if wd := strings.TrimSpace(probe.WorkDir); wd != "" {
 		if info, err := os.Stat(filepath.Join(wd, "AGENTS.md")); err == nil && !info.IsDir() {
 			items = append(items, "AGENTS.md")
 		}
-		if info, err := os.Stat(appdirs.ProjectConfig(wd)); err == nil && !info.IsDir() {
-			cfgLabel := filepath.Join(appdirs.RootDirName, appdirs.ConfigFileName)
+		if app.ProjectConfigExists(wd) {
+			cfgLabel := paths.ProjectConfigRel
 			if probe.ProjectTrusted {
 				items = append(items, cfgLabel)
 			} else {
@@ -92,14 +93,11 @@ func DiscoverSystemContextItems(probe ContextProbe) []string {
 			}
 		}
 	}
-	if dirs, err := appdirs.Resolve(""); err == nil && strings.TrimSpace(dirs.Root) != "" {
-		notes := filepath.Join(dirs.Root, "memory", "workspace-notes.md")
-		if info, err := os.Stat(notes); err == nil && !info.IsDir() {
-			items = append(items, filepath.Join(appdirs.UserMemoryDisplay(), "workspace-notes.md"))
-		}
+	if app.UserMemoryNotesExists() {
+		items = append(items, filepath.Join(paths.UserMemory, "workspace-notes.md"))
 	}
 	if probe.ActiveSkills > 0 {
-		items = append(items, fmt.Sprintf("%s/ (%d active)", appdirs.UserSkillsDisplay(), probe.ActiveSkills))
+		items = append(items, fmt.Sprintf("%s/ (%d active)", paths.UserSkills, probe.ActiveSkills))
 	}
 	if goal := strings.TrimSpace(probe.ActiveGoal); goal != "" {
 		if probe.TruncateGoal != nil {

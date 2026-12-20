@@ -10,6 +10,10 @@ type runningHistoryTool interface {
 // HistoryState separates finalized transcript cells from one mutable in-flight
 // cell. Renderers always see committed cells plus the live active tail.
 //
+// It intentionally remains in view/history rather than state/* because cell
+// mutations directly maintain the coupled incremental render caches below and
+// operate on concrete HistoryCell renderers (which state/* must not import).
+//
 // The committed render cache is incremental: appends extend the cached
 // prefix instead of re-rendering the whole scrollback, and in-place cell
 // mutations invalidate only from the mutated cell onward (cacheDirtyFrom).

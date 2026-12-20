@@ -13,7 +13,7 @@ import (
 	agentpane "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/pane/agent"
 	tuistyle "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/style"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/toolview"
-	"github.com/phongsathornpt/protonman/internal/adapter/out/config"
+	"github.com/phongsathornpt/protonman/internal/core/appconfig"
 	"github.com/phongsathornpt/protonman/internal/core/tool"
 	"github.com/phongsathornpt/protonman/internal/feature/agent"
 	"github.com/phongsathornpt/protonman/pkg/proton-sdk/domain"
@@ -31,7 +31,7 @@ type agentRuntimeState struct {
 	reasoningCompatibilityFallback bool
 }
 
-func newAgentRuntimeState(cfg config.AgentConfig, configured bool) agentRuntimeState {
+func newAgentRuntimeState(cfg appconfig.AgentConfig, configured bool) agentRuntimeState {
 	defaults := agentui.RuntimeDefaults{
 		MaxToolCalls:     cfg.MaxToolCalls,
 		Profile:          cfg.Profile,

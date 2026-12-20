@@ -7,6 +7,7 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 	tuistyle "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/style"
+	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/textview"
 )
 
 func TestSettingsCardCentersAndWrapsRows(t *testing.T) {
@@ -29,7 +30,7 @@ func TestSettingsCardCentersAndWrapsRows(t *testing.T) {
 		t.Fatalf("settings panel should be borderless: %q", rendered)
 	}
 	for i, line := range lines {
-		if got := ansi.StringWidth(line); got > ctx.width {
+		if got := textview.Width(line); got > ctx.width {
 			t.Fatalf("line %d width = %d > %d: %q", i, got, ctx.width, line)
 		}
 	}
@@ -45,7 +46,7 @@ func TestSettingsCardTinyFallbackHasNoBorderOverflow(t *testing.T) {
 		t.Fatalf("tiny terminal should use borderless fallback: %q", rendered)
 	}
 	for i, line := range strings.Split(rendered, "\n") {
-		if got := ansi.StringWidth(line); got > ctx.width {
+		if got := textview.Width(line); got > ctx.width {
 			t.Fatalf("tiny line %d width = %d > %d: %q", i, got, ctx.width, line)
 		}
 	}
@@ -79,7 +80,7 @@ func TestWideSettingsCardMatchesTerminalWidthWithoutClipping(t *testing.T) {
 			t.Fatalf("wide panel rendered too few lines at %dx%d: %q", size[0], size[1], rendered)
 		}
 		for i, line := range lines {
-			if got := ansi.StringWidth(line); got != size[0] {
+			if got := textview.Width(line); got != size[0] {
 				t.Fatalf("wide panel line %d width = %d, want %d: %q", i, got, size[0], line)
 			}
 		}
@@ -118,7 +119,7 @@ func TestSettingsActionFooterKeepsPrimaryActionOnNarrowWidths(t *testing.T) {
 		t.Fatalf("wide action footer = %q", got)
 	}
 	narrow := ansi.Strip(settingsActionFooter(18, "tab fields", actions...))
-	if !strings.Contains(narrow, "Connect") || ansi.StringWidth(narrow) > 18 {
+	if !strings.Contains(narrow, "Connect") || textview.Width(narrow) > 18 {
 		t.Fatalf("narrow action footer lost primary action or overflowed: %q", narrow)
 	}
 }
@@ -130,7 +131,7 @@ func TestBelowComposerSettingsPaneHasGapAndMatchesComposerWidth(t *testing.T) {
 	plain := strings.Split(ansi.Strip(m.View().Content), "\n")
 	composerBottom := -1
 	for i, line := range plain {
-		if strings.Trim(line, "─") == "" && ansi.StringWidth(line) == 120 {
+		if strings.Trim(line, "─") == "" && textview.Width(line) == 120 {
 			composerBottom = i
 		}
 	}
@@ -144,7 +145,7 @@ func TestBelowComposerSettingsPaneHasGapAndMatchesComposerWidth(t *testing.T) {
 	if !strings.Contains(cardTop, "Providers") || strings.Contains(cardTop, "╭") {
 		t.Fatalf("expected borderless settings header after gap, got %q", cardTop)
 	}
-	if got := ansi.StringWidth(cardTop); got != 120 {
+	if got := textview.Width(cardTop); got != 120 {
 		t.Fatalf("settings card width = %d, want composer width 120: %q", got, cardTop)
 	}
 	if strings.Contains(strings.Join(plain, "\n"), "current ·") {

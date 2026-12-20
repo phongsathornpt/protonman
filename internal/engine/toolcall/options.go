@@ -1,7 +1,6 @@
 package toolcall
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"time"
@@ -12,12 +11,12 @@ import (
 )
 
 // PermissionPrompt resolves an interactive permission request.
-type PermissionPrompt func(context.Context, permission.Request) (permission.Resolution, error)
+type PermissionPrompt = permission.Prompt
 
 // CallGuard can fail closed before static policy, grants, or permission mode
 // evaluation. Adapters use it for temporary execution constraints such as a
 // read-only planning mode without weakening the shared policy layer.
-type CallGuard func(context.Context, permission.Request) error
+type CallGuard = permission.CallGuard
 
 // ErrInvalidService indicates that an application service dependency is
 // missing or invalid.

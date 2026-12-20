@@ -9,7 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/charmbracelet/x/ansi"
-	tuiconv "github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/conversation"
+	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/convstate"
 	crashview "github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/crash"
 	execview "github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/execparse"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/transcriptutil"
@@ -29,7 +29,7 @@ import (
 )
 
 func TestBrandMarkIsSingleCell(t *testing.T) {
-	if got := ansi.StringWidth(glyphBrand); got != 1 {
+	if got := textview.Width(glyphBrand); got != 1 {
 		t.Fatalf("brand mark width = %d, want 1", got)
 	}
 }
@@ -331,7 +331,7 @@ func TestPermissionModeSelectionStyle(t *testing.T) {
 func TestCoreGlyphsHaveStableSingleCellWidth(t *testing.T) {
 	glyphs := map[string]string{"prompt": glyphPrompt, "mark": glyphMark, "success": glyphToolSuccess, "error": glyphToolError, "denied": glyphToolDenied, "web": glyphWeb, "read": glyphRead, "dir": glyphDir, "search": glyphSearch, "exec": glyphExec, "edit": glyphEdit, "skill": glyphSkill, "agent": glyphAgent, "generic": glyphGeneric, "todo_pending": glyphTodoPending, "todo_active": glyphTodoActive}
 	for name, glyph := range glyphs {
-		if got := ansi.StringWidth(glyph); got != 2 {
+		if got := textview.Width(glyph); got != 2 {
 			t.Fatalf("%s glyph %q width = %d, want 2 including trailing space", name, glyph, got)
 		}
 	}
@@ -974,7 +974,7 @@ func TestDrainQueueReleasesBackingWhenEmpty(t *testing.T) {
 func TestQueueFullPreservesDraft(t *testing.T) {
 	m := newTestBubbleModel(t, permission.ModeAsk, nil)
 	m.busy = true
-	for i := 0; i < tuiconv.DefaultMaxQueuedPrompts; i++ {
+	for i := 0; i < convstate.DefaultMaxQueuedPrompts; i++ {
 		m.conversation.Enqueue(fmt.Sprintf("queued-%d", i))
 	}
 	m.panes.bottom.prompt().SetValue("keep this draft")
@@ -984,15 +984,15 @@ func TestQueueFullPreservesDraft(t *testing.T) {
 	if got := m.panes.bottom.prompt().Value(); got != "keep this draft" {
 		t.Fatalf("draft = %q, want preserved input", got)
 	}
-	if got := m.conversation.QueueLen(); got != tuiconv.DefaultMaxQueuedPrompts {
-		t.Fatalf("queue len = %d, want %d", got, tuiconv.DefaultMaxQueuedPrompts)
+	if got := m.conversation.QueueLen(); got != convstate.DefaultMaxQueuedPrompts {
+		t.Fatalf("queue len = %d, want %d", got, convstate.DefaultMaxQueuedPrompts)
 	}
 }
 
 func TestQueueEchoTruncatesLongPrompt(t *testing.T) {
 	m := newTestBubbleModel(t, permission.ModeAsk, nil)
 	m.busy = true
-	long := strings.Repeat("x", tuiconv.DefaultMaxQueuePreviewRunes+200)
+	long := strings.Repeat("x", convstate.DefaultMaxQueuePreviewRunes+200)
 	m.panes.bottom.prompt().SetValue(long)
 	_ = m.submit()
 	plain := plainTranscript(m)
@@ -1012,7 +1012,7 @@ func assertBubbleViewFits(t *testing.T, m *bubbleModel, width, height int) {
 		t.Fatalf("view height %d exceeds %d at %dx%d:\n%s", got, height, width, height, view)
 	}
 	for _, line := range strings.Split(view, "\n") {
-		if got := ansi.StringWidth(line); got > width {
+		if got := textview.Width(line); got > width {
 			t.Fatalf("line width %d exceeds %d at %dx%d: %q", got, width, width, height, line)
 		}
 	}
@@ -1059,7 +1059,7 @@ func TestLongActivityStatusFitsTerminal(t *testing.T) {
 	m.activity = "connecting to a provider with an absurdly long status description that should never wrap chrome"
 	for _, width := range []int{80, 40, 24} {
 		m.resize(width, 14)
-		if got := ansi.StringWidth(m.statusView()); got > width {
+		if got := textview.Width(m.statusView()); got > width {
 			t.Fatalf("status width %d exceeds terminal width %d: %q", got, width, m.statusView())
 		}
 	}
@@ -1520,7 +1520,7 @@ func TestPaneKeyboardHelpStaysSingleLine(t *testing.T) {
 		if got := lipgloss.Height(help); got != 1 {
 			t.Fatalf("help height=%d at width=%d, want 1: %q", got, width, help)
 		}
-		if got := ansi.StringWidth(help); got > width {
+		if got := textview.Width(help); got > width {
 			t.Fatalf("help width=%d exceeds %d: %q", got, width, help)
 		}
 	}

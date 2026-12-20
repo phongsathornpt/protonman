@@ -6,7 +6,7 @@ import (
 	"sync/atomic"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/phongsathornpt/protonman/internal/adapter/out/model"
+	"github.com/phongsathornpt/protonman/internal/core/modelconfig"
 	"github.com/phongsathornpt/protonman/pkg/proton-sdk/domain"
 )
 
@@ -67,8 +67,8 @@ func (m *bubbleModel) reconciledModelForProvider(providerName string) string {
 	if len(models) > 0 {
 		return models[0].ID
 	}
-	if strings.EqualFold(providerName, model.DefaultOpenCodeName) {
-		return model.DefaultOpenCodeModel
+	if strings.EqualFold(providerName, modelconfig.DefaultOpenCodeName) {
+		return modelconfig.DefaultOpenCodeModel
 	}
 	if strings.EqualFold(providerName, m.activeProvider) {
 		return m.activeModel

@@ -153,5 +153,37 @@ func TestUserCellRendersAttachmentPills(t *testing.T) {
 	if !strings.Contains(unicodeRendered[0], tuistyle.UnicodeIcons.Image) || !strings.Contains(unicodeRendered[0], "image/png") {
 		t.Fatalf("rendered line = %q, want Unicode image attachment icon and mime", unicodeRendered[0])
 	}
+}
 
+func TestProseCellsNormalizeThaiDisplayOnly(t *testing.T) {
+	decomposed := "ค\u0e4d\u0e32" // ํ + า -> ำ
+	composed := "คำ"
+
+	user := UserCell{Text: decomposed + "\n[Attached File: " + decomposed + ".txt]"}
+	userRendered := strings.Join(user.RenderWidth(80), "\n")
+	if !strings.Contains(userRendered, composed) {
+		t.Fatalf("UserCell display did not normalize Thai prose: %q", userRendered)
+	}
+	if !strings.Contains(userRendered, decomposed+".txt") {
+		t.Fatalf("UserCell attachment line was modified: %q", userRendered)
+	}
+	if got := user.RawLines()[0]; got != decomposed {
+		t.Fatalf("UserCell RawLines altered prose: got %q, want %q", got, decomposed)
+	}
+
+	sys := SystemCell{Text: decomposed}
+	if got := strings.Join(sys.RenderWidth(80), "\n"); !strings.Contains(got, composed) {
+		t.Fatalf("SystemCell display did not normalize Thai: %q", got)
+	}
+	if got := sys.RawLines()[0]; got != decomposed {
+		t.Fatalf("SystemCell RawLines altered text: got %q, want %q", got, decomposed)
+	}
+
+	mem := MemoryActivityCell{Text: decomposed}
+	if got := strings.Join(mem.RenderWidth(80), "\n"); !strings.Contains(got, composed) {
+		t.Fatalf("MemoryActivityCell display did not normalize Thai: %q", got)
+	}
+	if got := mem.RawLines()[0]; !strings.Contains(got, decomposed) {
+		t.Fatalf("MemoryActivityCell RawLines altered text: got %q", got)
+	}
 }

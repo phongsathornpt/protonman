@@ -1,14 +1,14 @@
-package modelcatalog
+package catalogcache
 
 import (
 	"strings"
 	"time"
 
-	"github.com/phongsathornpt/protonman/internal/adapter/out/model"
+	"github.com/phongsathornpt/protonman/internal/core/modelcatalog"
 )
 
 type entry struct {
-	models    []model.RemoteModel
+	models    []modelcatalog.RemoteModel
 	fetchedAt time.Time
 }
 
@@ -20,11 +20,11 @@ func NormalizeProviderKey(name string) string {
 	return strings.ToLower(strings.TrimSpace(name))
 }
 
-func (s *State) Set(provider string, models []model.RemoteModel) {
+func (s *State) Set(provider string, models []modelcatalog.RemoteModel) {
 	s.SetAt(provider, models, time.Now())
 }
 
-func (s *State) SetAt(provider string, models []model.RemoteModel, fetchedAt time.Time) {
+func (s *State) SetAt(provider string, models []modelcatalog.RemoteModel, fetchedAt time.Time) {
 	key := NormalizeProviderKey(provider)
 	if key == "" {
 		return
@@ -32,7 +32,7 @@ func (s *State) SetAt(provider string, models []model.RemoteModel, fetchedAt tim
 	if s.entries == nil {
 		s.entries = make(map[string]entry)
 	}
-	s.entries[key] = entry{models: append([]model.RemoteModel(nil), models...), fetchedAt: fetchedAt}
+	s.entries[key] = entry{models: append([]modelcatalog.RemoteModel(nil), models...), fetchedAt: fetchedAt}
 }
 
 func (s *State) Len() int {
@@ -57,7 +57,7 @@ func (s *State) Delete(provider string) {
 	delete(s.entries, NormalizeProviderKey(provider))
 }
 
-func (s *State) Models(provider string) []model.RemoteModel {
+func (s *State) Models(provider string) []modelcatalog.RemoteModel {
 	if s == nil || s.entries == nil {
 		return nil
 	}
@@ -65,10 +65,10 @@ func (s *State) Models(provider string) []model.RemoteModel {
 	if !ok {
 		return nil
 	}
-	return append([]model.RemoteModel(nil), catalog.models...)
+	return append([]modelcatalog.RemoteModel(nil), catalog.models...)
 }
 
-func (s *State) FreshModels(provider string, now time.Time, ttl time.Duration) ([]model.RemoteModel, bool) {
+func (s *State) FreshModels(provider string, now time.Time, ttl time.Duration) ([]modelcatalog.RemoteModel, bool) {
 	if s == nil || s.entries == nil {
 		return nil, false
 	}
@@ -76,5 +76,5 @@ func (s *State) FreshModels(provider string, now time.Time, ttl time.Duration) (
 	if !ok || catalog.fetchedAt.IsZero() || ttl <= 0 || now.Sub(catalog.fetchedAt) >= ttl {
 		return nil, false
 	}
-	return append([]model.RemoteModel(nil), catalog.models...), true
+	return append([]modelcatalog.RemoteModel(nil), catalog.models...), true
 }

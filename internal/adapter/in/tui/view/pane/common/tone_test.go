@@ -7,6 +7,7 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 	tuistyle "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/style"
+	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/textview"
 )
 
 func TestToneColorUsesSemanticTokens(t *testing.T) {
@@ -49,7 +50,7 @@ func TestRenderToneModalFitsResponsiveWidths(t *testing.T) {
 				t.Fatalf("modal missing content: %q", ansi.Strip(got))
 			}
 			for _, line := range strings.Split(got, "\n") {
-				if width := ansi.StringWidth(line); width > tc.width {
+				if width := textview.Width(line); width > tc.width {
 					t.Fatalf("line width = %d, terminal width = %d: %q", width, tc.width, ansi.Strip(line))
 				}
 			}

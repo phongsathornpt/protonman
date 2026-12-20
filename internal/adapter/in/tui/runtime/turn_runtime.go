@@ -12,14 +12,14 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	tuiconv "github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/conversation"
+	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/convstate"
 	turnmsg "github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/turn"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/state/runtimeui"
-	"github.com/phongsathornpt/protonman/internal/adapter/out/model"
 	"github.com/phongsathornpt/protonman/internal/app"
 	"github.com/phongsathornpt/protonman/internal/base/runtimepolicy"
 	"github.com/phongsathornpt/protonman/internal/feature/agent"
 	"github.com/phongsathornpt/protonman/internal/feature/imageprep"
+	"github.com/phongsathornpt/protonman/pkg/proton-sdk/domain"
 )
 
 var errTurnEventsClosed = errors.New("turn event stream closed before completion")
@@ -28,15 +28,15 @@ var tuiTurnOwnerSeq atomic.Uint64
 
 type imageSubmissionPreparedMsg struct {
 	preparationID uint64
-	input         tuiconv.QueuedInput
-	message       model.Message
+	input         convstate.QueuedInput
+	message       domain.Message
 	err           error
 }
 
-func prepareImageSubmission(preparationID uint64, input tuiconv.QueuedInput) tea.Cmd {
+func prepareImageSubmission(preparationID uint64, input convstate.QueuedInput) tea.Cmd {
 	input = input.Clone()
 	return func() tea.Msg {
-		parts := make([]model.ContentPart, 0, len(input.Attachments)+1)
+		parts := make([]domain.ContentPart, 0, len(input.Attachments)+1)
 		for _, attachment := range input.Attachments {
 			snapshot, err := imageprep.SnapshotLocal(attachment.Path)
 			if err != nil {
@@ -46,21 +46,21 @@ func prepareImageSubmission(preparationID uint64, input tuiconv.QueuedInput) tea
 					err:           fmt.Errorf("prepare %s: %w", attachment.Placeholder, err),
 				}
 			}
-			parts = append(parts, model.ContentPart{
-				Type:     model.ContentPartImage,
+			parts = append(parts, domain.ContentPart{
+				Type:     domain.ContentPartImage,
 				MIMEType: snapshot.MIMEType,
 				Data:     base64.StdEncoding.EncodeToString(snapshot.Bytes),
 			})
 		}
 		if text := strings.TrimSpace(input.Text); text != "" {
-			parts = append(parts, model.ContentPart{Type: model.ContentPartText, Text: text})
+			parts = append(parts, domain.ContentPart{Type: domain.ContentPartText, Text: text})
 		}
 		return imageSubmissionPreparedMsg{
 			preparationID: preparationID,
 			input:         input,
-			message: model.Message{
-				ID:      model.NewMessageID(),
-				Role:    model.RoleUser,
+			message: domain.Message{
+				ID:      domain.NewMessageID(),
+				Role:    domain.RoleUser,
 				Content: strings.TrimSpace(input.Text),
 				Parts:   parts,
 			},
@@ -68,7 +68,7 @@ func prepareImageSubmission(preparationID uint64, input tuiconv.QueuedInput) tea
 	}
 }
 
-func (m *bubbleModel) beginImagePreparation(input tuiconv.QueuedInput) tea.Cmd {
+func (m *bubbleModel) beginImagePreparation(input convstate.QueuedInput) tea.Cmd {
 	m.imagePreparationID++
 	preparationID := m.imagePreparationID
 	pending := input.Clone()
@@ -107,7 +107,7 @@ func (m *bubbleModel) cancelImagePreparation() bool {
 	m.imagePreparationID++
 	m.imagePreparing = false
 	m.activity = runtimeui.ActivityReady
-	var pending *tuiconv.QueuedInput
+	var pending *convstate.QueuedInput
 	if m.pendingImageInput != nil {
 		clone := m.pendingImageInput.Clone()
 		pending = &clone
@@ -120,7 +120,7 @@ func (m *bubbleModel) cancelImagePreparation() bool {
 	return true
 }
 
-func (m *bubbleModel) restoreCanceledImageSubmission(input tuiconv.QueuedInput) {
+func (m *bubbleModel) restoreCanceledImageSubmission(input convstate.QueuedInput) {
 	if m == nil || m.panes.bottom == nil || m.panes.bottom.prompt() == nil {
 		cleanupQueuedAttachments(input)
 		return
@@ -133,7 +133,7 @@ func (m *bubbleModel) restoreCanceledImageSubmission(input tuiconv.QueuedInput) 
 	m.restoreSubmissionToComposer(input)
 }
 
-func (m *bubbleModel) restoreSubmissionToComposer(input tuiconv.QueuedInput) {
+func (m *bubbleModel) restoreSubmissionToComposer(input convstate.QueuedInput) {
 	if m == nil || m.panes.bottom == nil || m.panes.bottom.prompt() == nil {
 		cleanupQueuedAttachments(input)
 		return
@@ -158,14 +158,14 @@ func (m *bubbleModel) restoreSubmissionToComposer(input tuiconv.QueuedInput) {
 }
 
 func (m *bubbleModel) startTurn(prompt string) tea.Cmd {
-	return m.startTurnMessage(model.Message{
-		ID:      model.NewMessageID(),
-		Role:    model.RoleUser,
+	return m.startTurnMessage(domain.Message{
+		ID:      domain.NewMessageID(),
+		Role:    domain.RoleUser,
 		Content: prompt,
 	})
 }
 
-func (m *bubbleModel) startTurnMessage(userMessage model.Message) tea.Cmd {
+func (m *bubbleModel) startTurnMessage(userMessage domain.Message) tea.Cmd {
 	if m.busy {
 		m.appendError("a turn is already running")
 		m.requestRelayout()
@@ -181,12 +181,12 @@ func (m *bubbleModel) startTurnMessage(userMessage model.Message) tea.Cmd {
 		return nil
 	}
 	if userMessage.ID == "" {
-		userMessage.ID = model.NewMessageID()
+		userMessage.ID = domain.NewMessageID()
 	}
 	if userMessage.Role == "" {
-		userMessage.Role = model.RoleUser
+		userMessage.Role = domain.RoleUser
 	}
-	if userMessage.Role != model.RoleUser {
+	if userMessage.Role != domain.RoleUser {
 		m.appendError("tui turn input must be a user message")
 		m.requestRelayout()
 		return nil

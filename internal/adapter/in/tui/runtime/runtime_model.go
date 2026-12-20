@@ -12,8 +12,8 @@ import (
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
-	tuiconv "github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/conversation"
-	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/modelcatalog"
+	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/catalogcache"
+	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/convstate"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/permissionbridge"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/questionbridge"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/state/agentui"
@@ -21,15 +21,15 @@ import (
 	tuihistory "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/history"
 	tuistyle "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/style"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/textview"
-	"github.com/phongsathornpt/protonman/internal/adapter/out/config"
-	"github.com/phongsathornpt/protonman/internal/adapter/out/model"
 	"github.com/phongsathornpt/protonman/internal/app"
 	"github.com/phongsathornpt/protonman/internal/base/envconfig"
 	"github.com/phongsathornpt/protonman/internal/base/runtimepolicy"
+	"github.com/phongsathornpt/protonman/internal/core/appconfig"
 	"github.com/phongsathornpt/protonman/internal/core/conversation"
 	corememory "github.com/phongsathornpt/protonman/internal/core/memory"
+	"github.com/phongsathornpt/protonman/internal/core/modelcatalog"
+	"github.com/phongsathornpt/protonman/internal/core/modelconfig"
 	"github.com/phongsathornpt/protonman/internal/core/tool"
-	"github.com/phongsathornpt/protonman/internal/engine/toolcall"
 	"github.com/phongsathornpt/protonman/internal/feature/agent"
 	"github.com/phongsathornpt/protonman/internal/feature/skill"
 	tododomain "github.com/phongsathornpt/protonman/internal/feature/todo"
@@ -96,7 +96,7 @@ type turnModelState struct {
 	busy               bool
 	imagePreparing     bool
 	imagePreparationID uint64
-	pendingImageInput  *tuiconv.QueuedInput
+	pendingImageInput  *convstate.QueuedInput
 	activity           string
 	pendingActivity    string
 	busyStarted        time.Time
@@ -108,8 +108,8 @@ type turnModelState struct {
 type modelSetupState struct {
 	activeModel          string
 	activeProvider       string
-	providers            map[string]config.ProviderConfig
-	modelCatalogs        modelcatalog.State
+	providers            map[string]modelconfig.Provider
+	modelCatalogs        catalogcache.State
 	activeProviderSave   asyncOperationID
 	activeProviderSelect asyncOperationID
 	activeProviderDelete asyncOperationID
@@ -120,7 +120,7 @@ type modelSetupState struct {
 type conversationModelState struct {
 	historyState         *tuihistory.HistoryState
 	conversationViewport conversationViewportState
-	conversation         *tuiconv.State
+	conversation         *convstate.State
 	activeGoal           string
 }
 
@@ -143,13 +143,13 @@ type projectModelState struct {
 	readResolver            ReadResolver
 	projectTrusted          bool
 	projectConfigSources    []string
-	projectConfigProvenance map[string]config.ValueSource
+	projectConfigProvenance map[string]appconfig.ValueSource
 }
 
 type executionPolicyState struct {
 	maxToolCalls       int
-	runtimeConfig      config.RuntimeConfig
-	lowConcurrencyMode model.LowConcurrencySetting
+	runtimeConfig      appconfig.RuntimeConfig
+	lowConcurrencyMode modelconfig.LowConcurrencySetting
 }
 
 type presentationModelState struct {
@@ -226,7 +226,7 @@ type viewportViewCache struct {
 
 type bubbleModel struct {
 	ctx            context.Context
-	service        *toolcall.Service
+	service        app.ToolService
 	registry       tool.Registry
 	skills         *skill.Registry
 	runner         app.Conversation
@@ -257,7 +257,7 @@ type bubbleKeyMap struct {
 	ToggleModel     key.Binding
 }
 
-func newBubbleModel(ctx context.Context, service *toolcall.Service, registry tool.Registry, todo []tododomain.Item, runner app.Conversation, bridge *permissionbridge.Bridge, workDir string, initialMessages ...[]model.Message) *bubbleModel {
+func newBubbleModel(ctx context.Context, service app.ToolService, registry tool.Registry, todo []tododomain.Item, runner app.Conversation, bridge *permissionbridge.Bridge, workDir string, initialMessages ...[]domain.Message) *bubbleModel {
 	// Every Bubble Tea renderer starts in wcwidth accounting and only switches
 	// after DEC mode 2027 is negotiated unless PROTONMAN_WIDTH_METHOD pins a mode.
 	widthMode, widthErr := textview.ParseWidthMode(envconfig.Value(envconfig.WidthMethod))
@@ -321,14 +321,14 @@ func newBubbleModel(ctx context.Context, service *toolcall.Service, registry too
 		conversationModelState: conversationModelState{
 			historyState:         tuihistory.NewHistoryState(maxBubbleScrollback),
 			conversationViewport: conversationViewportState{mode: viewportFollowing},
-			conversation:         tuiconv.NewState(retention, initialMessages...),
+			conversation:         convstate.NewState(retention, initialMessages...),
 		},
 		todoModelState: todoModelState{
 			todo: append([]tododomain.Item{}, todo...),
 		},
 		executionPolicyState: executionPolicyState{
 			maxToolCalls:  runtimepolicy.TurnMaxToolCalls,
-			runtimeConfig: config.DefaultRuntimeConfig(),
+			runtimeConfig: appconfig.DefaultRuntimeConfig(),
 		},
 		agentModelState: agentModelState{
 			subagentsEnabled: true,
@@ -476,14 +476,14 @@ func (m *bubbleModel) modelIDKnown(provider, modelID string) bool {
 	return false
 }
 
-func (m *bubbleModel) activeRemoteModel() (model.RemoteModel, bool) {
+func (m *bubbleModel) activeRemoteModel() (modelcatalog.RemoteModel, bool) {
 	if m == nil {
-		return model.RemoteModel{}, false
+		return modelcatalog.RemoteModel{}, false
 	}
 	for _, candidate := range m.modelCatalogs.Models(m.activeProvider) {
 		if strings.EqualFold(strings.TrimSpace(candidate.ID), strings.TrimSpace(m.activeModel)) {
 			return candidate, true
 		}
 	}
-	return model.RemoteModel{}, false
+	return modelcatalog.RemoteModel{}, false
 }

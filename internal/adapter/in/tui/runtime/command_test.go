@@ -14,6 +14,7 @@ import (
 	turnmsg "github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/turn"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/slashview"
 	tuistyle "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/style"
+	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/textview"
 	"github.com/phongsathornpt/protonman/internal/adapter/out/config"
 	"github.com/phongsathornpt/protonman/internal/adapter/out/model"
 	"github.com/phongsathornpt/protonman/internal/app"
@@ -758,12 +759,12 @@ func TestSlashDropdownRowsShareComposerGutter(t *testing.T) {
 		}
 		limit := width - 2
 		for i, line := range lines[:len(lines)-1] {
-			if got := ansi.StringWidth(line); got > limit {
+			if got := textview.Width(line); got > limit {
 				t.Fatalf("width %d item row %d width = %d, want <= %d: %q", width, i, got, limit, line)
 			}
 		}
 		helpRow := lines[len(lines)-1]
-		if got := ansi.StringWidth(helpRow); got != limit {
+		if got := textview.Width(helpRow); got != limit {
 			t.Fatalf("width %d help row width = %d, want %d: %q", width, got, limit, helpRow)
 		}
 	}
@@ -985,7 +986,7 @@ func TestStatusBarNeverWrapsOn80Columns(t *testing.T) {
 	if len(lines) > 1 {
 		t.Fatalf("expected infoView to be strictly a single line, got %d lines: %s", len(lines), info)
 	}
-	visualWidth := ansi.StringWidth(info)
+	visualWidth := textview.Width(info)
 	if visualWidth > 80 {
 		t.Fatalf("expected infoView width <= 80, got %d: %s", visualWidth, info)
 	}

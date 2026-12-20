@@ -4,7 +4,7 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/phongsathornpt/protonman/internal/adapter/out/config"
+	"github.com/phongsathornpt/protonman/internal/core/modelconfig"
 )
 
 type Field int
@@ -67,7 +67,7 @@ func ValidEndpoint(raw string) bool {
 	return scheme == "http" || scheme == "https"
 }
 
-func HasNameConflict(providers map[string]config.ProviderConfig, name, original string) bool {
+func HasNameConflict(providers map[string]modelconfig.Provider, name, original string) bool {
 	name, original = strings.TrimSpace(name), strings.TrimSpace(original)
 	for providerKey, cfg := range providers {
 		existing := strings.TrimSpace(cfg.Name)

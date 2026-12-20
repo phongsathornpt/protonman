@@ -7,8 +7,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	tuihistory "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/history"
-	questiontool "github.com/phongsathornpt/protonman/internal/adapter/out/tool/question"
 	"github.com/phongsathornpt/protonman/internal/core/permission"
+	questiontool "github.com/phongsathornpt/protonman/internal/core/question"
 	"github.com/phongsathornpt/protonman/internal/feature/agent"
 )
 

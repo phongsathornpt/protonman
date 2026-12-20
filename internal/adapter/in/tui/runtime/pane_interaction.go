@@ -12,9 +12,8 @@ import (
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/mentionview"
 	panecommon "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/pane/common"
 	questionpane "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/pane/question"
-	"github.com/phongsathornpt/protonman/internal/adapter/out/config"
-	"github.com/phongsathornpt/protonman/internal/adapter/out/model"
-	questiontool "github.com/phongsathornpt/protonman/internal/adapter/out/tool/question"
+	"github.com/phongsathornpt/protonman/internal/core/modelconfig"
+	questiontool "github.com/phongsathornpt/protonman/internal/core/question"
 	"github.com/phongsathornpt/protonman/internal/feature/agent"
 	tododomain "github.com/phongsathornpt/protonman/internal/feature/todo"
 	"github.com/phongsathornpt/protonman/pkg/proton-sdk/domain"
@@ -62,7 +61,7 @@ type paneAction struct {
 	activity         string
 	permission       permissionOption
 	permissionMode   permissionModeChoice
-	lowConcurrency   model.LowConcurrencySetting
+	lowConcurrency   modelconfig.LowConcurrencySetting
 	scrollLines      int
 	key              tea.KeyPressMsg
 	providerItem     providerSelectItem
@@ -224,7 +223,7 @@ type paneRenderContext struct {
 	agentActivity      map[string]string
 	subagentsEnabled   bool
 	keyboardCapability keyboardCapability
-	providers          map[string]config.ProviderConfig
+	providers          map[string]modelconfig.Provider
 }
 
 // basePaneRenderContext builds the cheap scalar part of a render context.

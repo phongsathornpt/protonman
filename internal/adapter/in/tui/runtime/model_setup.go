@@ -11,7 +11,7 @@ import (
 	"charm.land/bubbles/v2/key"
 	"charm.land/bubbles/v2/list"
 	tea "charm.land/bubbletea/v2"
-	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/modelcatalog"
+	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/catalogcache"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/modelpicker"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/modelsetup"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/paneutil"
@@ -20,10 +20,10 @@ import (
 	panecommon "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/pane/common"
 	tuistyle "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/style"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/textview"
-	"github.com/phongsathornpt/protonman/internal/adapter/out/config"
-	"github.com/phongsathornpt/protonman/internal/adapter/out/model"
 	"github.com/phongsathornpt/protonman/internal/app"
 	"github.com/phongsathornpt/protonman/internal/base/runtimepolicy"
+	"github.com/phongsathornpt/protonman/internal/core/modelcatalog"
+	"github.com/phongsathornpt/protonman/internal/core/modelconfig"
 	"github.com/phongsathornpt/protonman/pkg/proton-sdk/domain"
 )
 
@@ -55,8 +55,8 @@ type modelSetupAppliedMsg struct {
 type modelSetupPaneView struct {
 	picker              list.Model
 	pickerReady         bool
-	models              []model.RemoteModel
-	allModels           []model.RemoteModel
+	models              []modelcatalog.RemoteModel
+	allModels           []modelcatalog.RemoteModel
 	providerName        string
 	fetchRequestID      asyncOperationID
 	fetchCancel         context.CancelFunc
@@ -85,15 +85,15 @@ func newModelSetupPaneViewForProvider(m *bubbleModel, targetProvider string) *mo
 		m.configMutationGate.invalidate()
 	}
 	providerName := modelsetup.ResolveProviderName(targetProvider)
-	var modelsList []model.RemoteModel
+	var modelsList []modelcatalog.RemoteModel
 	hasFreshCatalog := false
 	missingAuth := false
 	unconfigured := true
 	if m != nil {
 		modelsList, hasFreshCatalog = m.modelCatalogs.FreshModels(providerName, time.Now(), m.runtimeConfig.ModelCatalogTTL)
-		if cfg, ok := m.providers[modelcatalog.NormalizeProviderKey(providerName)]; ok {
+		if cfg, ok := m.providers[catalogcache.NormalizeProviderKey(providerName)]; ok {
 			unconfigured = false
-			if len(modelsList) == 0 && !model.ProviderHasUsableAuth(providerName, cfg.BaseURL, cfg.APIKey) {
+			if len(modelsList) == 0 && !modelconfig.ProviderHasUsableAuth(providerName, cfg.BaseURL, cfg.APIKey) {
 				missingAuth = true
 			}
 		} else if hasFreshCatalog && len(modelsList) > 0 {
@@ -131,7 +131,7 @@ type lazyModelPresentation struct {
 	providerName   string
 	activeProvider string
 	activeModel    string
-	model          model.RemoteModel
+	model          modelcatalog.RemoteModel
 	value          modelsetup.Presentation
 }
 
@@ -146,13 +146,13 @@ func (l *lazyModelPresentation) get() modelsetup.Presentation {
 }
 
 type modelListItem struct {
-	model        model.RemoteModel
+	model        modelcatalog.RemoteModel
 	providerName string
 	current      bool
 	presentation *lazyModelPresentation
 }
 
-func newModelListItem(md model.RemoteModel, providerName, activeProvider, activeModel string) modelListItem {
+func newModelListItem(md modelcatalog.RemoteModel, providerName, activeProvider, activeModel string) modelListItem {
 	current := strings.EqualFold(providerName, activeProvider) && strings.EqualFold(md.ID, activeModel)
 	return modelListItem{
 		model:        md,
@@ -282,12 +282,12 @@ func (v *modelSetupPaneView) resize(width, height int) {
 	v.picker.SetSize(panecommon.PaneContentWidth(width), visibleRows)
 }
 
-func (v *modelSetupPaneView) setModels(models []model.RemoteModel, activeProvider, activeModel string) {
+func (v *modelSetupPaneView) setModels(models []modelcatalog.RemoteModel, activeProvider, activeModel string) {
 	if v == nil {
 		return
 	}
 	v.initPicker()
-	v.allModels = append([]model.RemoteModel(nil), models...)
+	v.allModels = append([]modelcatalog.RemoteModel(nil), models...)
 	providerName := v.activeProviderName()
 	items := buildModelListItems(v.allModels, providerName, activeProvider, activeModel)
 	filterValue := v.picker.FilterValue()
@@ -309,7 +309,7 @@ func (v *modelSetupPaneView) setModels(models []model.RemoteModel, activeProvide
 	}
 }
 
-func buildModelListItems(models []model.RemoteModel, providerName, activeProvider, activeModel string) []list.Item {
+func buildModelListItems(models []modelcatalog.RemoteModel, providerName, activeProvider, activeModel string) []list.Item {
 	items := make([]list.Item, 0, len(models))
 	for _, md := range models {
 		items = append(items, newModelListItem(md, providerName, activeProvider, activeModel))
@@ -332,7 +332,7 @@ func (v *modelSetupPaneView) resetSelection(activeModel string) {
 		_ = v.picker.SetItems(items)
 	}
 	v.picker.GoToStart()
-	models := make([]model.RemoteModel, 0, len(v.picker.VisibleItems()))
+	models := make([]modelcatalog.RemoteModel, 0, len(v.picker.VisibleItems()))
 	for _, item := range v.picker.VisibleItems() {
 		if md, ok := item.(modelListItem); ok {
 			models = append(models, md.model)
@@ -347,7 +347,7 @@ func (v *modelSetupPaneView) syncPickerProjection() {
 		return
 	}
 	visible := v.picker.VisibleItems()
-	v.models = make([]model.RemoteModel, 0, len(visible))
+	v.models = make([]modelcatalog.RemoteModel, 0, len(visible))
 	for _, item := range visible {
 		if md, ok := item.(modelListItem); ok {
 			v.models = append(v.models, md.model)
@@ -357,18 +357,18 @@ func (v *modelSetupPaneView) syncPickerProjection() {
 
 func (v *modelSetupPaneView) activeProviderName() string {
 	if v == nil {
-		return model.DefaultOpenCodeName
+		return modelconfig.DefaultOpenCodeName
 	}
 	return modelsetup.ResolveProviderName(v.providerName)
 }
 
-func (v *modelSetupPaneView) selectedRemoteModel() (model.RemoteModel, bool) {
+func (v *modelSetupPaneView) selectedRemoteModel() (modelcatalog.RemoteModel, bool) {
 	if v == nil {
-		return model.RemoteModel{}, false
+		return modelcatalog.RemoteModel{}, false
 	}
 	item, ok := v.picker.SelectedItem().(modelListItem)
 	if !ok {
-		return model.RemoteModel{}, false
+		return modelcatalog.RemoteModel{}, false
 	}
 	return item.model, true
 }
@@ -534,7 +534,7 @@ func renderModelRow(entry modelListItem, selected bool, width int) string {
 
 	free := ""
 	current := ""
-	if model.IsFreeModel(entry.model.ID) {
+	if modelcatalog.IsFreeModel(entry.model.ID) {
 		free = "FREE"
 	}
 	if entry.current {
@@ -783,7 +783,7 @@ func persistModelSetupCmd(providers app.Providers, operationID asyncOperationID,
 	}
 }
 
-func (v *modelSetupPaneView) beginFetch(parent context.Context, models app.Models, providerName string, cfg config.ProviderConfig, timeouts ...time.Duration) tea.Cmd {
+func (v *modelSetupPaneView) beginFetch(parent context.Context, models app.Models, providerName string, cfg modelconfig.Provider, timeouts ...time.Duration) tea.Cmd {
 	discoveryTimeout := runtimepolicy.ModelDiscoveryTimeout
 	if len(timeouts) > 0 && timeouts[0] > 0 {
 		discoveryTimeout = timeouts[0]
@@ -824,7 +824,7 @@ func (v *modelSetupPaneView) loadProvider(m *bubbleModel, force bool) tea.Cmd {
 	v.err = nil
 	v.missingAuth = false
 	v.unconfigured = false
-	cfg, configured := m.providers[modelcatalog.NormalizeProviderKey(providerName)]
+	cfg, configured := m.providers[catalogcache.NormalizeProviderKey(providerName)]
 	if !force {
 		if models, ok := m.modelCatalogs.FreshModels(providerName, time.Now(), m.runtimeConfig.ModelCatalogTTL); ok {
 			v.setModels(models, m.activeProvider, m.activeModel)
@@ -833,7 +833,7 @@ func (v *modelSetupPaneView) loadProvider(m *bubbleModel, force bool) tea.Cmd {
 		}
 	}
 	if configured {
-		if model.ProviderHasUsableAuth(providerName, cfg.BaseURL, cfg.APIKey) {
+		if modelconfig.ProviderHasUsableAuth(providerName, cfg.BaseURL, cfg.APIKey) {
 			return v.beginFetch(m.ctx, m.application.Models, providerName, cfg, m.runtimeConfig.ModelDiscoveryTimeout)
 		}
 		v.missingAuth = true

@@ -7,12 +7,11 @@ import (
 
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/permissionbridge"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/questionbridge"
-	"github.com/phongsathornpt/protonman/internal/adapter/out/config"
-	"github.com/phongsathornpt/protonman/internal/adapter/out/model"
 	"github.com/phongsathornpt/protonman/internal/app"
+	"github.com/phongsathornpt/protonman/internal/core/appconfig"
+	"github.com/phongsathornpt/protonman/internal/core/modelconfig"
 	"github.com/phongsathornpt/protonman/internal/core/permission"
 	"github.com/phongsathornpt/protonman/internal/core/tool"
-	"github.com/phongsathornpt/protonman/internal/engine/toolcall"
 	"github.com/phongsathornpt/protonman/internal/feature/skill"
 	tododomain "github.com/phongsathornpt/protonman/internal/feature/todo"
 	"github.com/phongsathornpt/protonman/pkg/proton-sdk/domain"
@@ -20,7 +19,7 @@ import (
 
 // BubbleTeaUI is the Bubble Tea terminal adapter over Protonman services.
 type BubbleTeaUI struct {
-	service                 *toolcall.Service
+	service                 app.ToolService
 	registry                tool.Registry
 	skills                  *skill.Registry
 	todoStore               tododomain.Repository
@@ -32,30 +31,30 @@ type BubbleTeaUI struct {
 	agents                  app.Agents
 	workDir                 string
 	readResolver            ReadResolver
-	initialMessages         []model.Message
+	initialMessages         []domain.Message
 	activeGoal              string
 	finalActiveGoal         string
-	finalMessages           []model.Message
+	finalMessages           []domain.Message
 	finalAgentProfile       string
 	finalReasoningEffort    domain.ReasoningEffort
-	lowConcurrencyMode      model.LowConcurrencySetting
-	modelConfig             config.ModelConfig
-	agentConfig             config.AgentConfig
+	lowConcurrencyMode      modelconfig.LowConcurrencySetting
+	modelConfig             modelconfig.Selection
+	agentConfig             appconfig.AgentConfig
 	hasAgentConfig          bool
-	runtimeConfig           config.RuntimeConfig
+	runtimeConfig           appconfig.RuntimeConfig
 	hasRuntimeConfig        bool
-	providers               map[string]config.ProviderConfig
+	providers               map[string]modelconfig.Provider
 	sessionID               string
 	sessions                *app.Sessions
 	workspaceKey            string
 	projectTrusted          bool
 	projectConfigSources    []string
-	projectConfigProvenance map[string]config.ValueSource
+	projectConfigProvenance map[string]appconfig.ValueSource
 }
 
 // NewBubbleTea creates the component-based fullscreen TUI.
 func NewBubbleTea(
-	service *toolcall.Service,
+	service app.ToolService,
 	registry tool.Registry,
 	todoStore tododomain.Repository,
 	options ...BubbleTeaOption,
@@ -81,7 +80,7 @@ func NewBubbleTea(
 			return nil, err
 		}
 	}
-	ui.finalMessages = model.SnapshotMessages(ui.initialMessages)
+	ui.finalMessages = domain.SnapshotMessages(ui.initialMessages)
 	ui.finalActiveGoal = ui.activeGoal
 	ui.finalAgentProfile = ui.agentConfig.Profile
 	ui.finalReasoningEffort = ui.agentConfig.ReasoningEffort
@@ -100,8 +99,8 @@ func (ui *BubbleTeaUI) PermissionPrompt(
 // SessionState returns the latest provider-neutral conversation state owned by
 // the TUI. The returned slice can be persisted without sharing mutable backing
 // storage with the live Bubble Tea model.
-func (ui *BubbleTeaUI) SessionState() []model.Message {
-	return model.CloneMessages(ui.finalMessages)
+func (ui *BubbleTeaUI) SessionState() []domain.Message {
+	return domain.CloneMessages(ui.finalMessages)
 }
 
 // ActiveGoal returns the latest persistent objective selected by the TUI.

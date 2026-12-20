@@ -5,8 +5,8 @@ import (
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/phongsathornpt/protonman/internal/adapter/out/config"
-	"github.com/phongsathornpt/protonman/internal/adapter/out/model"
+	"github.com/phongsathornpt/protonman/internal/core/modelcatalog"
+	"github.com/phongsathornpt/protonman/internal/core/modelconfig"
 )
 
 func (m *bubbleModel) updateModelsFetched(message modelsFetchedMsg) tea.Cmd {
@@ -75,9 +75,9 @@ func (m *bubbleModel) updateProviderSaved(message providerSavedMsg) tea.Cmd {
 			m.modelCatalogs.Delete(previousKey)
 		}
 		if m.providers == nil {
-			m.providers = make(map[string]config.ProviderConfig)
+			m.providers = make(map[string]modelconfig.Provider)
 		}
-		m.providers[providerKey] = config.ProviderConfig{Name: providerName, Type: message.providerType, BaseURL: message.baseURL, APIKey: message.apiKey}
+		m.providers[providerKey] = modelconfig.Provider{Name: providerName, Type: message.providerType, BaseURL: message.baseURL, APIKey: message.apiKey}
 		if message.activated {
 			m.activeModel = message.modelID
 			m.activeProvider = providerName
@@ -183,7 +183,7 @@ func (m *bubbleModel) updateProviderDeleted(message providerDeletedMsg) tea.Cmd 
 		delete(m.providers, strings.ToLower(message.providerName))
 		m.modelCatalogs.Delete(message.providerName)
 		if strings.EqualFold(m.activeProvider, message.providerName) {
-			selection, providers := model.ResolvePrimaryModelDefaults(config.ModelConfig{}, m.providers)
+			selection, providers := modelcatalog.ResolvePrimaryModelDefaults(modelconfig.Selection{}, m.providers)
 			m.providers = providers
 			m.activeProvider = selection.Provider
 			m.activeModel = selection.Default

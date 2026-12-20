@@ -11,7 +11,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/cmdpolicy"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/composer"
-	tuiconv "github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/conversation"
+	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/convstate"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/mentionexpand"
 )
 
@@ -91,13 +91,13 @@ func (m *bubbleModel) debugKeyPress(message tea.KeyPressMsg) {
 	)
 }
 
-func (m *bubbleModel) composerInput() tuiconv.QueuedInput {
+func (m *bubbleModel) composerInput() convstate.QueuedInput {
 	if m == nil || m.panes.bottom == nil || m.panes.bottom.prompt() == nil {
-		return tuiconv.QueuedInput{}
+		return convstate.QueuedInput{}
 	}
 	prompt := m.panes.bottom.prompt()
 	attachments := m.panes.bottom.composer.attachments.Snapshot(prompt)
-	return tuiconv.QueuedInput{
+	return convstate.QueuedInput{
 		Text:        composer.StripPlaceholders(prompt.Value(), attachments),
 		Attachments: attachments,
 	}
@@ -192,17 +192,17 @@ func (m *bubbleModel) submit() tea.Cmd {
 }
 
 func (m *bubbleModel) enqueuePrompt(line string) bool {
-	return m.enqueueInput(tuiconv.QueuedInput{Text: line})
+	return m.enqueueInput(convstate.QueuedInput{Text: line})
 }
 
-func (m *bubbleModel) enqueueInput(input tuiconv.QueuedInput) bool {
+func (m *bubbleModel) enqueueInput(input convstate.QueuedInput) bool {
 	if m.conversation == nil || !m.conversation.EnqueueInput(input) {
-		m.appendMuted(fmt.Sprintf("queue full (%d); finish or cancel the active turn before adding more", tuiconv.DefaultMaxQueuedPrompts))
+		m.appendMuted(fmt.Sprintf("queue full (%d); finish or cancel the active turn before adding more", convstate.DefaultMaxQueuedPrompts))
 		m.refreshViewport()
 		return false
 	}
 	preview := submissionDisplayText(input)
-	m.appendMuted(fmt.Sprintf("queued (%d): %s", m.conversation.QueueLen(), tuiconv.QueuePreview(preview, tuiconv.DefaultMaxQueuePreviewRunes)))
+	m.appendMuted(fmt.Sprintf("queued (%d): %s", m.conversation.QueueLen(), convstate.QueuePreview(preview, convstate.DefaultMaxQueuePreviewRunes)))
 	return true
 }
 
@@ -221,10 +221,10 @@ func (m *bubbleModel) drainQueue() tea.Cmd {
 }
 
 func (m *bubbleModel) dispatch(line string) tea.Cmd {
-	return m.dispatchInput(tuiconv.QueuedInput{Text: line})
+	return m.dispatchInput(convstate.QueuedInput{Text: line})
 }
 
-func (m *bubbleModel) dispatchInput(input tuiconv.QueuedInput) tea.Cmd {
+func (m *bubbleModel) dispatchInput(input convstate.QueuedInput) tea.Cmd {
 	display := submissionDisplayText(input)
 	if len(input.Attachments) == 0 && m.isCommandLine(input.Text) {
 		parsed := parseCommand(input.Text)

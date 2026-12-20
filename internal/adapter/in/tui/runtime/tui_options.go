@@ -4,15 +4,15 @@ import (
 	"strings"
 
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/mentionexpand"
-	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/projectconfig"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/questionbridge"
-	"github.com/phongsathornpt/protonman/internal/adapter/out/config"
-	"github.com/phongsathornpt/protonman/internal/adapter/out/model"
 	"github.com/phongsathornpt/protonman/internal/app"
+	"github.com/phongsathornpt/protonman/internal/core/appconfig"
+	"github.com/phongsathornpt/protonman/internal/core/modelconfig"
 	"github.com/phongsathornpt/protonman/internal/core/tool"
 	"github.com/phongsathornpt/protonman/internal/feature/agent"
 	"github.com/phongsathornpt/protonman/internal/feature/skill"
 	tododomain "github.com/phongsathornpt/protonman/internal/feature/todo"
+	"github.com/phongsathornpt/protonman/pkg/proton-sdk/domain"
 )
 
 // BubbleTeaOption configures the Bubble Tea fullscreen adapter.
@@ -35,11 +35,11 @@ func WithBubbleTeaRunner(runner app.Conversation) BubbleTeaOption {
 }
 
 // WithModelConfig attaches model preferences and provider configurations to the TUI.
-func WithModelConfig(modelCfg config.ModelConfig, providers map[string]config.ProviderConfig) BubbleTeaOption {
+func WithModelConfig(modelCfg modelconfig.Selection, providers map[string]modelconfig.Provider) BubbleTeaOption {
 	return func(ui *BubbleTeaUI) error {
 		ui.modelConfig = modelCfg
 		if providers != nil {
-			ui.providers = make(map[string]config.ProviderConfig, len(providers))
+			ui.providers = make(map[string]modelconfig.Provider, len(providers))
 			for k, v := range providers {
 				ui.providers[k] = v
 			}
@@ -76,9 +76,9 @@ func WithReadResolver(resolve ReadResolver) BubbleTeaOption {
 }
 
 // WithInitialMessages restores a previously persisted provider-neutral transcript.
-func WithInitialMessages(messages []model.Message) BubbleTeaOption {
+func WithInitialMessages(messages []domain.Message) BubbleTeaOption {
 	return func(ui *BubbleTeaUI) error {
-		ui.initialMessages = model.CloneMessages(messages)
+		ui.initialMessages = domain.CloneMessages(messages)
 		return nil
 	}
 }
@@ -120,7 +120,7 @@ func WithTodoHandlerFactory(factory TodoHandlerFactory) BubbleTeaOption {
 }
 
 // WithAgentConfig attaches agent execution settings to the TUI.
-func WithAgentConfig(agentCfg config.AgentConfig) BubbleTeaOption {
+func WithAgentConfig(agentCfg appconfig.AgentConfig) BubbleTeaOption {
 	return func(ui *BubbleTeaUI) error {
 		ui.agentConfig = agentCfg
 		ui.hasAgentConfig = true
@@ -129,7 +129,7 @@ func WithAgentConfig(agentCfg config.AgentConfig) BubbleTeaOption {
 }
 
 // WithRuntimeConfig attaches shared execution and network policy to the TUI.
-func WithRuntimeConfig(runtimeCfg config.RuntimeConfig) BubbleTeaOption {
+func WithRuntimeConfig(runtimeCfg appconfig.RuntimeConfig) BubbleTeaOption {
 	return func(ui *BubbleTeaUI) error {
 		ui.runtimeConfig = runtimeCfg
 		ui.hasRuntimeConfig = true
@@ -138,11 +138,11 @@ func WithRuntimeConfig(runtimeCfg config.RuntimeConfig) BubbleTeaOption {
 }
 
 // WithProjectContext attaches workspace trust and loaded config-source metadata.
-func WithProjectContext(trusted bool, sources []string, provenance map[string]config.ValueSource) BubbleTeaOption {
+func WithProjectContext(trusted bool, sources []string, provenance map[string]appconfig.ValueSource) BubbleTeaOption {
 	return func(ui *BubbleTeaUI) error {
 		ui.projectTrusted = trusted
 		ui.projectConfigSources = append([]string(nil), sources...)
-		ui.projectConfigProvenance = projectconfig.CloneProvenance(provenance)
+		ui.projectConfigProvenance = appconfig.CloneProvenance(provenance)
 		return nil
 	}
 }
@@ -150,7 +150,7 @@ func WithProjectContext(trusted bool, sources []string, provenance map[string]co
 // WithLowConcurrencyMode restores the session-local low-concurrency override.
 func WithLowConcurrencyMode(raw string) BubbleTeaOption {
 	return func(ui *BubbleTeaUI) error {
-		setting, err := model.ParseLowConcurrencySetting(raw)
+		setting, err := modelconfig.ParseLowConcurrencySetting(raw)
 		if err != nil {
 			return err
 		}

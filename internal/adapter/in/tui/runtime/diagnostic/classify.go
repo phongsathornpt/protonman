@@ -9,7 +9,6 @@ import (
 
 	"github.com/phongsathornpt/protonman/internal/app"
 	"github.com/phongsathornpt/protonman/internal/base/failure"
-	"github.com/phongsathornpt/protonman/internal/platform/appdirs"
 	"github.com/phongsathornpt/protonman/pkg/proton-sdk/domain"
 )
 
@@ -395,7 +394,7 @@ func Classify(err error, activeProvider string, activeModel string) Error {
 			Badge:   "MCP_ERROR",
 			Message: fmt.Sprintf("MCP server %q encountered a fatal failure. Note: MCP authentication is not supported yet.", serverName),
 			Suggestions: []string{
-				"Check MCP server configuration and process logs in " + appdirs.UserMCPLogsDisplay(),
+				"Check MCP server configuration and process logs in " + app.DefaultDisplayPaths().UserMCPLogs,
 				"Verify that all required environment variables for the MCP server are set",
 			},
 			RawDetails: raw,

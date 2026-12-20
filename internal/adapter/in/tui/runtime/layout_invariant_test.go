@@ -9,6 +9,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/textview"
 	"github.com/phongsathornpt/protonman/internal/core/permission"
 )
 
@@ -56,7 +57,7 @@ func TestRuntimeBusyLayoutFitsCanonicalTerminalSizes(t *testing.T) {
 		if m.layout.frame.status == "" {
 			t.Fatalf("busy frame at %dx%d has no status row", size[0], size[1])
 		}
-		if width := ansi.StringWidth(m.layout.frame.status); width > m.layoutProfile().ContentWidth(size[0]) {
+		if width := textview.Width(m.layout.frame.status); width > m.layoutProfile().ContentWidth(size[0]) {
 			t.Fatalf("status width = %d exceeds content width at %dx%d: %q", width, size[0], size[1], ansi.Strip(m.layout.frame.status))
 		}
 		assertRenderedFrameFits(t, m.View().Content, size[0], size[1])
@@ -165,7 +166,7 @@ func assertRenderedFrameFits(t *testing.T, view string, width, height int) {
 		t.Fatalf("view height = %d exceeds terminal height %d", got, height)
 	}
 	for lineNumber, line := range strings.Split(view, "\n") {
-		if got := ansi.StringWidth(line); got > width {
+		if got := textview.Width(line); got > width {
 			t.Fatalf("line %d width = %d exceeds terminal width %d: %q", lineNumber+1, got, width, ansi.Strip(line))
 		}
 	}

@@ -3,14 +3,14 @@ package modelsetup
 import (
 	"strings"
 
-	"github.com/phongsathornpt/protonman/internal/adapter/out/model"
+	"github.com/phongsathornpt/protonman/internal/core/modelconfig"
 	"github.com/phongsathornpt/protonman/pkg/proton-sdk/domain"
 )
 
 func ResolveProviderName(provider string) string {
 	trimmed := strings.TrimSpace(provider)
 	if trimmed == "" {
-		return model.DefaultOpenCodeName
+		return modelconfig.DefaultOpenCodeName
 	}
 	return trimmed
 }

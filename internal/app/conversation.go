@@ -128,9 +128,13 @@ type ConversationSpec struct {
 
 // BuildConversation centralizes model, prompt, and turn-loop construction for
 // primary inbound adapters such as TUI, ACP bootstrap, and headless mode.
-func BuildConversation(service *toolcall.Service, skills *skill.Registry, agents Agents, spec ConversationSpec) (Conversation, error) {
+func BuildConversation(service ToolService, skills *skill.Registry, agents Agents, spec ConversationSpec) (Conversation, error) {
 	if service == nil {
 		return nil, fmt.Errorf("build conversation: tool-call service is required")
+	}
+	toolService, ok := service.(*toolcall.Service)
+	if !ok || toolService == nil {
+		return nil, fmt.Errorf("build conversation: unsupported tool-call service implementation %T", service)
 	}
 	modelID := strings.TrimSpace(spec.ModelID)
 	if modelID == "" {
@@ -166,7 +170,7 @@ func BuildConversation(service *toolcall.Service, skills *skill.Registry, agents
 	if runtimeContext := newSubagentRuntimeContextProvider(agents); runtimeContext != nil {
 		loopOptions = append(loopOptions, turn.WithRuntimeContextProvider(runtimeContext))
 	}
-	return turn.NewLoop(languageModel, service, loopOptions...)
+	return turn.NewLoop(languageModel, toolService, loopOptions...)
 }
 
 func primaryConversationPolicy(spec ConversationSpec) (prompt.Spec, []turn.Option, error) {

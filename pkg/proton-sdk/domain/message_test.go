@@ -70,6 +70,14 @@ func TestMessageIDs(t *testing.T) {
 	if domain.CloneMessages(empty) != nil {
 		t.Fatal("empty CloneMessages should return nil")
 	}
+	if domain.SnapshotMessages(empty) != nil {
+		t.Fatal("empty SnapshotMessages should return nil")
+	}
+	snap := domain.SnapshotMessages(ensured)
+	snap[0].Content = "mutated"
+	if ensured[0].Content == "mutated" {
+		t.Fatal("SnapshotMessages did not isolate top-level slice")
+	}
 }
 
 func TestMessageTextContent(t *testing.T) {

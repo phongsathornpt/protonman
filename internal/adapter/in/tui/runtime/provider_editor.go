@@ -18,11 +18,10 @@ import (
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/reasoningpolicy"
 	panecommon "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/pane/common"
 	providerpane "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/pane/provider"
-	"github.com/phongsathornpt/protonman/internal/adapter/out/config"
-	"github.com/phongsathornpt/protonman/internal/adapter/out/model"
 	"github.com/phongsathornpt/protonman/internal/app"
 	"github.com/phongsathornpt/protonman/internal/base/runtimepolicy"
-	"github.com/phongsathornpt/protonman/internal/platform/appdirs"
+	"github.com/phongsathornpt/protonman/internal/core/modelcatalog"
+	"github.com/phongsathornpt/protonman/internal/core/modelconfig"
 )
 
 const providerViewID = "provider-editor"
@@ -61,7 +60,7 @@ type providerPaneView struct {
 	nameInput      textinput.Model
 	endpointInput  textinput.Model
 	apiKeyInput    textinput.Model
-	models         []model.RemoteModel
+	models         []modelcatalog.RemoteModel
 	modelPicker    list.Model
 	modelPickerSet bool
 	errorMessage   string
@@ -76,7 +75,7 @@ func newProviderPaneView() *providerPaneView {
 	return newProviderPaneViewWithPreset("")
 }
 
-func newProviderPaneViewWithConfig(cfg config.ProviderConfig) *providerPaneView {
+func newProviderPaneViewWithConfig(cfg modelconfig.Provider) *providerPaneView {
 	pv := newProviderPaneViewWithPreset(cfg.Name)
 	pv.isEditing = true
 	pv.originalName = strings.TrimSpace(cfg.Name)
@@ -92,7 +91,7 @@ func newProviderPaneViewWithConfig(cfg config.ProviderConfig) *providerPaneView 
 	if cfg.APIKey != "" {
 		pv.apiKeyInput.SetValue(cfg.APIKey)
 	}
-	if pv.presetID == "" && model.ProviderHasUsableAuth(cfg.Name, cfg.BaseURL, cfg.APIKey) && strings.TrimSpace(cfg.APIKey) == "" {
+	if pv.presetID == "" && modelconfig.ProviderHasUsableAuth(cfg.Name, cfg.BaseURL, cfg.APIKey) && strings.TrimSpace(cfg.APIKey) == "" {
 		pv.requiresAPIKey = false
 	}
 	return pv
@@ -141,7 +140,7 @@ func (*providerPaneView) PresentationMode() panePresentationMode {
 
 func (v *providerPaneView) applyPreset(preset string) {
 	preset = providerdomain.NormalizePresetID(preset)
-	if p := model.LookupPreset(preset); p != nil {
+	if p := modelconfig.LookupPreset(preset); p != nil {
 		previousName := strings.TrimSpace(v.nameInput.Value())
 		v.nameInput.SetValue(p.ID)
 		v.endpointInput.SetValue(p.BaseURL)
@@ -192,8 +191,8 @@ func (v *providerPaneView) hasNameConflict(ctx paneRenderContext) bool {
 	return providerdomain.HasNameConflict(ctx.providers, v.nameInput.Value(), v.originalName)
 }
 
-func (v *providerPaneView) setFetchedModels(models []model.RemoteModel) {
-	v.models = append([]model.RemoteModel(nil), models...)
+func (v *providerPaneView) setFetchedModels(models []modelcatalog.RemoteModel) {
+	v.models = append([]modelcatalog.RemoteModel(nil), models...)
 	v.modelPickerSet = false
 	v.ensureModelPicker()
 }
@@ -341,13 +340,13 @@ func (v *providerPaneView) handleInputKey(ctx paneRenderContext, message tea.Key
 	case key.Matches(message, paneutil.Keys.Escape):
 		return paneKeyResult{handled: true, action: paneAction{kind: paneActionClose, paneID: providerViewID}}
 	case key.Matches(message, providerEditorKeys.Protonman):
-		v.applyPreset(model.DefaultProtonmanName)
+		v.applyPreset(modelconfig.DefaultProtonmanName)
 		return paneKeyResult{handled: true}
 	case key.Matches(message, providerEditorKeys.OpenCode):
-		v.applyPreset(model.DefaultOpenCodeName)
+		v.applyPreset(modelconfig.DefaultOpenCodeName)
 		return paneKeyResult{handled: true}
 	case key.Matches(message, providerEditorKeys.OpenCodeGo):
-		v.applyPreset(model.DefaultOpenCodeGoName)
+		v.applyPreset(modelconfig.DefaultOpenCodeGoName)
 		return paneKeyResult{handled: true}
 	case key.Matches(message, providerEditorKeys.NextField):
 		v.focusIndex = (v.focusIndex + 1) % 3
@@ -412,7 +411,7 @@ type modelsFetchedMsg struct {
 	providerName string
 	baseURL      string
 	apiKey       string
-	models       []model.RemoteModel
+	models       []modelcatalog.RemoteModel
 	requestID    asyncOperationID
 	err          error
 }
@@ -549,7 +548,7 @@ func (v *providerPaneView) providerSaveRequest(modelID string) providerSaveReque
 type lazyProviderEditorDescription struct {
 	once         sync.Once
 	providerName string
-	model        model.RemoteModel
+	model        modelcatalog.RemoteModel
 	description  string
 }
 
@@ -558,9 +557,9 @@ func (l *lazyProviderEditorDescription) get() string {
 		return ""
 	}
 	l.once.Do(func() {
-		resolved := model.ResolveRemoteMetadata(l.providerName, l.model)
+		resolved := modelcatalog.ResolveRemoteMetadata(l.providerName, l.model)
 		parts := make([]string, 0, 4)
-		if model.IsFreeModel(l.model.ID) {
+		if modelcatalog.IsFreeModel(l.model.ID) {
 			parts = append(parts, "free")
 		}
 		if limits := modelpicker.FormatTokenLimits(resolved.Profile.ContextWindow, resolved.Profile.MaxInputTokens, resolved.Profile.MaxOutputTokens); limits != "" {
@@ -578,7 +577,7 @@ func (l *lazyProviderEditorDescription) get() string {
 }
 
 type providerEditorModelItem struct {
-	model       model.RemoteModel
+	model       modelcatalog.RemoteModel
 	title       string
 	description string
 	lazy        *lazyProviderEditorDescription
@@ -739,7 +738,7 @@ func providerEditorSnapshot(ctx paneRenderContext, v *providerPaneView) provider
 		return providerpane.ProviderEditorSnapshot{}
 	}
 	fieldErrors := [3]string{v.fieldErrors[providerFieldName], v.fieldErrors[providerFieldEndpoint], v.fieldErrors[providerFieldAPIKey]}
-	return providerpane.ProviderEditorSnapshot{Width: ctx.width, Height: ctx.height, State: providerEditorPaneState(v.state), Name: v.nameInput.Value(), Endpoint: v.endpointInput.Value(), Spinner: ctx.spinner, UserConfigPath: appdirs.UserConfigDisplay(), ErrorMessage: v.errorMessage, IsEditing: v.isEditing, ActivateOnSave: v.activateOnSave, ProviderType: v.providerType, ProtocolLabel: v.protocolLabel(), RequiresAPIKey: v.requiresAPIKey, FocusField: v.focusIndex, NameInput: v.nameInput.View(), EndpointInput: v.endpointInput.View(), APIKeyInput: v.apiKeyInput.View(), FieldErrors: fieldErrors}
+	return providerpane.ProviderEditorSnapshot{Width: ctx.width, Height: ctx.height, State: providerEditorPaneState(v.state), Name: v.nameInput.Value(), Endpoint: v.endpointInput.Value(), Spinner: ctx.spinner, UserConfigPath: app.DefaultDisplayPaths().UserConfig, ErrorMessage: v.errorMessage, IsEditing: v.isEditing, ActivateOnSave: v.activateOnSave, ProviderType: v.providerType, ProtocolLabel: v.protocolLabel(), RequiresAPIKey: v.requiresAPIKey, FocusField: v.focusIndex, NameInput: v.nameInput.View(), EndpointInput: v.endpointInput.View(), APIKeyInput: v.apiKeyInput.View(), FieldErrors: fieldErrors}
 }
 
 func providerEditorPaneState(state providerPaneState) providerpane.ProviderEditorState {

@@ -255,11 +255,23 @@ func TestTUIExecViewIsRemoved(t *testing.T) {
 		modulePath + "/internal/adapter/in/tui/view/execview",
 		modulePath + "/internal/adapter/in/tui/view/diagnostic",
 		modulePath + "/internal/adapter/in/tui/view/pane/todo",
+		modulePath + "/internal/adapter/in/tui/runtime/projectconfig",
+		modulePath + "/internal/adapter/in/tui/runtime/modelcatalog",
+		modulePath + "/internal/adapter/in/tui/runtime/conversation",
 	} {
 		if _, ok := packages[removed]; ok {
-			t.Errorf("non-view package %s must remain outside view/", removed)
+			t.Errorf("removed package %s must not reappear", removed)
 		}
 	}
+}
+
+func TestTUIDoesNotImportOutboundToolCallOrAppDirs(t *testing.T) {
+	packages := listPackages(t)
+	assertNoImportPrefixes(t, packages, modulePath+"/internal/adapter/in/tui", []string{
+		modulePath + "/internal/adapter/out",
+		modulePath + "/internal/engine/toolcall",
+		modulePath + "/internal/platform/appdirs",
+	})
 }
 
 func TestTUIDoesNotControlAgentCoordinatorDirectly(t *testing.T) {

@@ -6,6 +6,7 @@ import (
 
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/textview"
 	"github.com/phongsathornpt/protonman/internal/adapter/out/model"
 	"github.com/phongsathornpt/protonman/internal/core/permission"
 	domain "github.com/phongsathornpt/protonman/pkg/proton-sdk/domain"
@@ -347,7 +348,7 @@ func TestMinimalVeryNarrowUnicodeFrameStaysWithinTerminal(t *testing.T) {
 		t.Fatalf("height=%d exceeds terminal height 8", got)
 	}
 	for _, line := range strings.Split(view, "\n") {
-		if got := ansi.StringWidth(line); got > 16 {
+		if got := textview.Width(line); got > 16 {
 			t.Fatalf("line width=%d exceeds terminal width 16: %q", got, line)
 		}
 	}

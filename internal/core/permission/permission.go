@@ -2,6 +2,7 @@
 package permission
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -763,3 +764,11 @@ func NormalizePattern(kind ToolKind, patternMode PatternMode, pattern string) st
 	}
 	return trimmed
 }
+
+// Prompt resolves an interactive permission request.
+type Prompt func(context.Context, Request) (Resolution, error)
+
+// CallGuard can fail closed before static policy, grants, or permission mode
+// evaluation. Adapters use it for temporary execution constraints such as a
+// read-only planning mode without weakening the shared policy layer.
+type CallGuard func(context.Context, Request) error
