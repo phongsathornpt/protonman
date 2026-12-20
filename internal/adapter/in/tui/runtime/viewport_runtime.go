@@ -5,8 +5,8 @@ import (
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/charmbracelet/x/ansi"
 	tuihistory "github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/history"
+	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/textview"
 )
 
 type conversationViewportMode uint8
@@ -88,7 +88,7 @@ func (m *bubbleModel) setViewportContentLines(lines []string, fullHistory bool) 
 // control-character normalization lipgloss applies when rendering, so the
 // runtime's cached line snapshot matches the viewport's rendered rows.
 func normalizeViewportLines(lines []string) []string {
-	if len(lines) == 1 && ansi.StringWidth(lines[0]) == 0 {
+	if len(lines) == 1 && textview.Width(lines[0]) == 0 {
 		return nil
 	}
 	for i := len(lines) - 1; i >= 0; i-- {

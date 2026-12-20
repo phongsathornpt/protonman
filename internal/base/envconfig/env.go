@@ -15,6 +15,8 @@ const (
 	ForceTTY     = "PROTONMAN_FORCE_TTY"
 	// Icons selects the TUI icon capability profile: auto, unicode, or ascii.
 	Icons = "PROTONMAN_ICONS"
+	// WidthMethod overrides TUI cell-width accounting: auto, wcwidth, or grapheme.
+	WidthMethod = "PROTONMAN_WIDTH_METHOD"
 	// ReducedMotion replaces the TUI's self-running animation (the busy spinner
 	// and the caret blink) with static indicators that carry the same meaning.
 	// Functional signals, including activity text and retry countdowns, stay live.

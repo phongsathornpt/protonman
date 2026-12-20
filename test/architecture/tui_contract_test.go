@@ -322,3 +322,35 @@ func TestTUIRuntimeRootStaysWithinStructuralBudget(t *testing.T) {
 		}
 	}
 }
+
+func TestTUIWidthAccountingUsesTextView(t *testing.T) {
+	root := repositoryRoot(t)
+	tuiRoot := filepath.Join(root, "internal", "adapter", "in", "tui")
+	forbidden := []string{"ansi.StringWidth(", "ansi.StringWidthWc(", "lipgloss.Width(", "runewidth."}
+	exempt := map[string]bool{
+		filepath.Join("view", "style", "brand.go"): true,
+	}
+	err := filepath.WalkDir(tuiRoot, func(path string, d os.DirEntry, walkErr error) error {
+		if walkErr != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return walkErr
+		}
+		rel, _ := filepath.Rel(tuiRoot, path)
+		if strings.HasPrefix(rel, filepath.Join("view", "textview")+string(filepath.Separator)) || exempt[rel] {
+			return nil
+		}
+		data, readErr := os.ReadFile(path)
+		if readErr != nil {
+			return readErr
+		}
+		src := string(data)
+		for _, needle := range forbidden {
+			if strings.Contains(src, needle) {
+				t.Errorf("TUI file %s calls %s directly; use textview.Width so DEC mode 2027 and Thai width accounting stay consistent", rel, needle)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}

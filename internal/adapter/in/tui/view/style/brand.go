@@ -30,6 +30,7 @@ func CompactBrandWithIcons(width int, icons IconSet) string {
 		return ""
 	}
 	icons = OrUnicodeIcons(icons)
+	// view/style is a leaf beneath view/textview, so measure this static ASCII/brand mark with wcwidth.
 	minGlyphWidth := ansi.StringWidthWc(icons.Brand + " " + ProductName)
 	if width >= minGlyphWidth {
 		return BrandMarkStyle.Render(icons.Brand) + " " + BrandStyle.Render(ProductName)

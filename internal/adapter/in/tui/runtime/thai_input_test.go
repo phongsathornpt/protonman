@@ -9,6 +9,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/view/textview"
+	"github.com/phongsathornpt/protonman/internal/base/envconfig"
 	"github.com/phongsathornpt/protonman/internal/core/permission"
 )
 
@@ -154,4 +155,27 @@ func TestThaiTranscriptRowsStayWithinTerminalWidth(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestWidthMethodEnvOverrideBlocksModeReport(t *testing.T) {
+	previous := textview.ActiveWidthMethod()
+	t.Cleanup(func() { textview.SetWidthMethod(previous) })
+
+	t.Run("wcwidth pinned ignores mode 2027", func(t *testing.T) {
+		t.Setenv(envconfig.WidthMethod, "wcwidth")
+		m := newTestBubbleModel(t, permission.ModeAsk, emptyTodoItems())
+		updated, _ := m.Update(tea.ModeReportMsg{Mode: ansi.ModeUnicodeCore, Value: ansi.ModeSet})
+		_ = updated.(*bubbleModel)
+		if got := textview.ActiveWidthMethod(); got != ansi.WcWidth {
+			t.Fatalf("width method=%v, want pinned WcWidth", got)
+		}
+	})
+
+	t.Run("grapheme pinned starts in grapheme mode", func(t *testing.T) {
+		t.Setenv(envconfig.WidthMethod, "grapheme")
+		_ = newTestBubbleModel(t, permission.ModeAsk, emptyTodoItems())
+		if got := textview.ActiveWidthMethod(); got != ansi.GraphemeWidth {
+			t.Fatalf("width method=%v, want pinned GraphemeWidth", got)
+		}
+	})
 }

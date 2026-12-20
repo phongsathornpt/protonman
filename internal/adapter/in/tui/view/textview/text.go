@@ -68,6 +68,15 @@ func WrapLines(text string, width int) []string {
 				remaining = remaining[len(candidate):]
 				continue
 			}
+			if thaiBreak, trimZWSP, ok := findThaiBreakPoint(cut, remaining); ok {
+				candidate := cut[:thaiBreak]
+				if trimZWSP {
+					candidate = strings.TrimRight(candidate, string(runeZWSP))
+				}
+				lines = append(lines, candidate)
+				remaining = remaining[thaiBreak:]
+				continue
+			}
 			lines = append(lines, cut)
 			remaining = remaining[len(cut):]
 		}

@@ -148,10 +148,10 @@ func RenderMarkdownLine(raw string, width int, state *MarkdownState) []string {
 		return []string{""}
 	}
 	if heading, level, ok := markdownHeading(trimmed); ok {
-		return RenderMarkdownWrapped(heading, width, markdownHeadingStyleForLevel(level))
+		return RenderMarkdownWrapped(NormalizeThai(heading), width, markdownHeadingStyleForLevel(level))
 	}
 	if quote, ok := markdownQuote(trimmed); ok {
-		wrapped := WrapLines(quote, max(1, proseWidth(width)-4))
+		wrapped := WrapLines(NormalizeThai(quote), max(1, proseWidth(width)-4))
 		out := make([]string, 0, len(wrapped))
 		for _, part := range wrapped {
 			out = append(out, markdownQuoteStyle.Render("  │ "+part))
@@ -160,7 +160,7 @@ func RenderMarkdownLine(raw string, width int, state *MarkdownState) []string {
 	}
 	if marker, item, ok := markdownListItem(trimmed); ok {
 		itemWidth := max(1, proseWidth(width)-Width(marker)-2)
-		wrapped := WrapLines(item, itemWidth)
+		wrapped := wrapStyledMarkdown(NormalizeThai(item), itemWidth, tuistyle.BodyStyle)
 		out := make([]string, 0, len(wrapped))
 		for index, part := range wrapped {
 			prefix := "  "
@@ -172,27 +172,19 @@ func RenderMarkdownLine(raw string, width int, state *MarkdownState) []string {
 			if index == 0 {
 				prefix = markdownBulletStyle.Render(displayMarker) + " "
 			}
-			out = append(out, prefix+tuistyle.BodyStyle.Render(styleInlineMarkdown(part)))
+			out = append(out, prefix+part)
 		}
 		return out
 	}
-	return RenderMarkdownBodyWrapped(line, width)
+	return RenderMarkdownBodyWrapped(NormalizeThai(line), width)
 }
 
 func RenderMarkdownBodyWrapped(text string, width int) []string {
-	wrapped := WrapLines(text, proseWidth(width))
-	for index := range wrapped {
-		wrapped[index] = tuistyle.BodyStyle.Render(styleInlineMarkdown(wrapped[index]))
-	}
-	return wrapped
+	return wrapStyledMarkdown(NormalizeThai(text), proseWidth(width), tuistyle.BodyStyle)
 }
 
 func RenderMarkdownWrapped(text string, width int, style lipgloss.Style) []string {
-	wrapped := WrapLines(text, proseWidth(width))
-	for index := range wrapped {
-		wrapped[index] = style.Render(styleInlineMarkdown(wrapped[index]))
-	}
-	return wrapped
+	return wrapStyledMarkdown(NormalizeThai(text), proseWidth(width), style)
 }
 
 func markdownHeading(line string) (string, int, bool) {
@@ -228,16 +220,30 @@ func markdownListItem(line string) (marker, item string, ok bool) {
 	return "", "", false
 }
 
-func styleInlineMarkdown(text string) string {
-	var out strings.Builder
-	out.Grow(len(text))
+type inlineSpanKind uint8
+
+const (
+	spanPlain inlineSpanKind = iota
+	spanCode
+	spanBold
+	spanItalic
+	spanLink
+)
+
+type inlineSpan struct {
+	kind inlineSpanKind
+	text string
+}
+
+func parseInlineSpans(text string) []inlineSpan {
+	var spans []inlineSpan
 	for index := 0; index < len(text); {
 		plainStart := index
 		for index < len(text) && text[index] != '`' && text[index] != '*' && text[index] != '[' {
 			index++
 		}
 		if index > plainStart {
-			out.WriteString(text[plainStart:index])
+			spans = append(spans, inlineSpan{kind: spanPlain, text: text[plainStart:index]})
 			if index == len(text) {
 				break
 			}
@@ -247,20 +253,20 @@ func styleInlineMarkdown(text string) string {
 		case text[index] == '`':
 			if end := strings.IndexByte(text[index+1:], '`'); end >= 0 {
 				end += index + 1
-				markdownCodeInline.WriteTo(&out, markdownCodeStyle, text[index+1:end])
+				spans = append(spans, inlineSpan{kind: spanCode, text: text[index+1 : end]})
 				index = end + 1
 				continue
 			}
 		case strings.HasPrefix(text[index:], "**"):
 			if end := strings.Index(text[index+2:], "**"); end >= 0 {
 				end += index + 2
-				markdownBoldInline.WriteTo(&out, markdownBoldStyle, text[index+2:end])
+				spans = append(spans, inlineSpan{kind: spanBold, text: text[index+2 : end]})
 				index = end + 2
 				continue
 			}
 		case text[index] == '*':
 			if end := emphasisEnd(text, index); end > index+1 {
-				markdownEmInline.WriteTo(&out, markdownItalicStyle, text[index+1:end])
+				spans = append(spans, inlineSpan{kind: spanItalic, text: text[index+1 : end]})
 				index = end + 1
 				continue
 			}
@@ -269,7 +275,7 @@ func styleInlineMarkdown(text string) string {
 				close += index + 1
 				if close+1 < len(text) && text[close+1] == '(' {
 					if end := strings.IndexByte(text[close+2:], ')'); end >= 0 {
-						markdownLinkInline.WriteTo(&out, tuistyle.CommandStyle, text[index+1:close])
+						spans = append(spans, inlineSpan{kind: spanLink, text: text[index+1 : close]})
 						index = close + 2 + end + 1
 						continue
 					}
@@ -277,10 +283,92 @@ func styleInlineMarkdown(text string) string {
 			}
 		}
 
-		out.WriteByte(text[index])
+		spans = append(spans, inlineSpan{kind: spanPlain, text: text[index : index+1]})
 		index++
 	}
+	return spans
+}
+
+func writeInlineSpan(out *strings.Builder, span inlineSpan) {
+	switch span.kind {
+	case spanCode:
+		markdownCodeInline.WriteTo(out, markdownCodeStyle, span.text)
+	case spanBold:
+		markdownBoldInline.WriteTo(out, markdownBoldStyle, span.text)
+	case spanItalic:
+		markdownEmInline.WriteTo(out, markdownItalicStyle, span.text)
+	case spanLink:
+		markdownLinkInline.WriteTo(out, tuistyle.CommandStyle, span.text)
+	default:
+		out.WriteString(span.text)
+	}
+}
+
+func styleInlineMarkdown(text string) string {
+	spans := parseInlineSpans(text)
+	var out strings.Builder
+	out.Grow(len(text))
+	for _, span := range spans {
+		writeInlineSpan(&out, span)
+	}
 	return out.String()
+}
+
+// wrapStyledMarkdown parses inline spans first, wraps the visible plain text
+// (so Thai break rules run without ANSI bytes and markdown delimiters do not
+// inflate line width), and reapplies span styling across wrapped lines.
+func wrapStyledMarkdown(text string, width int, baseStyle lipgloss.Style) []string {
+	spans := parseInlineSpans(text)
+	if len(spans) == 0 {
+		return []string{baseStyle.Render("")}
+	}
+	type spanRange struct {
+		start int
+		end   int
+		kind  inlineSpanKind
+	}
+	var plainBuilder strings.Builder
+	ranges := make([]spanRange, 0, len(spans))
+	for _, sp := range spans {
+		start := plainBuilder.Len()
+		plainBuilder.WriteString(sp.text)
+		end := plainBuilder.Len()
+		if end > start {
+			ranges = append(ranges, spanRange{start: start, end: end, kind: sp.kind})
+		}
+	}
+	plain := plainBuilder.String()
+	wrapped := WrapLines(plain, width)
+	out := make([]string, 0, len(wrapped))
+	cursor := 0
+	for _, line := range wrapped {
+		lineStart := cursor
+		if line != "" {
+			if idx := strings.Index(plain[cursor:], line); idx >= 0 {
+				lineStart = cursor + idx
+			}
+		}
+		lineEnd := lineStart + len(line)
+		cursor = lineEnd
+
+		var styled strings.Builder
+		styled.Grow(len(line))
+		for _, r := range ranges {
+			if r.end <= lineStart {
+				continue
+			}
+			if r.start >= lineEnd {
+				break
+			}
+			s := max(lineStart, r.start)
+			e := min(lineEnd, r.end)
+			if e > s {
+				writeInlineSpan(&styled, inlineSpan{kind: r.kind, text: plain[s:e]})
+			}
+		}
+		out = append(out, baseStyle.Render(styled.String()))
+	}
+	return out
 }
 
 // emphasisEnd returns the closing delimiter index for a single-asterisk
