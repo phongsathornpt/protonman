@@ -66,3 +66,17 @@ func TestGeneralThemeChoiceCallsShellCallback(t *testing.T) {
 		t.Fatalf("selected theme = %q, want mocha", selected)
 	}
 }
+
+func TestSettingsScrimColorCompensatesLinearLightBlending(t *testing.T) {
+	darkScrim := settingsScrimColor(color.NRGBA{R: 30, G: 30, B: 46, A: 255})
+	if darkScrim.R != 8 || darkScrim.G != 8 || darkScrim.B != 16 {
+		t.Fatalf("dark scrim RGB = (%d,%d,%d), want (8,8,16)", darkScrim.R, darkScrim.G, darkScrim.B)
+	}
+	if darkScrim.A < 185 || darkScrim.A > 195 {
+		t.Fatalf("dark scrim linear alpha = %d, want ~190 for sRGB 0.46", darkScrim.A)
+	}
+	lightScrim := settingsScrimColor(color.NRGBA{R: 239, G: 241, B: 245, A: 255})
+	if lightScrim.A < 112 || lightScrim.A > 122 {
+		t.Fatalf("light scrim linear alpha = %d, want ~118 for sRGB 0.24", lightScrim.A)
+	}
+}

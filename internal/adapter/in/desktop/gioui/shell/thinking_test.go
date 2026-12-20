@@ -3,9 +3,13 @@
 package shell
 
 import (
+	"image"
 	"math"
 	"testing"
 	"time"
+
+	"gioui.org/layout"
+	desktopstate "github.com/phongsathornpt/protonman/internal/feature/desktop"
 )
 
 func TestParseAssistantThinking(t *testing.T) {
@@ -117,5 +121,29 @@ func TestRequestAnimFrameDeduplicatesPerFrame(t *testing.T) {
 	view.requestAnimFrame(gtx)
 	if !view.animFrameScheduledFor.Equal(gtx.Now) {
 		t.Fatalf("animFrameScheduledFor did not advance = %v, want %v", view.animFrameScheduledFor, gtx.Now)
+	}
+}
+
+func TestCompletedUnclosedThinkingStopsShimmerAndSkipsOrphanCopy(t *testing.T) {
+	view := New(NewTheme("mocha"), Bindings{})
+	gtx, _, _ := layoutTestContext(700, 300)
+	gtx.Constraints = layout.Constraints{Max: image.Pt(700, 300)}
+	gtx.Now = time.Unix(20, 0)
+
+	item := desktopstate.TimelineItem{
+		ID:        "a-unclosed",
+		Kind:      desktopstate.TimelineAssistant,
+		Streaming: false,
+		Text:      "<think>Reasoning cut off without closing tag",
+	}
+	dims := view.layoutTimelineItem(gtx, "s1", 0, item)
+	if dims.Size.Y <= 0 {
+		t.Fatal("expected non-empty layout for completed unclosed thinking item")
+	}
+	if !view.animFrameScheduledFor.IsZero() {
+		t.Fatalf("completed unclosed thinking scheduled shimmer frame at %v", view.animFrameScheduledFor)
+	}
+	if len(view.messageCopyButtons) != 0 {
+		t.Fatalf("messageCopyButtons = %d, want 0 (must not render orphan copy button for thinking-only message)", len(view.messageCopyButtons))
 	}
 }

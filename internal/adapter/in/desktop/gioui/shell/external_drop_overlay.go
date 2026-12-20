@@ -20,12 +20,11 @@ import (
 // label replaces the composer's visual focus. There is no floating modal card
 // and no radial spotlight.
 
-// conversationDropTintAlpha converts the reference's sRGB 10% overlay into
-// Gio's linear-light alpha blend so the visible tint matches the CSS
-// rgba(primary, .10) result instead of looking roughly 30% opaque.
-func (s *Shell) conversationDropTintAlpha(progress float32) float32 {
-	base := s.theme.Colors.Surface
-	target := uikit.InterpolateColor(base, s.theme.Colors.Primary, 0.10)
+// primaryTintLinearAlpha converts an sRGB primary overlay fraction (e.g. 0.10
+// or 0.15) into Gio's linear-light alpha blend so the rendered tint matches CSS
+// color-mix / rgba(primary, alpha) instead of looking heavily over-saturated.
+func (s *Shell) primaryTintLinearAlpha(base color.NRGBA, srgbAlpha, progress float32) float32 {
+	target := uikit.InterpolateColor(base, s.theme.Colors.Primary, srgbAlpha)
 	linearAvg := func(c color.NRGBA) float64 {
 		channel := func(v uint8) float64 {
 			return math.Pow(float64(v)/255, 2.2)
@@ -35,10 +34,23 @@ func (s *Shell) conversationDropTintAlpha(progress float32) float32 {
 	baseLinear := linearAvg(base)
 	primaryLinear := linearAvg(s.theme.Colors.Primary)
 	if primaryLinear <= baseLinear {
-		return 0.10 * progress
+		return srgbAlpha * progress
 	}
 	alpha := (linearAvg(target) - baseLinear) / (primaryLinear - baseLinear)
 	return float32(math.Max(0, math.Min(1, alpha))) * progress
+}
+
+// conversationDropTintAlpha converts the reference's sRGB 10% overlay into
+// Gio's linear-light alpha blend so the visible tint matches the CSS
+// rgba(primary, .10) result instead of looking roughly 30% opaque.
+func (s *Shell) conversationDropTintAlpha(progress float32) float32 {
+	return s.primaryTintLinearAlpha(s.theme.Colors.Surface, 0.10, progress)
+}
+
+// composerDropTintAlpha converts the reference's sRGB 15% composer overlay
+// into Gio's linear-light alpha blend.
+func (s *Shell) composerDropTintAlpha(progress float32) float32 {
+	return s.primaryTintLinearAlpha(s.theme.Colors.SurfaceContainer, 0.15, progress)
 }
 
 // layoutConversationDropTint paints the shared primary/10 conversation tint over

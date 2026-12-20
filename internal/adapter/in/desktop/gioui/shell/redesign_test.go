@@ -339,3 +339,17 @@ func TestCalloutSpansParsesInlineCodeAndKeepsUnbalancedBacktick(t *testing.T) {
 		t.Fatalf("unbalanced backtick spans = %+v, want literal text", unbalanced)
 	}
 }
+
+func TestDiffLineExpandsToFullWidth(t *testing.T) {
+	view := New(NewTheme("mocha"), Bindings{})
+	gtx, _, _ := layoutTestContext(420, 80)
+	gtx.Constraints = layout.Constraints{Max: image.Pt(420, 80)}
+	addDims := view.layoutDiffLine(gtx, "+new")
+	if addDims.Size.X != 420 {
+		t.Fatalf("added diff line width = %d, want full width 420", addDims.Size.X)
+	}
+	delDims := view.layoutDiffLine(gtx, "-old")
+	if delDims.Size.X != 420 {
+		t.Fatalf("deleted diff line width = %d, want full width 420", delDims.Size.X)
+	}
+}

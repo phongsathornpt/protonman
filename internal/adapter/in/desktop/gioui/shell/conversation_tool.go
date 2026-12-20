@@ -877,9 +877,13 @@ func (s *Shell) layoutDiffLine(gtx layout.Context, line string) layout.Dimension
 		lineColor = s.theme.Colors.Tertiary
 	}
 
+	displayLine := strings.ReplaceAll(line, "\t", "    ")
 	content := func(gtx layout.Context) layout.Dimensions {
+		if gtx.Constraints.Max.X > 0 {
+			gtx.Constraints.Min.X = gtx.Constraints.Max.X
+		}
 		return uikit.Inset{Top: 2, Bottom: 2, Left: 8, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return s.layoutMonoLabel(gtx, line, textBodySmall, font.Normal, lineColor, 1)
+			return s.layoutMonoLabel(gtx, displayLine, textBodySmall, font.Normal, lineColor, 1)
 		})
 	}
 

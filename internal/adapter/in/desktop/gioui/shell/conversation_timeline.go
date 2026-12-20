@@ -663,6 +663,12 @@ func (s *Shell) layoutTimelineItem(gtx layout.Context, sessionID string, index i
 	// Assistant message
 	key := makeConversationCacheKey(sessionID, index, item)
 	parsed := s.parsedThinkingRev(key, item.Text, item.Rev)
+	if !item.Streaming && parsed.hasThinking && !parsed.thinkingDone {
+		// Stop the infinite Thinking… shimmer if a completed message ended
+		// with an unclosed <think> tag, while keeping the text in its
+		// collapsible reasoning block.
+		parsed.thinkingDone = true
+	}
 	foreground := s.theme.Colors.OnSurface
 
 	return uikit.Inset{Top: 8, Bottom: 12, Left: 16, Right: 16}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -696,7 +702,7 @@ func (s *Shell) layoutTimelineItem(gtx layout.Context, sessionID string, index i
 
 		if !item.Streaming {
 			copyContent := parsed.responseText
-			if copyContent == "" {
+			if !parsed.hasThinking && copyContent == "" {
 				copyContent = item.Text
 			}
 			if strings.TrimSpace(copyContent) != "" {
@@ -819,11 +825,11 @@ func largeMessagePreview(source string) string {
 
 func (s *Shell) layoutJumpToBottomButton(gtx layout.Context) layout.Dimensions {
 	return s.conversationUI.LayoutJumpToBottom(gtx, conversationcomponent.JumpChrome{
-		SurfaceContainerHigh:    s.theme.Colors.SurfaceContainerHigh,
-		SurfaceContainerHighest: s.theme.Colors.SurfaceContainerHighest,
-		OutlineVariant:          s.theme.Colors.OutlineVariant,
+		SurfaceContainerHigh:    s.theme.Colors.SurfaceContainerHighest,
+		SurfaceContainerHighest: uikit.InterpolateColor(s.theme.Colors.SurfaceContainerHighest, s.theme.Colors.OnSurfaceVariant, 0.14),
+		OutlineVariant:          uikit.InterpolateColor(s.theme.Colors.OutlineVariant, s.theme.Colors.OnSurfaceVariant, 0.30),
 		OnSurface:               s.theme.Colors.OnSurface,
-		OnSurfaceVariant:        s.theme.Colors.OnSurfaceVariant,
+		OnSurfaceVariant:        s.theme.Colors.OnSurface,
 		Icon: func(gtx layout.Context, tint color.NRGBA) layout.Dimensions {
 			return uikit.LayoutActionIcon(gtx, uikit.KindChevronDown, 15, tint)
 		},
