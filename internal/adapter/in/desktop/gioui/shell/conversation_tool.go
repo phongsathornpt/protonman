@@ -93,6 +93,7 @@ func (s *Shell) layoutToolItem(gtx layout.Context, sessionID string, index int, 
 	}
 	btn, ok := s.toolExpandButtons[toolKey]
 	if !ok {
+		pruneButtonMap(s.toolExpandButtons)
 		btn = new(widget.Clickable)
 		s.toolExpandButtons[toolKey] = btn
 	}
@@ -101,6 +102,7 @@ func (s *Shell) layoutToolItem(gtx layout.Context, sessionID string, index int, 
 		s.toolExpanded = make(map[string]bool)
 	}
 	if btn.Clicked(gtx) {
+		pruneButtonMap(s.toolExpanded)
 		s.toolExpanded[toolKey] = !s.toolExpanded[toolKey]
 	}
 
@@ -717,10 +719,12 @@ func (s *Shell) layoutDiffToolItem(gtx layout.Context, cacheKey conversationCach
 
 	btn, ok := s.toolExpandButtons[toolKey]
 	if !ok {
+		pruneButtonMap(s.toolExpandButtons)
 		btn = new(widget.Clickable)
 		s.toolExpandButtons[toolKey] = btn
 	}
 	if btn.Clicked(gtx) {
+		pruneButtonMap(s.toolExpanded)
 		s.toolExpanded[toolKey] = !s.toolExpanded[toolKey]
 	}
 
@@ -877,9 +881,13 @@ func (s *Shell) layoutDiffLine(gtx layout.Context, line string) layout.Dimension
 		lineColor = s.theme.Colors.Tertiary
 	}
 
+	displayLine := expandToolTabs(line, 8)
 	content := func(gtx layout.Context) layout.Dimensions {
+		if gtx.Constraints.Max.X > 0 {
+			gtx.Constraints.Min.X = gtx.Constraints.Max.X
+		}
 		return uikit.Inset{Top: 2, Bottom: 2, Left: 8, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return s.layoutMonoLabel(gtx, line, textBodySmall, font.Normal, lineColor, 1)
+			return s.layoutMonoLabel(gtx, displayLine, textBodySmall, font.Normal, lineColor, 1)
 		})
 	}
 
@@ -887,6 +895,24 @@ func (s *Shell) layoutDiffLine(gtx layout.Context, line string) layout.Dimension
 		return s.roundedSurface(gtx, shapeSmall, lineBg, content)
 	}
 	return content(gtx)
+}
+
+// layoutEmbeddedDiffLine renders diff lines inside an activity group using the
+// reference's quiet text-only style (no solid background strips) and 8-column
+// tab expansion matching layoutToolText.
+func (s *Shell) layoutEmbeddedDiffLine(gtx layout.Context, line string) layout.Dimensions {
+	lineColor := s.theme.Colors.OnSurfaceVariant
+	switch diffutil.ClassifyLine(line) {
+	case diffutil.LineAdd:
+		lineColor = s.theme.Colors.DiffAdded
+	case diffutil.LineDelete:
+		lineColor = s.theme.Colors.DiffDeleted
+	case diffutil.LineHunk:
+		lineColor = uikit.WithAlpha(s.theme.Colors.OnSurfaceVariant, 0.72)
+	}
+	return uikit.Inset{Top: 1, Bottom: 1}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return s.layoutMonoLabel(gtx, expandToolTabs(line, 8), textBodySmall, font.Normal, lineColor, 1)
+	})
 }
 
 func (s *Shell) statusDot(gtx layout.Context, tint color.NRGBA, sizeDp int) layout.Dimensions {
@@ -961,12 +987,13 @@ func (s *Shell) layoutSubagentItem(gtx layout.Context, sessionID string, subagen
 		btn = new(widget.Clickable)
 		s.subagentButtons[key] = btn
 	}
-	expanded := true
+	expanded := isRunningAgentStatus(subagent.Status)
 	if value, ok := s.subagentExpanded[key]; ok {
 		expanded = value
 	}
 	if btn.Clicked(gtx) {
 		expanded = !expanded
+		pruneButtonMap(s.subagentExpanded)
 		s.subagentExpanded[key] = expanded
 	}
 	chevron := uikit.KindChevronDown
@@ -999,7 +1026,7 @@ func (s *Shell) layoutSubagentItem(gtx layout.Context, sessionID string, subagen
 								return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 										if running {
-											return s.statusDot(gtx, s.theme.Colors.Secondary, 6)
+											return s.statusDot(gtx, s.theme.Colors.Primary, 6)
 										}
 										if failed {
 											return uikit.LayoutActionIcon(gtx, uikit.KindClose, 12, s.theme.Colors.OnErrorContainer)
@@ -1008,14 +1035,24 @@ func (s *Shell) layoutSubagentItem(gtx layout.Context, sessionID string, subagen
 									}),
 									layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 										return uikit.Inset{Left: 7, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+											// Keep "subagent" directly after short titles while reserving
+											// space so long titles truncate without hiding the tag.
+											tagReserve := gtx.Dp(64)
+											titleMax := max(0, gtx.Constraints.Max.X-tagReserve)
 											return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-												layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+												layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+													if titleMax > 0 && gtx.Constraints.Max.X > titleMax {
+														gtx.Constraints.Max.X = titleMax
+													}
 													return s.layoutLabel(gtx, taskTitle, textLabelSmall, font.Medium, s.theme.Colors.OnSurface, 1)
 												}),
 												layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 													return uikit.Inset{Left: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 														return s.layoutLabel(gtx, "subagent", textLabelSmall, font.Normal, s.theme.Colors.OnSurfaceVariant, 1)
 													})
+												}),
+												layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+													return layout.Spacer{}.Layout(gtx)
 												}),
 											)
 										})
@@ -1292,6 +1329,9 @@ func (s *Shell) layoutEmbeddedToolItem(gtx layout.Context, cacheKey conversation
 				return uikit.Inset{Top: 2, Bottom: 2, Left: 4, Right: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					children := []layout.FlexChild{
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							if isRunningToolStatus(item.Status) {
+								return s.layoutWorkingSpinner(gtx, gtx.Dp(13))
+							}
 							return uikit.LayoutActionIcon(gtx, icon, 13, s.theme.Colors.OnSurfaceVariant)
 						}),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -1350,6 +1390,9 @@ func (s *Shell) layoutNestedToolOutputContent(gtx layout.Context, cacheKey conve
 	if strings.TrimSpace(text) == "" {
 		return layout.Dimensions{}
 	}
+	if len(text) > maxToolOutputUnpagedBytes {
+		return s.layoutToolOutputBodyContent(gtx, cacheKey, toolKey, item)
+	}
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return s.layoutToolText(gtx, cacheKey, text, item.Rev, 0)
@@ -1362,9 +1405,15 @@ func (s *Shell) layoutEmbeddedDiffToolItem(gtx layout.Context, cacheKey conversa
 	if diff.filename != "" {
 		target = diff.filename
 	}
-	verb = "Edited"
+	if target == "" {
+		target = strings.TrimSpace(item.Title)
+	}
+	if verb != "Edited" && verb != "Wrote" {
+		verb = "Edited"
+	}
+	isRunning := isRunningToolStatus(item.Status)
 	timeLabel := ""
-	if isRunningToolStatus(item.Status) {
+	if isRunning {
 		timeLabel = "working"
 	} else if duration := formatTimelineDuration(item); duration != "" {
 		timeLabel = duration
@@ -1384,6 +1433,9 @@ func (s *Shell) layoutEmbeddedDiffToolItem(gtx layout.Context, cacheKey conversa
 				return uikit.Inset{Top: 2, Bottom: 2, Left: 4, Right: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					children := []layout.FlexChild{
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							if isRunning {
+								return s.layoutWorkingSpinner(gtx, gtx.Dp(13))
+							}
 							return uikit.LayoutActionIcon(gtx, uikit.KindEdit, 13, s.theme.Colors.OnSurfaceVariant)
 						}),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -1397,17 +1449,32 @@ func (s *Shell) layoutEmbeddedDiffToolItem(gtx layout.Context, cacheKey conversa
 							})
 						}),
 					}
+					if diff.filename != "" && diff.additions == 0 && diff.deletions == 0 {
+						children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return uikit.Inset{Left: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return s.layoutLabel(gtx, "renamed", textLabelSmall, font.Normal, s.theme.Colors.OnSurfaceVariant, 1)
+							})
+						}))
+					}
 					if diff.additions > 0 {
 						children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							return uikit.Inset{Left: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								return s.layoutLabel(gtx, fmt.Sprintf("+%d", diff.additions), textLabelSmall, font.Medium, s.theme.Colors.DiffAdded, 1)
+								return s.layoutLabel(gtx, fmt.Sprintf("· +%d", diff.additions), textLabelSmall, font.Medium, s.theme.Colors.DiffAdded, 1)
 							})
 						}))
 					}
 					if diff.deletions > 0 {
+						left := unit.Dp(4)
+						if diff.additions == 0 {
+							left = 6
+						}
+						label := fmt.Sprintf("−%d", diff.deletions)
+						if diff.additions == 0 {
+							label = "· " + label
+						}
 						children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return uikit.Inset{Left: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								return s.layoutLabel(gtx, fmt.Sprintf("−%d", diff.deletions), textLabelSmall, font.Medium, s.theme.Colors.DiffDeleted, 1)
+							return uikit.Inset{Left: left}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return s.layoutLabel(gtx, label, textLabelSmall, font.Medium, s.theme.Colors.DiffDeleted, 1)
 							})
 						}))
 					}
@@ -1437,7 +1504,7 @@ func (s *Shell) layoutEmbeddedDiffToolItem(gtx layout.Context, cacheKey conversa
 				for _, line := range diff.preview {
 					lineStr := line
 					lineChildren = append(lineChildren, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return s.layoutDiffLine(gtx, lineStr)
+						return s.layoutEmbeddedDiffLine(gtx, lineStr)
 					}))
 				}
 				if diff.omitted > 0 {

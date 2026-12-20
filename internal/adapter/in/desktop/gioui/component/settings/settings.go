@@ -9,6 +9,7 @@ import (
 	"image"
 	"image/color"
 	"io"
+	"math"
 	"strings"
 	"time"
 
@@ -298,13 +299,26 @@ func (c *Component) setActiveTabClean(tab int) {
 }
 
 // settingsScrimColor matches the reference modal backdrop tone: a cool
-// near-black scrim at 46% for dark themes and a light 24% scrim for Latte.
+// near-black scrim at 46% sRGB for dark themes and a 24% sRGB scrim for Latte.
+// Gio composites alpha in linear light, so the sRGB opacity is converted to
+// linear-light alpha to avoid washed-out text bleeding through on dark themes.
 func settingsScrimColor(surface color.NRGBA) color.NRGBA {
 	luminance := 0.299*float32(surface.R) + 0.587*float32(surface.G) + 0.114*float32(surface.B)
 	if luminance >= 128 {
-		return color.NRGBA{A: 61}
+		return color.NRGBA{A: srgbAlphaToLinearAlpha(0.24)}
 	}
-	return color.NRGBA{R: 8, G: 8, B: 16, A: 117}
+	return color.NRGBA{R: 8, G: 8, B: 16, A: srgbAlphaToLinearAlpha(0.46)}
+}
+
+func srgbAlphaToLinearAlpha(srgbAlpha float64) uint8 {
+	remaining := math.Max(0, math.Min(1, 1-srgbAlpha))
+	var remainingLinear float64
+	if remaining <= 0.04045 {
+		remainingLinear = remaining / 12.92
+	} else {
+		remainingLinear = math.Pow((remaining+0.055)/1.055, 2.4)
+	}
+	return uint8(math.Round((1 - remainingLinear) * 255))
 }
 
 func (c *Component) Layout(gtx layout.Context, input ViewInput) layout.Dimensions {
@@ -850,7 +864,10 @@ func (c *Component) LayoutAbout(gtx layout.Context, input AboutInput) layout.Dim
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return uikit.Inset{Top: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						tags := [][]string{{"ACP stdio", "Clean Architecture"}, {"Gio Native GUI", "Fail-Closed Security"}}
+						tags := [][]string{{"ACP stdio", "Clean Architecture", "Gio Native GUI", "Fail-Closed Security"}}
+						if gtx.Constraints.Max.X < gtx.Dp(520) {
+							tags = [][]string{{"ACP stdio", "Clean Architecture"}, {"Gio Native GUI", "Fail-Closed Security"}}
+						}
 						rows := make([]layout.FlexChild, 0, len(tags))
 						for _, row := range tags {
 							row := row

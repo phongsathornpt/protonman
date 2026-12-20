@@ -144,7 +144,7 @@ func ToolCategoryIcon(title string) string {
 		return "folder"
 	case strings.Contains(lower, "grep") || strings.Contains(lower, "find") || strings.Contains(lower, "search"):
 		return "search"
-	case strings.Contains(lower, "edit") || strings.Contains(lower, "write") || strings.Contains(lower, "patch") || strings.Contains(lower, "replace"):
+	case strings.Contains(lower, "edit") || strings.Contains(lower, "write") || strings.Contains(lower, "wrote") || strings.Contains(lower, "patch") || strings.Contains(lower, "replace"):
 		return "compose"
 	default:
 		return "settings"

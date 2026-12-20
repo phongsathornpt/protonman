@@ -62,6 +62,9 @@ func TestExternalDropOverlayTransitionBounded(t *testing.T) {
 	if got := sh.externalDropOverlayProgress(gtx); got != 0 {
 		t.Fatalf("exit end progress = %v, want 0", got)
 	}
+	if alpha := sh.composerDropTintAlpha(1); alpha <= 0 || alpha >= 1 {
+		t.Fatalf("composerDropTintAlpha(1) = %v, want (0,1)", alpha)
+	}
 }
 
 func TestExternalDropOverlayTextContrast(t *testing.T) {

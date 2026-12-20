@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"gioui.org/layout"
@@ -97,6 +98,29 @@ func TestSummarizeActivityStepsCountsGitAsCommand(t *testing.T) {
 	}
 	if got := summarizeActivitySteps(tools, nil); got != "Explored 1 file, ran 2 commands" {
 		t.Fatalf("summarizeActivitySteps = %q, want %q", got, "Explored 1 file, ran 2 commands")
+	}
+}
+
+func TestEmbeddedToolRunningShowsSpinnerAndLargeOutputPages(t *testing.T) {
+	sh := New(NewTheme("mocha"), Bindings{})
+	gtx, _ := toolOutputTestContext()
+	gtx.Now = time.Unix(5, 0)
+	running := desktopstate.TimelineItem{
+		Kind:   desktopstate.TimelineTool,
+		ID:     "tool-run",
+		Title:  "bash: go test ./...",
+		Status: "in_progress",
+		Text:   strings.Repeat("output line\n", 1200),
+	}
+	dims := sh.layoutToolItem(gtx, "session-1", 0, running, sh.theme.Colors.OnSurface, true)
+	if dims.Size.Y <= 0 {
+		t.Fatal("expected non-empty embedded running tool item")
+	}
+	if !sh.animFrameScheduledFor.Equal(gtx.Now) {
+		t.Fatalf("embedded running tool did not schedule spinner animation frame (got %v, want %v)", sh.animFrameScheduledFor, gtx.Now)
+	}
+	if _, paged := sh.toolOutputPages[makeConversationCacheKey("session-1", 0, running)]; !paged {
+		t.Fatal("large nested tool output must initialize bounded paging state")
 	}
 }
 

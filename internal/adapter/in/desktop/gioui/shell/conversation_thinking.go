@@ -76,6 +76,7 @@ func (s *Shell) layoutThinkingBlock(gtx layout.Context, key conversationCacheKey
 		s.conversationThinkingButtons[key] = btn
 	}
 	if btn.Clicked(gtx) {
+		pruneButtonMap(s.conversationThinkingExpanded)
 		s.conversationThinkingExpanded[key] = !s.conversationThinkingExpanded[key]
 	}
 
@@ -242,9 +243,31 @@ func (s *Shell) shimmerSpans(now time.Time, value string, size unit.Sp, weight f
 
 func (s *Shell) layoutShimmerLabel(gtx layout.Context, value string, size unit.Sp, weight font.Weight, maxLines int) layout.Dimensions {
 	s.requestShimmerFrame(gtx)
+	lineHeight := unit.Sp(float32(size) * 1.4)
+	if maxLines == 1 && gtx.Constraints.Max.X > 0 {
+		// Prevent long animated labels from wrapping onto multiple lines on narrow panes.
+		maxRunes := max(8, int(float32(gtx.Constraints.Max.X)/(float32(gtx.Sp(size))*0.56)))
+		runes := []rune(value)
+		if len(runes) > maxRunes {
+			value = string(runes[:maxRunes-1]) + "…"
+		}
+	}
 	rich := richtext.Text(nil, s.theme.Material.Shaper, s.shimmerSpans(gtx.Now, value, size, weight)...)
-	rich.LineHeight = unit.Sp(float32(size) * 1.4)
+	rich.LineHeight = lineHeight
 	rich.LineHeightScale = 1
+	if maxLines == 1 {
+		maxH := gtx.Sp(lineHeight)
+		macro := op.Record(gtx.Ops)
+		dims := rich.Layout(gtx)
+		call := macro.Stop()
+		if maxH > 0 && dims.Size.Y > maxH {
+			dims.Size.Y = maxH
+		}
+		clipStack := clip.Rect{Max: dims.Size}.Push(gtx.Ops)
+		call.Add(gtx.Ops)
+		clipStack.Pop()
+		return dims
+	}
 	return rich.Layout(gtx)
 }
 

@@ -145,4 +145,32 @@ func TestHandleACPChildToolCallsRouteIntoSubagentSteps(t *testing.T) {
 	if steps[1].ID != "call-2" || steps[1].Status != "running" {
 		t.Fatalf("second step = %#v", steps[1])
 	}
+	controller.handleACPEvent(sessionUpdateEvent(t, "child-1", map[string]any{
+		"sessionUpdate": "tool_call",
+		"toolCallId":    "call-3",
+		"title":         "Wrote patch.go",
+		"status":        "completed",
+	}))
+	steps = controller.state.Sessions[0].Subagents[0].Steps
+	if len(steps) != 3 || steps[2].Status != "completed" {
+		t.Fatalf("explicit tool_call status overwritten: %#v", steps)
+	}
+}
+
+func TestHandleACPLiveMessageChunkSetsStartedAt(t *testing.T) {
+	controller := newTestController()
+	controller.state.ActiveSessionID = "session-1"
+	controller.handleACPEvent(sessionUpdateEvent(t, "session-1", map[string]any{
+		"sessionUpdate": "agent_message_chunk",
+		"content":       map[string]any{"type": "text", "text": "<think>checking"},
+	}))
+	timeline := controller.state.Sessions[0].Timeline
+	if len(timeline) != 1 || timeline[0].StartedAt.IsZero() {
+		t.Fatalf("live assistant chunk StartedAt = %#v, want non-zero", timeline)
+	}
+	controller.clearMessageStreamsLocked("session-1")
+	timeline = controller.state.Sessions[0].Timeline
+	if timeline[0].Streaming || timeline[0].FinishedAt.IsZero() {
+		t.Fatalf("cleared assistant stream = %#v, want Streaming=false and non-zero FinishedAt", timeline[0])
+	}
 }

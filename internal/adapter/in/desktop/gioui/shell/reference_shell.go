@@ -234,7 +234,7 @@ func (s *Shell) layoutReferenceSidebar(gtx layout.Context, snapshot controller.S
 	}
 	gtx.Constraints.Min.X = gtx.Dp(width)
 	gtx.Constraints.Max.X = gtx.Dp(width)
-	paint.FillShape(gtx.Ops, s.theme.Colors.SurfaceDim, clip.Rect{Max: image.Pt(gtx.Dp(width), gtx.Constraints.Max.Y)}.Op())
+	paint.FillShape(gtx.Ops, s.theme.Colors.SurfaceContainerLow, clip.Rect{Max: image.Pt(gtx.Dp(width), gtx.Constraints.Max.Y)}.Op())
 	canCreate := snapshot.Connection == controller.ConnectionConnected && !snapshot.CreatingSession
 	return uikit.Inset{Top: 12, Bottom: 8, Left: 10, Right: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		children := make([]layout.FlexChild, 0, 10)
@@ -246,7 +246,7 @@ func (s *Shell) layoutReferenceSidebar(gtx layout.Context, snapshot controller.S
 			gtx.Constraints.Min.Y = gtx.Dp(34)
 			gtx.Constraints.Min.X = gtx.Constraints.Max.X
 			fg := s.theme.Colors.OnSurface
-			bg := s.theme.Colors.SurfaceContainerLow
+			bg := s.theme.Colors.SurfaceContainer
 			if btn.Hovered() || btn.Pressed() {
 				bg = s.theme.Colors.SurfaceContainerHigh
 			}

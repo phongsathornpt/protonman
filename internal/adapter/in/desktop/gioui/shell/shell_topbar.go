@@ -171,20 +171,22 @@ func (s *Shell) layoutWorkingSpinner(gtx layout.Context, size int) layout.Dimens
 	}
 	cx := float32(size) / 2
 	cy := float32(size) / 2
-	stroke := float32(max(1, gtx.Dp(1.5)))
+	stroke := max(float32(1), float32(1.4)*gtx.Metric.PxPerDp)
 	radius := cx - stroke/2 - 0.5
 	if radius <= 0 {
 		return layout.Dimensions{Size: image.Pt(size, size)}
 	}
-	// Quiet full ring track.
+	// Pre-blend the quiet ring track in sRGB so Gio's linear-light alpha
+	// blending does not amplify it to nearly match the active arc on dark themes.
+	trackColor := uikit.InterpolateColor(s.theme.Colors.Surface, s.theme.Colors.Primary, 0.16)
 	var track clip.Path
 	track.Begin(gtx.Ops)
 	track.MoveTo(f32.Pt(cx+radius, cy))
 	track.ArcTo(f32.Pt(cx, cy), f32.Pt(cx, cy), 2*math.Pi)
 	track.Close()
-	paint.FillShape(gtx.Ops, uikit.WithAlpha(s.theme.Colors.Primary, 0.24), clip.Stroke{Path: track.End(), Width: stroke}.Op())
+	paint.FillShape(gtx.Ops, trackColor, clip.Stroke{Path: track.End(), Width: stroke}.Op())
 
-	// Rotating mauve arc.
+	// Rotating primary arc.
 	phase := s.animPhase(gtx.Now, workingSpinnerPeriod)
 	if !gtx.Now.IsZero() {
 		s.requestAnimFrame(gtx)
@@ -195,8 +197,8 @@ func (s *Shell) layoutWorkingSpinner(gtx layout.Context, size int) layout.Dimens
 	var arc clip.Path
 	arc.Begin(gtx.Ops)
 	arc.MoveTo(f32.Pt(sx, sy))
-	arc.ArcTo(f32.Pt(cx, cy), f32.Pt(cx, cy), float32(math.Pi*0.62))
-	paint.FillShape(gtx.Ops, uikit.WithAlpha(s.theme.Colors.Primary, 0.95), clip.Stroke{Path: arc.End(), Width: stroke}.Op())
+	arc.ArcTo(f32.Pt(cx, cy), f32.Pt(cx, cy), float32(math.Pi*0.72))
+	paint.FillShape(gtx.Ops, s.theme.Colors.Primary, clip.Stroke{Path: arc.End(), Width: stroke}.Op())
 	return layout.Dimensions{Size: image.Pt(size, size)}
 }
 

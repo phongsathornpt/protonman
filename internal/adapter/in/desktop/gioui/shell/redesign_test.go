@@ -339,3 +339,70 @@ func TestCalloutSpansParsesInlineCodeAndKeepsUnbalancedBacktick(t *testing.T) {
 		t.Fatalf("unbalanced backtick spans = %+v, want literal text", unbalanced)
 	}
 }
+
+func TestDiffLineExpandsToFullWidth(t *testing.T) {
+	view := New(NewTheme("mocha"), Bindings{})
+	gtx, _, _ := layoutTestContext(420, 80)
+	gtx.Constraints = layout.Constraints{Max: image.Pt(420, 80)}
+	addDims := view.layoutDiffLine(gtx, "+new")
+	if addDims.Size.X != 420 {
+		t.Fatalf("added diff line width = %d, want full width 420", addDims.Size.X)
+	}
+	delDims := view.layoutDiffLine(gtx, "-old")
+	if delDims.Size.X != 420 {
+		t.Fatalf("deleted diff line width = %d, want full width 420", delDims.Size.X)
+	}
+}
+
+func TestSummarizeActivityStepsIncludesSubagentsAndOtherTools(t *testing.T) {
+	tools := []desktopstate.TimelineItem{
+		{Title: "read: a.go"},
+		{Title: "bash: go test ./..."},
+		{Title: "edit: b.go"},
+		{Title: "web: https://example.com"},
+	}
+	agents := []desktopstate.SubagentState{{ID: "sub-1", Profile: "agility", Status: "running"}}
+	got := summarizeActivitySteps(tools, agents)
+	want := "Explored 1 file, ran 1 command, edited 1 file, 1 step, 1 subagent"
+	if got != want {
+		t.Fatalf("summarizeActivitySteps = %q, want %q", got, want)
+	}
+	// Leading clause must be capitalized even when there are no read/explore tools.
+	if gotNoExplore := summarizeActivitySteps(tools[1:3], agents); gotNoExplore != "Ran 1 command, edited 1 file, 1 subagent" {
+		t.Fatalf("summarizeActivitySteps(no explore) = %q, want capitalized lead", gotNoExplore)
+	}
+}
+
+func TestCompletedSubagentDefaultsCollapsedAndRunningExpanded(t *testing.T) {
+	steps := []desktopstate.SubagentStepState{
+		{ID: "1", Title: "Read a.go", Status: "completed"},
+		{ID: "2", Title: "Wrote b.go", Status: "completed"},
+	}
+	done := desktopstate.SubagentState{ID: "sub-done", Profile: "strength", Status: "completed", Task: "Apply patch", Steps: steps}
+	running := desktopstate.SubagentState{ID: "sub-run", Profile: "agility", Status: "running", Task: "Trace layout", Steps: steps}
+
+	view := New(NewTheme("mocha"), Bindings{})
+	gtx1, _, _ := layoutTestContext(700, 300)
+	gtx1.Constraints = layout.Constraints{Max: image.Pt(700, 300)}
+	doneDims := view.layoutSubagentItem(gtx1, "s1", done, true)
+
+	gtx2, _, _ := layoutTestContext(700, 300)
+	gtx2.Constraints = layout.Constraints{Max: image.Pt(700, 300)}
+	runDims := view.layoutSubagentItem(gtx2, "s1", running, true)
+
+	if runDims.Size.Y <= doneDims.Size.Y {
+		t.Fatalf("running subagent height (%d) must exceed default-collapsed completed subagent height (%d)", runDims.Size.Y, doneDims.Size.Y)
+	}
+}
+
+func TestShimmerLabelClampsToSingleLine(t *testing.T) {
+	view := New(NewTheme("mocha"), Bindings{})
+	gtx, _, _ := layoutTestContext(140, 200)
+	gtx.Constraints = layout.Constraints{Max: image.Pt(140, 200)}
+	gtx.Now = time.Unix(2, 0)
+	dims := view.layoutShimmerLabel(gtx, "Explored 12 files, ran 5 commands, edited 8 files, 3 subagents", textLabelSmall, font.Normal, 1)
+	maxLine := gtx.Sp(unit.Sp(float32(textLabelSmall) * 1.4))
+	if dims.Size.Y > maxLine {
+		t.Fatalf("single-line shimmer height = %d, want <= %d", dims.Size.Y, maxLine)
+	}
+}
