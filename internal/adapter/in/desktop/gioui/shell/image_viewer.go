@@ -254,9 +254,6 @@ func (s *Shell) openImageViewer(items []imageviewercomponent.Item, index int) {
 	if s.projectSettingsOpen {
 		s.closeProjectSettings()
 	}
-	if s.sshConnectOpen {
-		s.closeSSHConnect()
-	}
 }
 
 func (s *Shell) closeImageViewer() {

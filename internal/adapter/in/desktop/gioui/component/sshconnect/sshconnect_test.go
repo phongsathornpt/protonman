@@ -10,10 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"gioui.org/f32"
 	"gioui.org/font"
-	"gioui.org/io/input"
-	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/paint"
@@ -47,18 +44,21 @@ func sshTestChrome() uikit.Chrome {
 	}
 }
 
-func sshTestContext() layout.Context {
+func sshTestContext(w, h int) layout.Context {
 	var ops op.Ops
 	return layout.Context{
 		Ops:         &ops,
-		Constraints: layout.Exact(image.Pt(1280, 900)),
+		Constraints: layout.Exact(image.Pt(w, h)),
 		Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
 		Now:         time.Unix(1, 0),
 	}
 }
 
-func TestSSHConnectComponentEditsPersistsAndConnects(t *testing.T) {
+func TestSSHConnectMasterDetailEditSaveConnectAndNew(t *testing.T) {
 	comp := New()
+	if comp.InDetail() {
+		t.Fatal("component should default to List View")
+	}
 	profile := Profile{
 		ID: "staging", Name: "staging-frontend", Host: "staging.example.com", Port: 22, User: "ubuntu",
 		AuthMethod: "key", PrivateKeyPath: "~/.ssh/id_ed25519", RemoteWorkspace: "/srv/app/design-review",
@@ -99,27 +99,54 @@ func TestSSHConnectComponentEditsPersistsAndConnects(t *testing.T) {
 		OnBrowseKey: func() (string, error) { return "/home/me/.ssh/id_ed25519", nil },
 	}
 	render := func() layout.Dimensions {
-		return comp.Layout(sshTestContext(), input)
+		return comp.Layout(sshTestContext(824, 700), input)
 	}
 	if dims := render(); dims.Size.X <= 0 || dims.Size.Y <= 0 {
-		t.Fatalf("layout dims = %v", dims.Size)
+		t.Fatalf("list layout dims = %v", dims.Size)
 	}
-	if comp.SelectedID() != "staging" {
-		t.Fatalf("selected id = %q", comp.SelectedID())
+	if comp.InDetail() {
+		t.Fatal("initial render must remain on List View")
 	}
 
-	// Toggle agent forwarding and verify the draft tracks it.
+	// Open profile Detail View from List row Edit button.
+	comp.buttonsFor("staging").edit.Click()
+	render()
+	if !comp.InDetail() || comp.SelectedID() != "staging" {
+		t.Fatalf("detail state: inDetail=%v selected=%q", comp.InDetail(), comp.SelectedID())
+	}
+	if comp.logExpanded {
+		t.Fatal("Connection log must start collapsed on connected profile")
+	}
+
+	// Toggle Connection log open and closed.
+	comp.toggleLogButton.Click()
+	render()
+	if !comp.logExpanded {
+		t.Fatal("Show log button did not expand connection log")
+	}
+	comp.toggleLogButton.Click()
+	render()
+	if comp.logExpanded {
+		t.Fatal("Hide log button did not collapse connection log")
+	}
+
+	// Toggle agent forwarding and verify draft dirty tracking.
 	comp.SwitchButton("forward_agent").Click()
 	render()
-	if !comp.draft.ForwardAgent {
-		t.Fatal("forward agent switch did not toggle draft")
+	if !comp.draft.ForwardAgent || !comp.Dirty() {
+		t.Fatalf("forward agent switch did not dirty draft: %+v dirty=%v", comp.draft, comp.Dirty())
 	}
 
-	// Switch auth to password and test the connection with an ephemeral secret.
+	// Switch auth to password, toggle visibility eye icon, test connection.
 	comp.AuthButton("password").Click()
 	render()
-	if comp.draft.AuthMethod != "password" {
-		t.Fatalf("auth switch draft = %#v", comp.draft)
+	if comp.draft.AuthMethod != "password" || comp.passwordEditor.Mask != '•' {
+		t.Fatalf("auth switch state: auth=%q mask=%v", comp.draft.AuthMethod, comp.passwordEditor.Mask)
+	}
+	comp.togglePassButton.Click()
+	render()
+	if !comp.showPassword || comp.passwordEditor.Mask != 0 {
+		t.Fatalf("eye toggle should reveal password: show=%v mask=%v", comp.showPassword, comp.passwordEditor.Mask)
 	}
 	comp.passwordEditor.SetText("super-secret")
 	render()
@@ -129,16 +156,19 @@ func TestSSHConnectComponentEditsPersistsAndConnects(t *testing.T) {
 		t.Fatalf("test calls=%d args=%#v", tested, testArgs)
 	}
 
-	// Browse private key back to key auth.
+	// Switching back to key resets secret visibility and clears password.
 	comp.AuthButton("key").Click()
 	render()
+	if comp.showPassword || comp.passwordEditor.Mask != '•' || comp.passwordEditor.Text() != "" {
+		t.Fatalf("auth switch failed to reset secret state: show=%v mask=%v text=%q", comp.showPassword, comp.passwordEditor.Mask, comp.passwordEditor.Text())
+	}
 	comp.browseButton.Click()
 	render()
 	if got := comp.keyEditor.Text(); got != "/home/me/.ssh/id_ed25519" {
 		t.Fatalf("key path after browse = %q", got)
 	}
 
-	// Save persists the edited profile.
+	// Save persists edited profile without leaking secrets.
 	comp.saveButton.Click()
 	render()
 	if len(saved) != 2 || saved[1].ID != "staging" || saved[1].AuthMethod != "key" || !saved[1].ForwardAgent {
@@ -148,19 +178,30 @@ func TestSSHConnectComponentEditsPersistsAndConnects(t *testing.T) {
 		t.Fatalf("secrets leaked into saved draft: %#v", saved[1])
 	}
 
-	// Remote workspace open action routes through the binding.
-	comp.openButton.Click()
+	// Primary footer CTA opens active connected session.
+	comp.primaryButton.Click()
 	render()
 	if opened != 1 {
-		t.Fatalf("open calls = %d", opened)
+		t.Fatalf("open calls = %d, want 1", opened)
 	}
 
-	// New connection resets the draft and footer Connect & Open both saves and
-	// connects the new profile.
+	// Disconnect from Detail status strip.
+	comp.disconnectButton.Click()
+	render()
+	if disconnected != 1 {
+		t.Fatalf("disconnect calls = %d, want 1", disconnected)
+	}
+
+	// Return to List View and start a new connection.
+	comp.backToListButton.Click()
+	render()
+	if comp.InDetail() {
+		t.Fatal("All connections button did not return to List View")
+	}
 	comp.newButton.Click()
 	render()
-	if comp.SelectedID() != "" || comp.draft.ID != "" {
-		t.Fatalf("new connection draft = %#v", comp.draft)
+	if !comp.InDetail() || comp.SelectedID() != "" || comp.nameEditor.Text() != "" {
+		t.Fatalf("new connection state: detail=%v id=%q name=%q", comp.InDetail(), comp.SelectedID(), comp.nameEditor.Text())
 	}
 	comp.nameEditor.SetText("prod-api")
 	comp.hostEditor.SetText("prod.example.com")
@@ -168,50 +209,61 @@ func TestSSHConnectComponentEditsPersistsAndConnects(t *testing.T) {
 	comp.keyEditor.SetText("/home/me/.ssh/id_ed25519")
 	comp.workspaceEditor.SetText("/srv/prod")
 	render()
-	comp.footerConnectButton.Click()
+	comp.primaryButton.Click()
 	render()
 	if connected != 1 || len(saved) != 3 || saved[2].Name != "prod-api" || comp.SelectedID() != "new-id" {
 		t.Fatalf("connect&open connected=%d saved=%#v selected=%q", connected, saved, comp.SelectedID())
 	}
-	if disconnected != 0 {
-		t.Fatalf("disconnect calls = %d", disconnected)
-	}
 }
 
-func TestSSHConnectDisconnectAndCompactLayout(t *testing.T) {
+func TestSSHConnectCompactListAndDetailStates(t *testing.T) {
 	comp := New()
 	input := Input{
 		Chrome: sshTestChrome(),
-		Items: []Profile{{
-			ID: "staging", Name: "staging-frontend", Host: "staging.example.com", Port: 22, User: "ubuntu",
-			AuthMethod: "agent", RemoteWorkspace: "/srv/app", State: "connected",
-		}},
-		OnDisconnect: func(id string) error { return nil },
+		Items: []Profile{
+			{
+				ID: "ok", Name: "staging", Host: "staging.example.com", Port: 22, User: "ubuntu",
+				AuthMethod: "agent", RemoteWorkspace: "/srv/app", State: "connected", LatencyMs: 18,
+			},
+			{
+				ID: "busy", Name: "build-node", Host: "build.example.com", Port: 22, User: "ci",
+				AuthMethod: "agent", RemoteWorkspace: "/srv/ci", State: "connecting",
+			},
+			{
+				ID: "bad", Name: "legacy", Host: "legacy.example.com", Port: 2222, User: "ops",
+				AuthMethod: "key", PrivateKeyPath: "~/.ssh/id_ed25519", RemoteWorkspace: "/srv/ops",
+				State: "failed", Error: "REMOTE HOST IDENTIFICATION HAS CHANGED in known_hosts",
+			},
+		},
+		OnDisconnect: func(string) error { return nil },
+		OnConnect:    func(_, _, _ string) error { return nil },
 	}
-	var ops op.Ops
-	compact := layout.Context{
-		Ops:         &ops,
-		Constraints: layout.Exact(image.Pt(800, 620)),
-		Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
-		Now:         time.Unix(1, 0),
+	// Compact List View (< 680dp).
+	if dims := comp.Layout(sshTestContext(560, 620), input); dims.Size.X <= 0 || dims.Size.Y <= 0 {
+		t.Fatalf("compact list dims = %v", dims.Size)
 	}
-	if dims := comp.Layout(compact, input); dims.Size.X <= 0 || dims.Size.Y <= 0 {
-		t.Fatalf("compact dims = %v", dims.Size)
+	// Failed profile auto-expands Connection log in Detail View.
+	comp.EditProfile("bad")
+	if dims := comp.Layout(sshTestContext(560, 620), input); dims.Size.X <= 0 || dims.Size.Y <= 0 {
+		t.Fatalf("compact detail dims = %v", dims.Size)
 	}
-	comp.disconnectButton.Click()
-	comp.Layout(sshTestContext(), input)
-	if comp.localError != "" {
-		t.Fatalf("disconnect error = %q", comp.localError)
+	if !comp.logExpanded {
+		t.Fatal("failed profile should auto-expand Connection log")
 	}
 }
 
-func TestSSHConnectEmptyStateDoesNotResetAcrossFrames(t *testing.T) {
+func TestSSHConnectEmptyStateAndNewProfileStability(t *testing.T) {
 	comp := New()
 	if comp.passwordEditor.Mask == 0 || comp.passphraseEditor.Mask == 0 {
 		t.Fatal("password and passphrase editors must mask secret input")
 	}
 	in := Input{Chrome: sshTestChrome(), Items: nil}
-	render := func() { comp.Layout(sshTestContext(), in) }
+	render := func() { comp.Layout(sshTestContext(824, 700), in) }
+	render()
+	if comp.InDetail() {
+		t.Fatal("empty list should render Empty State in List View")
+	}
+	comp.emptyNewButton.Click()
 	render()
 	comp.nameEditor.SetText("my-box")
 	comp.hostEditor.SetText("10.0.0.9")
@@ -222,19 +274,19 @@ func TestSSHConnectEmptyStateDoesNotResetAcrossFrames(t *testing.T) {
 	render()
 	render()
 	render()
-	if !comp.loaded || comp.draft.AuthMethod != "password" || !comp.draft.ForwardAgent || comp.draft.KeepAlive {
-		t.Fatalf("empty state reset draft: loaded=%v draft=%#v", comp.loaded, comp.draft)
+	if !comp.InDetail() || !comp.loaded || comp.draft.AuthMethod != "password" || !comp.draft.ForwardAgent || comp.draft.KeepAlive {
+		t.Fatalf("new profile reset draft: detail=%v loaded=%v draft=%#v", comp.InDetail(), comp.loaded, comp.draft)
 	}
 	if comp.nameEditor.Text() != "my-box" || comp.hostEditor.Text() != "10.0.0.9" || comp.userEditor.Text() != "root" {
-		t.Fatalf("empty state wiped editors: name=%q host=%q user=%q", comp.nameEditor.Text(), comp.hostEditor.Text(), comp.userEditor.Text())
+		t.Fatalf("new profile wiped editors: name=%q host=%q user=%q", comp.nameEditor.Text(), comp.hostEditor.Text(), comp.userEditor.Text())
 	}
 }
 
-func TestSSHConnectValidationDirtyGuardDeleteAndScrim(t *testing.T) {
+func TestSSHConnectInlineFieldErrorsDangerZoneAndGuard(t *testing.T) {
 	comp := New()
-	closed := 0
 	deleteErr := errors.New("delete failed")
 	saved := 0
+	guardCalls := 0
 	profile := Profile{
 		ID: "p1", Name: "one", Host: "one.example.com", Port: 22, User: "ubuntu",
 		AuthMethod: "key", PrivateKeyPath: "~/.ssh/id_ed25519", RemoteWorkspace: "/srv/app",
@@ -243,104 +295,98 @@ func TestSSHConnectValidationDirtyGuardDeleteAndScrim(t *testing.T) {
 	in := Input{
 		Chrome:   sshTestChrome(),
 		Items:    []Profile{profile},
-		OnClose:  func() { closed++ },
 		OnDelete: func(string) error { return deleteErr },
 		OnSave: func(d ProfileDraft) (string, error) {
 			saved++
 			return d.ID, nil
 		},
+		GuardBar: func(layout.Context) layout.Dimensions {
+			guardCalls++
+			return layout.Dimensions{Size: image.Pt(400, 40)}
+		},
 	}
-	var router input.Router
-	render := func() {
-		gtx := sshTestContext()
-		gtx.Source = router.Source()
-		comp.Layout(gtx, in)
-		router.Frame(gtx.Ops)
-	}
+	render := func() { comp.Layout(sshTestContext(824, 700), in) }
+	comp.EditProfile("p1")
 	render()
+	if guardCalls == 0 {
+		t.Fatal("expected GuardBar slot to be rendered in Detail footer")
+	}
 
-	// Strict port validation rejects non-numeric and out-of-range ports.
-	comp.portEditor.SetText("abc")
-	comp.saveButton.Click()
-	render()
-	if comp.localError == "" || saved != 0 {
-		t.Fatalf("invalid port should error without saving: err=%q saved=%d", comp.localError, saved)
-	}
+	// Inline per-field validation populates fieldErrs directly.
+	comp.nameEditor.SetText("")
+	comp.hostEditor.SetText("bad host")
 	comp.portEditor.SetText("70000")
-	comp.saveButton.Click()
-	render()
-	if comp.localError == "" || saved != 0 {
-		t.Fatalf("out-of-range port should error without saving: err=%q saved=%d", comp.localError, saved)
-	}
-	comp.portEditor.SetText("22")
+	comp.userEditor.SetText("")
+	comp.keyEditor.SetText("")
 	comp.workspaceEditor.SetText("relative/path")
 	comp.saveButton.Click()
 	render()
-	if comp.localError == "" || saved != 0 {
-		t.Fatalf("relative workspace should error without saving: err=%q saved=%d", comp.localError, saved)
+	if saved != 0 || comp.fieldErrs.name == "" || comp.fieldErrs.host == "" || comp.fieldErrs.port == "" ||
+		comp.fieldErrs.user == "" || comp.fieldErrs.key == "" || comp.fieldErrs.workspace == "" {
+		t.Fatalf("expected all inline field errors without saving: saved=%d errs=%+v", saved, comp.fieldErrs)
 	}
-	comp.workspaceEditor.SetText("/srv/app")
 
-	// Delete surfaces errors cleanly.
+	// Fixing fields clears inline errors automatically.
+	comp.nameEditor.SetText("one")
+	comp.hostEditor.SetText("one.example.com")
+	comp.portEditor.SetText("22")
+	comp.userEditor.SetText("ubuntu")
+	comp.keyEditor.SetText("~/.ssh/id_ed25519")
+	comp.workspaceEditor.SetText("/srv/app")
+	render()
+	if comp.fieldErrs.any() {
+		t.Fatalf("expected field errors cleared after valid edits, got %+v", comp.fieldErrs)
+	}
+
+	// 2-step Danger Zone confirmation: step 1 arms, Escape cancels, step 2 deletes.
 	comp.deleteButton.Click()
 	render()
-	if comp.localError != "delete failed" {
-		t.Fatalf("delete error = %q, want delete failed", comp.localError)
+	if comp.confirmDeleteID != "p1" {
+		t.Fatalf("confirmDeleteID = %q, want p1", comp.confirmDeleteID)
+	}
+	if !comp.HandleEscape() || comp.confirmDeleteID != "" {
+		t.Fatalf("HandleEscape should cancel delete confirmation: confirm=%q", comp.confirmDeleteID)
+	}
+	comp.deleteButton.Click()
+	render()
+	comp.confirmDeleteButton.Click()
+	render()
+	if comp.localError != "delete failed" || !comp.logExpanded {
+		t.Fatalf("delete error should show and auto-expand log: err=%q logExpanded=%v", comp.localError, comp.logExpanded)
 	}
 
-	// Saving preserves ephemeral passphrase.
-	comp.passphraseEditor.SetText("my-passphrase")
-	comp.hostEditor.SetText("two.example.com")
-	comp.saveButton.Click()
-	render()
-	render()
-	if comp.passphraseEditor.Text() != "my-passphrase" {
-		t.Fatalf("save cleared passphrase: %q", comp.passphraseEditor.Text())
-	}
-
-	// Dirty close shows Stay/Discard instead of silently closing.
-	comp.hostEditor.SetText("dirty.example.com")
-	render()
-	comp.closeButton.Click()
-	render()
-	if closed != 0 || comp.pendingAction == nil {
-		t.Fatalf("dirty close should prompt: closed=%d pending=%v", closed, comp.pendingAction != nil)
-	}
-	comp.stayButton.Click()
-	render()
-	if closed != 0 || comp.pendingAction != nil {
-		t.Fatalf("Stay should keep modal open: closed=%d", closed)
-	}
-	comp.closeButton.Click()
-	render()
-	comp.discardButton.Click()
-	render()
-	if closed != 1 {
-		t.Fatalf("Discard should close modal: closed=%d", closed)
-	}
-
-	// Clean scrim pointer click closes the modal.
-	comp.hostEditor.SetText("two.example.com")
-	comp.pendingAction = nil
-	render()
-	pos := f32.Pt(10, 10)
-	router.Queue(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: pos})
-	render()
-	router.Queue(pointer.Event{Kind: pointer.Press, Buttons: pointer.ButtonPrimary, Source: pointer.Mouse, Position: pos})
-	render()
-	router.Queue(pointer.Event{Kind: pointer.Release, Buttons: pointer.ButtonPrimary, Source: pointer.Mouse, Position: pos})
-	render()
-	render()
-	if closed != 2 {
-		t.Fatalf("scrim click should close clean modal: closed=%d dirty=%v", closed, comp.dirty)
-	}
-
-	// Deleting the last profile resets cleanly to an empty editable form.
+	// Successful delete of last profile returns cleanly to Empty State List View.
 	deleteErr = nil
 	comp.deleteButton.Click()
 	render()
-	if comp.selectedID != "" || !comp.loaded || comp.nameEditor.Text() != "" {
-		t.Fatalf("delete last profile left stale state: id=%q loaded=%v name=%q", comp.selectedID, comp.loaded, comp.nameEditor.Text())
+	comp.confirmDeleteButton.Click()
+	render()
+	if comp.InDetail() || comp.selectedID != "" || !comp.loaded {
+		t.Fatalf("delete last profile left stale state: detail=%v id=%q loaded=%v", comp.InDetail(), comp.selectedID, comp.loaded)
+	}
+
+	// Dirty back guard (standalone fallback without OnRequestBack or GuardBar).
+	in.GuardBar = nil
+	comp.EditProfile("p1")
+	render()
+	comp.hostEditor.SetText("dirty.example.com")
+	render()
+	comp.backToListButton.Click()
+	render()
+	if !comp.InDetail() || comp.pendingAction == nil {
+		t.Fatalf("dirty back should prompt: detail=%v pending=%v", comp.InDetail(), comp.pendingAction != nil)
+	}
+	comp.stayButton.Click()
+	render()
+	if !comp.InDetail() || comp.pendingAction != nil {
+		t.Fatalf("Stay should keep Detail open: detail=%v", comp.InDetail())
+	}
+	comp.backToListButton.Click()
+	render()
+	comp.discardButton.Click()
+	render()
+	if comp.InDetail() {
+		t.Fatal("Discard should return to List View")
 	}
 }
 
@@ -373,7 +419,8 @@ func TestSSHConnectAsyncPreventsDoubleClickAndDropsStaleResult(t *testing.T) {
 			return errors.New("stale failure")
 		},
 	}
-	render := func() { comp.Layout(sshTestContext(), in) }
+	render := func() { comp.Layout(sshTestContext(824, 700), in) }
+	comp.EditProfile("p1")
 	render()
 	comp.testButton.Click()
 	render()
@@ -385,13 +432,11 @@ func TestSSHConnectAsyncPreventsDoubleClickAndDropsStaleResult(t *testing.T) {
 	if comp.busyAction != "testing" {
 		t.Fatalf("busyAction = %q, want testing", comp.busyAction)
 	}
-	// Second click while busy must be ignored.
 	comp.testButton.Click()
 	render()
 	if got := calls.Load(); got != 1 {
 		t.Fatalf("expected 1 in-flight test call, got %d", got)
 	}
-	// Resetting before completion must drop the stale failure and still wake the UI.
 	comp.Reset()
 	close(release)
 	select {
@@ -405,7 +450,7 @@ func TestSSHConnectAsyncPreventsDoubleClickAndDropsStaleResult(t *testing.T) {
 	}
 }
 
-func TestSSHConnectAuthSwitchClearsSecretsAndDismissesInputError(t *testing.T) {
+func TestSSHConnectAuthSwitchClearsSecretsAndHostKeyFixCommand(t *testing.T) {
 	comp := New()
 	in := Input{
 		Chrome: sshTestChrome(),
@@ -415,7 +460,8 @@ func TestSSHConnectAuthSwitchClearsSecretsAndDismissesInputError(t *testing.T) {
 			AuthMethod: "key", PrivateKeyPath: "~/.ssh/id_ed25519", RemoteWorkspace: "/srv/app",
 		}},
 	}
-	render := func() { comp.Layout(sshTestContext(), in) }
+	render := func() { comp.Layout(sshTestContext(824, 700), in) }
+	comp.EditProfile("p1")
 	render()
 	comp.passphraseEditor.SetText("secret-phrase")
 	comp.AuthButton("password").Click()
@@ -423,10 +469,22 @@ func TestSSHConnectAuthSwitchClearsSecretsAndDismissesInputError(t *testing.T) {
 	if comp.passphraseEditor.Text() != "" || comp.dismissedError != "old upstream error" {
 		t.Fatalf("auth switch failed to clear secret/error: pp=%q dismissed=%q", comp.passphraseEditor.Text(), comp.dismissedError)
 	}
-	// Key path stays preserved if toggling back to key.
 	comp.AuthButton("key").Click()
 	render()
 	if comp.keyEditor.Text() != "~/.ssh/id_ed25519" {
 		t.Fatalf("expected key path preserved, got %q", comp.keyEditor.Text())
+	}
+
+	if got := hostKeyMismatchCommand("staging.example.com", 22, "Host key verification failed"); got != "ssh-keygen -R staging.example.com" {
+		t.Fatalf("hostKeyMismatchCommand port 22 = %q", got)
+	}
+	if got := hostKeyMismatchCommand("legacy.example.com", 2222, "known_hosts mismatch"); got != "ssh-keygen -R [legacy.example.com]:2222" {
+		t.Fatalf("hostKeyMismatchCommand port 2222 = %q", got)
+	}
+	if got := hostKeyMismatchCommand("bad;rm -rf /", 22, "known_hosts mismatch"); got != "" {
+		t.Fatalf("unsafe host must return empty command, got %q", got)
+	}
+	if got := hostKeyMismatchCommand("ok.example.com", 22, "connection refused"); got != "" {
+		t.Fatalf("non-hostkey error must return empty command, got %q", got)
 	}
 }

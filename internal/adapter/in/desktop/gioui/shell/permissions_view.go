@@ -76,6 +76,9 @@ func (s *Shell) layoutPermissionsPanel(gtx layout.Context, snapshot controller.S
 		Loading:             !snapshot.PermissionSettingsLoaded && !snapshot.PermissionSettingsUnsupported && snapshot.Connection == controller.ConnectionConnected,
 		Unsupported:         snapshot.PermissionSettingsUnsupported,
 		RemoteSessionActive: remoteActive,
+		OnOpenRemote: func() {
+			s.settingsComponent.NavigateToTab(settingscomponent.RemoteTab)
+		},
 		OnSave: func(draft settingscomponent.PermissionsDraft, onDone func(error)) {
 			if s.bind.SavePermissionSettings == nil {
 				if onDone != nil {

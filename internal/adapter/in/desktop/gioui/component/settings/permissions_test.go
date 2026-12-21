@@ -360,11 +360,18 @@ func TestPermissionsUnsupportedBlocksSaveAndRendersScopeStates(t *testing.T) {
 	}
 
 	// Render remaining states cleanly (remote banner, loading, saving, error, pending input).
+	var openRemoteClicks int
 	pageInput.Unsupported = false
 	pageInput.RemoteSessionActive = true
+	pageInput.OnOpenRemote = func() { openRemoteClicks++ }
 	pageInput.Loading = true
 	pageInput.Error = "backend validation rejected pattern"
 	render()
+	p.openRemoteButton.Click()
+	render()
+	if openRemoteClicks != 1 {
+		t.Fatalf("Open Remote button clicks = %d, want 1", openRemoteClicks)
+	}
 	pageInput.Loading = false
 	pageInput.Saving = true
 	p.NewPatternEditor.SetText("docker compose *")

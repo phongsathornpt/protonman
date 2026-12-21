@@ -11,9 +11,6 @@ import (
 )
 
 func (s *Shell) openSettingsModal() {
-	if s.sshConnectOpen {
-		s.closeSSHConnect()
-	}
 	s.settingsComponent.Show()
 	s.closePopovers()
 	s.mentionActive = false
@@ -29,6 +26,10 @@ func (s *Shell) openSettingsModalAt(tab int) {
 
 func (s *Shell) closeSettingsModal() {
 	s.settingsComponent.Close()
+	if s.sshConnectComponent != nil {
+		s.sshConnectComponent.Reset()
+	}
+	s.sshConnectActiveID = ""
 }
 
 func (s *Shell) layoutSettingsModal(gtx layout.Context, snapshot controller.Snapshot) layout.Dimensions {
@@ -37,7 +38,14 @@ func (s *Shell) layoutSettingsModal(gtx layout.Context, snapshot controller.Snap
 		Content: func(gtx layout.Context, tab int, compact bool) layout.Dimensions {
 			return s.layoutSettingsContent(gtx, snapshot, tab, compact)
 		},
-		OnClose: func() { gtx.Execute(key.FocusCmd{Tag: s.conversationUI.Editor()}) },
+		RemoteOnline: anyRemoteConnectionOnline(snapshot),
+		OnClose: func() {
+			if s.sshConnectComponent != nil {
+				s.sshConnectComponent.Reset()
+			}
+			s.sshConnectActiveID = ""
+			gtx.Execute(key.FocusCmd{Tag: s.conversationUI.Editor()})
+		},
 	})
 }
 
@@ -58,6 +66,8 @@ func (s *Shell) layoutSettingsContent(gtx layout.Context, snapshot controller.Sn
 		return s.layoutMCPIntegrationsPanel(gtx, snapshot, compact)
 	case settingscomponent.PermissionsTab:
 		return s.layoutPermissionsPanel(gtx, snapshot)
+	case settingscomponent.RemoteTab:
+		return s.layoutRemotePanel(gtx, snapshot)
 	case settingscomponent.AboutTab:
 		return s.layoutSettingsAboutTab(gtx)
 	default:

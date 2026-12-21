@@ -154,9 +154,6 @@ func (s *Shell) layoutConnectionPill(gtx layout.Context, snapshot controller.Sna
 			dotColor = s.theme.Colors.OnWarningContainer
 			textColor = s.theme.Colors.OnSurfaceVariant
 		}
-	} else if s.sshConnectOpen {
-		label = "Remote connection"
-		description = "SSH Connect"
 	}
 	semantic.DescriptionOp(description).Add(gtx.Ops)
 	return uikit.Inset{Left: 2, Right: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {

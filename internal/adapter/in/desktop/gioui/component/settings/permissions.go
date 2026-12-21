@@ -59,6 +59,7 @@ type PermissionsInput struct {
 	Unsupported         bool
 	RemoteSessionActive bool
 	OnSave              func(PermissionsDraft, func(error))
+	OnOpenRemote        func()
 }
 
 type PermissionWidgets struct {
@@ -76,6 +77,7 @@ type PermissionWidgets struct {
 	ProtectedCancelButton  widget.Clickable
 	SaveButton             widget.Clickable
 	CancelButton           widget.Clickable
+	openRemoteButton       widget.Clickable
 	List                   layout.List
 	NewTool                string
 	NewAction              string
@@ -345,7 +347,7 @@ func (c *Component) LayoutPermissions(gtx layout.Context, input PermissionsInput
 				if input.Unsupported || input.RemoteSessionActive {
 					sections = append(sections, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return uikit.Inset{Bottom: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return layoutPermissionScopeBanner(gtx, chrome, input.Unsupported, input.RemoteSessionActive)
+							return layoutPermissionScopeBanner(gtx, chrome, input.Unsupported, input.RemoteSessionActive, &p.openRemoteButton, input.OnOpenRemote)
 						})
 					}))
 				}
@@ -374,6 +376,12 @@ func (c *Component) LayoutPermissions(gtx layout.Context, input PermissionsInput
 	footer := layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 		return c.layoutPermissionsFooter(gtx, chrome, input)
 	})
+	if c.guardActive {
+		guard := layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return c.layoutGuardBar(gtx, chrome)
+		})
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, body, guard, footer)
+	}
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, body, footer)
 }
 
@@ -508,7 +516,7 @@ func permissionRadio(gtx layout.Context, chrome Chrome, selected bool) layout.Di
 	return dims
 }
 
-func layoutPermissionScopeBanner(gtx layout.Context, chrome Chrome, unsupported, remoteSession bool) layout.Dimensions {
+func layoutPermissionScopeBanner(gtx layout.Context, chrome Chrome, unsupported, remoteSession bool, openRemoteBtn *widget.Clickable, onOpenRemote func()) layout.Dimensions {
 	msg := "Editing local runtime permissions. Active remote SSH sessions use their own host policy."
 	border := uikit.WithAlpha(chrome.Colors.Primary, 0.45)
 	bg := uikit.WithAlpha(chrome.Colors.PrimaryContainer, 0.45)
@@ -523,6 +531,7 @@ func layoutPermissionScopeBanner(gtx layout.Context, chrome Chrome, unsupported,
 		icon = uikit.IconWarning
 		iconColor = chrome.Colors.OnWarningContainer
 	}
+	showOpenRemote := !unsupported && remoteSession && openRemoteBtn != nil && onOpenRemote != nil
 	return chrome.BorderSurface(gtx, uikit.ShapeMedium, bg, border, 1, func(gtx layout.Context) layout.Dimensions {
 		if gtx.Constraints.Max.X > 0 {
 			gtx.Constraints.Min.X = gtx.Constraints.Max.X
@@ -531,7 +540,7 @@ func layoutPermissionScopeBanner(gtx layout.Context, chrome Chrome, unsupported,
 			if gtx.Constraints.Max.X > 0 {
 				gtx.Constraints.Min.X = gtx.Constraints.Max.X
 			}
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+			children := []layout.FlexChild{
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					if chrome.ActionIcon == nil {
 						return layout.Dimensions{}
@@ -543,7 +552,15 @@ func layoutPermissionScopeBanner(gtx layout.Context, chrome Chrome, unsupported,
 						return chrome.Label(gtx, msg, uikit.TextLabelSmall, font.Medium, fg, 2)
 					})
 				}),
-			)
+			}
+			if showOpenRemote {
+				children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return uikit.Inset{Left: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return layoutSettingsActionButton(gtx, chrome, openRemoteBtn, "Open Remote", true, 26, settingsActionSecondary, onOpenRemote)
+					})
+				}))
+			}
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
 		})
 	})
 }

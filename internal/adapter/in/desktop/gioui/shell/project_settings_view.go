@@ -24,9 +24,6 @@ func (s *Shell) openProjectSettings(projectID string) {
 	s.projectSettingsOpen = true
 	s.projectSettingsFocusPending = true
 	s.closeImageViewer()
-	if s.sshConnectOpen {
-		s.closeSSHConnect()
-	}
 	s.projectSettingsComponent.Reset()
 	if s.settingsComponent != nil {
 		s.settingsComponent.Close()

@@ -11,8 +11,10 @@ import (
 	"testing"
 	"time"
 
+	"gioui.org/f32"
 	"gioui.org/gpu/headless"
 	"gioui.org/io/input"
+	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/unit"
@@ -141,7 +143,7 @@ func TestPhase2Capture(t *testing.T) {
 	}
 
 	const width, height = 1600, 1000
-	capture := func(name string, setup func(view *Shell, snapshot *controller.Snapshot)) {
+	capture := func(name, themeMode string, scrollDown bool, setup func(view *Shell, snapshot *controller.Snapshot)) {
 		t.Helper()
 		win, err := headless.NewWindow(width, height)
 		if err != nil {
@@ -149,7 +151,7 @@ func TestPhase2Capture(t *testing.T) {
 		}
 		defer win.Release()
 		snapshot := phase2CaptureSnapshot()
-		view := New(NewTheme("mocha"), Bindings{})
+		view := New(NewTheme(themeMode), Bindings{})
 		view.SetWindowChromeStyle(WindowChromeMacOS)
 		var ops op.Ops
 		var router input.Router
@@ -171,6 +173,15 @@ func TestPhase2Capture(t *testing.T) {
 		render()
 		setup(view, &snapshot)
 		render()
+		if scrollDown {
+			router.Queue(pointer.Event{
+				Kind:     pointer.Scroll,
+				Source:   pointer.Mouse,
+				Position: f32.Pt(800, 460),
+				Scroll:   f32.Pt(0, 900),
+			})
+			render()
+		}
 		render()
 		img := image.NewRGBA(image.Rect(0, 0, width, height))
 		if err := win.Screenshot(img); err != nil {
@@ -190,14 +201,24 @@ func TestPhase2Capture(t *testing.T) {
 		}
 	}
 
-	capture("m1-project-settings-our", func(view *Shell, _ *controller.Snapshot) {
+	capture("m1-project-settings-our", "mocha", false, func(view *Shell, _ *controller.Snapshot) {
 		view.openProjectSettings("workspace-design-review")
 	})
-	capture("m3-permissions-our", func(view *Shell, _ *controller.Snapshot) {
+	capture("m3-permissions-our", "mocha", false, func(view *Shell, _ *controller.Snapshot) {
+		view.openSettingsModalAt(settingscomponent.PermissionsTab)
+	})
+	capture("m3-permissions-remote-mocha", "mocha", false, func(view *Shell, snapshot *controller.Snapshot) {
+		remote := snapshot.State.Sessions[0]
+		remote.ID = "session-remote"
+		remote.AgentID = "ssh:staging"
+		remote.Workspace = "/srv/app/design-review"
+		snapshot.State.Sessions[0] = remote
+		snapshot.State.ActiveSessionID = "session-remote"
+		snapshot.State.ActiveAgentID = "ssh:staging"
 		view.openSettingsModalAt(settingscomponent.PermissionsTab)
 	})
 	dir := t.TempDir()
-	capture("m2-image-show-our", func(view *Shell, snapshot *controller.Snapshot) {
+	capture("m2-image-show-our", "mocha", false, func(view *Shell, snapshot *controller.Snapshot) {
 		snapshot.State.Sessions[0].Title = "Compare visual diffs"
 		path := filepath.Join(dir, "mocha.png")
 		writePhase2CaptureImage(t, path)
@@ -213,7 +234,7 @@ func TestPhase2Capture(t *testing.T) {
 		snapshot.State.Sessions[0].Timeline[0].Text = "Compare these screenshots"
 		view.openTimelineImageViewer(attachments, 0)
 	})
-	capture("m4-ssh-connect-our", func(view *Shell, snapshot *controller.Snapshot) {
+	capture("m4-ssh-connect-our", "mocha", false, func(view *Shell, snapshot *controller.Snapshot) {
 		remote := snapshot.State.Sessions[0]
 		remote.ID = "session-remote"
 		remote.AgentID = "ssh:staging"
@@ -221,6 +242,45 @@ func TestPhase2Capture(t *testing.T) {
 		snapshot.State.Sessions[0] = remote
 		snapshot.State.ActiveSessionID = "session-remote"
 		snapshot.State.ActiveAgentID = "ssh:staging"
+		snapshot.SSHConnections[1].State = "failed"
+		snapshot.SSHConnections[1].Error = "REMOTE HOST IDENTIFICATION HAS CHANGED in known_hosts"
+		view.openSSHConnect()
+	})
+	capture("m4-remote-detail-mocha", "mocha", false, func(view *Shell, snapshot *controller.Snapshot) {
+		view.openSSHConnect()
+		view.sshConnectComponent.EditProfile("staging")
+	})
+	capture("m4-remote-detail-bottom-mocha", "mocha", true, func(view *Shell, snapshot *controller.Snapshot) {
+		view.openSSHConnect()
+		view.sshConnectComponent.EditProfile("staging")
+	})
+	capture("m4-remote-list-latte", "latte", false, func(view *Shell, snapshot *controller.Snapshot) {
+		snapshot.SSHConnections[1].State = "failed"
+		snapshot.SSHConnections[1].Error = "REMOTE HOST IDENTIFICATION HAS CHANGED in known_hosts"
+		view.openSSHConnect()
+	})
+	capture("m4-remote-detail-failed-latte", "latte", false, func(view *Shell, snapshot *controller.Snapshot) {
+		snapshot.SSHConnections[1].State = "failed"
+		snapshot.SSHConnections[1].Error = "REMOTE HOST IDENTIFICATION HAS CHANGED in known_hosts"
+		snapshot.SSHConnections[1].Logs = []controller.SSHLogSnapshot{
+			{At: time.Now(), Text: "Connecting to deploy@prod.example.com:2222"},
+			{At: time.Now(), Text: "REMOTE HOST IDENTIFICATION HAS CHANGED"},
+		}
+		view.openSSHConnect()
+		view.sshConnectComponent.EditProfile("prod")
+	})
+	capture("m4-remote-detail-log-latte", "latte", true, func(view *Shell, snapshot *controller.Snapshot) {
+		snapshot.SSHConnections[1].State = "failed"
+		snapshot.SSHConnections[1].Error = "REMOTE HOST IDENTIFICATION HAS CHANGED in known_hosts"
+		snapshot.SSHConnections[1].Logs = []controller.SSHLogSnapshot{
+			{At: time.Now(), Text: "Connecting to deploy@prod.example.com:2222"},
+			{At: time.Now(), Text: "REMOTE HOST IDENTIFICATION HAS CHANGED"},
+		}
+		view.openSSHConnect()
+		view.sshConnectComponent.EditProfile("prod")
+	})
+	capture("m4-remote-empty-mocha", "mocha", false, func(view *Shell, snapshot *controller.Snapshot) {
+		snapshot.SSHConnections = nil
 		view.openSSHConnect()
 	})
 }

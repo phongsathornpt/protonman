@@ -89,14 +89,6 @@ func (s *Shell) layoutMainTitleBar(gtx layout.Context, snapshot controller.Snaps
 								workspace = name
 							}
 						}
-						if s.sshConnectOpen {
-							title = "SSH Connect"
-							if name := projectDisplayName(snapshot.State, selectedProjectID(snapshot.State)); name != "" {
-								workspace = name
-							} else if workspace == "" || workspace == "trailhead" {
-								workspace = "Workspace"
-							}
-						}
 						// Stack drops Min.Y=44dp so the breadcrumb text centers vertically
 						// on the titlebar midline alongside the traffic lights and status dot.
 						return layout.Stack{Alignment: layout.W}.Layout(gtx, layout.Stacked(func(gtx layout.Context) layout.Dimensions {
@@ -818,7 +810,7 @@ func (s *Shell) layoutShellRemoteConnectionRow(gtx layout.Context, snapshot cont
 		fg = s.theme.Colors.OnSurface
 	}
 	semantic.Button.Add(gtx.Ops)
-	semantic.DescriptionOp("Remote connection: SSH Connect").Add(gtx.Ops)
+	semantic.DescriptionOp("Remote connections (Settings)").Add(gtx.Ops)
 	return btn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		gtx.Constraints.Min.Y = height
 		return s.roundedSurface(gtx, shapeSmall, bg, func(gtx layout.Context) layout.Dimensions {

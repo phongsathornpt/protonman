@@ -197,9 +197,7 @@ type Shell struct {
 	runtimeComponent            *runtimecomponent.Component
 
 	sshConnectComponent         *sshconnectcomponent.Component
-	sshConnectOpen              bool
 	sshConnectActiveID          string
-	sshConnectFocusPending      bool
 	shellRemoteConnectionButton widget.Clickable
 	browsePrivateKey            func() (string, error)
 
@@ -292,6 +290,14 @@ func New(theme *Theme, bind Bindings) *Shell {
 	}
 	shell.inspectorComponent.SetVisible(true)
 	shell.rightBarComponent.SetChangeHandler(shell.handleRightBarStateChange)
+	shell.settingsComponent.SetRemoteHooks(settingscomponent.RemoteHooks{
+		Dirty:       shell.sshConnectComponent.Dirty,
+		Discard:     shell.sshConnectComponent.Discard,
+		OnEscape:    shell.sshConnectComponent.HandleEscape,
+		InDetail:    shell.sshConnectComponent.InDetail,
+		BackToList:  shell.sshConnectComponent.OpenList,
+		InlineGuard: true,
+	})
 	shell.onSetThemeNow = func(next *Theme) {
 		shell.conversationMarkdown.Config.DefaultFont = next.TextFont(font.Normal)
 		shell.conversationMarkdown.Config.DefaultColor = next.Colors.OnSurface
@@ -368,16 +374,6 @@ func (s *Shell) handleGlobalShortcuts(gtx layout.Context, snapshot controller.Sn
 			break
 		}
 		if ev, ok := event.(key.Event); ok && ev.State == key.Press {
-			if s.sshConnectOpen {
-				if ev.Name == key.NameEscape {
-					if s.sshConnectComponent != nil {
-						s.sshConnectComponent.RequestClose(s.closeSSHConnect)
-					} else {
-						s.closeSSHConnect()
-					}
-				}
-				continue
-			}
 			if s.projectSettingsOpen {
 				if ev.Name == key.NameEscape {
 					s.closeProjectSettings()
@@ -555,13 +551,9 @@ func (s *Shell) Layout(gtx layout.Context, snapshot controller.Snapshot) layout.
 	s.syncRightBar(snapshot)
 	s.syncRuntimeEditors(snapshot.State)
 	s.syncMCPIntegrationEditors(snapshot.State)
-	if s.focusComposerPending && !s.settingsComponent.IsOpen() && !s.projectSettingsOpen && !s.sshConnectOpen {
+	if s.focusComposerPending && !s.settingsComponent.IsOpen() && !s.projectSettingsOpen {
 		s.focusComposerPending = false
 		gtx.Execute(key.FocusCmd{Tag: s.conversationUI.Editor()})
-	}
-	if s.sshConnectOpen && s.sshConnectFocusPending && s.sshConnectComponent != nil {
-		s.sshConnectFocusPending = false
-		gtx.Execute(key.FocusCmd{Tag: s.sshConnectComponent.NameEditor()})
 	}
 	if s.projectSettingsOpen && s.projectSettingsFocusPending && s.projectSettingsComponent != nil {
 		s.projectSettingsFocusPending = false
@@ -600,14 +592,6 @@ func (s *Shell) Layout(gtx layout.Context, snapshot controller.Snapshot) layout.
 				}),
 			)
 		}
-		if s.sshConnectOpen {
-			return layout.Stack{Alignment: layout.NW}.Layout(gtx,
-				layout.Stacked(mainWorkspace),
-				layout.Stacked(func(gtx layout.Context) layout.Dimensions {
-					return s.layoutSSHConnectModal(gtx, snapshot)
-				}),
-			)
-		}
 		return mainWorkspace(gtx)
 	}
 	dims := layout.Flex{Axis: layout.Vertical}.Layout(gtx,
@@ -616,7 +600,7 @@ func (s *Shell) Layout(gtx layout.Context, snapshot controller.Snapshot) layout.
 		}),
 		layout.Flexed(1, workspace),
 	)
-	if !s.settingsComponent.IsOpen() && !s.projectSettingsOpen && !s.sshConnectOpen && !s.sidebarData.HasDeleteTarget() {
+	if !s.settingsComponent.IsOpen() && !s.projectSettingsOpen && !s.sidebarData.HasDeleteTarget() {
 		s.layoutSidebarResizer(gtx, panes, windowWidth, dims.Size.Y)
 	}
 	s.maybePersistRightBarWidth(gtx)
@@ -707,7 +691,7 @@ func (s *Shell) layoutMainWithPanesContent(gtx layout.Context, snapshot controll
 			return s.layoutRightBarFixed(gtx, session, snapshot, rightBarWidth, false)
 		}),
 	)
-	if !s.settingsComponent.IsOpen() && !s.projectSettingsOpen && !s.sshConnectOpen && !s.sidebarData.HasDeleteTarget() {
+	if !s.settingsComponent.IsOpen() && !s.projectSettingsOpen && !s.sidebarData.HasDeleteTarget() {
 		s.layoutInspectorResizer(gtx, panes, windowWidth, dims.Size.Y)
 	}
 	return dims
