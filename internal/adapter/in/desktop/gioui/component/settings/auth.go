@@ -8,6 +8,7 @@ import (
 
 	"gioui.org/font"
 	"gioui.org/layout"
+	"gioui.org/unit"
 
 	"github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/component/uikit"
 )
@@ -58,6 +59,9 @@ func (c *Component) LayoutAuthentication(gtx layout.Context, input Authenticatio
 	state := normalizeAuthenticationState(input.State)
 	stateLabel, stateTitle, stateDescription, badgeBG, badgeFG := authenticationPresentation(state, input.StatusSupported, chrome)
 	enabled := !input.Busy
+	if state != "authenticated" || !input.LogoutSupported || input.Busy {
+		c.authConfirmLogout = false
+	}
 
 	children := []layout.FlexChild{
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -97,7 +101,82 @@ func (c *Component) LayoutAuthentication(gtx layout.Context, input Authenticatio
 			})
 		}),
 	)
+	if input.LogoutSupported && state == "authenticated" {
+		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return uikit.Inset{Top: 18}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return c.layoutAuthenticationDangerZone(gtx, input, enabled)
+			})
+		}))
+	}
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+}
+
+func (c *Component) layoutAuthenticationDangerZone(gtx layout.Context, input AuthenticationInput, enabled bool) layout.Dimensions {
+	chrome := input.Chrome
+	bg := uikit.InterpolateColor(chrome.Colors.SurfaceContainerLow, chrome.Colors.ErrorContainer, 0.14)
+	border := uikit.WithAlpha(chrome.Colors.OnErrorContainer, 0.35)
+	if c.authConfirmLogout {
+		bg = uikit.InterpolateColor(chrome.Colors.SurfaceContainerLow, chrome.Colors.ErrorContainer, 0.28)
+		border = uikit.WithAlpha(chrome.Colors.OnErrorContainer, 0.65)
+	}
+	return chrome.BorderSurface(gtx, uikit.ShapeLarge, bg, border, 1, func(gtx layout.Context) layout.Dimensions {
+		if gtx.Constraints.Max.X > 0 {
+			gtx.Constraints.Min.X = gtx.Constraints.Max.X
+		}
+		return uikit.Inset{Top: 12, Bottom: 12, Left: 16, Right: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			if c.authConfirmLogout {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						if chrome.ActionIcon == nil {
+							return layout.Dimensions{}
+						}
+						return chrome.ActionIcon(gtx, uikit.IconWarning, 13, chrome.Colors.OnErrorContainer)
+					}),
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						return uikit.Inset{Left: 7, Right: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return chrome.Label(gtx, "Sign out of the active account?", uikit.TextLabelSmall, font.SemiBold, chrome.Colors.OnErrorContainer, 2)
+						})
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return layoutSettingsActionButton(gtx, chrome, &c.authLogoutCancelButton, "Cancel", true, 30, settingsActionSecondary, func() {
+							c.authConfirmLogout = false
+						})
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return uikit.Inset{Left: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return layoutSettingsActionButton(gtx, chrome, &c.authLogoutConfirmButton, "Confirm sign out", enabled, 30, settingsActionDangerSolid, func() {
+								c.authConfirmLogout = false
+								if input.OnLogout != nil {
+									input.OnLogout()
+								}
+							})
+						})
+					}),
+				)
+			}
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return chrome.Label(gtx, "Sign out", uikit.TextLabelLarge, font.SemiBold, chrome.Colors.OnErrorContainer, 1)
+						}),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return uikit.Inset{Top: 3}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return chrome.Label(gtx, "Clears active runtime credentials. Running requests will finish or fail closed.", uikit.TextLabelSmall, font.Normal, chrome.Colors.OnSurfaceVariant, 2)
+							})
+						}),
+					)
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return uikit.Inset{Left: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return layoutSettingsActionButton(gtx, chrome, &c.authLogoutButton, "Sign out", enabled, 30, settingsActionDanger, func() {
+							c.authConfirmLogout = true
+						})
+					})
+				}),
+			)
+		})
+	})
 }
 
 func (c *Component) layoutAuthenticationStatusCard(
@@ -116,7 +195,29 @@ func (c *Component) layoutAuthenticationStatusCard(
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return layoutSettingsBadge(gtx, chrome, stateLabel, badgeBG, badgeFG)
+									icon := uikit.IconInfo
+									if state == "authenticated" {
+										icon = uikit.IconCheck
+									} else if state == "unauthenticated" {
+										icon = uikit.IconWarning
+									}
+									return chrome.RoundedSurface(gtx, uikit.ShapeFull, badgeBG, func(gtx layout.Context) layout.Dimensions {
+										return uikit.Inset{Top: 3, Bottom: 3, Left: 8, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+											return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+												layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+													if chrome.ActionIcon == nil {
+														return layout.Dimensions{}
+													}
+													return chrome.ActionIcon(gtx, icon, 11, badgeFG)
+												}),
+												layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+													return uikit.Inset{Left: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+														return chrome.Label(gtx, stateLabel, unit.Sp(10.5), font.SemiBold, badgeFG, 1)
+													})
+												}),
+											)
+										})
+									})
 								}),
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 									return uikit.Inset{Left: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -133,19 +234,8 @@ func (c *Component) layoutAuthenticationStatusCard(
 					)
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					actions := make([]layout.FlexChild, 0, 2)
-					actions = append(actions, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return layoutSettingsActionButton(gtx, chrome, &c.authRefreshButton, "Refresh", input.StatusSupported && enabled, 32, settingsActionSecondary, input.OnRefresh)
-					}))
-					if input.LogoutSupported && state == "authenticated" {
-						actions = append(actions, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return uikit.Inset{Left: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								return layoutSettingsActionButton(gtx, chrome, &c.authLogoutButton, "Sign out", enabled, 32, settingsActionDanger, input.OnLogout)
-							})
-						}))
-					}
 					return uikit.Inset{Left: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, actions...)
+						return layoutSettingsActionButton(gtx, chrome, &c.authRefreshButton, "Refresh", input.StatusSupported && enabled, 32, settingsActionSecondary, input.OnRefresh)
 					})
 				}),
 			)

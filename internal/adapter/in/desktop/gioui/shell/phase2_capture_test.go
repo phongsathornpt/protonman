@@ -217,6 +217,42 @@ func TestPhase2Capture(t *testing.T) {
 		snapshot.State.ActiveAgentID = "ssh:staging"
 		view.openSettingsModalAt(settingscomponent.PermissionsTab)
 	})
+	capture("m3-permissions-rules-mocha", "mocha", false, func(view *Shell, _ *controller.Snapshot) {
+		view.openSettingsModalAt(settingscomponent.PermissionsTab)
+		view.settingsComponent.SetPermissionsSubTab(1)
+	})
+	capture("m3-permissions-safety-mocha", "mocha", false, func(view *Shell, _ *controller.Snapshot) {
+		view.openSettingsModalAt(settingscomponent.PermissionsTab)
+		view.settingsComponent.SetPermissionsSubTab(2)
+	})
+	capture("m3-permissions-policy-latte", "latte", false, func(view *Shell, _ *controller.Snapshot) {
+		view.openSettingsModalAt(settingscomponent.PermissionsTab)
+		view.settingsComponent.SetPermissionsSubTab(0)
+	})
+	capture("m5-auth-mocha", "mocha", false, func(view *Shell, snapshot *controller.Snapshot) {
+		active := true
+		snapshot.AuthState = "authenticated"
+		snapshot.AuthStatusSupported = true
+		snapshot.LogoutSupported = true
+		snapshot.AuthAccounts = []controller.ACPAuthAccount{{
+			Label: "Developer Account", Name: "Dev", Email: "dev@example.com", Organization: "Engineering",
+			Active: &active,
+		}}
+		snapshot.AuthMethods = []controller.ACPAuthMethod{
+			{ID: "login", Name: "Browser OAuth", Type: "agent", Description: "Opens your default browser to complete secure sign-in."},
+			{ID: "terminal", Name: "Terminal Login", Type: "terminal"},
+		}
+		view.openSettingsModalAt(settingscomponent.AuthenticationTab)
+	})
+	capture("m6-mcp-mocha", "mocha", false, func(view *Shell, snapshot *controller.Snapshot) {
+		snapshot.State.Integrations = []desktopstate.MCPIntegrationState{
+			{Name: "filesystem", Command: "npx", Args: []string{"-y", "@modelcontextprotocol/server-filesystem", "."}},
+			{Name: "github", Command: "npx", Args: []string{"-y", "@modelcontextprotocol/server-github"}, Env: []string{"GITHUB_PERSONAL_ACCESS_TOKEN"}},
+		}
+		view.openSettingsModalAt(settingscomponent.MCPTab)
+		view.settingsComponent.MCPWidgets().FormVisible = true
+		view.settingsComponent.MCPWidgets().SelectedName = "github"
+	})
 	dir := t.TempDir()
 	capture("m2-image-show-our", "mocha", false, func(view *Shell, snapshot *controller.Snapshot) {
 		snapshot.State.Sessions[0].Title = "Compare visual diffs"

@@ -66,33 +66,50 @@ func TestPermissionsPageRendersAndSavesDraft(t *testing.T) {
 		t.Fatalf("mode = %q dirty=%v, want plan and dirty", p.draft.Mode, component.isDirty())
 	}
 
-	// Remove the existing rule.
+	// Switch to Rules sub-tab to remove the existing rule, Undo, remove again, and add a new rule.
+	component.SetPermissionsSubTab(permSubRules)
+	render()
+	for _, btn := range p.RuleRemoveButtons {
+		btn.Click()
+		break
+	}
+	render()
+	if len(p.draft.Rules) != 0 || p.undoFn == nil {
+		t.Fatalf("rules after remove = %#v undo=%v", p.draft.Rules, p.undoFn != nil)
+	}
+	p.undoButton.Click()
+	render()
+	if len(p.draft.Rules) != 1 || p.draft.Rules[0].Pattern != "rm -rf /" {
+		t.Fatalf("undo did not restore removed rule: %#v", p.draft.Rules)
+	}
 	for _, btn := range p.RuleRemoveButtons {
 		btn.Click()
 		break
 	}
 	render()
 	if len(p.draft.Rules) != 0 {
-		t.Fatalf("rules after remove = %#v", p.draft.Rules)
+		t.Fatalf("rules after second remove = %#v", p.draft.Rules)
 	}
 
-	// Add a rule with edit/ask and a pattern.
+	// Open Add Rule drawer and add edit/ask rule.
+	p.addRuleToggleButton.Click()
+	render()
 	p.NewToolEditor.SetText("edit")
 	p.NewPatternEditor.SetText("**/.env*")
 	p.newActionButton("ask").Click()
 	render()
 	p.AddRuleButton.Click()
 	render()
-	if len(p.draft.Rules) != 1 {
-		t.Fatalf("rules after add = %#v", p.draft.Rules)
+	if len(p.draft.Rules) != 1 || p.showAddRule {
+		t.Fatalf("rules after add = %#v showAddRule=%v", p.draft.Rules, p.showAddRule)
 	}
 	added := p.draft.Rules[0]
 	if added.Action != "ask" || added.Tool != "edit" || added.Pattern != "**/.env*" {
 		t.Fatalf("added rule = %#v", added)
 	}
 
-	// Add and remove a protected path.
-	p.AddProtectedButton.Click()
+	// Switch to Safety sub-tab to add and remove a protected path.
+	component.SetPermissionsSubTab(permSubSafety)
 	render()
 	p.ProtectedEditor.SetText("**/*.pem")
 	p.ProtectedAddButton.Click()
@@ -148,7 +165,9 @@ func TestPermissionsPageRendersAndSavesDraft(t *testing.T) {
 		t.Fatalf("draft reverted to %q after save", p.draft.Mode)
 	}
 
-	// Make another change, then Cancel restores the last saved draft.
+	// Make another change on Policy sub-tab, then Cancel restores the last saved draft.
+	component.SetPermissionsSubTab(permSubPolicy)
+	render()
 	p.modeButton("ask").Click()
 	render()
 	if !component.isDirty() || p.saveStatus != "" {
@@ -182,13 +201,17 @@ func TestPermissionsPageRejectsUnknownToolAndShowsSaveError(t *testing.T) {
 	render := func() { component.LayoutPermissions(permissionsTestLayoutContext(&router, 900, 820), pageInput) }
 	render()
 	p := component.PermissionWidgets()
+	component.SetPermissionsSubTab(permSubRules)
+	render()
+	p.addRuleToggleButton.Click()
+	render()
 	p.NewToolEditor.SetText("not-a-tool")
 	p.NewPatternEditor.SetText("*")
 	render()
 	p.AddRuleButton.Click()
 	render()
-	if p.localError == "" || len(p.draft.Rules) != 0 {
-		t.Fatalf("invalid tool error=%q rules=%#v", p.localError, p.draft.Rules)
+	if p.localError == "" || p.ruleFieldError == "" || len(p.draft.Rules) != 0 {
+		t.Fatalf("invalid tool error=%q field=%q rules=%#v", p.localError, p.ruleFieldError, p.draft.Rules)
 	}
 	p.NewToolEditor.SetText("bash")
 	p.NewPatternEditor.SetText("*")
@@ -206,6 +229,8 @@ func TestPermissionsPageRejectsUnknownToolAndShowsSaveError(t *testing.T) {
 		t.Fatalf("local error = %q", p.localError)
 	}
 	// Editing dismisses a stale upstream error.
+	component.SetPermissionsSubTab(permSubPolicy)
+	render()
 	pageInput.Error = "stale backend error"
 	p.modeButton("plan").Click()
 	render()
@@ -376,4 +401,88 @@ func TestPermissionsUnsupportedBlocksSaveAndRendersScopeStates(t *testing.T) {
 	pageInput.Saving = true
 	p.NewPatternEditor.SetText("docker compose *")
 	render()
+}
+
+func TestPermissionsEvaluateTesterFiltersAndResetDangerZone(t *testing.T) {
+	draft := PermissionsDraft{
+		Mode: "ask",
+		Rules: []PermissionRuleItem{
+			{Action: "deny", Tool: "bash", Pattern: "rm -rf*"},
+			{Action: "ask", Tool: "bash", Pattern: "git push*"},
+			{Action: "allow", Tool: "read", Pattern: "**/*.md"},
+		},
+		ProtectedPaths: []string{"secrets/**", "*.pem"},
+	}
+	if eff, _, _ := evaluatePermissionCall(draft, "read", "secrets/prod.env"); eff != "deny" {
+		t.Fatalf("protected path read = %q, want deny", eff)
+	}
+	if eff, _, _ := evaluatePermissionCall(draft, "bash", "rm -rf dist"); eff != "deny" {
+		t.Fatalf("deny rule bash = %q, want deny", eff)
+	}
+	if eff, _, _ := evaluatePermissionCall(draft, "bash", "git push origin main"); eff != "ask" {
+		t.Fatalf("ask rule bash = %q, want ask", eff)
+	}
+	if eff, _, _ := evaluatePermissionCall(draft, "read", "docs/README.md"); eff != "allow" {
+		t.Fatalf("allow rule read = %q, want allow", eff)
+	}
+	draft.Mode = "plan"
+	if eff, _, _ := evaluatePermissionCall(draft, "bash", "ls"); eff != "deny" {
+		t.Fatalf("plan mode bash = %q, want deny", eff)
+	}
+	draft.Mode = "always-approve"
+	if eff, _, _ := evaluatePermissionCall(draft, "edit", "app.go"); eff != "allow" {
+		t.Fatalf("always-approve unmatched edit = %q, want allow", eff)
+	}
+	if eff, _, _ := evaluatePermissionCall(draft, "edit", "secrets/prod.env"); eff != "deny" {
+		t.Fatalf("always-approve protected path edit = %q, want deny", eff)
+	}
+
+	component := New()
+	component.SetActiveTab(PermissionsTab)
+	in := PermissionsInput{Chrome: agentsTestChrome(), Draft: draft}
+	var router input.Router
+	render := func() { component.LayoutPermissions(permissionsTestLayoutContext(&router, 900, 760), in) }
+	render()
+	p := component.PermissionWidgets()
+
+	// Always Approve caution banner button jumps to Rules filtered to Deny.
+	p.reviewDenyButton.Click()
+	render()
+	if p.activeSubTab != permSubRules || p.effectFilter != "deny" {
+		t.Fatalf("Review Deny rules state: sub=%d filter=%q", p.activeSubTab, p.effectFilter)
+	}
+	// Search with no match renders Clear filters button.
+	p.ruleSearchEditor.SetText("nonexistent")
+	render()
+	p.clearFilterButton.Click()
+	render()
+	if p.effectFilter != "all" || p.ruleSearchEditor.Text() != "" {
+		t.Fatalf("Clear filters failed: filter=%q search=%q", p.effectFilter, p.ruleSearchEditor.Text())
+	}
+	// Policy Tester expands cleanly and runs sample.
+	component.SetPermissionsSubTab(permSubPolicy)
+	render()
+	p.testerToggleButton.Click()
+	render()
+	if !p.testerExpanded {
+		t.Fatal("tester did not expand")
+	}
+	p.testerSampleButtons[2].Click()
+	render()
+	if p.testerTool != "read" || p.testerInputEditor.Text() != "secrets/prod.env" {
+		t.Fatalf("tester sample failed: tool=%q input=%q", p.testerTool, p.testerInputEditor.Text())
+	}
+	// Safety Reset Danger Zone requires 2-step confirmation.
+	component.SetPermissionsSubTab(permSubSafety)
+	render()
+	p.resetAskButton.Click()
+	render()
+	if !p.confirmReset {
+		t.Fatal("resetAskButton did not arm confirmReset")
+	}
+	p.resetConfirmButton.Click()
+	render()
+	if p.confirmReset || p.draft.Mode != "ask" || len(p.draft.Rules) != 0 || !p.dirty {
+		t.Fatalf("resetConfirm failed: confirm=%v mode=%q rules=%d dirty=%v", p.confirmReset, p.draft.Mode, len(p.draft.Rules), p.dirty)
+	}
 }

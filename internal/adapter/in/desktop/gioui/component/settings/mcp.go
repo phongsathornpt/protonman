@@ -29,6 +29,12 @@ type MCPInput struct {
 	OnReconnect            func()
 }
 
+// MCPNeedsEditorSync reports whether the selected MCP integration still needs
+// its snapshot values copied into the form editors.
+func (c *Component) MCPNeedsEditorSync() bool {
+	return c.mcp.SelectedName != "" && c.mcp.SelectedName != c.mcp.EditorKey
+}
+
 // SyncMCPIntegrationEditors applies new integration snapshots without replacing
 // a draft the user is currently editing.
 func (c *Component) SyncMCPIntegrationEditors(revision uint64, items []MCPIntegration) {
@@ -215,12 +221,16 @@ func (c *Component) LayoutMCP(gtx layout.Context, input MCPInput) layout.Dimensi
 			}),
 		)
 	})
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		body,
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return c.layoutMCPFooter(gtx, input)
-		}),
-	)
+	children := []layout.FlexChild{body}
+	if c.guardActive {
+		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return c.layoutGuardBar(gtx, input.Chrome)
+		}))
+	}
+	children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+		return c.layoutMCPFooter(gtx, input)
+	}))
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 }
 
 func (c *Component) layoutMCPListPane(gtx layout.Context, input MCPInput) layout.Dimensions {
@@ -411,6 +421,30 @@ func (c *Component) layoutMCPConfigurationCard(gtx layout.Context, input MCPInpu
 					return layoutSettingsIconButton(gtx, chrome, &mcp.CloseButton, uikit.IconClose, unit.Dp(28), "Close MCP editor", enabled)
 				}),
 			)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return uikit.Inset{Top: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return chrome.BorderSurface(gtx, uikit.ShapeMedium, uikit.WithAlpha(chrome.Colors.WarningContainer, 0.38), uikit.WithAlpha(chrome.Colors.OnWarningContainer, 0.38), 1, func(gtx layout.Context) layout.Dimensions {
+					if gtx.Constraints.Max.X > 0 {
+						gtx.Constraints.Min.X = gtx.Constraints.Max.X
+					}
+					return uikit.Inset{Top: 7, Bottom: 7, Left: 10, Right: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								if chrome.ActionIcon == nil {
+									return layout.Dimensions{}
+								}
+								return chrome.ActionIcon(gtx, uikit.IconInfo, 12, chrome.Colors.OnWarningContainer)
+							}),
+							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+								return uikit.Inset{Left: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+									return chrome.Label(gtx, "External MCP tool schemas and outputs are treated as untrusted data.", uikit.TextLabelSmall, font.Medium, chrome.Colors.OnWarningContainer, 2)
+								})
+							}),
+						)
+					})
+				})
+			})
 		}),
 	}
 	if !isEditing {

@@ -71,25 +71,28 @@ type ViewInput struct {
 }
 
 type Component struct {
-	open               bool
-	activeTab          int
-	scrim              widget.Clickable
-	card               widget.Clickable
-	close              widget.Clickable
-	tabButtons         [len(tabLabels)]widget.Clickable
-	list               layout.List
-	providerList       layout.List
-	providerModelsList layout.List
-	providerForm       layout.List
-	mcpList            layout.List
-	mcpForm            layout.List
-	themeButtons       map[string]*widget.Clickable
-	mcp                MCPWidgets
-	provider           ProviderWidgets
-	permissions        PermissionWidgets
-	authMethodButtons  map[string]*widget.Clickable
-	authRefreshButton  widget.Clickable
-	authLogoutButton   widget.Clickable
+	open                    bool
+	activeTab               int
+	scrim                   widget.Clickable
+	card                    widget.Clickable
+	close                   widget.Clickable
+	tabButtons              [len(tabLabels)]widget.Clickable
+	list                    layout.List
+	providerList            layout.List
+	providerModelsList      layout.List
+	providerForm            layout.List
+	mcpList                 layout.List
+	mcpForm                 layout.List
+	themeButtons            map[string]*widget.Clickable
+	mcp                     MCPWidgets
+	provider                ProviderWidgets
+	permissions             PermissionWidgets
+	authMethodButtons       map[string]*widget.Clickable
+	authRefreshButton       widget.Clickable
+	authLogoutButton        widget.Clickable
+	authLogoutConfirmButton widget.Clickable
+	authLogoutCancelButton  widget.Clickable
+	authConfirmLogout       bool
 
 	aboutCopyButton widget.Clickable
 	aboutRepoButton widget.Clickable
@@ -205,6 +208,9 @@ func (c *Component) AuthRefreshButton() *widget.Clickable { return &c.authRefres
 // AuthLogoutButton returns the authentication sign-out action.
 func (c *Component) AuthLogoutButton() *widget.Clickable { return &c.authLogoutButton }
 
+// AuthLogoutConfirmButton returns the inline sign-out confirmation action.
+func (c *Component) AuthLogoutConfirmButton() *widget.Clickable { return &c.authLogoutConfirmButton }
+
 func (c *Component) Show() { c.open = true }
 
 func (c *Component) Close() {
@@ -265,6 +271,18 @@ func (c *Component) HandleEscape(onClose func()) {
 	}
 	if c.guardActive {
 		c.DismissGuard()
+		return
+	}
+	if c.activeTab == AuthenticationTab && c.authConfirmLogout {
+		c.authConfirmLogout = false
+		return
+	}
+	if c.activeTab == ProvidersTab && c.provider.ConfirmDelete {
+		c.provider.ConfirmDelete = false
+		return
+	}
+	if c.activeTab == MCPTab && c.mcp.ConfirmDelete {
+		c.mcp.ConfirmDelete = false
 		return
 	}
 	if c.activeTab == RemoteTab {
@@ -422,9 +440,6 @@ func (c *Component) Layout(gtx layout.Context, input ViewInput) layout.Dimension
 		layout.Stacked(func(gtx layout.Context) layout.Dimensions {
 			width := min(gtx.Dp(modalMaxWidthDp), max(0, gtx.Constraints.Max.X-gtx.Dp(2*modalViewportMarginDp)))
 			maxHeightDp := unit.Dp(modalMaxHeightDp)
-			if c.activeTab == PermissionsTab {
-				maxHeightDp = 850
-			}
 			height := min(gtx.Dp(maxHeightDp), max(0, gtx.Constraints.Max.Y-gtx.Dp(2*modalViewportMarginDp)))
 			gtx.Constraints.Min = image.Pt(width, height)
 			gtx.Constraints.Max = image.Pt(width, height)
@@ -613,7 +628,7 @@ func (c *Component) layoutContentPane(gtx layout.Context, input ViewInput, compa
 			return input.Content(gtx, c.activeTab, compactDetail)
 		}),
 	}
-	inlineGuard := c.activeTab == PermissionsTab || (c.activeTab == RemoteTab && c.remoteHooks.InlineGuard)
+	inlineGuard := c.activeTab == PermissionsTab || c.activeTab == MCPTab || (c.activeTab == RemoteTab && c.remoteHooks.InlineGuard)
 	if c.guardActive && !inlineGuard {
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return c.layoutGuardBar(gtx, chrome)

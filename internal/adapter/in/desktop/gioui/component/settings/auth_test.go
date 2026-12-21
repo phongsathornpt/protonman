@@ -55,12 +55,25 @@ func TestAuthenticationLayoutRendersStatesAndDrivesActions(t *testing.T) {
 	}
 
 	input.State = "authenticated"
+	component.Show()
+	component.SetActiveTab(AuthenticationTab)
 	component.LayoutAuthentication(providersTestContext(8), input)
 	component.AuthLogoutButton().Click()
 	component.LayoutAuthentication(providersTestContext(9), input)
+	if logouts != 0 || !component.authConfirmLogout {
+		t.Fatalf("first Sign out click must arm confirmation: logouts=%d confirm=%v", logouts, component.authConfirmLogout)
+	}
+	component.HandleEscape(nil)
+	if component.authConfirmLogout || !component.IsOpen() {
+		t.Fatalf("Escape must cancel logout confirmation without closing Settings: confirm=%v open=%v", component.authConfirmLogout, component.IsOpen())
+	}
 	component.LayoutAuthentication(providersTestContext(10), input)
-	if logouts != 1 {
-		t.Fatalf("logout action count = %d, want 1", logouts)
+	component.AuthLogoutButton().Click()
+	component.LayoutAuthentication(providersTestContext(11), input)
+	component.authLogoutConfirmButton.Click()
+	component.LayoutAuthentication(providersTestContext(12), input)
+	if logouts != 1 || component.authConfirmLogout {
+		t.Fatalf("confirm sign out count = %d confirm=%v, want 1 and false", logouts, component.authConfirmLogout)
 	}
 
 	// Remaining presentations must render without panicking.
