@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"gioui.org/font"
 	"gioui.org/io/semantic"
@@ -79,6 +80,7 @@ type Input struct {
 	Items         []Profile
 	ActiveID      string
 	Error         string
+	Async         bool
 	OnSelect      func(string)
 	OnNew         func()
 	OnBack        func()
@@ -92,14 +94,37 @@ type Input struct {
 	OnBrowseKey   func() (string, error)
 }
 
+type sshOpResult struct {
+	seq       uint64
+	action    string
+	savedID   string
+	saved     ProfileDraft
+	browseKey string
+	deletedID string
+	closeOK   bool
+	err       error
+}
+
 type Component struct {
 	selectedID        string
+	awaitingSavedID   string
 	loaded            bool
 	loadedFingerprint string
+	inputFingerprint  string
 	loadedDraft       ProfileDraft
 	draft             ProfileDraft
 	dirty             bool
 	localError        string
+	lastInputError    string
+	dismissedError    string
+	saveStatus        string
+
+	opSeq      uint64
+	busyAction string
+	opResult   chan sshOpResult
+
+	pendingPrompt string
+	pendingAction func()
 
 	scrim   widget.Clickable
 	scroll  layout.List
@@ -126,6 +151,8 @@ type Component struct {
 	disconnectButton    widget.Clickable
 	openButton          widget.Clickable
 	browseButton        widget.Clickable
+	stayButton          widget.Clickable
+	discardButton       widget.Clickable
 	connectionButtons   map[string]*widget.Clickable
 	authButtons         map[string]*widget.Clickable
 	switchButtons       map[string]*widget.Clickable
@@ -144,8 +171,8 @@ func New() *Component {
 		userEditor:        widget.Editor{SingleLine: true, MaxLen: 256},
 		keyEditor:         widget.Editor{SingleLine: true, MaxLen: 4096},
 		workspaceEditor:   widget.Editor{SingleLine: true, MaxLen: 4096},
-		passwordEditor:    widget.Editor{SingleLine: true, MaxLen: 1024},
-		passphraseEditor:  widget.Editor{SingleLine: true, MaxLen: 1024},
+		passwordEditor:    widget.Editor{SingleLine: true, MaxLen: 1024, Mask: '•'},
+		passphraseEditor:  widget.Editor{SingleLine: true, MaxLen: 1024, Mask: '•'},
 	}
 }
 
@@ -153,15 +180,39 @@ func (c *Component) Reset() {
 	if c == nil {
 		return
 	}
+	c.opSeq++
+	c.busyAction = ""
+	c.opResult = nil
+	c.pendingAction = nil
+	c.pendingPrompt = ""
 	c.selectedID = ""
+	c.awaitingSavedID = ""
 	c.loaded = false
 	c.loadedFingerprint = ""
+	c.inputFingerprint = ""
 	c.loadedDraft = ProfileDraft{}
 	c.draft = ProfileDraft{}
 	c.dirty = false
 	c.localError = ""
+	c.lastInputError = ""
+	c.dismissedError = ""
+	c.saveStatus = ""
 	c.passwordEditor.SetText("")
 	c.passphraseEditor.SetText("")
+}
+
+// RequestClose closes immediately when clean, or shows the inline discard
+// confirmation bar when unsaved edits are present.
+func (c *Component) RequestClose(onClose func()) {
+	if c == nil || onClose == nil {
+		return
+	}
+	if c.dirty {
+		c.pendingPrompt = "Discard unsaved connection changes and close?"
+		c.pendingAction = onClose
+		return
+	}
+	onClose()
 }
 
 func (c *Component) SelectedID() string { return c.selectedID }
@@ -206,27 +257,62 @@ func (c *Component) connectionButton(id string) *widget.Clickable {
 }
 
 func (c *Component) LoadProfile(profile Profile) {
+	c.opSeq++
+	c.busyAction = ""
+	c.opResult = nil
+	c.pendingAction = nil
+	c.pendingPrompt = ""
 	c.selectedID = profile.ID
+	c.awaitingSavedID = ""
 	c.draft = draftFromProfile(profile)
 	c.loadedDraft = c.draft
-	c.loadedFingerprint = profileFingerprint(profile)
+	fp := profileFingerprint(profile)
+	c.loadedFingerprint = fp
+	c.inputFingerprint = fp
 	c.loaded = true
 	c.dirty = false
 	c.localError = ""
+	c.saveStatus = ""
+	c.dismissedError = c.lastInputError
 	c.setEditors(c.draft)
 }
 
 func (c *Component) StartNew() {
+	c.opSeq++
+	c.busyAction = ""
+	c.opResult = nil
+	c.pendingAction = nil
+	c.pendingPrompt = ""
 	c.selectedID = ""
+	c.awaitingSavedID = ""
 	c.draft = ProfileDraft{
 		Name: "New connection", Host: "", Port: 22, User: "", AuthMethod: "key",
 		RemoteWorkspace: "/srv/app", KeepAlive: true, ForwardAgent: false,
 	}
 	c.loadedDraft = c.draft
 	c.loadedFingerprint = ""
+	c.inputFingerprint = ""
 	c.loaded = true
 	c.dirty = true
 	c.localError = ""
+	c.saveStatus = ""
+	c.dismissedError = c.lastInputError
+	c.setEditors(c.draft)
+}
+
+func (c *Component) loadEmptyDefault() {
+	c.selectedID = ""
+	c.awaitingSavedID = ""
+	c.draft = ProfileDraft{Port: 22, AuthMethod: "key", RemoteWorkspace: "/srv/app", KeepAlive: true}
+	c.loadedDraft = c.draft
+	c.loadedFingerprint = ""
+	c.inputFingerprint = ""
+	c.loaded = true
+	c.dirty = false
+	c.localError = ""
+	c.saveStatus = ""
+	c.pendingAction = nil
+	c.pendingPrompt = ""
 	c.setEditors(c.draft)
 }
 
@@ -261,11 +347,35 @@ func profileFingerprint(profile Profile) string {
 	return strings.Join([]string{profile.ID, profile.Name, profile.Host, strconv.Itoa(profile.Port), profile.User, profile.AuthMethod, profile.PrivateKeyPath, profile.RemoteWorkspace, fmt.Sprintf("%t:%t", profile.KeepAlive, profile.ForwardAgent)}, "\x00")
 }
 
+func draftFingerprint(draft ProfileDraft) string {
+	return strings.Join([]string{draft.ID, draft.Name, draft.Host, strconv.Itoa(draft.Port), draft.User, draft.AuthMethod, draft.PrivateKeyPath, draft.RemoteWorkspace, fmt.Sprintf("%t:%t", draft.KeepAlive, draft.ForwardAgent)}, "\x00")
+}
+
 func (c *Component) sync(input Input) {
 	if c == nil {
 		return
 	}
+	if c.loaded {
+		c.refreshDirty()
+	}
 	selected := findProfile(input.Items, c.selectedID)
+	if selected != nil && c.selectedID == c.awaitingSavedID {
+		c.awaitingSavedID = ""
+	}
+	if selected == nil && c.selectedID != "" {
+		if c.selectedID == c.awaitingSavedID {
+			// Wait for the parent snapshot to catch up with the newly saved profile.
+			return
+		}
+		// Selected profile disappeared (e.g. deleted); switch cleanly instead of
+		// leaving stale fields attached to a removed ID.
+		if len(input.Items) > 0 {
+			c.LoadProfile(input.Items[0])
+		} else {
+			c.loadEmptyDefault()
+		}
+		return
+	}
 	if selected == nil && input.ActiveID != "" {
 		selected = findProfile(input.Items, input.ActiveID)
 	}
@@ -274,18 +384,27 @@ func (c *Component) sync(input Input) {
 	}
 	if selected == nil {
 		if len(input.Items) == 0 && !c.loaded {
-			c.selectedID = ""
-			c.loaded = false
-			c.draft = ProfileDraft{Port: 22, AuthMethod: "key", KeepAlive: true}
-			c.loadedDraft = c.draft
-			c.setEditors(c.draft)
+			c.loadEmptyDefault()
 		}
 		return
 	}
-	if c.loaded && c.selectedID == selected.ID && c.loadedFingerprint == profileFingerprint(*selected) && !c.dirty {
-		return
-	}
-	if c.dirty && c.loaded && c.selectedID == selected.ID {
+	fp := profileFingerprint(*selected)
+	if c.loaded && c.selectedID == selected.ID {
+		if c.inputFingerprint == fp || c.dirty || c.busyAction != "" {
+			return
+		}
+		if c.loadedFingerprint != fp {
+			c.inputFingerprint = fp
+			c.draft = draftFromProfile(*selected)
+			c.loadedDraft = c.draft
+			c.loadedFingerprint = fp
+			// Preserve ephemeral password/passphrase when refreshing the same profile.
+			pw := c.passwordEditor.Text()
+			pp := c.passphraseEditor.Text()
+			c.setEditors(c.draft)
+			c.passwordEditor.SetText(pw)
+			c.passphraseEditor.SetText(pp)
+		}
 		return
 	}
 	c.LoadProfile(*selected)
@@ -303,10 +422,63 @@ func findProfile(items []Profile, id string) *Profile {
 	return nil
 }
 
+func parsePortInput(raw string) (int, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return 22, nil
+	}
+	port, err := strconv.Atoi(raw)
+	if err != nil || port < 1 || port > 65535 {
+		return 0, fmt.Errorf("SSH port must be between 1 and 65535")
+	}
+	return port, nil
+}
+
+func hasControlChar(value string) bool {
+	for _, r := range value {
+		if r < 0x20 || r == 0x7f {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *Component) validateDraft(draft ProfileDraft) error {
+	if _, err := parsePortInput(c.portEditor.Text()); err != nil {
+		return err
+	}
+	if draft.Name == "" || utf8.RuneCountInString(draft.Name) > 120 || hasControlChar(draft.Name) {
+		return fmt.Errorf("connection name must be 1..120 characters")
+	}
+	if draft.Host == "" || len(draft.Host) > 512 || strings.ContainsAny(draft.Host, " \t\r\n") || hasControlChar(draft.Host) {
+		return fmt.Errorf("invalid SSH host %q", draft.Host)
+	}
+	if draft.User == "" || len(draft.User) > 256 || strings.ContainsAny(draft.User, " \t\r\n") || hasControlChar(draft.User) {
+		return fmt.Errorf("invalid SSH user %q", draft.User)
+	}
+	if draft.AuthMethod != "key" && draft.AuthMethod != "agent" && draft.AuthMethod != "password" {
+		return fmt.Errorf("unsupported SSH authentication method %q", draft.AuthMethod)
+	}
+	if draft.AuthMethod == "key" && (draft.PrivateKeyPath == "" || hasControlChar(draft.PrivateKeyPath)) {
+		return fmt.Errorf("private key path is required for key authentication")
+	}
+	if draft.RemoteWorkspace == "" || len(draft.RemoteWorkspace) > 4096 || hasControlChar(draft.RemoteWorkspace) {
+		return fmt.Errorf("remote workspace folder is required")
+	}
+	if !strings.HasPrefix(draft.RemoteWorkspace, "/") {
+		return fmt.Errorf("remote workspace folder must be an absolute path")
+	}
+	return nil
+}
+
 func (c *Component) currentDraft() ProfileDraft {
-	port, _ := strconv.Atoi(strings.TrimSpace(c.portEditor.Text()))
-	if port == 0 {
-		port = 22
+	port, err := parsePortInput(c.portEditor.Text())
+	if err != nil {
+		port = 0
+	}
+	privateKey := strings.TrimSpace(c.keyEditor.Text())
+	if c.draft.AuthMethod != "key" {
+		privateKey = ""
 	}
 	return ProfileDraft{
 		ID:              c.draft.ID,
@@ -315,7 +487,7 @@ func (c *Component) currentDraft() ProfileDraft {
 		Port:            port,
 		User:            strings.TrimSpace(c.userEditor.Text()),
 		AuthMethod:      c.draft.AuthMethod,
-		PrivateKeyPath:  strings.TrimSpace(c.keyEditor.Text()),
+		PrivateKeyPath:  privateKey,
 		RemoteWorkspace: strings.TrimSpace(c.workspaceEditor.Text()),
 		KeepAlive:       c.draft.KeepAlive,
 		ForwardAgent:    c.draft.ForwardAgent,
@@ -331,22 +503,164 @@ func draftsEqual(left, right ProfileDraft) bool {
 }
 
 func (c *Component) refreshDirty() {
+	wasDirty := c.dirty
 	current := c.currentDraft()
 	c.dirty = !draftsEqual(current, c.loadedDraft)
+	if c.dirty && !wasDirty {
+		c.saveStatus = ""
+		c.dismissedError = c.lastInputError
+	}
+}
+
+func (c *Component) requestDiscardOrRun(prompt string, action func()) {
+	if action == nil {
+		return
+	}
+	if c.dirty {
+		c.pendingPrompt = prompt
+		c.pendingAction = action
+		return
+	}
+	action()
+}
+
+func (c *Component) runOp(input Input, action string, fn func() sshOpResult) {
+	if c.busyAction != "" {
+		return
+	}
+	c.opSeq++
+	seq := c.opSeq
+	c.localError = ""
+	c.saveStatus = ""
+	c.dismissedError = c.lastInputError
+	if !input.Async {
+		res := fn()
+		res.seq = seq
+		res.action = action
+		c.applyOpResult(input, res)
+		return
+	}
+	ch := make(chan sshOpResult, 1)
+	c.busyAction = action
+	c.opResult = ch
+	go func() {
+		res := fn()
+		res.seq = seq
+		res.action = action
+		select {
+		case ch <- res:
+		default:
+		}
+	}()
+}
+
+func (c *Component) drainOpResult(input Input) {
+	if c.busyAction == "" || c.opResult == nil {
+		return
+	}
+	select {
+	case res := <-c.opResult:
+		if res.seq != c.opSeq {
+			return
+		}
+		c.busyAction = ""
+		c.opResult = nil
+		c.applyOpResult(input, res)
+	default:
+	}
+}
+
+func (c *Component) applyOpResult(input Input, res sshOpResult) {
+	if res.err != nil {
+		c.localError = res.err.Error()
+		c.saveStatus = ""
+		return
+	}
+	c.localError = ""
+	if res.savedID != "" {
+		saved := res.saved
+		saved.ID = res.savedID
+		saved.Password = ""
+		saved.Passphrase = ""
+		c.selectedID = res.savedID
+		if findProfile(input.Items, res.savedID) == nil {
+			c.awaitingSavedID = res.savedID
+		} else {
+			c.awaitingSavedID = ""
+		}
+		c.draft.ID = res.savedID
+		c.loadedDraft = saved
+		c.loadedFingerprint = draftFingerprint(saved)
+		c.loaded = true
+		c.dirty = false
+		if input.OnSelect != nil {
+			input.OnSelect(res.savedID)
+		}
+	}
+	switch res.action {
+	case "saving":
+		c.saveStatus = "Saved"
+	case "testing":
+		c.saveStatus = "Connection test succeeded"
+	case "connecting":
+		c.saveStatus = "Connected"
+	case "disconnecting":
+		c.saveStatus = "Disconnected"
+	case "deleting":
+		c.saveStatus = "Deleted"
+		if res.deletedID != "" && res.deletedID == c.selectedID {
+			c.awaitingSavedID = ""
+			next := ""
+			for _, item := range input.Items {
+				if item.ID != res.deletedID {
+					next = item.ID
+					c.LoadProfile(item)
+					if input.OnSelect != nil {
+						input.OnSelect(item.ID)
+					}
+					break
+				}
+			}
+			if next == "" {
+				if input.OnNew != nil {
+					input.OnNew()
+				}
+				c.loadEmptyDefault()
+			}
+		}
+	case "browsing":
+		if path := strings.TrimSpace(res.browseKey); path != "" {
+			c.keyEditor.SetText(path)
+			c.draft.PrivateKeyPath = path
+			c.refreshDirty()
+		}
+	case "opening", "connect_open":
+		if res.closeOK && input.OnClose != nil {
+			input.OnClose()
+		}
+	}
 }
 
 func (c *Component) Layout(gtx layout.Context, input Input) layout.Dimensions {
 	if c == nil {
 		return layout.Dimensions{}
 	}
+	c.lastInputError = strings.TrimSpace(input.Error)
+	if c.dismissedError != "" && c.lastInputError != c.dismissedError {
+		c.dismissedError = ""
+	}
+	c.drainOpResult(input)
+	if c.busyAction != "" {
+		gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(40 * time.Millisecond)})
+	}
 	c.sync(input)
 	c.refreshDirty()
-	if strings.TrimSpace(input.Error) != "" {
-		c.localError = strings.TrimSpace(input.Error)
-	}
 	chrome := input.Chrome
 	if chrome.Colors.Surface.A == 0 {
 		chrome.Colors = uikit.ColorsForMode("mocha")
+	}
+	if c.scrim.Clicked(gtx) && c.busyAction == "" {
+		c.requestDiscardOrRun("Discard unsaved connection changes and close?", input.OnClose)
 	}
 	backdrop := func(gtx layout.Context) layout.Dimensions {
 		bg := color.NRGBA{R: 8, G: 8, B: 16, A: 190}
@@ -424,9 +738,14 @@ func (c *Component) layoutSidebar(gtx layout.Context, chrome uikit.Chrome, input
 					profile := input.Items[index]
 					btn := c.connectionButton(profile.ID)
 					if btn.Clicked(gtx) {
-						c.LoadProfile(profile)
-						if input.OnSelect != nil {
-							input.OnSelect(profile.ID)
+						profile := profile
+						if profile.ID != c.selectedID {
+							c.requestDiscardOrRun("Discard unsaved connection changes and switch profile?", func() {
+								c.LoadProfile(profile)
+								if input.OnSelect != nil {
+									input.OnSelect(profile.ID)
+								}
+							})
 						}
 					}
 					active := profile.ID == c.selectedID
@@ -488,11 +807,13 @@ func (c *Component) layoutSidebar(gtx layout.Context, chrome uikit.Chrome, input
 	children = append(children,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return uikit.Inset{Top: 4, Bottom: 4, Left: 8, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return actionButton(gtx, chrome, &c.newButton, "+ New connection", actionSecondary, func() {
-					c.StartNew()
-					if input.OnNew != nil {
-						input.OnNew()
-					}
+				return actionButton(gtx, chrome, &c.newButton, "+ New connection", actionSecondary, c.busyAction == "", func() {
+					c.requestDiscardOrRun("Discard unsaved connection changes and create a new profile?", func() {
+						c.StartNew()
+						if input.OnNew != nil {
+							input.OnNew()
+						}
+					})
 				})
 			})
 		}),
@@ -515,10 +836,8 @@ func (c *Component) layoutSidebar(gtx layout.Context, chrome uikit.Chrome, input
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return uikit.Inset{Top: 8, Bottom: 8, Left: 8, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return actionButton(gtx, chrome, &c.backButton, "← Back to workspace", actionGhost, func() {
-					if input.OnBack != nil {
-						input.OnBack()
-					}
+				return actionButton(gtx, chrome, &c.backButton, "← Back to workspace", actionGhost, true, func() {
+					c.requestDiscardOrRun("Discard unsaved connection changes and go back?", input.OnBack)
 				})
 			})
 		}),
@@ -560,9 +879,7 @@ func (c *Component) layoutMain(gtx layout.Context, chrome uikit.Chrome, input In
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return iconButton(gtx, chrome, &c.closeButton, uikit.IconClose, "Close SSH Connect", func() {
-							if input.OnClose != nil {
-								input.OnClose()
-							}
+							c.requestDiscardOrRun("Discard unsaved connection changes and close?", input.OnClose)
 						})
 					}),
 				)
@@ -724,50 +1041,31 @@ func (c *Component) layoutConnectionDetails(gtx layout.Context, chrome uikit.Chr
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return cardDivider(gtx, chrome) }),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				busy := c.busyAction != ""
+				testLabel := "Test connection"
+				if c.busyAction == "testing" {
+					testLabel = "Testing…"
+				}
+				connectLabel := "Connect"
+				if c.busyAction == "connecting" {
+					connectLabel = "Connecting…"
+				}
+				deleteLabel := "Delete"
+				if c.busyAction == "deleting" {
+					deleteLabel = "Deleting…"
+				}
 				return uikit.Inset{Top: 10, Bottom: 10, Left: 14, Right: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					gtx.Constraints.Min.X = gtx.Constraints.Max.X
 					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return actionButton(gtx, chrome, &c.testButton, "Test connection", actionSecondary, func() {
-								draft := c.currentDraft()
-								id := c.selectedID
-								if id == "" {
-									if savedID, err := c.saveDraft(input, draft); err != nil {
-										c.localError = err.Error()
-										return
-									} else {
-										id = savedID
-									}
-								}
-								if input.OnTest != nil {
-									if err := input.OnTest(id, draft.Password, draft.Passphrase); err != nil {
-										c.localError = err.Error()
-									} else {
-										c.localError = ""
-									}
-								}
+							return actionButton(gtx, chrome, &c.testButton, testLabel, actionSecondary, !busy, func() {
+								c.triggerTestOrConnect(input, false)
 							})
 						}),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							return uikit.Inset{Left: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								return actionButton(gtx, chrome, &c.connectButton, "Connect", actionPrimary, func() {
-									draft := c.currentDraft()
-									id := c.selectedID
-									if id == "" {
-										if savedID, err := c.saveDraft(input, draft); err != nil {
-											c.localError = err.Error()
-											return
-										} else {
-											id = savedID
-										}
-									}
-									if input.OnConnect != nil {
-										if err := input.OnConnect(id, draft.Password, draft.Passphrase); err != nil {
-											c.localError = err.Error()
-										} else {
-											c.localError = ""
-										}
-									}
+								return actionButton(gtx, chrome, &c.connectButton, connectLabel, actionPrimary, !busy, func() {
+									c.triggerTestOrConnect(input, true)
 								})
 							})
 						}),
@@ -778,8 +1076,11 @@ func (c *Component) layoutConnectionDetails(gtx layout.Context, chrome uikit.Chr
 							if profile == nil || profile.ID == "" || input.OnDelete == nil {
 								return layout.Dimensions{}
 							}
-							return actionButton(gtx, chrome, &c.deleteButton, "Delete", actionDanger, func() {
-								_ = input.OnDelete(profile.ID)
+							deleteID := profile.ID
+							return actionButton(gtx, chrome, &c.deleteButton, deleteLabel, actionDanger, !busy, func() {
+								c.runOp(input, "deleting", func() sshOpResult {
+									return sshOpResult{deletedID: deleteID, err: input.OnDelete(deleteID)}
+								})
 							})
 						}),
 					)
@@ -799,11 +1100,18 @@ func (c *Component) layoutAuthSegment(gtx layout.Context, chrome uikit.Chrome) l
 			for index, option := range options {
 				option := option
 				btn := c.AuthButton(option.value)
-				if btn.Clicked(gtx) {
+				if btn.Clicked(gtx) && c.draft.AuthMethod != option.value {
 					c.draft.AuthMethod = option.value
+					// Drop ephemeral credentials when switching authentication methods.
+					c.passwordEditor.SetText("")
+					c.passphraseEditor.SetText("")
 					if option.value != "key" {
 						c.draft.PrivateKeyPath = ""
+					} else {
+						c.draft.PrivateKeyPath = strings.TrimSpace(c.keyEditor.Text())
 					}
+					c.saveStatus = ""
+					c.dismissedError = c.lastInputError
 				}
 				active := c.draft.AuthMethod == option.value
 				children = append(children, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
@@ -864,14 +1172,15 @@ func (c *Component) fieldEditorWithBrowse(gtx layout.Context, chrome uikit.Chrom
 						return layout.Dimensions{}
 					}
 					return uikit.Inset{Left: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return actionButton(gtx, chrome, &c.browseButton, "Browse…", actionSecondary, func() {
-							if path, err := input.OnBrowseKey(); err != nil {
-								c.localError = err.Error()
-							} else if strings.TrimSpace(path) != "" {
-								editor.SetText(strings.TrimSpace(path))
-								c.draft.PrivateKeyPath = strings.TrimSpace(path)
-								c.localError = ""
-							}
+						browseLabel := "Browse…"
+						if c.busyAction == "browsing" {
+							browseLabel = "Browsing…"
+						}
+						return actionButton(gtx, chrome, &c.browseButton, browseLabel, actionSecondary, c.busyAction == "", func() {
+							c.runOp(input, "browsing", func() sshOpResult {
+								path, err := input.OnBrowseKey()
+								return sshOpResult{browseKey: path, err: err}
+							})
 						})
 					})
 				}),
@@ -976,11 +1285,7 @@ func (c *Component) layoutStatusCard(gtx layout.Context, chrome uikit.Chrome, in
 	}
 	return chrome.BorderSurface(gtx, uikit.ShapeLarge, bg, border, 1, func(gtx layout.Context) layout.Dimensions {
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
-		state := profile.State
-		if state == "" {
-			state = "disconnected"
-		}
-		title := strings.ToUpper(state[:1]) + state[1:]
+		title := sshStateLabel(profile.State)
 		target := targetLabel(profile)
 		remoteDir := defaultText(profile.RemoteWorkspace, "/srv/app")
 		return uikit.Inset{Top: 12, Bottom: 12, Left: 14, Right: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -1131,29 +1436,34 @@ func (c *Component) layoutRemoteWorkspaceCard(gtx layout.Context, chrome uikit.C
 					})
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					connected := profile.State == "connected"
+					busy := c.busyAction != ""
+					disconnectLabel := "Disconnect"
+					if c.busyAction == "disconnecting" {
+						disconnectLabel = "Disconnecting…"
+					}
+					openLabel := "Open remote session"
+					if c.busyAction == "opening" {
+						openLabel = "Opening…"
+					}
 					return uikit.Inset{Top: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
 							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-								return actionButton(gtx, chrome, &c.disconnectButton, "Disconnect", actionSecondary, func() {
-									if input.OnDisconnect != nil {
-										if err := input.OnDisconnect(profile.ID); err != nil {
-											c.localError = err.Error()
-										} else {
-											c.localError = ""
-										}
-									}
+								return actionButton(gtx, chrome, &c.disconnectButton, disconnectLabel, actionSecondary, connected && !busy && input.OnDisconnect != nil, func() {
+									connID := profile.ID
+									c.runOp(input, "disconnecting", func() sshOpResult {
+										return sshOpResult{err: input.OnDisconnect(connID)}
+									})
 								})
 							}),
 							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 								return uikit.Inset{Left: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-									return actionButton(gtx, chrome, &c.openButton, "Open remote session", actionPrimary, func() {
-										if input.OnOpenSession != nil {
-											if err := input.OnOpenSession(profile.ID); err != nil {
-												c.localError = err.Error()
-											} else {
-												c.localError = ""
-											}
-										}
+									return actionButton(gtx, chrome, &c.openButton, openLabel, actionPrimary, connected && !busy && input.OnOpenSession != nil, func() {
+										connID := profile.ID
+										c.runOp(input, "opening", func() sshOpResult {
+											err := input.OnOpenSession(connID)
+											return sshOpResult{closeOK: err == nil, err: err}
+										})
 									})
 								})
 							}),
@@ -1232,27 +1542,189 @@ func (c *Component) layoutConnectionLog(gtx layout.Context, chrome uikit.Chrome,
 	})
 }
 
+func sshStateLabel(state string) string {
+	switch strings.ToLower(strings.TrimSpace(state)) {
+	case "connected":
+		return "Connected"
+	case "connecting":
+		return "Connecting…"
+	case "failed":
+		return "Failed"
+	default:
+		return "Disconnected"
+	}
+}
+
+func (c *Component) triggerTestOrConnect(input Input, isConnect bool) {
+	draft := c.currentDraft()
+	needSave := c.selectedID == "" || c.dirty
+	if needSave {
+		if err := c.validateDraft(draft); err != nil {
+			c.localError = err.Error()
+			c.saveStatus = ""
+			return
+		}
+	}
+	id := c.selectedID
+	action := "testing"
+	if isConnect {
+		action = "connecting"
+	}
+	c.runOp(input, action, func() sshOpResult {
+		res := sshOpResult{}
+		targetID := id
+		if needSave {
+			savedID, err := persistDraft(input, draft)
+			if err != nil {
+				res.err = err
+				return res
+			}
+			res.savedID = savedID
+			res.saved = draft
+			if savedID != "" {
+				targetID = savedID
+			}
+		}
+		if isConnect {
+			if input.OnConnect != nil {
+				res.err = input.OnConnect(targetID, draft.Password, draft.Passphrase)
+			}
+		} else if input.OnTest != nil {
+			res.err = input.OnTest(targetID, draft.Password, draft.Passphrase)
+		}
+		return res
+	})
+}
+
+func persistDraft(input Input, draft ProfileDraft) (string, error) {
+	if input.OnSave == nil {
+		return draft.ID, nil
+	}
+	persisted := draft
+	persisted.Password = ""
+	persisted.Passphrase = ""
+	return input.OnSave(persisted)
+}
+
 func (c *Component) layoutFooter(gtx layout.Context, chrome uikit.Chrome, input Input, profile *Profile) layout.Dimensions {
+	busy := c.busyAction != ""
 	errorText := strings.TrimSpace(c.localError)
+	if errorText == "" {
+		rawInputErr := strings.TrimSpace(input.Error)
+		if rawInputErr != "" && rawInputErr != c.dismissedError {
+			errorText = rawInputErr
+		}
+	}
 	children := []layout.FlexChild{
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return cardDivider(gtx, chrome) }),
+	}
+	if c.pendingAction != nil {
+		prompt := defaultText(c.pendingPrompt, "Discard unsaved connection changes?")
+		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return chrome.RoundedSurface(gtx, uikit.ShapeNone, uikit.WithAlpha(chrome.Colors.WarningContainer, 0.45), func(gtx layout.Context) layout.Dimensions {
+				gtx.Constraints.Min.X = gtx.Constraints.Max.X
+				return uikit.Inset{Top: 7, Bottom: 7, Left: 22, Right: 16}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+							return chrome.Label(gtx, prompt, uikit.TextLabelSmall, font.Medium, chrome.Colors.OnWarningContainer, 2)
+						}),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return actionButton(gtx, chrome, &c.stayButton, "Stay", actionSecondary, true, func() {
+								c.pendingAction = nil
+								c.pendingPrompt = ""
+							})
+						}),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return uikit.Inset{Left: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return actionButton(gtx, chrome, &c.discardButton, "Discard", actionDanger, true, func() {
+									action := c.pendingAction
+									c.pendingAction = nil
+									c.pendingPrompt = ""
+									c.dirty = false
+									if action != nil {
+										action()
+									}
+								})
+							})
+						}),
+					)
+				})
+			})
+		}))
 	}
 	if errorText != "" {
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return uikit.Inset{Top: 6, Left: 22, Right: 22}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return chrome.Label(gtx, errorText, uikit.TextLabelSmall, font.Normal, chrome.Colors.OnErrorContainer, 2)
+				gtx.Constraints.Min.X = gtx.Constraints.Max.X
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						if chrome.ActionIcon == nil {
+							return layout.Dimensions{}
+						}
+						return chrome.ActionIcon(gtx, uikit.IconWarning, 12, chrome.Colors.OnErrorContainer)
+					}),
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						return uikit.Inset{Left: 5}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return chrome.Label(gtx, errorText, uikit.TextLabelSmall, font.Normal, chrome.Colors.OnErrorContainer, 4)
+						})
+					}),
+				)
 			})
 		}))
 	}
+	statusText := "SSH connections are stored per user and can be reused by projects on this machine."
+	statusColor := chrome.Colors.OnSurfaceVariant
+	switch {
+	case c.busyAction == "saving":
+		statusText = "Saving connection…"
+	case c.busyAction == "testing":
+		statusText = "Testing connection…"
+	case c.busyAction == "connecting":
+		statusText = "Connecting…"
+	case c.busyAction == "disconnecting":
+		statusText = "Disconnecting…"
+	case c.busyAction == "opening":
+		statusText = "Opening remote session…"
+	case c.busyAction == "connect_open":
+		statusText = "Connecting and opening remote session…"
+	case c.busyAction == "deleting":
+		statusText = "Deleting connection…"
+	case c.busyAction == "browsing":
+		statusText = "Selecting private key…"
+	case c.dirty:
+		statusText = "Unsaved changes · Save before leaving to keep edits."
+		statusColor = chrome.Colors.OnWarningContainer
+	case c.saveStatus != "":
+		statusText = c.saveStatus
+		statusColor = chrome.Colors.OnSuccessContainer
+	}
+	saveLabel := "Save connection"
+	if c.busyAction == "saving" {
+		saveLabel = "Saving…"
+	}
+	connectOpenLabel := "Connect & Open"
+	if c.busyAction == "connect_open" {
+		connectOpenLabel = "Opening…"
+	}
 	children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 		return uikit.Inset{Top: 9, Bottom: 9, Left: 22, Right: 16}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Min.X = gtx.Constraints.Max.X
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					return chrome.Label(gtx, "SSH connections are stored per user and can be reused by projects on this machine.", unit.Sp(11), font.Normal, chrome.Colors.OnSurfaceVariant, 1)
+					return uikit.Inset{Right: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return chrome.Label(gtx, statusText, unit.Sp(11), font.Normal, statusColor, 2)
+					})
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return actionButton(gtx, chrome, &c.cancelButton, "Cancel", actionGhost, func() {
+					return actionButton(gtx, chrome, &c.cancelButton, "Cancel", actionGhost, true, func() {
+						c.opSeq++
+						c.busyAction = ""
+						c.opResult = nil
+						c.pendingAction = nil
+						c.pendingPrompt = ""
 						c.localError = ""
+						c.saveStatus = ""
+						c.dismissedError = c.lastInputError
 						c.dirty = false
 						c.draft = c.loadedDraft
 						c.setEditors(c.loadedDraft)
@@ -1263,44 +1735,66 @@ func (c *Component) layoutFooter(gtx layout.Context, chrome uikit.Chrome, input 
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return uikit.Inset{Left: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return actionButton(gtx, chrome, &c.saveButton, "Save connection", actionSecondary, func() {
+						return actionButton(gtx, chrome, &c.saveButton, saveLabel, actionSecondary, !busy, func() {
 							draft := c.currentDraft()
-							if _, err := c.saveDraft(input, draft); err != nil {
+							if err := c.validateDraft(draft); err != nil {
 								c.localError = err.Error()
-							} else {
-								c.localError = ""
+								c.saveStatus = ""
+								return
 							}
+							c.runOp(input, "saving", func() sshOpResult {
+								savedID, err := persistDraft(input, draft)
+								return sshOpResult{savedID: savedID, saved: draft, err: err}
+							})
 						})
 					})
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return uikit.Inset{Left: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return actionButton(gtx, chrome, &c.footerConnectButton, "Connect & Open", actionPrimary, func() {
+						alreadyConnected := profile != nil && profile.State == "connected"
+						return actionButton(gtx, chrome, &c.footerConnectButton, connectOpenLabel, actionPrimary, !busy, func() {
 							draft := c.currentDraft()
-							if _, err := c.saveDraft(input, draft); err != nil {
+							if err := c.validateDraft(draft); err != nil {
 								c.localError = err.Error()
+								c.saveStatus = ""
 								return
 							}
-							id := c.selectedID
-							if id == "" && profile != nil {
-								id = profile.ID
+							fallbackID := ""
+							if profile != nil {
+								fallbackID = profile.ID
 							}
-							if id == "" {
-								return
-							}
-							if input.OnConnect != nil && !(profile != nil && profile.State == "connected") {
-								if err := input.OnConnect(id, draft.Password, draft.Passphrase); err != nil {
-									c.localError = err.Error()
-									return
+							selectedID := c.selectedID
+							c.runOp(input, "connect_open", func() sshOpResult {
+								savedID, err := persistDraft(input, draft)
+								if err != nil {
+									return sshOpResult{err: err}
 								}
-							}
-							if input.OnOpenSession != nil {
-								if err := input.OnOpenSession(id); err != nil {
-									c.localError = err.Error()
-								} else {
-									c.localError = ""
+								res := sshOpResult{savedID: savedID, saved: draft}
+								id := savedID
+								if id == "" {
+									id = selectedID
 								}
-							}
+								if id == "" {
+									id = fallbackID
+								}
+								if id == "" {
+									return res
+								}
+								if input.OnConnect != nil && !alreadyConnected {
+									if err := input.OnConnect(id, draft.Password, draft.Passphrase); err != nil {
+										res.err = err
+										return res
+									}
+								}
+								if input.OnOpenSession != nil {
+									if err := input.OnOpenSession(id); err != nil {
+										res.err = err
+										return res
+									}
+								}
+								res.closeOK = true
+								return res
+							})
 						})
 					})
 				}),
@@ -1308,30 +1802,6 @@ func (c *Component) layoutFooter(gtx layout.Context, chrome uikit.Chrome, input 
 		})
 	}))
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
-}
-
-func (c *Component) saveDraft(input Input, draft ProfileDraft) (string, error) {
-	if input.OnSave == nil {
-		return draft.ID, nil
-	}
-	// Connection profiles persist without credential material; ephemeral
-	// passwords/passphrases stay in the draft for this connect/test action.
-	persisted := draft
-	persisted.Password = ""
-	persisted.Passphrase = ""
-	savedID, err := input.OnSave(persisted)
-	if err != nil {
-		return "", err
-	}
-	if savedID != "" {
-		c.selectedID = savedID
-		c.draft.ID = savedID
-		c.loadedDraft = c.currentDraft()
-		c.loadedFingerprint = ""
-		c.loaded = true
-		c.dirty = false
-	}
-	return savedID, nil
 }
 
 func cardDivider(gtx layout.Context, chrome uikit.Chrome) layout.Dimensions {
@@ -1355,8 +1825,8 @@ const (
 	actionDanger
 )
 
-func actionButton(gtx layout.Context, chrome uikit.Chrome, btn *widget.Clickable, label string, variant actionVariant, action func()) layout.Dimensions {
-	if btn.Clicked(gtx) && action != nil {
+func actionButton(gtx layout.Context, chrome uikit.Chrome, btn *widget.Clickable, label string, variant actionVariant, enabled bool, action func()) layout.Dimensions {
+	if btn.Clicked(gtx) && enabled && action != nil {
 		action()
 		gtx.Execute(op.InvalidateCmd{})
 	}
@@ -1379,13 +1849,17 @@ func actionButton(gtx layout.Context, chrome uikit.Chrome, btn *widget.Clickable
 		fg = chrome.Colors.OnErrorContainer
 		border = color.NRGBA{}
 	}
-	if variant != actionPrimary && btn.Hovered() {
+	if !enabled {
+		bg = uikit.WithAlpha(bg, 0.45)
+		fg = uikit.WithAlpha(fg, 0.45)
+		border = uikit.WithAlpha(border, 0.4)
+	} else if variant != actionPrimary && btn.Hovered() {
 		bg = chrome.Colors.SurfaceContainerHighest
 		fg = chrome.Colors.OnSurface
 	}
 	semantic.Button.Add(gtx.Ops)
 	semantic.DescriptionOp(label).Add(gtx.Ops)
-	return btn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	surface := func(gtx layout.Context) layout.Dimensions {
 		gtx.Constraints.Min.Y = h
 		borderWidth := 1
 		if border.A == 0 {
@@ -1399,7 +1873,11 @@ func actionButton(gtx layout.Context, chrome uikit.Chrome, btn *widget.Clickable
 				})
 			})
 		})
-	})
+	}
+	if !enabled {
+		return surface(gtx)
+	}
+	return btn.Layout(gtx, surface)
 }
 
 func iconButton(gtx layout.Context, chrome uikit.Chrome, btn *widget.Clickable, icon uikit.Icon, description string, action func()) layout.Dimensions {

@@ -3,12 +3,17 @@
 package sshconnect
 
 import (
+	"errors"
 	"image"
 	"image/color"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"gioui.org/f32"
 	"gioui.org/font"
+	"gioui.org/io/input"
+	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/paint"
@@ -113,7 +118,7 @@ func TestSSHConnectComponentEditsPersistsAndConnects(t *testing.T) {
 	// Switch auth to password and test the connection with an ephemeral secret.
 	comp.AuthButton("password").Click()
 	render()
-	if comp.draft.AuthMethod != "password" || comp.draft.PrivateKeyPath != "" {
+	if comp.draft.AuthMethod != "password" {
 		t.Fatalf("auth switch draft = %#v", comp.draft)
 	}
 	comp.passwordEditor.SetText("super-secret")
@@ -136,11 +141,11 @@ func TestSSHConnectComponentEditsPersistsAndConnects(t *testing.T) {
 	// Save persists the edited profile.
 	comp.saveButton.Click()
 	render()
-	if len(saved) != 1 || saved[0].ID != "staging" || saved[0].AuthMethod != "key" || !saved[0].ForwardAgent {
+	if len(saved) != 2 || saved[1].ID != "staging" || saved[1].AuthMethod != "key" || !saved[1].ForwardAgent {
 		t.Fatalf("saved drafts = %#v", saved)
 	}
-	if saved[0].Password != "" || saved[0].Passphrase != "" {
-		t.Fatalf("secrets leaked into saved draft: %#v", saved[0])
+	if saved[1].Password != "" || saved[1].Passphrase != "" {
+		t.Fatalf("secrets leaked into saved draft: %#v", saved[1])
 	}
 
 	// Remote workspace open action routes through the binding.
@@ -160,11 +165,12 @@ func TestSSHConnectComponentEditsPersistsAndConnects(t *testing.T) {
 	comp.nameEditor.SetText("prod-api")
 	comp.hostEditor.SetText("prod.example.com")
 	comp.userEditor.SetText("deploy")
+	comp.keyEditor.SetText("/home/me/.ssh/id_ed25519")
 	comp.workspaceEditor.SetText("/srv/prod")
 	render()
 	comp.footerConnectButton.Click()
 	render()
-	if connected != 1 || len(saved) != 2 || saved[1].Name != "prod-api" || comp.SelectedID() != "new-id" {
+	if connected != 1 || len(saved) != 3 || saved[2].Name != "prod-api" || comp.SelectedID() != "new-id" {
 		t.Fatalf("connect&open connected=%d saved=%#v selected=%q", connected, saved, comp.SelectedID())
 	}
 	if disconnected != 0 {
@@ -196,5 +202,210 @@ func TestSSHConnectDisconnectAndCompactLayout(t *testing.T) {
 	comp.Layout(sshTestContext(), input)
 	if comp.localError != "" {
 		t.Fatalf("disconnect error = %q", comp.localError)
+	}
+}
+
+func TestSSHConnectEmptyStateDoesNotResetAcrossFrames(t *testing.T) {
+	comp := New()
+	if comp.passwordEditor.Mask == 0 || comp.passphraseEditor.Mask == 0 {
+		t.Fatal("password and passphrase editors must mask secret input")
+	}
+	in := Input{Chrome: sshTestChrome(), Items: nil}
+	render := func() { comp.Layout(sshTestContext(), in) }
+	render()
+	comp.nameEditor.SetText("my-box")
+	comp.hostEditor.SetText("10.0.0.9")
+	comp.userEditor.SetText("root")
+	comp.AuthButton("password").Click()
+	comp.SwitchButton("forward_agent").Click()
+	comp.SwitchButton("keep_alive").Click()
+	render()
+	render()
+	render()
+	if !comp.loaded || comp.draft.AuthMethod != "password" || !comp.draft.ForwardAgent || comp.draft.KeepAlive {
+		t.Fatalf("empty state reset draft: loaded=%v draft=%#v", comp.loaded, comp.draft)
+	}
+	if comp.nameEditor.Text() != "my-box" || comp.hostEditor.Text() != "10.0.0.9" || comp.userEditor.Text() != "root" {
+		t.Fatalf("empty state wiped editors: name=%q host=%q user=%q", comp.nameEditor.Text(), comp.hostEditor.Text(), comp.userEditor.Text())
+	}
+}
+
+func TestSSHConnectValidationDirtyGuardDeleteAndScrim(t *testing.T) {
+	comp := New()
+	closed := 0
+	deleteErr := errors.New("delete failed")
+	saved := 0
+	profile := Profile{
+		ID: "p1", Name: "one", Host: "one.example.com", Port: 22, User: "ubuntu",
+		AuthMethod: "key", PrivateKeyPath: "~/.ssh/id_ed25519", RemoteWorkspace: "/srv/app",
+		KeepAlive: true, State: "disconnected",
+	}
+	in := Input{
+		Chrome:   sshTestChrome(),
+		Items:    []Profile{profile},
+		OnClose:  func() { closed++ },
+		OnDelete: func(string) error { return deleteErr },
+		OnSave: func(d ProfileDraft) (string, error) {
+			saved++
+			return d.ID, nil
+		},
+	}
+	var router input.Router
+	render := func() {
+		gtx := sshTestContext()
+		gtx.Source = router.Source()
+		comp.Layout(gtx, in)
+		router.Frame(gtx.Ops)
+	}
+	render()
+
+	// Strict port validation rejects non-numeric and out-of-range ports.
+	comp.portEditor.SetText("abc")
+	comp.saveButton.Click()
+	render()
+	if comp.localError == "" || saved != 0 {
+		t.Fatalf("invalid port should error without saving: err=%q saved=%d", comp.localError, saved)
+	}
+	comp.portEditor.SetText("70000")
+	comp.saveButton.Click()
+	render()
+	if comp.localError == "" || saved != 0 {
+		t.Fatalf("out-of-range port should error without saving: err=%q saved=%d", comp.localError, saved)
+	}
+	comp.portEditor.SetText("22")
+	comp.workspaceEditor.SetText("relative/path")
+	comp.saveButton.Click()
+	render()
+	if comp.localError == "" || saved != 0 {
+		t.Fatalf("relative workspace should error without saving: err=%q saved=%d", comp.localError, saved)
+	}
+	comp.workspaceEditor.SetText("/srv/app")
+
+	// Delete surfaces errors cleanly.
+	comp.deleteButton.Click()
+	render()
+	if comp.localError != "delete failed" {
+		t.Fatalf("delete error = %q, want delete failed", comp.localError)
+	}
+
+	// Saving preserves ephemeral passphrase.
+	comp.passphraseEditor.SetText("my-passphrase")
+	comp.hostEditor.SetText("two.example.com")
+	comp.saveButton.Click()
+	render()
+	render()
+	if comp.passphraseEditor.Text() != "my-passphrase" {
+		t.Fatalf("save cleared passphrase: %q", comp.passphraseEditor.Text())
+	}
+
+	// Dirty close shows Stay/Discard instead of silently closing.
+	comp.hostEditor.SetText("dirty.example.com")
+	render()
+	comp.closeButton.Click()
+	render()
+	if closed != 0 || comp.pendingAction == nil {
+		t.Fatalf("dirty close should prompt: closed=%d pending=%v", closed, comp.pendingAction != nil)
+	}
+	comp.stayButton.Click()
+	render()
+	if closed != 0 || comp.pendingAction != nil {
+		t.Fatalf("Stay should keep modal open: closed=%d", closed)
+	}
+	comp.closeButton.Click()
+	render()
+	comp.discardButton.Click()
+	render()
+	if closed != 1 {
+		t.Fatalf("Discard should close modal: closed=%d", closed)
+	}
+
+	// Clean scrim pointer click closes the modal.
+	comp.hostEditor.SetText("two.example.com")
+	comp.pendingAction = nil
+	render()
+	pos := f32.Pt(10, 10)
+	router.Queue(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: pos})
+	render()
+	router.Queue(pointer.Event{Kind: pointer.Press, Buttons: pointer.ButtonPrimary, Source: pointer.Mouse, Position: pos})
+	render()
+	router.Queue(pointer.Event{Kind: pointer.Release, Buttons: pointer.ButtonPrimary, Source: pointer.Mouse, Position: pos})
+	render()
+	render()
+	if closed != 2 {
+		t.Fatalf("scrim click should close clean modal: closed=%d dirty=%v", closed, comp.dirty)
+	}
+
+	// Deleting the last profile resets cleanly to an empty editable form.
+	deleteErr = nil
+	comp.deleteButton.Click()
+	render()
+	if comp.selectedID != "" || !comp.loaded || comp.nameEditor.Text() != "" {
+		t.Fatalf("delete last profile left stale state: id=%q loaded=%v name=%q", comp.selectedID, comp.loaded, comp.nameEditor.Text())
+	}
+}
+
+func TestSSHConnectAsyncPreventsDoubleClickAndDropsStaleResult(t *testing.T) {
+	comp := New()
+	release := make(chan struct{})
+	var calls atomic.Int32
+	in := Input{
+		Chrome: sshTestChrome(),
+		Async:  true,
+		Items: []Profile{{
+			ID: "p1", Name: "one", Host: "one.example.com", Port: 22, User: "ubuntu",
+			AuthMethod: "agent", RemoteWorkspace: "/srv/app", State: "disconnected",
+		}},
+		OnTest: func(_, _, _ string) error {
+			calls.Add(1)
+			<-release
+			return errors.New("stale failure")
+		},
+	}
+	render := func() { comp.Layout(sshTestContext(), in) }
+	render()
+	comp.testButton.Click()
+	render()
+	if comp.busyAction != "testing" {
+		t.Fatalf("busyAction = %q, want testing", comp.busyAction)
+	}
+	// Second click while busy must be ignored.
+	comp.testButton.Click()
+	render()
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("expected 1 in-flight test call, got %d", got)
+	}
+	// Resetting before completion must drop the stale failure.
+	comp.Reset()
+	close(release)
+	time.Sleep(25 * time.Millisecond)
+	render()
+	if comp.localError != "" || comp.busyAction != "" {
+		t.Fatalf("stale async result leaked after Reset: err=%q busy=%q", comp.localError, comp.busyAction)
+	}
+}
+
+func TestSSHConnectAuthSwitchClearsSecretsAndDismissesInputError(t *testing.T) {
+	comp := New()
+	in := Input{
+		Chrome: sshTestChrome(),
+		Error:  "old upstream error",
+		Items: []Profile{{
+			ID: "p1", Name: "one", Host: "one.example.com", Port: 22, User: "ubuntu",
+			AuthMethod: "key", PrivateKeyPath: "~/.ssh/id_ed25519", RemoteWorkspace: "/srv/app",
+		}},
+	}
+	render := func() { comp.Layout(sshTestContext(), in) }
+	render()
+	comp.passphraseEditor.SetText("secret-phrase")
+	comp.AuthButton("password").Click()
+	render()
+	if comp.passphraseEditor.Text() != "" || comp.dismissedError != "old upstream error" {
+		t.Fatalf("auth switch failed to clear secret/error: pp=%q dismissed=%q", comp.passphraseEditor.Text(), comp.dismissedError)
+	}
+	// Key path stays preserved if toggling back to key.
+	comp.AuthButton("key").Click()
+	render()
+	if comp.keyEditor.Text() != "~/.ssh/id_ed25519" {
+		t.Fatalf("expected key path preserved, got %q", comp.keyEditor.Text())
 	}
 }

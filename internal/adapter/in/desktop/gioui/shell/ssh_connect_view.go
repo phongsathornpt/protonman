@@ -81,6 +81,7 @@ func (s *Shell) sshConnectInput(snapshot controller.Snapshot) sshconnectcomponen
 		Chrome:      s.baseChrome(),
 		Items:       sshConnectProfiles(snapshot),
 		ActiveID:    s.sshConnectActiveID,
+		Async:       true,
 		OnSelect:    func(id string) { s.sshConnectActiveID = id },
 		OnNew:       func() { s.sshConnectActiveID = "" },
 		OnBack:      s.closeSSHConnect,
@@ -103,7 +104,8 @@ func (s *Shell) sshConnectInput(snapshot controller.Snapshot) sshconnectcomponen
 			if err != nil {
 				return "", err
 			}
-			s.sshConnectActiveID = saved.ID
+			// Do not mutate s.sshConnectActiveID here: OnSave runs off the UI
+			// thread when Async is true; Component calls OnSelect on the UI thread.
 			return saved.ID, nil
 		},
 		OnTest: func(id, password, passphrase string) error {
@@ -116,11 +118,9 @@ func (s *Shell) sshConnectInput(snapshot controller.Snapshot) sshconnectcomponen
 			return s.bind.DisconnectSSH(id)
 		},
 		OnOpenSession: func(id string) error {
-			if err := s.bind.OpenSSHRemoteSession(id); err != nil {
-				return err
-			}
-			s.closeSSHConnect()
-			return nil
+			// Do not close the modal here: OnOpenSession runs off the UI thread
+			// when Async is true; Component calls OnClose on the UI thread.
+			return s.bind.OpenSSHRemoteSession(id)
 		},
 	}
 }

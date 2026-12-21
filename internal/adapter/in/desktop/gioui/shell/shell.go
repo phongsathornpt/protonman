@@ -363,7 +363,11 @@ func (s *Shell) handleGlobalShortcuts(gtx layout.Context, snapshot controller.Sn
 		if ev, ok := event.(key.Event); ok && ev.State == key.Press {
 			if s.sshConnectOpen {
 				if ev.Name == key.NameEscape {
-					s.closeSSHConnect()
+					if s.sshConnectComponent != nil {
+						s.sshConnectComponent.RequestClose(s.closeSSHConnect)
+					} else {
+						s.closeSSHConnect()
+					}
 				}
 				continue
 			}

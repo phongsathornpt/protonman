@@ -106,8 +106,14 @@ func TestSSHConnectSidebarOpensAndMapsBindings(t *testing.T) {
 	if err := input.OnOpenSession("staging"); err != nil || openedID != "staging" {
 		t.Fatalf("open callback id=%q err=%v", openedID, err)
 	}
+	// OnOpenSession does not mutate Shell off-thread; Component calls OnClose on
+	// the UI thread after completion.
+	if !view.sshConnectOpen {
+		t.Fatal("OnOpenSession itself should not close modal before UI-thread OnClose")
+	}
+	input.OnClose()
 	if view.sshConnectOpen {
-		t.Fatal("successful Open remote session should close SSH Connect")
+		t.Fatal("OnClose should close SSH Connect")
 	}
 
 	// Errors from the binding surface without closing the modal.
@@ -119,6 +125,35 @@ func TestSSHConnectSidebarOpensAndMapsBindings(t *testing.T) {
 	}
 	if !view.sshConnectOpen {
 		t.Fatal("failed Open remote session must keep the modal open")
+	}
+}
+
+func TestSSHConnectShellPointerClicksAndEmptyState(t *testing.T) {
+	view := New(NewTheme("mocha"), Bindings{})
+	snapshot := sshConnectTestSnapshot()
+	snapshot.SSHConnections = nil
+	view.openSSHConnect()
+	gtx, ops, router := layoutTestContext(1600, 1000)
+	render := func() {
+		ops.Reset()
+		gtx.Ops = ops
+		view.Layout(gtx, snapshot)
+		router.Frame(gtx.Ops)
+	}
+	render()
+	// Empty first-run state must stay editable across frames.
+	view.sshConnectComponent.AuthButton("password").Click()
+	view.sshConnectComponent.NameEditor().SetText("edge-box")
+	render()
+	render()
+	if got := view.sshConnectComponent.NameEditor().Text(); got != "edge-box" {
+		t.Fatalf("empty state wiped name editor to %q", got)
+	}
+	// Escape when dirty triggers the inline guard instead of silently closing.
+	router.Queue(key.Event{Name: key.NameEscape, State: key.Press})
+	render()
+	if !view.sshConnectOpen {
+		t.Fatal("Escape with unsaved edits should ask before closing")
 	}
 }
 
