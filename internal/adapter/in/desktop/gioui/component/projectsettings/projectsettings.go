@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"unicode"
 
 	"gioui.org/font"
@@ -28,10 +29,10 @@ import (
 )
 
 const (
-	modalMaxWidthDp     = 1120
-	modalMaxHeightDp    = 760
+	modalMaxWidthDp     = 980
+	modalMaxHeightDp    = 720
 	modalMarginDp       = 24
-	modalSidebarWidthDp = 210
+	modalSidebarWidthDp = 220
 )
 
 var folderLabelPresets = []string{"Workspace", "Frontend", "Backend", "Shared", "Folder"}
@@ -41,14 +42,19 @@ type Folder struct {
 	Label       string
 	Description string
 	Primary     bool
+	Access      string // "read_only" or "read_write" (empty defaults to read_write for legacy data)
 	Available   bool
 }
 
 type Project struct {
-	ID           string
-	WorkspaceKey string
-	Name         string
-	Folders      []Folder
+	ID            string
+	WorkspaceKey  string
+	Name          string
+	AgentID       string
+	HostLabel     string
+	Remote        bool
+	HostConnected bool
+	Folders       []Folder
 }
 
 // Draft is the editable project state emitted on save.
@@ -59,18 +65,22 @@ type Draft struct {
 }
 
 type Input struct {
-	Chrome          uikit.Chrome
-	Projects        []Project
-	ActiveProjectID string
-	Error           string
-	OnSelectProject func(string)
-	OnBack          func()
-	OnClose         func()
-	OnSave          func(Draft, bool) error
+	Chrome               uikit.Chrome
+	Projects             []Project
+	ActiveProjectID      string
+	Error                string
+	OnSelectProject      func(string)
+	OnBack               func()
+	OnClose              func()
+	OnOpenRemoteSettings func()
+	OnOpenPermissions    func()
+	OnBrowseRemote       func(agentID string, onSelect func(string))
+	OnSave               func(Draft, bool) error
 }
 
 type folderWidgets struct {
 	roleButton   *widget.Clickable
+	accessButton *widget.Clickable
 	removeButton *widget.Clickable
 	labelButtons map[string]*widget.Clickable
 }
@@ -95,6 +105,17 @@ type Component struct {
 	projectList        layout.List
 	projectButtons     map[string]*widget.Clickable
 	folderWidgetMap    map[string]*folderWidgets
+	searchEditor       widget.Editor
+	advancedOpen       bool
+	advancedToggleBtn  widget.Clickable
+	pendingSwitchID    string
+	guardStayBtn       widget.Clickable
+	guardDiscardBtn    widget.Clickable
+	browseRemoteBtn    widget.Clickable
+	bannerActionBtn    widget.Clickable
+	permsLinkBtn       widget.Clickable
+	remotePickMu       sync.Mutex
+	remotePickPending  string
 	scrim              widget.Clickable
 	backButton         widget.Clickable
 	closeButton        widget.Clickable
@@ -104,18 +125,27 @@ type Component struct {
 	cancelButton       widget.Clickable
 	saveButton         widget.Clickable
 	applyButton        widget.Clickable
+	undoButton         widget.Clickable
+	undoFolder         *Folder
+	undoIndex          int
+	pendingRemoveIdx   int
 	newFolderLabelBtns map[string]*widget.Clickable
 }
 
 func New() *Component {
-	return &Component{
+	comp := &Component{
 		scroll:             layout.List{Axis: layout.Vertical},
 		projectList:        layout.List{Axis: layout.Vertical},
 		projectButtons:     make(map[string]*widget.Clickable),
 		folderWidgetMap:    make(map[string]*folderWidgets),
+		pendingRemoveIdx:   -1,
 		newFolderLabelBtns: make(map[string]*widget.Clickable),
 		addLabel:           "Frontend",
 	}
+	comp.searchEditor.SingleLine = true
+	comp.nameEditor.SingleLine = true
+	comp.addPathEditor.SingleLine = true
+	return comp
 }
 
 // Reset clears draft state so the next layout reloads the active project.
@@ -131,6 +161,14 @@ func (c *Component) Reset() {
 	c.addError = ""
 	c.localError = ""
 	c.roleMenuKey = ""
+	c.undoFolder = nil
+	c.undoIndex = 0
+	c.pendingSwitchID = ""
+	c.advancedOpen = false
+	c.remotePickMu.Lock()
+	c.remotePickPending = ""
+	c.remotePickMu.Unlock()
+	c.searchEditor.SetText("")
 	c.addPathEditor.SetText("")
 	c.nameEditor.SetText("")
 	c.workspaceKey = ""
@@ -193,6 +231,9 @@ func (c *Component) load(project Project) {
 	c.addError = ""
 	c.showAdd = false
 	c.roleMenuKey = ""
+	c.undoFolder = nil
+	c.undoIndex = 0
+	c.pendingSwitchID = ""
 	c.addPathEditor.SetText("")
 	c.addLabel = "Frontend"
 	c.pruneWidgetMaps()
@@ -250,6 +291,10 @@ func projectFingerprint(project Project) string {
 		if folder.Primary {
 			b.WriteString("\x1fP")
 		}
+		if strings.TrimSpace(folder.Access) != "" {
+			b.WriteByte('\x1f')
+			b.WriteString(folder.Access)
+		}
 		if folder.Available {
 			b.WriteString("\x1fA")
 		}
@@ -265,7 +310,8 @@ func foldersEqual(left, right []Folder) bool {
 		if left[index].Path != right[index].Path ||
 			left[index].Label != right[index].Label ||
 			left[index].Description != right[index].Description ||
-			left[index].Primary != right[index].Primary {
+			left[index].Primary != right[index].Primary ||
+			normalizeFolderAccessUI(left[index].Access) != normalizeFolderAccessUI(right[index].Access) {
 			return false
 		}
 	}
@@ -315,6 +361,9 @@ func (c *Component) folderWidgets(path string) *folderWidgets {
 	if entry.roleButton == nil {
 		entry.roleButton = new(widget.Clickable)
 	}
+	if entry.accessButton == nil {
+		entry.accessButton = new(widget.Clickable)
+	}
 	if entry.removeButton == nil {
 		entry.removeButton = new(widget.Clickable)
 	}
@@ -347,6 +396,15 @@ func (c *Component) Layout(gtx layout.Context, input Input) layout.Dimensions {
 		return layout.Dimensions{}
 	}
 	c.sync(input)
+	c.remotePickMu.Lock()
+	picked := c.remotePickPending
+	c.remotePickPending = ""
+	c.remotePickMu.Unlock()
+	if picked != "" {
+		c.showAdd = true
+		c.addError = ""
+		c.addPathEditor.SetText(picked)
+	}
 	c.refreshDirty()
 	if strings.TrimSpace(input.Error) != "" {
 		c.localError = strings.TrimSpace(input.Error)
@@ -433,37 +491,75 @@ func (c *Component) layoutEmpty(gtx layout.Context, chrome uikit.Chrome, input I
 	})
 }
 
+func (c *Component) filteredProjects(projects []Project) []Project {
+	query := strings.ToLower(strings.TrimSpace(c.searchEditor.Text()))
+	if query == "" {
+		return projects
+	}
+	out := make([]Project, 0, len(projects))
+	for _, p := range projects {
+		if strings.Contains(strings.ToLower(p.Name), query) ||
+			strings.Contains(strings.ToLower(p.HostLabel), query) ||
+			strings.Contains(strings.ToLower(p.ID), query) {
+			out = append(out, p)
+			continue
+		}
+		for _, f := range p.Folders {
+			if strings.Contains(strings.ToLower(f.Path), query) || strings.Contains(strings.ToLower(f.Label), query) {
+				out = append(out, p)
+				break
+			}
+		}
+	}
+	return out
+}
+
 func (c *Component) layoutSidebar(gtx layout.Context, chrome uikit.Chrome, input Input) layout.Dimensions {
 	width := gtx.Dp(unit.Dp(modalSidebarWidthDp))
 	height := gtx.Constraints.Max.Y
 	gtx.Constraints.Min = image.Pt(width, height)
 	gtx.Constraints.Max = image.Pt(width, height)
 	paint.FillShape(gtx.Ops, chrome.Colors.SurfaceContainerLow, clip.Rect{Max: image.Pt(width, height)}.Op())
+	filtered := c.filteredProjects(input.Projects)
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return uikit.Inset{Top: 14, Bottom: 8, Left: 14, Right: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						if chrome.ActionIcon == nil {
-							return layout.Dimensions{}
-						}
-						return chrome.ActionIcon(gtx, uikit.IconFolder, 15, chrome.Colors.Primary)
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return uikit.Inset{Left: 7}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return chrome.Label(gtx, "Projects", uikit.TextLabelMedium, font.SemiBold, chrome.Colors.OnSurface, 1)
-						})
-					}),
-				)
+			return uikit.Inset{Top: 12, Bottom: 8, Left: 10, Right: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return projectInputBox(gtx, chrome, 32, false, func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							if chrome.ActionIcon == nil {
+								return layout.Dimensions{}
+							}
+							return uikit.Inset{Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return chrome.ActionIcon(gtx, uikit.IconSearch, 12, chrome.Colors.OnSurfaceVariant)
+							})
+						}),
+						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+							ed := material.Editor(chrome.Material, &c.searchEditor, "Search projects")
+							ed.TextSize = unit.Sp(12)
+							ed.Color = chrome.Colors.OnSurface
+							ed.HintColor = chrome.Colors.OnSurfaceVariant
+							ed.SelectionColor = chrome.Colors.PrimaryContainer
+							return ed.Layout(gtx)
+						}),
+					)
+				})
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return uikit.Inset{Top: 4, Bottom: 4, Left: 14, Right: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return chrome.Label(gtx, "Projects", unit.Sp(11), font.Medium, chrome.Colors.OnSurfaceVariant, 1)
 			})
 		}),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			if len(input.Projects) == 0 {
-				return layout.Dimensions{}
+			if len(filtered) == 0 {
+				return uikit.Inset{Top: 8, Left: 14, Right: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return chrome.Label(gtx, "No matching projects", unit.Sp(11.5), font.Normal, chrome.Colors.OnSurfaceVariant, 1)
+				})
 			}
 			return uikit.Inset{Left: 8, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return c.projectList.Layout(gtx, len(input.Projects), func(gtx layout.Context, index int) layout.Dimensions {
-					project := input.Projects[index]
+				return c.projectList.Layout(gtx, len(filtered), func(gtx layout.Context, index int) layout.Dimensions {
+					project := filtered[index]
 					return c.layoutProjectListItem(gtx, chrome, input, project, project.ID == c.activeProjectID)
 				})
 			})
@@ -475,7 +571,7 @@ func (c *Component) layoutSidebar(gtx layout.Context, chrome uikit.Chrome, input
 			return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, h)}
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return uikit.Inset{Top: 8, Bottom: 8, Left: 8, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return uikit.Inset{Top: 6, Bottom: 8, Left: 8, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return c.layoutSidebarNavButton(gtx, chrome, input)
 			})
 		}),
@@ -484,44 +580,71 @@ func (c *Component) layoutSidebar(gtx layout.Context, chrome uikit.Chrome, input
 
 func (c *Component) layoutProjectListItem(gtx layout.Context, chrome uikit.Chrome, input Input, project Project, active bool) layout.Dimensions {
 	btn := c.projectButton(project.ID)
-	if btn.Clicked(gtx) && input.OnSelectProject != nil {
-		input.OnSelectProject(project.ID)
+	if btn.Clicked(gtx) {
+		if project.ID != c.activeProjectID {
+			if c.dirty {
+				c.pendingSwitchID = project.ID
+			} else if input.OnSelectProject != nil {
+				input.OnSelectProject(project.ID)
+			}
+		}
 	}
-	height := gtx.Dp(40)
+	height := gtx.Dp(32)
 	gtx.Constraints.Min.Y = height
 	gtx.Constraints.Max.Y = height
 	background := color.NRGBA{}
+	fg := chrome.Colors.OnSurfaceVariant
 	if active {
 		background = chrome.Colors.SurfaceContainerHigh
+		fg = chrome.Colors.OnSurface
 	} else if btn.Hovered() {
 		background = chrome.Colors.SurfaceContainer
+		fg = chrome.Colors.OnSurface
 	}
 	name := strings.TrimSpace(project.Name)
 	if name == "" {
 		name = project.ID
 	}
-	monogram := projectMonogram(name)
+	hostTag := strings.TrimSpace(project.HostLabel)
+	if hostTag == "" {
+		if project.Remote {
+			hostTag = "SSH"
+		} else {
+			hostTag = "Local"
+		}
+	}
+	if runes := []rune(hostTag); len(runes) > 10 {
+		hostTag = string(runes[:9]) + "…"
+	}
 	semantic.Button.Add(gtx.Ops)
 	semantic.SelectedOp(active).Add(gtx.Ops)
 	semantic.DescriptionOp("Project settings for " + name).Add(gtx.Ops)
 	return btn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		gtx.Constraints.Min.Y = height
-		return chrome.RoundedSurface(gtx, uikit.ShapeMedium, background, func(gtx layout.Context) layout.Dimensions {
-			return uikit.Inset{Left: 8, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return chrome.RoundedSurface(gtx, uikit.ShapeSmall, background, func(gtx layout.Context) layout.Dimensions {
+			return uikit.Inset{Left: 9, Right: 9}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return centerVertical(gtx, func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return badgeBox(gtx, chrome, monogram, chrome.Colors.PrimaryContainer, chrome.Colors.Primary, 22)
-						}),
-						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-							return uikit.Inset{Left: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								return chrome.Label(gtx, name, uikit.TextLabelMedium, font.Medium, chrome.Colors.OnSurface, 1)
+					children := make([]layout.FlexChild, 0, 3)
+					if active && c.dirty {
+						children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return uikit.Inset{Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return statusDotBox(gtx, chrome.Colors.Primary)
 							})
-						}),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return chrome.Label(gtx, folderCountLabel(len(project.Folders)), unit.Sp(11), font.Normal, chrome.Colors.OnSurfaceVariant, 1)
-						}),
-					)
+						}))
+					}
+					children = append(children, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						weight := font.Normal
+						if active {
+							weight = font.Medium
+						}
+						return chrome.Label(gtx, name, unit.Sp(12.5), weight, fg, 1)
+					}))
+					children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return uikit.Inset{Left: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return monoLabel(gtx, chrome, hostTag, unit.Sp(11), font.Normal, chrome.Colors.OnSurfaceVariant, 1)
+						})
+					}))
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
 				})
 			})
 		})
@@ -588,16 +711,25 @@ func (c *Component) layoutMain(gtx layout.Context, chrome uikit.Chrome, input In
 }
 
 func (c *Component) layoutHeader(gtx layout.Context, chrome uikit.Chrome, input Input) layout.Dimensions {
-	return uikit.Inset{Top: 20, Bottom: 14, Left: 24, Right: 18}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	proj, _ := findProject(input.Projects, c.activeProjectID)
+	title := strings.TrimSpace(proj.Name)
+	if title == "" {
+		title = "Project Settings"
+	}
+	subtitle := "Manage workspace folders and read/write permissions for new sessions."
+	if proj.Remote && strings.TrimSpace(proj.HostLabel) != "" {
+		subtitle = "Remote project on " + proj.HostLabel + " · Changes apply to new sessions."
+	}
+	return uikit.Inset{Top: 22, Bottom: 14, Left: 32, Right: 18}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return chrome.Label(gtx, "Project Settings", unit.Sp(24), font.Medium, chrome.Colors.OnSurface, 1)
+						return chrome.Label(gtx, title, unit.Sp(20), font.SemiBold, chrome.Colors.OnSurface, 1)
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return uikit.Inset{Top: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return chrome.Label(gtx, "Manage project folders used to debug the frontend, backend, and shared services in one session.", uikit.TextLabelSmall, font.Normal, chrome.Colors.OnSurfaceVariant, 2)
+							return chrome.Label(gtx, subtitle, unit.Sp(12), font.Normal, chrome.Colors.OnSurfaceVariant, 2)
 						})
 					}),
 				)
@@ -640,51 +772,232 @@ func (c *Component) closeButtonLayout(gtx layout.Context, chrome uikit.Chrome, i
 func (c *Component) layoutBody(gtx layout.Context, chrome uikit.Chrome, input Input) layout.Dimensions {
 	gtx.Constraints.Min.X = gtx.Constraints.Max.X
 	gtx.Constraints.Min.Y = gtx.Constraints.Max.Y
+	proj, _ := findProject(input.Projects, c.activeProjectID)
+	disconnected := proj.Remote && !proj.HostConnected
+	missingCount := 0
+	if !disconnected {
+		for _, f := range c.draftFolders {
+			if !f.Available {
+				missingCount++
+			}
+		}
+	}
 	return c.scroll.Layout(gtx, 1, func(gtx layout.Context, _ int) layout.Dimensions {
-		gtx.Constraints.Min.X = gtx.Constraints.Max.X
-		return uikit.Inset{Top: 16, Bottom: 16, Left: 22, Right: 22}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return c.layoutMetadataFields(gtx, chrome)
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return uikit.Inset{Top: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return c.layoutFoldersCard(gtx, chrome)
-					})
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					if err := strings.TrimSpace(c.displayError(input)); err != "" {
-						return uikit.Inset{Top: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									if chrome.ActionIcon == nil {
-										return layout.Dimensions{}
-									}
-									return chrome.ActionIcon(gtx, uikit.IconWarning, 13, chrome.Colors.OnErrorContainer)
-								}),
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return uikit.Inset{Left: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-										return chrome.Label(gtx, err, uikit.TextLabelSmall, font.Normal, chrome.Colors.OnErrorContainer, 3)
-									})
-								}),
-							)
-						})
+		maxInner := min(gtx.Constraints.Max.X-gtx.Dp(64), gtx.Dp(660))
+		if maxInner < gtx.Dp(300) {
+			maxInner = gtx.Constraints.Max.X - gtx.Dp(32)
+		}
+		return uikit.Inset{Top: 18, Bottom: 20, Left: 32, Right: 32}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			if maxInner > 0 && gtx.Constraints.Max.X > maxInner {
+				gtx.Constraints.Max.X = maxInner
+			}
+			gtx.Constraints.Min.X = gtx.Constraints.Max.X
+			children := make([]layout.FlexChild, 0, 8)
+			if disconnected {
+				children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					hostLabel := strings.TrimSpace(proj.HostLabel)
+					if hostLabel == "" {
+						hostLabel = "SSH host"
 					}
-					return layout.Dimensions{}
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return uikit.Inset{Top: 16}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return c.layoutDebugContext(gtx, chrome)
+					return uikit.Inset{Bottom: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return c.layoutStatusBanner(gtx, chrome,
+							chrome.Colors.WarningContainer, chrome.Colors.OnWarningContainer,
+							"Host '"+hostLabel+"' is disconnected. Reconnect to verify or browse remote folders.",
+							"Remote settings", input.OnOpenRemoteSettings)
 					})
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return uikit.Inset{Top: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return c.layoutInfoCard(gtx, chrome)
+				}))
+			} else if missingCount > 0 {
+				msg := "1 folder is currently unavailable on disk."
+				if missingCount > 1 {
+					msg = intString(missingCount) + " folders are currently unavailable on disk."
+				}
+				children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return uikit.Inset{Bottom: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return c.layoutStatusBanner(gtx, chrome,
+							chrome.Colors.ErrorContainer, chrome.Colors.OnErrorContainer,
+							msg, "", nil)
 					})
-				}),
-			)
+				}))
+			}
+			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return chrome.BorderSurface(gtx, uikit.ShapeLarge, chrome.Colors.SurfaceContainer, uikit.WithAlpha(chrome.Colors.OutlineVariant, 0.85), 1, func(gtx layout.Context) layout.Dimensions {
+					return uikit.Inset{Top: 12, Bottom: 12, Left: 15, Right: 15}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+								return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+										return chrome.Label(gtx, "Project name", unit.Sp(12.5), font.Medium, chrome.Colors.OnSurface, 1)
+									}),
+									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+										return chrome.Label(gtx, "Display name shown in the sidebar.", unit.Sp(11.5), font.Normal, chrome.Colors.OnSurfaceVariant, 1)
+									}),
+								)
+							}),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								w := min(gtx.Dp(220), max(gtx.Dp(120), gtx.Constraints.Max.X/2))
+								gtx.Constraints.Min.X = w
+								gtx.Constraints.Max.X = w
+								return projectInputBox(gtx, chrome, 32, true, func(gtx layout.Context) layout.Dimensions {
+									ed := material.Editor(chrome.Material, &c.nameEditor, "Project name")
+									ed.TextSize = unit.Sp(12)
+									ed.Color = chrome.Colors.OnSurface
+									ed.HintColor = chrome.Colors.OnSurfaceVariant
+									ed.SelectionColor = chrome.Colors.PrimaryContainer
+									return ed.Layout(gtx)
+								})
+							}),
+						)
+					})
+				})
+			}))
+			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return uikit.Inset{Top: 18}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return c.layoutFoldersCard(gtx, chrome, proj, input)
+				})
+			}))
+			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return uikit.Inset{Top: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+							return chrome.Label(gtx, "New folders default to Read only (edit tools blocked; bash follows sandbox rules).", unit.Sp(11.5), font.Normal, chrome.Colors.OnSurfaceVariant, 2)
+						}),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							if input.OnOpenPermissions == nil {
+								return layout.Dimensions{}
+							}
+							return uikit.Inset{Left: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return projectActionButton(gtx, chrome, &c.permsLinkBtn, "Permission rules →", projectActionGhost, 28, input.OnOpenPermissions)
+							})
+						}),
+					)
+				})
+			}))
+			if err := strings.TrimSpace(c.displayError(input)); err != "" {
+				children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return uikit.Inset{Top: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								if chrome.ActionIcon == nil {
+									return layout.Dimensions{}
+								}
+								return chrome.ActionIcon(gtx, uikit.IconWarning, 13, chrome.Colors.OnErrorContainer)
+							}),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return uikit.Inset{Left: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+									return chrome.Label(gtx, err, unit.Sp(12), font.Normal, chrome.Colors.OnErrorContainer, 3)
+								})
+							}),
+						)
+					})
+				}))
+			}
+			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return uikit.Inset{Top: 18}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return c.layoutAdvancedSection(gtx, chrome, proj)
+				})
+			}))
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 		})
 	})
+}
+
+func (c *Component) layoutStatusBanner(gtx layout.Context, chrome uikit.Chrome, bg, fg color.NRGBA, message, actionLabel string, action func()) layout.Dimensions {
+	return chrome.BorderSurface(gtx, uikit.ShapeMedium, uikit.WithAlpha(bg, 0.55), uikit.WithAlpha(fg, 0.35), 1, func(gtx layout.Context) layout.Dimensions {
+		return uikit.Inset{Top: 9, Bottom: 9, Left: 12, Right: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			items := []layout.FlexChild{
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					if chrome.ActionIcon == nil {
+						return layout.Dimensions{}
+					}
+					return uikit.Inset{Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return chrome.ActionIcon(gtx, uikit.IconWarning, 14, fg)
+					})
+				}),
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					return chrome.Label(gtx, message, unit.Sp(12), font.Normal, fg, 2)
+				}),
+			}
+			if actionLabel != "" && action != nil {
+				items = append(items, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return uikit.Inset{Left: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return projectActionButton(gtx, chrome, &c.bannerActionBtn, actionLabel, projectActionSecondary, 28, action)
+					})
+				}))
+			}
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, items...)
+		})
+	})
+}
+
+func (c *Component) layoutAdvancedSection(gtx layout.Context, chrome uikit.Chrome, proj Project) layout.Dimensions {
+	if c.advancedToggleBtn.Clicked(gtx) {
+		c.advancedOpen = !c.advancedOpen
+	}
+	chev := uikit.IconChevronRight
+	if c.advancedOpen {
+		chev = uikit.IconChevronDown
+	}
+	children := []layout.FlexChild{
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return c.advancedToggleBtn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return uikit.Inset{Top: 4, Bottom: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							if chrome.ActionIcon == nil {
+								return layout.Dimensions{}
+							}
+							return uikit.Inset{Right: 5}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return chrome.ActionIcon(gtx, chev, 12, chrome.Colors.OnSurfaceVariant)
+							})
+						}),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return chrome.Label(gtx, "Advanced", unit.Sp(12.5), font.Medium, chrome.Colors.OnSurfaceVariant, 1)
+						}),
+					)
+				})
+			})
+		}),
+	}
+	if c.advancedOpen {
+		hostText := "Local (This Mac)"
+		if proj.Remote {
+			hostText = proj.HostLabel + " (" + proj.AgentID + ")"
+		}
+		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return uikit.Inset{Top: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return chrome.BorderSurface(gtx, uikit.ShapeLarge, chrome.Colors.SurfaceContainer, uikit.WithAlpha(chrome.Colors.OutlineVariant, 0.85), 1, func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return uikit.Inset{Top: 10, Bottom: 10, Left: 15, Right: 15}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+									layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+										return chrome.Label(gtx, "Workspace key", unit.Sp(12), font.Medium, chrome.Colors.OnSurface, 1)
+									}),
+									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+										return monoLabel(gtx, chrome, c.workspaceKey, unit.Sp(11.5), font.Normal, chrome.Colors.OnSurfaceVariant, 1)
+									}),
+								)
+							})
+						}),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions { return cardDivider(gtx, chrome) }),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return uikit.Inset{Top: 10, Bottom: 10, Left: 15, Right: 15}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+									layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+										return chrome.Label(gtx, "Host", unit.Sp(12), font.Medium, chrome.Colors.OnSurface, 1)
+									}),
+									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+										return monoLabel(gtx, chrome, hostText, unit.Sp(11.5), font.Normal, chrome.Colors.OnSurfaceVariant, 1)
+									}),
+								)
+							})
+						}),
+					)
+				})
+			})
+		}))
+	}
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 }
 
 func (c *Component) displayError(input Input) string {
@@ -781,60 +1094,84 @@ func projectInputBox(gtx layout.Context, chrome uikit.Chrome, heightDp int, focu
 	})
 }
 
-func (c *Component) layoutFoldersCard(gtx layout.Context, chrome uikit.Chrome) layout.Dimensions {
-	return chrome.BorderSurface(gtx, uikit.ShapeLarge, chrome.Colors.SurfaceContainer, uikit.WithAlpha(chrome.Colors.OutlineVariant, 0.75), 1, func(gtx layout.Context) layout.Dimensions {
+func (c *Component) layoutFoldersCard(gtx layout.Context, chrome uikit.Chrome, proj Project, input Input) layout.Dimensions {
+	header := func(gtx layout.Context) layout.Dimensions {
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
-		rows := make([]layout.FlexChild, 0, len(c.draftFolders)*3+4)
-		rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return uikit.Inset{Top: 11, Bottom: 11, Left: 14, Right: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						return chrome.Label(gtx, "Folder paths", uikit.TextLabelMedium, font.SemiBold, chrome.Colors.OnSurface, 1)
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return badgeBox(gtx, chrome, folderCountLabel(len(c.draftFolders)), chrome.Colors.SurfaceContainerHigh, chrome.Colors.OnSurfaceVariant, 20)
-					}),
-				)
-			})
-		}))
-		rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return cardDivider(gtx, chrome)
-		}))
-		for index := range c.draftFolders {
-			index := index
-			rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				if index > 0 {
-					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions { return cardDivider(gtx, chrome) }),
+		return uikit.Inset{Bottom: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Min.X = gtx.Constraints.Max.X
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle, Spacing: layout.SpaceBetween}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return c.layoutFolderRow(gtx, chrome, index, gtx.Constraints.Max.X)
+							return chrome.Label(gtx, "Folders", unit.Sp(13.5), font.SemiBold, chrome.Colors.OnSurface, 1)
+						}),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return uikit.Inset{Left: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return badgeBox(gtx, chrome, folderCountLabel(len(c.draftFolders)), chrome.Colors.SurfaceContainerHigh, chrome.Colors.OnSurfaceVariant, 20)
+							})
 						}),
 					)
-				}
-				return c.layoutFolderRow(gtx, chrome, index, gtx.Constraints.Max.X)
-			}))
-			if c.roleMenuKey == c.draftFolders[index].Path {
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return projectActionButton(gtx, chrome, &c.addButton, "+ Add folder", projectActionSecondary, 28, func() {
+						if c.showAdd {
+							c.showAdd = false
+							c.addError = ""
+							return
+						}
+						c.showAdd = true
+						c.addError = ""
+						c.addPathEditor.SetText("")
+						c.addLabel = "Frontend"
+					})
+				}),
+			)
+		})
+	}
+	card := func(gtx layout.Context) layout.Dimensions {
+		return chrome.BorderSurface(gtx, uikit.ShapeLarge, chrome.Colors.SurfaceContainer, uikit.WithAlpha(chrome.Colors.OutlineVariant, 0.85), 1, func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Min.X = gtx.Constraints.Max.X
+			rows := make([]layout.FlexChild, 0, len(c.draftFolders)*3+2)
+			c.pendingRemoveIdx = -1
+			for index := range c.draftFolders {
+				index := index
 				rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return c.layoutRoleMenu(gtx, chrome, index)
+					if index > 0 {
+						return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions { return cardDivider(gtx, chrome) }),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return c.layoutFolderRow(gtx, chrome, proj, index, gtx.Constraints.Max.X)
+							}),
+						)
+					}
+					return c.layoutFolderRow(gtx, chrome, proj, index, gtx.Constraints.Max.X)
+				}))
+				if c.roleMenuKey == c.draftFolders[index].Path {
+					rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return c.layoutRoleMenu(gtx, chrome, index)
+					}))
+				}
+			}
+			if c.showAdd {
+				rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions { return cardDivider(gtx, chrome) }),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions { return c.layoutAddFolderForm(gtx, chrome, proj, input) }),
+					)
 				}))
 			}
-		}
-		if c.showAdd {
-			rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions { return cardDivider(gtx, chrome) }),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions { return c.layoutAddFolderForm(gtx, chrome) }),
-				)
-			}))
-		}
-		rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return cardDivider(gtx, chrome) }),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return c.layoutAddFolderRow(gtx, chrome) }),
-			)
-		}))
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
-	})
+			dims := layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
+			if c.pendingRemoveIdx >= 0 {
+				c.removeFolder(c.pendingRemoveIdx)
+				c.pendingRemoveIdx = -1
+			}
+			return dims
+		})
+	}
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		layout.Rigid(header),
+		layout.Rigid(card),
+	)
 }
 
 func cardDivider(gtx layout.Context, chrome uikit.Chrome) layout.Dimensions {
@@ -849,65 +1186,68 @@ func cardDivider(gtx layout.Context, chrome uikit.Chrome) layout.Dimensions {
 	return layout.Dimensions{Size: image.Pt(w, h)}
 }
 
-func (c *Component) layoutFolderRow(gtx layout.Context, chrome uikit.Chrome, index, width int) layout.Dimensions {
+func (c *Component) layoutFolderRow(gtx layout.Context, chrome uikit.Chrome, proj Project, index, width int) layout.Dimensions {
+	if index < 0 || index >= len(c.draftFolders) {
+		return layout.Dimensions{}
+	}
 	folder := &c.draftFolders[index]
 	widgets := c.folderWidgets(folder.Path)
 	gtx.Constraints.Min.X = width
 	gtx.Constraints.Max.X = width
-	return uikit.Inset{Top: 11, Bottom: 11, Left: 14, Right: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	title := strings.TrimSpace(folder.Label)
+	if title == "" {
+		if folder.Primary {
+			title = "Workspace"
+		} else {
+			title = "Folder"
+		}
+	}
+	missing := !folder.Available && !(proj.Remote && !proj.HostConnected)
+	return uikit.Inset{Top: 12, Bottom: 12, Left: 15, Right: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				size := gtx.Dp(34)
-				gtx.Constraints.Min = image.Pt(size, size)
-				gtx.Constraints.Max = image.Pt(size, size)
-				return chrome.BorderSurface(gtx, uikit.ShapeMedium, chrome.Colors.SurfaceContainerHigh, uikit.WithAlpha(chrome.Colors.OutlineVariant, 0.7), 1, func(gtx layout.Context) layout.Dimensions {
-					gtx.Constraints.Min = image.Pt(size, size)
-					gtx.Constraints.Max = image.Pt(size, size)
-					return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						if chrome.ActionIcon == nil {
-							return layout.Dimensions{}
-						}
-						return chrome.ActionIcon(gtx, uikit.IconFolder, 16, chrome.Colors.OnSurfaceVariant)
-					})
-				})
-			}),
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				return uikit.Inset{Left: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return uikit.Inset{Right: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return monoLabel(gtx, chrome, displayFolderPath(folder.Path), uikit.TextLabelSmall, font.Normal, chrome.Colors.OnSurface, 1)
+							tags := []layout.FlexChild{
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									return chrome.Label(gtx, title, unit.Sp(12.8), font.Medium, chrome.Colors.OnSurface, 1)
+								}),
+							}
+							if folder.Primary {
+								tags = append(tags, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									return uikit.Inset{Left: 7}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+										return badgeBox(gtx, chrome, "Primary", chrome.Colors.SurfaceContainerHigh, chrome.Colors.OnSurfaceVariant, 18)
+									})
+								}))
+							}
+							if missing {
+								tags = append(tags, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									return uikit.Inset{Left: 7}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+										return badgeBox(gtx, chrome, "Missing", chrome.Colors.ErrorContainer, chrome.Colors.OnErrorContainer, 18)
+									})
+								}))
+							}
+							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, tags...)
 						}),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return uikit.Inset{Top: 5}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-										if folder.Primary {
-											return badgeBox(gtx, chrome, "Primary", chrome.Colors.PrimaryContainer, chrome.Colors.Primary, 18)
-										}
-										return badgeBox(gtx, chrome, folder.Label, roleBadgeBackground(chrome, folder.Label), roleBadgeForeground(chrome, folder.Label), 18)
-									}),
-									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-										desc := folder.Description
-										if strings.TrimSpace(desc) == "" {
-											desc = defaultFolderDescription(folder.Label, folder.Primary)
-										}
-										return uikit.Inset{Left: 7}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-											return chrome.Label(gtx, desc, unit.Sp(11), font.Normal, chrome.Colors.OnSurfaceVariant, 1)
-										})
-									}),
-									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-										state := " · unavailable"
-										color := chrome.Colors.OnErrorContainer
-										if folder.Available {
-											state = " · available"
-											color = chrome.Colors.OnSurfaceVariant
-										}
-										return chrome.Label(gtx, state, unit.Sp(11), font.Normal, color, 1)
-									}),
-								)
+							return uikit.Inset{Top: 3}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return monoLabel(gtx, chrome, displayFolderPath(folder.Path), unit.Sp(11.5), font.Normal, chrome.Colors.OnSurfaceVariant, 1)
 							})
 						}),
 					)
+				})
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				if widgets.accessButton.Clicked(gtx) {
+					c.toggleFolderAccess(index)
+				}
+				label := "Read & write"
+				if normalizeFolderAccessUI(folder.Access) == "read_only" {
+					label = "Read only"
+				}
+				return uikit.Inset{Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return projectSmallSelectButton(gtx, chrome, widgets.accessButton, label, "Toggle folder read/write permission", 112)
 				})
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -918,18 +1258,25 @@ func (c *Component) layoutFolderRow(gtx layout.Context, chrome uikit.Chrome, ind
 						c.roleMenuKey = folder.Path
 					}
 				}
-				label := strings.TrimSpace(folder.Label)
-				if label == "" {
-					label = "Folder"
-				}
-				return projectSmallSelectButton(gtx, chrome, widgets.roleButton, label, "Change folder role")
+				return projectSmallSelectButton(gtx, chrome, widgets.roleButton, title, "Change folder role", 98)
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				if folder.Primary {
-					return layout.Dimensions{}
+					return uikit.Inset{Left: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						size := gtx.Dp(28)
+						gtx.Constraints.Min = image.Pt(size, size)
+						gtx.Constraints.Max = image.Pt(size, size)
+						semantic.DescriptionOp("Primary folder cannot be removed").Add(gtx.Ops)
+						return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							if chrome.ActionIcon == nil {
+								return layout.Dimensions{}
+							}
+							return chrome.ActionIcon(gtx, uikit.IconLock, 13, chrome.Colors.Outline)
+						})
+					})
 				}
 				if widgets.removeButton.Clicked(gtx) {
-					c.removeFolder(index)
+					c.pendingRemoveIdx = index
 				}
 				return uikit.Inset{Left: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					return projectIconButton(gtx, chrome, widgets.removeButton, uikit.IconTrash, "Remove folder")
@@ -984,23 +1331,63 @@ func (c *Component) layoutRoleMenu(gtx layout.Context, chrome uikit.Chrome, inde
 	})
 }
 
-func (c *Component) layoutAddFolderForm(gtx layout.Context, chrome uikit.Chrome) layout.Dimensions {
+func (c *Component) layoutAddFolderForm(gtx layout.Context, chrome uikit.Chrome, proj Project, input Input) layout.Dimensions {
 	gtx.Constraints.Min.X = gtx.Constraints.Max.X
-	return uikit.Inset{Top: 10, Bottom: 10, Left: 14, Right: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	canBrowseRemote := proj.Remote && proj.HostConnected && input.OnBrowseRemote != nil
+	hasError := strings.TrimSpace(c.addError) != ""
+	paint.FillShape(gtx.Ops, chrome.Colors.SurfaceContainerLow, clip.Rect{Max: gtx.Constraints.Max}.Op())
+	return uikit.Inset{Top: 12, Bottom: 12, Left: 15, Right: 15}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return chrome.Label(gtx, "Folder path", unit.Sp(11), font.Medium, chrome.Colors.OnSurfaceVariant, 1)
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return uikit.Inset{Top: 5}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return projectInputBox(gtx, chrome, 34, true, func(gtx layout.Context) layout.Dimensions {
-						ed := material.Editor(chrome.Material, &c.addPathEditor, "/absolute/path/to/folder")
-						ed.TextSize = uikit.TextLabelMedium
-						ed.Color = chrome.Colors.OnSurface
-						ed.HintColor = chrome.Colors.OnSurfaceVariant
-						ed.SelectionColor = chrome.Colors.PrimaryContainer
-						return ed.Layout(gtx)
-					})
+					items := []layout.FlexChild{
+						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+							border := uikit.WithAlpha(chrome.Colors.OutlineVariant, 0.9)
+							if hasError {
+								border = chrome.Colors.OnErrorContainer
+							}
+							height := gtx.Dp(32)
+							return chrome.BorderSurface(gtx, uikit.ShapeMedium, chrome.Colors.Surface, border, 1, func(gtx layout.Context) layout.Dimensions {
+								gtx.Constraints.Min.Y = height
+								gtx.Constraints.Max.Y = height
+								return uikit.Inset{Top: 6, Bottom: 6, Left: 10, Right: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+									return centerVertical(gtx, func(gtx layout.Context) layout.Dimensions {
+										ed := material.Editor(chrome.Material, &c.addPathEditor, "/absolute/path/to/folder")
+										ed.TextSize = unit.Sp(12)
+										ed.Color = chrome.Colors.OnSurface
+										ed.HintColor = chrome.Colors.OnSurfaceVariant
+										ed.SelectionColor = chrome.Colors.PrimaryContainer
+										return ed.Layout(gtx)
+									})
+								})
+							})
+						}),
+					}
+					if canBrowseRemote {
+						items = append(items, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return uikit.Inset{Left: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return projectActionButton(gtx, chrome, &c.browseRemoteBtn, "Browse…", projectActionSecondary, 32, func() {
+									input.OnBrowseRemote(proj.AgentID, func(selected string) {
+										c.remotePickMu.Lock()
+										c.remotePickPending = selected
+										c.remotePickMu.Unlock()
+									})
+								})
+							})
+						}))
+					}
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, items...)
+				})
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				if !hasError {
+					return layout.Dimensions{}
+				}
+				return uikit.Inset{Top: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return chrome.Label(gtx, c.addError, unit.Sp(11.5), font.Normal, chrome.Colors.OnErrorContainer, 2)
 				})
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -1021,7 +1408,7 @@ func (c *Component) layoutAddFolderForm(gtx layout.Context, chrome uikit.Chrome)
 						active := strings.EqualFold(c.addLabel, label)
 						labels = append(labels, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							return uikit.Inset{Left: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								bg := chrome.Colors.SurfaceContainerLow
+								bg := chrome.Colors.SurfaceContainer
 								fg := chrome.Colors.OnSurfaceVariant
 								if active {
 									bg = chrome.Colors.PrimaryContainer
@@ -1041,14 +1428,6 @@ func (c *Component) layoutAddFolderForm(gtx layout.Context, chrome uikit.Chrome)
 						}))
 					}
 					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, labels...)
-				})
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				if strings.TrimSpace(c.addError) == "" {
-					return layout.Dimensions{}
-				}
-				return uikit.Inset{Top: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return chrome.Label(gtx, c.addError, unit.Sp(11), font.Normal, chrome.Colors.OnErrorContainer, 2)
 				})
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -1198,7 +1577,7 @@ func (c *Component) layoutInfoCard(gtx layout.Context, chrome uikit.Chrome) layo
 				}),
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 					return uikit.Inset{Left: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return chrome.Label(gtx, "One project, multiple folders. The primary folder is sent as the session working directory. Additional folders are shared with agents that support extra directories; if the primary folder is missing, new sessions stay blocked until it is available again.", uikit.TextLabelSmall, font.Normal, chrome.Colors.OnSurfaceVariant, 4)
+						return chrome.Label(gtx, "One project, multiple folders. Newly added folders default to Read only so agents can inspect frontend and backend code safely without risking unintended edits. Read only blocks edit tools; bash commands remain governed by sandbox and permission rules. Changes apply to new sessions.", uikit.TextLabelSmall, font.Normal, chrome.Colors.OnSurfaceVariant, 4)
 					})
 				}),
 			)
@@ -1209,44 +1588,109 @@ func (c *Component) layoutInfoCard(gtx layout.Context, chrome uikit.Chrome) layo
 func (c *Component) layoutFooter(gtx layout.Context, chrome uikit.Chrome, input Input) layout.Dimensions {
 	h := max(1, gtx.Dp(1))
 	gtx.Constraints.Min.X = gtx.Constraints.Max.X
-	border := layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			gtx.Constraints.Min.X = gtx.Constraints.Max.X
-			paint.FillShape(gtx.Ops, uikit.WithAlpha(chrome.Colors.OutlineVariant, 0.7), clip.Rect{Max: image.Pt(gtx.Constraints.Max.X, h)}.Op())
-			return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, h)}
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return uikit.Inset{Top: 10, Bottom: 10, Left: 22, Right: 18}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						return chrome.Label(gtx, "Changes apply to new sessions. Existing sessions keep their original folder context.", unit.Sp(11), font.Normal, chrome.Colors.OnSurfaceVariant, 1)
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return projectActionButton(gtx, chrome, &c.cancelButton, "Cancel", projectActionGhost, 28, func() {
-							c.localError = ""
-							c.Reset()
-							call(input.OnClose)
+	bars := make([]layout.FlexChild, 0, 4)
+	if c.pendingSwitchID != "" {
+		targetID := c.pendingSwitchID
+		activeProj, _ := findProject(input.Projects, c.activeProjectID)
+		bars = append(bars, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					gtx.Constraints.Min.X = gtx.Constraints.Max.X
+					paint.FillShape(gtx.Ops, uikit.WithAlpha(chrome.Colors.OutlineVariant, 0.7), clip.Rect{Max: image.Pt(gtx.Constraints.Max.X, h)}.Op())
+					return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, h)}
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					paint.FillShape(gtx.Ops, uikit.WithAlpha(chrome.Colors.WarningContainer, 0.7), clip.Rect{Max: image.Pt(gtx.Constraints.Max.X, gtx.Dp(46))}.Op())
+					return uikit.Inset{Top: 9, Bottom: 9, Left: 32, Right: 20}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+								return chrome.Label(gtx, "Unsaved changes in '"+activeProj.Name+"'.", unit.Sp(12), font.Medium, chrome.Colors.OnWarningContainer, 1)
+							}),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return projectActionButton(gtx, chrome, &c.guardStayBtn, "Stay", projectActionSecondary, 28, func() {
+									c.pendingSwitchID = ""
+								})
+							}),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return uikit.Inset{Left: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+									return projectActionButton(gtx, chrome, &c.guardDiscardBtn, "Discard & switch", projectActionPrimary, 28, func() {
+										c.pendingSwitchID = ""
+										c.dirty = false
+										if input.OnSelectProject != nil {
+											input.OnSelectProject(targetID)
+										}
+									})
+								})
+							}),
+						)
+					})
+				}),
+			)
+		}))
+	}
+	if c.undoFolder != nil {
+		undo := *c.undoFolder
+		bars = append(bars, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					gtx.Constraints.Min.X = gtx.Constraints.Max.X
+					paint.FillShape(gtx.Ops, uikit.WithAlpha(chrome.Colors.OutlineVariant, 0.7), clip.Rect{Max: image.Pt(gtx.Constraints.Max.X, h)}.Op())
+					return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, h)}
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					paint.FillShape(gtx.Ops, chrome.Colors.SurfaceContainer, clip.Rect{Max: image.Pt(gtx.Constraints.Max.X, gtx.Dp(46))}.Op())
+					return uikit.Inset{Top: 9, Bottom: 9, Left: 32, Right: 20}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+								return chrome.Label(gtx, "Removed "+undo.Label+" ("+displayFolderPath(undo.Path)+")", unit.Sp(12), font.Normal, chrome.Colors.OnSurface, 1)
+							}),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return projectActionButton(gtx, chrome, &c.undoButton, "Undo", projectActionSecondary, 28, func() {
+									c.restoreRemovedFolder()
+								})
+							}),
+						)
+					})
+				}),
+			)
+		}))
+	}
+	bars = append(bars, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+		gtx.Constraints.Min.X = gtx.Constraints.Max.X
+		paint.FillShape(gtx.Ops, uikit.WithAlpha(chrome.Colors.OutlineVariant, 0.7), clip.Rect{Max: image.Pt(gtx.Constraints.Max.X, h)}.Op())
+		return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, h)}
+	}))
+	bars = append(bars, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+		return uikit.Inset{Top: 10, Bottom: 10, Left: 32, Right: 20}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					return chrome.Label(gtx, "Changes apply to new sessions.", unit.Sp(11.5), font.Normal, chrome.Colors.OnSurfaceVariant, 1)
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return projectActionButton(gtx, chrome, &c.cancelButton, "Cancel", projectActionGhost, 28, func() {
+						c.localError = ""
+						c.Reset()
+						call(input.OnClose)
+					})
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return uikit.Inset{Left: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return projectActionButton(gtx, chrome, &c.saveButton, "Save", projectActionSecondary, 28, func() {
+							c.submit(input, false)
 						})
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return uikit.Inset{Left: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return projectActionButton(gtx, chrome, &c.saveButton, "Save", projectActionSecondary, 28, func() {
-								c.submit(input, false)
-							})
+					})
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return uikit.Inset{Left: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return projectActionButton(gtx, chrome, &c.applyButton, "Save & Apply", projectActionPrimary, 28, func() {
+							c.submit(input, true)
 						})
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return uikit.Inset{Left: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return projectActionButton(gtx, chrome, &c.applyButton, "Save & Apply", projectActionPrimary, 28, func() {
-								c.submit(input, true)
-							})
-						})
-					}),
-				)
-			})
-		}),
-	)
-	return border
+					})
+				}),
+			)
+		})
+	}))
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, bars...)
 }
 
 func (c *Component) submit(input Input, apply bool) {
@@ -1289,6 +1733,7 @@ func (c *Component) addFolderFromInput() {
 		Label:       label,
 		Description: defaultFolderDescription(label, false),
 		Primary:     false,
+		Access:      "read_only",
 		Available:   true,
 	})
 	c.addError = ""
@@ -1298,13 +1743,49 @@ func (c *Component) addFolderFromInput() {
 	c.refreshDirty()
 }
 
+func normalizeFolderAccessUI(raw string) string {
+	if strings.EqualFold(strings.TrimSpace(raw), "read_only") {
+		return "read_only"
+	}
+	return "read_write"
+}
+
+func (c *Component) toggleFolderAccess(index int) {
+	if index < 0 || index >= len(c.draftFolders) {
+		return
+	}
+	if normalizeFolderAccessUI(c.draftFolders[index].Access) == "read_only" {
+		c.draftFolders[index].Access = "read_write"
+	} else {
+		c.draftFolders[index].Access = "read_only"
+	}
+	c.refreshDirty()
+}
+
 func (c *Component) removeFolder(index int) {
 	if index < 0 || index >= len(c.draftFolders) || c.draftFolders[index].Primary {
 		return
 	}
+	removed := c.draftFolders[index]
+	c.undoFolder = &removed
+	c.undoIndex = index
 	c.draftFolders = append(c.draftFolders[:index], c.draftFolders[index+1:]...)
 	c.roleMenuKey = ""
 	c.pruneWidgetMaps()
+	c.refreshDirty()
+}
+
+func (c *Component) restoreRemovedFolder() {
+	if c.undoFolder == nil {
+		return
+	}
+	idx := min(max(0, c.undoIndex), len(c.draftFolders))
+	restored := *c.undoFolder
+	c.draftFolders = append(c.draftFolders, Folder{})
+	copy(c.draftFolders[idx+1:], c.draftFolders[idx:])
+	c.draftFolders[idx] = restored
+	c.undoFolder = nil
+	c.undoIndex = 0
 	c.refreshDirty()
 }
 
@@ -1578,16 +2059,16 @@ func boolInt(value bool) int {
 	return 0
 }
 
-func projectSmallSelectButton(gtx layout.Context, chrome uikit.Chrome, btn *widget.Clickable, label, description string) layout.Dimensions {
-	h := gtx.Dp(28)
+func projectSmallSelectButton(gtx layout.Context, chrome uikit.Chrome, btn *widget.Clickable, label, description string, widthDp int) layout.Dimensions {
+	h := gtx.Dp(30)
 	gtx.Constraints.Min.Y = h
-	w := gtx.Dp(104)
+	w := gtx.Dp(unit.Dp(widthDp))
 	gtx.Constraints.Min.X = w
 	gtx.Constraints.Max.X = w
-	bg := chrome.Colors.SurfaceContainerHigh
+	bg := chrome.Colors.SurfaceContainerLow
 	fg := chrome.Colors.OnSurface
 	if btn.Hovered() {
-		bg = chrome.Colors.SurfaceContainerHighest
+		bg = chrome.Colors.SurfaceContainerHigh
 	}
 	semantic.Button.Add(gtx.Ops)
 	semantic.DescriptionOp(description).Add(gtx.Ops)

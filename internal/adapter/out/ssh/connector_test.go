@@ -209,7 +209,7 @@ func TestConnectorTestConnectStreamAndTerminal(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	terminal, err := client.OpenTerminal(context.Background(), 100, 30)
+	terminal, err := client.OpenTerminal(context.Background(), 100, 30, "")
 	if err != nil {
 		t.Fatalf("OpenTerminal: %v", err)
 	}

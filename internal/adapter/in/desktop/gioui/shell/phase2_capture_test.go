@@ -33,9 +33,9 @@ func phase2CaptureSnapshot() controller.Snapshot {
 			Projects: []desktopstate.ProjectState{{
 				ID: "workspace-design-review", Name: "design-review", WorkspaceKey: "workspace-7f9c2a",
 				Folders: []desktopstate.ProjectFolder{
-					{Path: "/workspaces/design-review", Primary: true, Label: "Workspace", Description: "ACP cwd · project root", Available: true},
-					{Path: "/workspaces/design-review/frontend", Label: "Frontend", Description: "Web client", Available: true},
-					{Path: "/workspaces/design-review/backend", Label: "Backend", Description: "API service", Available: true},
+					{Path: "/workspaces/design-review", Primary: true, Label: "Workspace", Description: "ACP cwd · project root", Access: "read_write", Available: true},
+					{Path: "/workspaces/design-review/frontend", Label: "Frontend", Description: "Web client", Access: "read_write", Available: true},
+					{Path: "/workspaces/design-review/backend", Label: "Backend", Description: "API service", Access: "read_only", Available: true},
 				},
 			}},
 			Sessions: []desktopstate.SessionState{{
@@ -318,5 +318,85 @@ func TestPhase2Capture(t *testing.T) {
 	capture("m4-remote-empty-mocha", "mocha", false, func(view *Shell, snapshot *controller.Snapshot) {
 		snapshot.SSHConnections = nil
 		view.openSSHConnect()
+	})
+	setupRemoteSidebar := func(view *Shell, snapshot *controller.Snapshot) {
+		snapshot.SSHConnections[1].State = "failed"
+		snapshot.SSHConnections[1].Error = "Host key mismatch"
+		snapshot.State.Projects = append(snapshot.State.Projects, desktopstate.ProjectState{
+			ID: "ssh:staging:workspace:/srv/app/design-review", Name: "design-review",
+			DefaultAgentID: "ssh:staging", AgentIDs: []string{"ssh:staging"},
+			Folders: []desktopstate.ProjectFolder{
+				{Path: "/srv/app/design-review", Primary: true, Label: "Workspace", Access: "read_write", Available: true},
+			},
+		})
+		snapshot.State.Sessions = append(snapshot.State.Sessions,
+			desktopstate.SessionState{
+				ID: "remote-s1", ProjectID: "ssh:staging:workspace:/srv/app/design-review", AgentID: "ssh:staging",
+				Title: "Fix nginx proxy timeout", Workspace: "/srv/app/design-review", WorkspaceName: "design-review",
+				Status: desktopstate.TaskCompleted, LastActivityAt: time.Unix(500, 0),
+			},
+			desktopstate.SessionState{
+				ID: "remote-s2", ProjectID: "ssh:staging:workspace:/srv/app/design-review", AgentID: "ssh:staging",
+				Title: "Audit API rate limits", Workspace: "/srv/app/design-review", WorkspaceName: "design-review",
+				Status: desktopstate.TaskCompleted, LastActivityAt: time.Unix(480, 0),
+			},
+		)
+		snapshot.State.ActiveProjectID = "ssh:staging:workspace:/srv/app/design-review"
+		snapshot.State.ActiveSessionID = "remote-s1"
+		snapshot.State.ActiveAgentID = "ssh:staging"
+		snapshot.Revision++
+		view.shellHostFilter = "ssh:staging"
+	}
+	capture("m7-sidebar-remote-mocha", "mocha", false, setupRemoteSidebar)
+	capture("m7-sidebar-host-switcher-mocha", "mocha", false, func(view *Shell, snapshot *controller.Snapshot) {
+		setupRemoteSidebar(view, snapshot)
+		view.shellHostMenuOpen = true
+	})
+	capture("m7-sidebar-remote-picker-mocha", "mocha", false, func(view *Shell, snapshot *controller.Snapshot) {
+		setupRemoteSidebar(view, snapshot)
+		view.remotePickerMu.Lock()
+		view.remotePickerOpen = true
+		view.remotePickerAgentID = "ssh:staging"
+		view.remotePickerHostLabel = "staging-frontend"
+		view.remotePickerPath = "/srv/app"
+		view.remotePickerParent = "/srv"
+		view.remotePickerEntries = []controller.RemoteDirEntry{
+			{Name: "design-review", Path: "/srv/app/design-review", IsGit: true},
+			{Name: "billing-api", Path: "/srv/app/billing-api", IsGit: true},
+			{Name: "infra-scripts", Path: "/srv/app/infra-scripts", IsGit: false},
+		}
+		view.remotePickerSelected = "/srv/app/billing-api"
+		view.remotePickerMu.Unlock()
+	})
+	capture("m7-sidebar-remote-latte", "latte", false, setupRemoteSidebar)
+	capture("m7-sidebar-search-mocha", "mocha", false, func(view *Shell, snapshot *controller.Snapshot) {
+		setupRemoteSidebar(view, snapshot)
+		view.sidebarData.SearchEditor().SetText("e")
+		view.sidebarData.FocusSearch(layout.Context{
+			Ops:         &op.Ops{},
+			Constraints: layout.Exact(image.Pt(1600, 1000)),
+			Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+		})
+	})
+	capture("m7-sidebar-error-mocha", "mocha", false, func(view *Shell, snapshot *controller.Snapshot) {
+		setupRemoteSidebar(view, snapshot)
+		snapshot.SSHConnections[0].State = "failed"
+		snapshot.SSHConnections[0].Error = "Host key mismatch"
+		snapshot.Revision++
+	})
+	capture("m1-project-settings-disconnected-mocha", "mocha", false, func(view *Shell, snapshot *controller.Snapshot) {
+		setupRemoteSidebar(view, snapshot)
+		snapshot.SSHConnections[0].State = "disconnected"
+		snapshot.Revision++
+		view.openProjectSettings("ssh:staging:workspace:/srv/app/design-review")
+		view.projectSettingsComponent.Sync(view.projectSettingsInput(*snapshot))
+	})
+	capture("m1-project-settings-missing-mocha", "mocha", false, func(view *Shell, snapshot *controller.Snapshot) {
+		snapshot.State.Projects[0].Folders[2].Available = false
+		snapshot.Revision++
+		view.openProjectSettings("workspace-design-review")
+	})
+	capture("m1-project-settings-latte", "latte", false, func(view *Shell, snapshot *controller.Snapshot) {
+		view.openProjectSettings("workspace-design-review")
 	})
 }

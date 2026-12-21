@@ -49,4 +49,9 @@ const (
 	IconMinimize     Icon = "minimize"
 	IconHome         Icon = "home"
 	IconClock        Icon = "clock"
+	IconServer       Icon = "server"
+	IconFolderOpen   Icon = "folder-open"
+	IconFolderPlus   Icon = "folder-plus"
+	IconLock         Icon = "lock"
+	IconSliders      Icon = "sliders"
 )

@@ -157,6 +157,8 @@ func Run(ctx context.Context, mcpIntegrations application.MCPIntegrations, prefe
 		ConnectSSH:                 ctrl.ConnectSSH,
 		DisconnectSSH:              ctrl.DisconnectSSH,
 		OpenSSHRemoteSession:       ctrl.OpenSSHRemoteSession,
+		ListRemoteDirectories:      ctrl.ListRemoteDirectories,
+		AddRemoteProject:           ctrl.AddRemoteProject,
 	})
 	view.SetWindowChromeStyle(windowChrome)
 	window.SetExternalDropPolicy(func(pos f32.Point, mimes []string) string {

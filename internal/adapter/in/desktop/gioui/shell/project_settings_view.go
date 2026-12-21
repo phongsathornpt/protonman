@@ -8,8 +8,10 @@ import (
 	"gioui.org/layout"
 
 	projectsettingscomponent "github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/component/projectsettings"
+	settingscomponent "github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/component/settings"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/controller"
 	"github.com/phongsathornpt/protonman/internal/app"
+	"github.com/phongsathornpt/protonman/internal/core/sshconnection"
 )
 
 func (s *Shell) openProjectSettings(projectID string) {
@@ -46,6 +48,26 @@ func (s *Shell) closeProjectSettings() {
 	s.focusComposerPending = true
 }
 
+func (s *Shell) projectHostMeta(snapshot controller.Snapshot, defaultAgentID string) (agentID, label string, remote, connected bool) {
+	trimmed := strings.TrimSpace(defaultAgentID)
+	if !strings.HasPrefix(trimmed, "ssh:") {
+		return controller.ProtonmanAgentID, "Local", false, true
+	}
+	connID := strings.TrimPrefix(trimmed, "ssh:")
+	label = connID
+	for _, conn := range snapshot.SSHConnections {
+		if strings.TrimSpace(conn.Profile.ID) == connID {
+			if name := strings.TrimSpace(conn.Profile.Name); name != "" {
+				label = name
+			} else if host := strings.TrimSpace(conn.Profile.Host); host != "" {
+				label = host
+			}
+			return trimmed, label, true, conn.State == string(sshconnection.StateConnected)
+		}
+	}
+	return trimmed, label, true, false
+}
+
 func (s *Shell) projectSettingsInput(snapshot controller.Snapshot) projectsettingscomponent.Input {
 	activeID := strings.TrimSpace(s.projectSettingsProjectID)
 	if activeID == "" {
@@ -60,6 +82,7 @@ func (s *Shell) projectSettingsInput(snapshot controller.Snapshot) projectsettin
 				Label:       folder.Label,
 				Description: folder.Description,
 				Primary:     folder.Primary,
+				Access:      folder.Access,
 				Available:   folder.Available,
 			})
 		}
@@ -67,11 +90,24 @@ func (s *Shell) projectSettingsInput(snapshot controller.Snapshot) projectsettin
 		if workspaceKey == "" {
 			workspaceKey = project.ID
 		}
+		agentID, hostLabel, remote, hostConnected := s.projectHostMeta(snapshot, project.DefaultAgentID)
+		if !remote {
+			for _, id := range project.AgentIDs {
+				if strings.HasPrefix(strings.TrimSpace(id), "ssh:") {
+					agentID, hostLabel, remote, hostConnected = s.projectHostMeta(snapshot, id)
+					break
+				}
+			}
+		}
 		projects = append(projects, projectsettingscomponent.Project{
-			ID:           project.ID,
-			WorkspaceKey: workspaceKey,
-			Name:         project.Name,
-			Folders:      folders,
+			ID:            project.ID,
+			WorkspaceKey:  workspaceKey,
+			Name:          project.Name,
+			AgentID:       agentID,
+			HostLabel:     hostLabel,
+			Remote:        remote,
+			HostConnected: hostConnected,
+			Folders:       folders,
 		})
 	}
 	return projectsettingscomponent.Input{
@@ -87,6 +123,22 @@ func (s *Shell) projectSettingsInput(snapshot controller.Snapshot) projectsettin
 		},
 		OnBack:  s.closeProjectSettings,
 		OnClose: s.closeProjectSettings,
+		OnOpenRemoteSettings: func() {
+			s.closeProjectSettings()
+			s.openSSHConnect()
+		},
+		OnOpenPermissions: func() {
+			s.closeProjectSettings()
+			s.openSettingsModalAt(settingscomponent.PermissionsTab)
+		},
+		OnBrowseRemote: func(agentID string, onSelect func(string)) {
+			for _, host := range sidebarHosts(snapshot) {
+				if host.agentID == agentID && host.remote && host.state == "online" {
+					s.openRemoteFolderPickerWithCallback(host, "Select folder", onSelect)
+					return
+				}
+			}
+		},
 		OnSave: func(draft projectsettingscomponent.Draft, apply bool) error {
 			settings := app.ProjectWorkspaceSettings{
 				WorkspaceKey: draft.WorkspaceKey,
@@ -98,6 +150,7 @@ func (s *Shell) projectSettingsInput(snapshot controller.Snapshot) projectsettin
 					Label:       folder.Label,
 					Description: folder.Description,
 					Primary:     folder.Primary,
+					Access:      folder.Access,
 				})
 			}
 			if err := s.bind.SaveProjectSettings(settings); err != nil {

@@ -22,7 +22,7 @@ func (s *Server) advertisedSessionCapabilities() SessionCapabilities {
 		Delete: &struct{}{},
 		Close:  &struct{}{},
 	}
-	if feature, ok := stableFeature("session/additional_directories"); ok && feature.Advertised && s.sessionRegistryFactory != nil {
+	if feature, ok := stableFeature("session/additional_directories"); ok && feature.Advertised && (s.sessionRegistryAccessFactory != nil || s.sessionRegistryFactory != nil) {
 		capabilities.AdditionalDirectories = &struct{}{}
 	}
 	if feature, ok := stableFeature("session/set_title"); ok && feature.Advertised {
@@ -92,6 +92,10 @@ func (s *Server) dispatch(ctx context.Context, request RPCRequest, output io.Wri
 		if err != nil {
 			return nil, nil, invalidParams(fmt.Errorf("session/new workspace roots: %w", err))
 		}
+		folders, err := parseAuthorizedFolders(cwd, directories, params.Meta)
+		if err != nil {
+			return nil, nil, invalidParams(fmt.Errorf("session/new folder permissions: %w", err))
+		}
 		if err := validateMCPServerConfigs(params.MCPServers); err != nil {
 			return nil, nil, invalidParams(fmt.Errorf("session/new MCP servers: %w", err))
 		}
@@ -103,13 +107,14 @@ func (s *Server) dispatch(ctx context.Context, request RPCRequest, output io.Wri
 			return nil, nil, err
 		}
 		sessionID := session.NewID(cwd)
-		sess, err := s.newSession(ctx, sessionID, cwd, directories, params.MCPServers)
+		sess, err := s.newSessionWithFolders(ctx, sessionID, cwd, directories, folders, params.MCPServers)
 		if err != nil {
 			return nil, nil, err
 		}
 		s.mu.Lock()
 		s.sessions[sessionID] = sess
 		s.sessionDirectories[sessionID] = cloneDirectories(directories)
+		s.sessionFolders[sessionID] = cloneAuthorizedFolders(folders)
 		s.touchSessionLocked(sessionID)
 		s.mu.Unlock()
 		s.evictIdleSessions(ctx, sessionID)
@@ -151,6 +156,10 @@ func (s *Server) dispatch(ctx context.Context, request RPCRequest, output io.Wri
 		if err != nil {
 			return nil, nil, invalidParams(fmt.Errorf("session/load workspace roots: %w", err))
 		}
+		folders, err := parseAuthorizedFolders(cwd, directories, params.Meta)
+		if err != nil {
+			return nil, nil, invalidParams(fmt.Errorf("session/load folder permissions: %w", err))
+		}
 		if err := validateMCPServerConfigs(params.MCPServers); err != nil {
 			return nil, nil, invalidParams(fmt.Errorf("session/load MCP servers: %w", err))
 		}
@@ -162,7 +171,7 @@ func (s *Server) dispatch(ctx context.Context, request RPCRequest, output io.Wri
 			return nil, nil, err
 		}
 		loadStart := time.Now()
-		sess, timings, err := s.loadSession(ctx, params.SessionID, cwd, directories, params.MCPServers)
+		sess, timings, err := s.loadSessionWithFolders(ctx, params.SessionID, cwd, directories, folders, params.MCPServers)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -216,6 +225,10 @@ func (s *Server) dispatch(ctx context.Context, request RPCRequest, output io.Wri
 		if err != nil {
 			return nil, nil, invalidParams(fmt.Errorf("session/resume workspace roots: %w", err))
 		}
+		folders, err := parseAuthorizedFolders(cwd, directories, params.Meta)
+		if err != nil {
+			return nil, nil, invalidParams(fmt.Errorf("session/resume folder permissions: %w", err))
+		}
 		if err := validateMCPServerConfigs(params.MCPServers); err != nil {
 			return nil, nil, invalidParams(fmt.Errorf("session/resume MCP servers: %w", err))
 		}
@@ -226,7 +239,7 @@ func (s *Server) dispatch(ctx context.Context, request RPCRequest, output io.Wri
 		if err != nil {
 			return nil, nil, err
 		}
-		sess, err := s.loadOrCreateSession(ctx, params.SessionID, cwd, directories, params.MCPServers)
+		sess, _, err := s.loadSessionWithFolders(ctx, params.SessionID, cwd, directories, folders, params.MCPServers)
 		if err != nil {
 			return nil, nil, err
 		}

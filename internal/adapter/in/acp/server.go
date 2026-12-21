@@ -25,6 +25,7 @@ var ErrMethodNotSupported = errors.New("method is not supported")
 type Option func(*Server)
 type RunnerFactory func(*toolcall.Service) (app.Conversation, error)
 type SessionRegistryFactory func(sessionID string, cwd string, additionalDirectories []string) (tool.Registry, error)
+type SessionRegistryAccessFactory func(sessionID string, cwd string, folders []AuthorizedFolder) (tool.Registry, error)
 type MCPRegistryConfigurer func(ctx context.Context, cwd string, registry tool.Registry, servers []MCPServerConfig) (io.Closer, error)
 
 func WithSessions(sessions *app.Sessions) Option {
@@ -40,25 +41,31 @@ func WithRunnerFactory(factory RunnerFactory) Option {
 func WithSessionRegistryFactory(factory SessionRegistryFactory) Option {
 	return func(s *Server) { s.sessionRegistryFactory = factory }
 }
+func WithSessionRegistryAccessFactory(factory SessionRegistryAccessFactory) Option {
+	return func(s *Server) { s.sessionRegistryAccessFactory = factory }
+}
 func WithMCPRegistryConfigurer(configurer MCPRegistryConfigurer) Option {
 	return func(s *Server) { s.mcpRegistryConfigurer = configurer }
 }
 
 type Server struct {
-	service                *toolcall.Service
-	registry               tool.Registry
-	runnerFactory          RunnerFactory
-	sessionRegistryFactory SessionRegistryFactory
-	mcpRegistryConfigurer  MCPRegistryConfigurer
-	sessionService         *app.Sessions
-	memories               *app.Memories
-	agents                 app.Agents
-	skillRegistry          *skill.Registry
-	skillSaver             SkillSaver
-	mu                     sync.Mutex
-	writeMu                sync.Mutex
-	sessions               map[string]*Session
-	sessionDirectories     map[string][]string
+	service                      *toolcall.Service
+	registry                     tool.Registry
+	runnerFactory                RunnerFactory
+	sessionRegistryFactory       SessionRegistryFactory
+	sessionRegistryAccessFactory SessionRegistryAccessFactory
+	mcpRegistryConfigurer        MCPRegistryConfigurer
+	sessionService               *app.Sessions
+	memories                     *app.Memories
+	agents                       app.Agents
+	projectSettings              app.ProjectSettings
+	skillRegistry                *skill.Registry
+	skillSaver                   SkillSaver
+	mu                           sync.Mutex
+	writeMu                      sync.Mutex
+	sessions                     map[string]*Session
+	sessionDirectories           map[string][]string
+	sessionFolders               map[string][]AuthorizedFolder
 	// sessionOrder tracks resident sessions LRU→MRU for bounded residency:
 	// each resident session holds its full message history in memory, and
 	// clients may touch hundreds of sessions.
@@ -134,6 +141,7 @@ func New(service *toolcall.Service, registry tool.Registry, runner app.Conversat
 		registry:           registry,
 		sessions:           make(map[string]*Session),
 		sessionDirectories: make(map[string][]string),
+		sessionFolders:     make(map[string][]AuthorizedFolder),
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -366,6 +374,9 @@ func (s *Server) route(ctx context.Context, request RPCRequest, output io.Writer
 		return result, nil, err
 	}
 	if result, handled, err := s.dispatchPermissions(ctx, request); handled {
+		return result, nil, err
+	}
+	if result, handled, err := s.dispatchProjects(ctx, request); handled {
 		return result, nil, err
 	}
 	return s.dispatch(ctx, request, output)

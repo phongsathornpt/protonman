@@ -145,8 +145,16 @@ func (s *Shell) layoutConnectionPill(gtx layout.Context, snapshot controller.Sna
 	label := connectionStatusLabel(snapshot.Status)
 	description := strings.TrimSpace(snapshot.Status)
 	if connectionID, ok := activeRemoteConnection(snapshot); ok {
-		label = "Remote session"
-		description = "Remote session · " + connectionID
+		label = connectionID
+		for _, conn := range snapshot.SSHConnections {
+			if strings.TrimSpace(conn.Profile.ID) == connectionID {
+				if name := strings.TrimSpace(conn.Profile.Name); name != "" {
+					label = name
+				}
+				break
+			}
+		}
+		description = "Remote session · " + label
 		if s.remoteConnectionOnline(snapshot, connectionID) {
 			dotColor = s.theme.Colors.OnSuccessContainer
 			textColor = s.theme.Colors.OnSurfaceVariant

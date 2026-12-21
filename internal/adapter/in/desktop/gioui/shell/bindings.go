@@ -72,6 +72,8 @@ type Bindings struct {
 	ConnectSSH                 func(id, password, passphrase string) error
 	DisconnectSSH              func(id string) error
 	OpenSSHRemoteSession       func(id string) error
+	ListRemoteDirectories      func(agentID, path string) (controller.RemoteDirList, error)
+	AddRemoteProject           func(agentID, remotePath, name string) error
 	BrowsePrivateKey           func() (string, error)
 }
 
@@ -237,6 +239,12 @@ func (b Bindings) withDefaults() Bindings {
 	}
 	if b.OpenSSHRemoteSession == nil {
 		b.OpenSSHRemoteSession = func(string) error { return nil }
+	}
+	if b.ListRemoteDirectories == nil {
+		b.ListRemoteDirectories = func(string, string) (controller.RemoteDirList, error) { return controller.RemoteDirList{}, nil }
+	}
+	if b.AddRemoteProject == nil {
+		b.AddRemoteProject = func(string, string, string) error { return nil }
 	}
 	if b.BrowsePrivateKey == nil {
 		b.BrowsePrivateKey = defaultBrowsePrivateKey

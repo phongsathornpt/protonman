@@ -43,7 +43,7 @@ func (c *fakeSSHRemoteClient) OpenACPStream(context.Context) (io.ReadWriteCloser
 	return nil, nil
 }
 
-func (c *fakeSSHRemoteClient) OpenTerminal(context.Context, int, int) (TerminalProcess, error) {
+func (c *fakeSSHRemoteClient) OpenTerminal(context.Context, int, int, string) (TerminalProcess, error) {
 	return nil, nil
 }
 

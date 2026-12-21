@@ -481,7 +481,7 @@ func (s *acpStream) Close() error {
 	return nil
 }
 
-func (r *remoteClient) OpenTerminal(ctx context.Context, cols, rows int) (app.TerminalProcess, error) {
+func (r *remoteClient) OpenTerminal(ctx context.Context, cols, rows int, cwd string) (app.TerminalProcess, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -522,7 +522,11 @@ func (r *remoteClient) OpenTerminal(ctx context.Context, cols, rows int) (app.Te
 		_ = session.Close()
 		return nil, fmt.Errorf("open terminal stderr: %w", err)
 	}
-	remoteCommand := "cd " + shellSingleQuote(r.profile.RemoteWorkspace) + " && exec \"${SHELL:-/bin/sh}\" -l"
+	targetDir := strings.TrimSpace(cwd)
+	if targetDir == "" {
+		targetDir = r.profile.RemoteWorkspace
+	}
+	remoteCommand := "cd " + shellSingleQuote(targetDir) + " && exec \"${SHELL:-/bin/sh}\" -l"
 	if err := session.Start(remoteCommand); err != nil {
 		_ = session.Close()
 		return nil, fmt.Errorf("start remote shell: %w", err)

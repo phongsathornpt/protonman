@@ -36,14 +36,15 @@ type protectedPath struct {
 
 // Workspace is the shared path policy and root for local file tools.
 type Workspace struct {
-	mu            sync.RWMutex
-	root          string
-	rawRoot       string
-	roots         []string
-	protected     []protectedPath
-	readRoots     []string
-	internalRoots []string
-	mutationGate  chan struct{}
+	mu              sync.RWMutex
+	root            string
+	rawRoot         string
+	roots           []string
+	protected       []protectedPath
+	readRoots       []string
+	internalRoots   []string
+	mutationGate    chan struct{}
+	primaryReadOnly bool
 }
 
 // New validates a workspace root and compiles protected path entries.
@@ -324,7 +325,16 @@ func (w *Workspace) CheckAbsoluteRead(ctx context.Context, path string) error {
 	}
 	clean := filepath.Clean(path)
 	if w.isWithinPrimary(clean) {
-		return w.checkAbsolute(ctx, clean)
+		w.mu.RLock()
+		readOnly := w.primaryReadOnly
+		w.mu.RUnlock()
+		if !readOnly {
+			return w.checkAbsolute(ctx, clean)
+		}
+		if _, ok := w.additionalRootFor(clean); ok {
+			return w.checkAbsolute(ctx, clean)
+		}
+		// Primary is read-only: fall through to readRoots check below.
 	}
 	w.mu.RLock()
 	readRoots := append([]string(nil), w.readRoots...)
@@ -376,13 +386,44 @@ func (w *Workspace) IsProtected(path string) bool {
 	return w.isProtected(path)
 }
 
-// IsWithinAuthorizedRoot reports whether path lies within the primary root or
-// any configured additional read/write workspace root.
+// SetPrimaryReadOnly controls whether the primary workspace root permits
+// mutating operations. When true, read-only tools remain allowed while write
+// tools fail closed unless targeting an explicit read/write additional root.
+func (w *Workspace) SetPrimaryReadOnly(readOnly bool) {
+	if w == nil {
+		return
+	}
+	w.mu.Lock()
+	w.primaryReadOnly = readOnly
+	if readOnly {
+		w.addReadRootLocked(w.root)
+		if w.rawRoot != "" && w.rawRoot != w.root {
+			w.addReadRootLocked(w.rawRoot)
+		}
+	}
+	w.mu.Unlock()
+}
+
+func (w *Workspace) isWritable(path string) bool {
+	if _, ok := w.additionalRootFor(path); ok {
+		return true
+	}
+	w.mu.RLock()
+	readOnly := w.primaryReadOnly
+	w.mu.RUnlock()
+	if readOnly {
+		return false
+	}
+	return isWithin(w.root, path) || (w.rawRoot != "" && isWithin(w.rawRoot, path))
+}
+
+// IsWithinAuthorizedRoot reports whether path lies within a writable workspace
+// root (the primary root unless marked read-only, or an additional read/write root).
 func (w *Workspace) IsWithinAuthorizedRoot(path string) bool {
 	if w == nil || strings.TrimSpace(path) == "" {
 		return false
 	}
-	return w.isWithinPrimary(filepath.Clean(path))
+	return w.isWritable(filepath.Clean(path))
 }
 
 // SetProtectedPaths atomically validates, compiles, and replaces the workspace
@@ -410,7 +451,14 @@ func (w *Workspace) checkAbsolute(ctx context.Context, path string) error {
 		return fmt.Errorf("check workspace path: %w", err)
 	}
 	clean := filepath.Clean(path)
-	if !w.isWithinPrimary(clean) {
+	if !w.isWritable(clean) {
+		if w.isWithinPrimary(clean) {
+			return newBoundaryError(
+				tool.ErrorCodeOutsideWorkspace,
+				fmt.Sprintf("path is in a read-only workspace root: %q", path),
+				ErrOutsideWorkspace,
+			)
+		}
 		return newBoundaryError(
 			tool.ErrorCodeOutsideWorkspace,
 			fmt.Sprintf("path is outside workspace: %q", path),

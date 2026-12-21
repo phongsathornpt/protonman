@@ -40,7 +40,7 @@ type SSHConnectionsRepository interface {
 type SSHRemoteClient interface {
 	Status() sshconnection.ConnectionStatus
 	OpenACPStream(context.Context) (io.ReadWriteCloser, error)
-	OpenTerminal(context.Context, int, int) (TerminalProcess, error)
+	OpenTerminal(ctx context.Context, cols, rows int, cwd string) (TerminalProcess, error)
 	Disconnect() error
 }
 
@@ -474,12 +474,12 @@ func (s *SSHConnections) OpenACPStream(ctx context.Context, id string) (io.ReadW
 	return client.OpenACPStream(ctx)
 }
 
-func (s *SSHConnections) OpenTerminal(ctx context.Context, id string, cols, rows int) (TerminalProcess, error) {
+func (s *SSHConnections) OpenTerminal(ctx context.Context, id string, cols, rows int, cwd string) (TerminalProcess, error) {
 	client, err := s.connectedClient(id)
 	if err != nil {
 		return nil, err
 	}
-	return client.OpenTerminal(ctx, cols, rows)
+	return client.OpenTerminal(ctx, cols, rows, cwd)
 }
 
 func (s *SSHConnections) connectedClient(id string) (SSHRemoteClient, error) {

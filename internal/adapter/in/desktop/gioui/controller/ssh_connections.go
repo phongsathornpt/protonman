@@ -202,7 +202,7 @@ func (f sshTerminalFactory) StartTerminal(options app.TerminalStartOptions) (app
 	}
 	ctx, cancel := context.WithTimeout(parent, runtimepolicy.SSHDialTimeout)
 	defer cancel()
-	return f.service.OpenTerminal(ctx, f.connectionID, options.Cols, options.Rows)
+	return f.service.OpenTerminal(ctx, f.connectionID, options.Cols, options.Rows, options.Cwd)
 }
 
 // OpenSSHRemoteSession attaches a remote ACP runtime over the established SSH
@@ -357,11 +357,11 @@ func (c *controller) openOrSelectRemoteSession(client *acpclient.Client, agentID
 		applySessionSetupLocked(c, sess, result.ConfigOptions, result.Models, result.Modes)
 		sess.WorkspaceKey = workspaceKey(workspace, result.SessionID)
 		sess.WorkspaceName = workspaceName(workspace, result.SessionID)
-		sess.ProjectID = sess.WorkspaceKey
+		sess.ProjectID = projectIDForAgent(agentID, workspace, result.SessionID)
 	}
 	c.state.ActiveSessionID = result.SessionID
 	c.state.ActiveAgentID = agentID
-	c.state.ActiveProjectID = workspaceKey(workspace, result.SessionID)
+	c.state.ActiveProjectID = projectIDForAgent(agentID, workspace, result.SessionID)
 	storageKey := desktopSessionStorageKey(c.state, desktopstate.SessionRef{AgentID: agentID, SessionID: result.SessionID})
 	c.histories[storageKey] = HistoryStateLoaded
 	c.clearMessageStreamsLocked(result.SessionID, agentID)
@@ -372,6 +372,7 @@ func (c *controller) openOrSelectRemoteSession(client *acpclient.Client, agentID
 	c.notify()
 	c.RefreshActiveSession(true)
 	c.spawn(func() {
+		c.refreshProjectsForAgent(agentID)
 		if err := c.refreshSessionsForAgent(client, agentID); err != nil && !errors.Is(err, errSessionHistoryClientChanged) && c.context().Err() == nil {
 			slog.Debug("remote session list refresh failed", "agent_id", agentID, "err", err)
 		}

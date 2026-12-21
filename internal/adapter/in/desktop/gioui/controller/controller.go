@@ -1394,18 +1394,27 @@ func extractModelsFromACP(options []acpConfigOption, modelsResult *acpModelsResu
 
 func (c *controller) NewSession() {
 	c.mu.Lock()
-	client := c.client
-	if c.connection != ConnectionConnected || client == nil || c.creatingSession {
-		c.mu.Unlock()
-		return
-	}
 	projectID := c.state.ActiveProjectID
 	project, hasProject := projectByID(c.state, projectID)
 	project.Folders = slices.Clone(project.Folders)
+	targetAgentID := ProtonmanAgentID
+	if hasProject {
+		if remoteID, remote := projectIsRemote(project); remote {
+			targetAgentID = remoteID
+		}
+	} else if isSSHAgent(c.state.ActiveAgentID) {
+		targetAgentID = strings.TrimSpace(c.state.ActiveAgentID)
+	}
+	client := c.clientForAgentLocked(targetAgentID)
+	connected := c.agentConnectedLocked(targetAgentID, client)
+	if !connected || client == nil || c.creatingSession {
+		c.mu.Unlock()
+		return
+	}
 	candidates := workspaceCandidates(c.state, projectID)
 	c.mu.Unlock()
 
-	workspace, err := newSessionWorkspaceForProject(project, hasProject)
+	workspace, err := newSessionWorkspaceForAgent(targetAgentID, project, hasProject)
 	if err != nil {
 		c.mu.Lock()
 		c.status = "New session unavailable \u00b7 " + compactError(err)
@@ -1417,23 +1426,29 @@ func (c *controller) NewSession() {
 	requestedAdditionalDirectories := additionalDirectories(candidates, workspace)
 
 	c.mu.Lock()
-	if c.client != client || c.connection != ConnectionConnected || c.creatingSession || c.state.ActiveProjectID != projectID {
+	if c.clientForAgentLocked(targetAgentID) != client || !c.agentConnectedLocked(targetAgentID, client) || c.creatingSession || c.state.ActiveProjectID != projectID {
 		c.mu.Unlock()
 		return
 	}
 	c.creatingSession = true
 	c.status = "Creating session\u2026"
 	c.revision++
-	features := c.features
-	profile := c.profile
-	defaultModel := c.agentDefaultModels[ProtonmanAgentID]
+	features := c.featuresForAgentLocked(targetAgentID)
+	profile := c.profileForAgentLocked(targetAgentID)
+	defaultModel := c.agentDefaultModels[targetAgentID]
 	sessionDirectories := requestedAdditionalDirectories
 	if !features.SupportsAdditionalDirectories {
 		sessionDirectories = nil
 	}
+	folderMeta := folderAccessMeta(project, workspace, sessionDirectories)
 	c.mu.Unlock()
 	c.notify()
 	params := c.mcpNewSessionParams(workspace, sessionDirectories)
+	if len(folderMeta) > 0 {
+		params["_meta"] = map[string]any{
+			"protonman": map[string]any{"folders": folderMeta},
+		}
+	}
 
 	c.spawn(func() {
 		defer func() {
@@ -1491,7 +1506,7 @@ func (c *controller) NewSession() {
 		}
 
 		c.mu.Lock()
-		if c.client != client {
+		if c.clientForAgentLocked(targetAgentID) != client {
 			c.mu.Unlock()
 			return
 		}
@@ -1500,7 +1515,7 @@ func (c *controller) NewSession() {
 			c.mu.Unlock()
 			return
 		}
-		agentID := ProtonmanAgentID
+		agentID := targetAgentID
 		c.state = addLocalSession(c.state, result.SessionID, workspace, agentID)
 		if sess := desktopstateSessionPointer(&c.state, result.SessionID, agentID); sess != nil {
 			applySessionSetupLocked(c, sess, result.ConfigOptions, result.Models, result.Modes)
@@ -1513,7 +1528,7 @@ func (c *controller) NewSession() {
 		}
 		c.state.ActiveSessionID = result.SessionID
 		c.state.ActiveAgentID = agentID
-		c.state.ActiveProjectID = workspaceKey(workspace, result.SessionID)
+		c.state.ActiveProjectID = projectIDForAgent(agentID, workspace, result.SessionID)
 		storageKey := desktopSessionStorageKey(c.state, desktopstate.SessionRef{AgentID: agentID, SessionID: result.SessionID})
 		c.histories[storageKey] = HistoryStateLoaded
 		c.clearMessageStreamsLocked(result.SessionID, agentID)
@@ -1710,11 +1725,19 @@ func (c *controller) RefreshSessionsAsync() {
 		c.mu.Unlock()
 		return
 	}
-	client := c.client
-	connected := c.connection == ConnectionConnected
+	targetAgentID := strings.TrimSpace(c.state.ActiveAgentID)
+	if targetAgentID == "" {
+		targetAgentID = ProtonmanAgentID
+	}
+	client := c.clientForAgentLocked(targetAgentID)
+	connected := c.agentConnectedLocked(targetAgentID, client)
 	if client == nil || !connected {
 		c.sessionsLoading = false
-		c.sessionsError = "Not connected to Protonman"
+		if isSSHAgent(targetAgentID) {
+			c.sessionsError = "Remote host is not connected"
+		} else {
+			c.sessionsError = "Not connected to Protonman"
+		}
 		c.revision++
 		c.mu.Unlock()
 		c.notify()
@@ -1726,7 +1749,10 @@ func (c *controller) RefreshSessionsAsync() {
 	c.mu.Unlock()
 	c.notify()
 	c.spawn(func() {
-		if err := c.refreshSessions(client); err != nil && !errors.Is(err, errSessionHistoryClientChanged) && c.context().Err() == nil {
+		if isSSHAgent(targetAgentID) {
+			c.refreshProjectsForAgent(targetAgentID)
+		}
+		if err := c.refreshSessionsForAgent(client, targetAgentID); err != nil && !errors.Is(err, errSessionHistoryClientChanged) && c.context().Err() == nil {
 			log.Printf("desktop controller: session refresh failed: %v", err)
 		}
 	})
@@ -2013,7 +2039,11 @@ func projectSessions(current desktopstate.State, agentID string, remoteSessions 
 		if session.WorkspaceName == "" {
 			session.WorkspaceName = workspaceName(session.Workspace, remote.ID)
 		}
-		session.ProjectID = session.WorkspaceKey
+		if isSSHAgent(agentID) {
+			session.ProjectID = projectIDForAgent(agentID, session.Workspace, remote.ID)
+		} else {
+			session.ProjectID = session.WorkspaceKey
+		}
 		if session.Status == "" {
 			session.Status = desktopstate.TaskIdle
 		}
@@ -2119,7 +2149,7 @@ func addLocalSession(state desktopstate.State, sessionID, workspace, agentID str
 	next.Sessions = append(next.Sessions, desktopstate.SessionState{
 		ID:             sessionID,
 		AgentID:        agentID,
-		ProjectID:      workspaceKey(workspace, sessionID),
+		ProjectID:      projectIDForAgent(agentID, workspace, sessionID),
 		Title:          "Session " + shortID(sessionID),
 		Workspace:      workspace,
 		WorkspaceKey:   workspaceKey(workspace, sessionID),

@@ -6,11 +6,13 @@ import (
 	"strings"
 	"weak"
 
+	"github.com/phongsathornpt/protonman/internal/adapter/in/acp"
 	agenttool "github.com/phongsathornpt/protonman/internal/adapter/out/tool/agent"
 	"github.com/phongsathornpt/protonman/internal/adapter/out/tool/builtin"
 	skilltool "github.com/phongsathornpt/protonman/internal/adapter/out/tool/skill"
 	todotool "github.com/phongsathornpt/protonman/internal/adapter/out/tool/todo"
 	webtool "github.com/phongsathornpt/protonman/internal/adapter/out/tool/web"
+	"github.com/phongsathornpt/protonman/internal/app"
 	"github.com/phongsathornpt/protonman/internal/core/session"
 	"github.com/phongsathornpt/protonman/internal/core/tool"
 	"github.com/phongsathornpt/protonman/internal/core/workspace"
@@ -22,8 +24,25 @@ import (
 
 // registryForACPSession builds a fresh filesystem boundary for one ACP session.
 // cwd is always the primary root and remains the base for relative paths;
-// additionalDirectories are full read/write roots for that session only.
+// additionalDirectories are full read/write roots when no per-folder access
+// metadata is provided.
 func (r *appRuntime) registryForACPSession(sessionID, cwd string, additionalDirectories []string) (tool.Registry, error) {
+	folders := make([]acp.AuthorizedFolder, 0, 1+len(additionalDirectories))
+	folders = append(folders, acp.AuthorizedFolder{
+		Path: cwd, Access: app.FolderAccessReadWrite, Primary: true,
+	})
+	for _, root := range additionalDirectories {
+		folders = append(folders, acp.AuthorizedFolder{
+			Path: root, Access: app.FolderAccessReadWrite,
+		})
+	}
+	return r.registryForACPSessionFolders(sessionID, cwd, folders)
+}
+
+// registryForACPSessionFolders builds a session-scoped workspace enforcing
+// read_only (ws.AddReadRoot / ws.SetPrimaryReadOnly) versus read_write
+// (ws.AddRoot) boundaries per folder.
+func (r *appRuntime) registryForACPSessionFolders(sessionID, cwd string, folders []acp.AuthorizedFolder) (tool.Registry, error) {
 	if r == nil {
 		return nil, fmt.Errorf("runtime is unavailable")
 	}
@@ -53,9 +72,25 @@ func (r *appRuntime) registryForACPSession(sessionID, cwd string, additionalDire
 	if err := ws.ReserveInternalPath(layout.User.Root); err != nil {
 		return nil, fmt.Errorf("reserve Protonman internal state for ACP session: %w", err)
 	}
-	for _, root := range additionalDirectories {
-		if err := ws.AddRoot(root); err != nil {
-			return nil, fmt.Errorf("add ACP session workspace root %q: %w", root, err)
+	for _, folder := range folders {
+		access, err := app.NormalizeFolderAccess(folder.Access)
+		if err != nil {
+			return nil, fmt.Errorf("validate ACP session folder %q: %w", folder.Path, err)
+		}
+		if folder.Primary || strings.TrimSpace(folder.Path) == cwd {
+			if access == app.FolderAccessReadOnly {
+				ws.SetPrimaryReadOnly(true)
+			}
+			continue
+		}
+		if access == app.FolderAccessReadOnly {
+			if err := ws.AddReadRoot(folder.Path); err != nil {
+				return nil, fmt.Errorf("add read-only ACP session workspace root %q: %w", folder.Path, err)
+			}
+			continue
+		}
+		if err := ws.AddRoot(folder.Path); err != nil {
+			return nil, fmt.Errorf("add ACP session workspace root %q: %w", folder.Path, err)
 		}
 	}
 

@@ -1508,7 +1508,28 @@ func (c *controller) loadSessionHistory(sessionID string) {
 	if workspace == "" {
 		additionalDirectories = nil
 	}
+	var folderMeta []map[string]any
+	if workspace != "" {
+		c.mu.RLock()
+		if proj, ok := projectByID(c.state, session.ProjectID); ok {
+			folderMeta = folderAccessMeta(proj, workspace, additionalDirectories)
+		}
+		c.mu.RUnlock()
+	}
 	params := c.sessionHistoryLoadParams(sessionID, workspace, additionalDirectories)
+	if len(folderMeta) > 0 {
+		meta, _ := params["_meta"].(map[string]any)
+		protonMeta, _ := meta["protonman"].(map[string]any)
+		if protonMeta == nil {
+			protonMeta = map[string]any{}
+		}
+		protonMeta["folders"] = folderMeta
+		if meta == nil {
+			meta = map[string]any{}
+		}
+		meta["protonman"] = protonMeta
+		params["_meta"] = meta
+	}
 
 	c.spawn(func() {
 		unlock, acquired := c.lockAgentSessionContext(callCtx)

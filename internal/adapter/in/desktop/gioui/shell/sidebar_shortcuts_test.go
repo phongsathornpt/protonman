@@ -97,17 +97,15 @@ func TestReferenceSidebarSearchRenameAndCollapse(t *testing.T) {
 		t.Fatalf("rename editor stayed active after Return: %q", view.sidebarData.EditingSessionID())
 	}
 
-	// Section header toggles flip collapse flags.
+	// Projects section header toggle flips collapse flag (sessions live inline inside projects).
 	view.shellProjectsToggle.Click()
-	view.shellSessionsToggle.Click()
 	render()
-	if !view.shellProjectsCollapsed || !view.shellSessionsCollapsed {
-		t.Fatalf("section collapse flags = projects:%v sessions:%v, want both true", view.shellProjectsCollapsed, view.shellSessionsCollapsed)
+	if !view.shellProjectsCollapsed {
+		t.Fatalf("projects collapse flag = %v, want true", view.shellProjectsCollapsed)
 	}
 	view.shellProjectsToggle.Click()
-	view.shellSessionsToggle.Click()
 	render()
-	if view.shellProjectsCollapsed || view.shellSessionsCollapsed {
-		t.Fatalf("section collapse flags = projects:%v sessions:%v, want both false", view.shellProjectsCollapsed, view.shellSessionsCollapsed)
+	if view.shellProjectsCollapsed {
+		t.Fatalf("projects collapse flag = %v, want false", view.shellProjectsCollapsed)
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"image"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -229,6 +230,39 @@ type Shell struct {
 	shellSessionList            layout.List
 	conversationLayoutButton    widget.Clickable
 
+	// Antigravity-style host switcher and remote folder picker state
+	shellHostFilter         string
+	shellHostMenuOpen       bool
+	shellHostTriggerButton  widget.Clickable
+	shellHostMenuBackdrop   widget.Clickable
+	shellHostNoticeBtn      widget.Clickable
+	shellHostButtons        map[string]*widget.Clickable
+	shellHostManageButton   widget.Clickable
+	shellHostAddProjectBtn  widget.Clickable
+	shellExpandedProjectID  string
+	shellShowAllSessions    bool
+	shellShowAllButton      widget.Clickable
+	remotePickerMu          sync.Mutex
+	remotePickerOpen        bool
+	remotePickerAgentID     string
+	remotePickerHostLabel   string
+	remotePickerPath        string
+	remotePickerParent      string
+	remotePickerEntries     []controller.RemoteDirEntry
+	remotePickerSelected    string
+	remotePickerLoading     bool
+	remotePickerError       string
+	remotePickerCallback    func(string)
+	remotePickerConfirmText string
+	remotePickerCloseBtn    widget.Clickable
+	remotePickerCancelBtn   widget.Clickable
+	remotePickerConfirmBtn  widget.Clickable
+	remotePickerUpBtn       widget.Clickable
+	remotePickerList        layout.List
+	remotePickerPendingHost string
+	remotePickerRowBtns     map[string]*widget.Clickable
+	remotePickerBackdrop    widget.Clickable
+
 	// Settings Providers tab widgets
 	backgroundAttentionButton widget.Clickable
 }
@@ -374,6 +408,12 @@ func (s *Shell) handleGlobalShortcuts(gtx layout.Context, snapshot controller.Sn
 			break
 		}
 		if ev, ok := event.(key.Event); ok && ev.State == key.Press {
+			if s.isRemotePickerOpen() {
+				if ev.Name == key.NameEscape {
+					s.closeRemoteFolderPicker()
+				}
+				continue
+			}
 			if s.projectSettingsOpen {
 				if ev.Name == key.NameEscape {
 					s.closeProjectSettings()
@@ -458,6 +498,10 @@ func (s *Shell) handleGlobalShortcuts(gtx layout.Context, snapshot controller.Sn
 					s.settingsComponent.HandleEscape(func() {
 						gtx.Execute(key.FocusCmd{Tag: s.conversationUI.Editor()})
 					})
+					break
+				}
+				if s.shellHostMenuOpen {
+					s.shellHostMenuOpen = false
 					break
 				}
 				if s.hasRuntimePopoverOpen() {
@@ -600,7 +644,7 @@ func (s *Shell) Layout(gtx layout.Context, snapshot controller.Snapshot) layout.
 		}),
 		layout.Flexed(1, workspace),
 	)
-	if !s.settingsComponent.IsOpen() && !s.projectSettingsOpen && !s.sidebarData.HasDeleteTarget() {
+	if !s.settingsComponent.IsOpen() && !s.projectSettingsOpen && !s.sidebarData.HasDeleteTarget() && !s.isRemotePickerOpen() {
 		s.layoutSidebarResizer(gtx, panes, windowWidth, dims.Size.Y)
 	}
 	s.maybePersistRightBarWidth(gtx)
@@ -610,6 +654,7 @@ func (s *Shell) Layout(gtx layout.Context, snapshot controller.Snapshot) layout.
 	if s.settingsComponent.IsOpen() {
 		s.layoutSettingsModal(gtx, snapshot)
 	}
+	s.layoutRemoteFolderPickerModal(gtx)
 	if s.windowChrome == WindowChromeMacOS {
 		s.layoutMacOSTrafficLightsOverlay(gtx)
 	}
