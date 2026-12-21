@@ -35,6 +35,7 @@ import (
 
 const (
 	maxViewerImageCacheEntries = 64
+	maxViewerImageCacheBytes   = 32 << 20
 	maxViewerAttachmentKeys    = 1024
 )
 
@@ -42,6 +43,7 @@ type viewerImageCacheEntry struct {
 	path    string
 	modTime time.Time
 	size    int64
+	bytes   int64
 	op      paint.ImageOp
 	ok      bool
 }
@@ -104,12 +106,12 @@ func (s *Shell) loadViewerImage(path string) (paint.ImageOp, bool) {
 	}
 	snapshot, err := imageprep.SnapshotLocal(path)
 	if err != nil {
-		s.rememberViewerImage(path, info.ModTime(), info.Size(), paint.ImageOp{}, false)
+		s.rememberViewerImage(path, info.ModTime(), info.Size(), 0, paint.ImageOp{}, false)
 		return paint.ImageOp{}, false
 	}
 	decoded, _, err := image.Decode(bytes.NewReader(snapshot.Bytes))
 	if err != nil {
-		s.rememberViewerImage(path, info.ModTime(), info.Size(), paint.ImageOp{}, false)
+		s.rememberViewerImage(path, info.ModTime(), info.Size(), 0, paint.ImageOp{}, false)
 		return paint.ImageOp{}, false
 	}
 	// Convert to an owned RGBA surface so the decoded image does not alias
@@ -118,7 +120,8 @@ func (s *Shell) loadViewerImage(path string) (paint.ImageOp, bool) {
 	rgba := image.NewRGBA(image.Rect(0, 0, bounds.Dx(), bounds.Dy()))
 	draw.Draw(rgba, rgba.Bounds(), decoded, bounds.Min, draw.Src)
 	op := paint.NewImageOp(rgba)
-	s.rememberViewerImage(path, info.ModTime(), info.Size(), op, true)
+	entryBytes := int64(bounds.Dx()) * int64(bounds.Dy()) * 4
+	s.rememberViewerImage(path, info.ModTime(), info.Size(), entryBytes, op, true)
 	return op, true
 }
 
@@ -136,22 +139,40 @@ func (s *Shell) touchViewerImageOrder(path string) {
 	s.imageViewerImageOrder = append(s.imageViewerImageOrder, path)
 }
 
-func (s *Shell) rememberViewerImage(path string, modTime time.Time, size int64, op paint.ImageOp, ok bool) {
+func (s *Shell) rememberViewerImage(path string, modTime time.Time, size, entryBytes int64, op paint.ImageOp, ok bool) {
 	if s.imageViewerImageCache == nil {
 		s.imageViewerImageCache = make(map[string]viewerImageCacheEntry)
 	}
-	if _, exists := s.imageViewerImageCache[path]; exists {
+	if prev, exists := s.imageViewerImageCache[path]; exists {
+		s.imageViewerImageCacheBytes -= prev.bytes
 		s.touchViewerImageOrder(path)
-		s.imageViewerImageCache[path] = viewerImageCacheEntry{path: path, modTime: modTime, size: size, op: op, ok: ok}
+		s.imageViewerImageCache[path] = viewerImageCacheEntry{path: path, modTime: modTime, size: size, bytes: entryBytes, op: op, ok: ok}
+		s.imageViewerImageCacheBytes += entryBytes
+		s.evictViewerImageCacheLocked(path)
 		return
 	}
-	for len(s.imageViewerImageCache) >= maxViewerImageCacheEntries && len(s.imageViewerImageOrder) > 0 {
-		oldest := s.imageViewerImageOrder[0]
-		s.imageViewerImageOrder = s.imageViewerImageOrder[1:]
-		delete(s.imageViewerImageCache, oldest)
-	}
 	s.imageViewerImageOrder = append(s.imageViewerImageOrder, path)
-	s.imageViewerImageCache[path] = viewerImageCacheEntry{path: path, modTime: modTime, size: size, op: op, ok: ok}
+	s.imageViewerImageCache[path] = viewerImageCacheEntry{path: path, modTime: modTime, size: size, bytes: entryBytes, op: op, ok: ok}
+	s.imageViewerImageCacheBytes += entryBytes
+	s.evictViewerImageCacheLocked(path)
+}
+
+func (s *Shell) evictViewerImageCacheLocked(keepPath string) {
+	for len(s.imageViewerImageOrder) > 0 && (len(s.imageViewerImageCache) > maxViewerImageCacheEntries || s.imageViewerImageCacheBytes > maxViewerImageCacheBytes) {
+		oldest := s.imageViewerImageOrder[0]
+		if oldest == keepPath && len(s.imageViewerImageOrder) == 1 {
+			// Always retain the newly inserted image even if it exceeds the byte budget alone.
+			return
+		}
+		s.imageViewerImageOrder = s.imageViewerImageOrder[1:]
+		if entry, exists := s.imageViewerImageCache[oldest]; exists {
+			s.imageViewerImageCacheBytes -= entry.bytes
+			delete(s.imageViewerImageCache, oldest)
+		}
+	}
+	if s.imageViewerImageCacheBytes < 0 {
+		s.imageViewerImageCacheBytes = 0
+	}
 }
 
 func (s *Shell) viewerItemsFromComposer() []imageviewercomponent.Item {

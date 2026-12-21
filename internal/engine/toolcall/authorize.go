@@ -144,11 +144,7 @@ func (s *Service) targetsOutsideWorkspace(request permission.Request) bool {
 		}
 		if len(roots) > 0 {
 			for _, root := range roots {
-				checkRoot, rootErr := pathutil.Canonical(root)
-				if rootErr != nil {
-					checkRoot = filepath.Clean(root)
-				}
-				if pathutil.IsLexicallyWithin(resolved, checkRoot) {
+				if pathutil.IsLexicallyWithin(resolved, root) {
 					return true
 				}
 			}

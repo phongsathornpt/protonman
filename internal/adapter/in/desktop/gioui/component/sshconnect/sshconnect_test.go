@@ -346,17 +346,29 @@ func TestSSHConnectValidationDirtyGuardDeleteAndScrim(t *testing.T) {
 
 func TestSSHConnectAsyncPreventsDoubleClickAndDropsStaleResult(t *testing.T) {
 	comp := New()
+	started := make(chan struct{}, 1)
 	release := make(chan struct{})
+	woke := make(chan struct{}, 1)
 	var calls atomic.Int32
 	in := Input{
 		Chrome: sshTestChrome(),
 		Async:  true,
+		OnWake: func() {
+			select {
+			case woke <- struct{}{}:
+			default:
+			}
+		},
 		Items: []Profile{{
 			ID: "p1", Name: "one", Host: "one.example.com", Port: 22, User: "ubuntu",
 			AuthMethod: "agent", RemoteWorkspace: "/srv/app", State: "disconnected",
 		}},
 		OnTest: func(_, _, _ string) error {
 			calls.Add(1)
+			select {
+			case started <- struct{}{}:
+			default:
+			}
 			<-release
 			return errors.New("stale failure")
 		},
@@ -365,6 +377,11 @@ func TestSSHConnectAsyncPreventsDoubleClickAndDropsStaleResult(t *testing.T) {
 	render()
 	comp.testButton.Click()
 	render()
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("async OnTest did not start")
+	}
 	if comp.busyAction != "testing" {
 		t.Fatalf("busyAction = %q, want testing", comp.busyAction)
 	}
@@ -374,10 +391,14 @@ func TestSSHConnectAsyncPreventsDoubleClickAndDropsStaleResult(t *testing.T) {
 	if got := calls.Load(); got != 1 {
 		t.Fatalf("expected 1 in-flight test call, got %d", got)
 	}
-	// Resetting before completion must drop the stale failure.
+	// Resetting before completion must drop the stale failure and still wake the UI.
 	comp.Reset()
 	close(release)
-	time.Sleep(25 * time.Millisecond)
+	select {
+	case <-woke:
+	case <-time.After(time.Second):
+		t.Fatal("async completion did not invoke OnWake")
+	}
 	render()
 	if comp.localError != "" || comp.busyAction != "" {
 		t.Fatalf("stale async result leaked after Reset: err=%q busy=%q", comp.localError, comp.busyAction)

@@ -175,13 +175,19 @@ type Shell struct {
 	// Revision-keyed caches for snapshot conversions that Layout would
 	// otherwise rebuild (and allocate) on every frame before the callee's
 	// own revision gate can early-out.
-	mcpSyncRevision       uint64
-	mcpSyncSet            bool
-	providerItemsRevision uint64
-	providerItemsSet      bool
-	cachedProviderItems   []settingscomponent.ProviderItem
-	chromeCache           uikit.Chrome
-	chromeCacheTheme      *Theme
+	mcpSyncRevision         uint64
+	mcpSyncSet              bool
+	providerItemsRevision   uint64
+	providerItemsSet        bool
+	cachedProviderItems     []settingscomponent.ProviderItem
+	permissionDraftRevision uint64
+	permissionDraftSet      bool
+	cachedPermissionDraft   settingscomponent.PermissionsDraft
+	sshProfilesRevision     uint64
+	sshProfilesSet          bool
+	cachedSSHProfiles       []sshconnectcomponent.Profile
+	chromeCache             uikit.Chrome
+	chromeCacheTheme        *Theme
 
 	settingsComponent           *settingscomponent.Component
 	projectSettingsComponent    *projectsettingscomponent.Component
@@ -197,19 +203,20 @@ type Shell struct {
 	shellRemoteConnectionButton widget.Clickable
 	browsePrivateKey            func() (string, error)
 
-	imageViewerComponent    *imageviewercomponent.Component
-	imageViewerOpen         bool
-	imageViewerOwner        string
-	imageViewerItems        []imageviewercomponent.Item
-	imageViewerIndex        int
-	imageViewerZoom         float64
-	imageViewerFit          bool
-	imageViewerRotation     int
-	imageViewerImageCache   map[string]viewerImageCacheEntry
-	imageViewerImageOrder   []string
-	viewerAttachmentButtons map[string]*widget.Clickable
-	openSystemPath          func(string)
-	activeSessionTitle      string
+	imageViewerComponent       *imageviewercomponent.Component
+	imageViewerOpen            bool
+	imageViewerOwner           string
+	imageViewerItems           []imageviewercomponent.Item
+	imageViewerIndex           int
+	imageViewerZoom            float64
+	imageViewerFit             bool
+	imageViewerRotation        int
+	imageViewerImageCache      map[string]viewerImageCacheEntry
+	imageViewerImageOrder      []string
+	imageViewerImageCacheBytes int64
+	viewerAttachmentButtons    map[string]*widget.Clickable
+	openSystemPath             func(string)
+	activeSessionTitle         string
 
 	tailFollowBeforeOverlay bool
 

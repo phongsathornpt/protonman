@@ -55,11 +55,22 @@ func permissionSettingsSnapshot(draft settingscomponent.PermissionsDraft) contro
 	}
 }
 
+func (s *Shell) cachedPermissionDraftFor(snapshot controller.Snapshot) settingscomponent.PermissionsDraft {
+	if s.permissionDraftSet && s.permissionDraftRevision == snapshot.Revision {
+		return s.cachedPermissionDraft
+	}
+	draft := permissionSettingsDraft(snapshot.PermissionSettings)
+	s.cachedPermissionDraft = draft
+	s.permissionDraftRevision = snapshot.Revision
+	s.permissionDraftSet = true
+	return draft
+}
+
 func (s *Shell) layoutPermissionsPanel(gtx layout.Context, snapshot controller.Snapshot) layout.Dimensions {
 	_, remoteActive := activeRemoteConnection(snapshot)
 	return s.settingsComponent.LayoutPermissions(gtx, settingscomponent.PermissionsInput{
 		Chrome:              s.settingsChrome(),
-		Draft:               permissionSettingsDraft(snapshot.PermissionSettings),
+		Draft:               s.cachedPermissionDraftFor(snapshot),
 		Error:               snapshot.PermissionSettingsError,
 		Saving:              snapshot.PermissionSettingsSaving,
 		Loading:             !snapshot.PermissionSettingsLoaded && !snapshot.PermissionSettingsUnsupported && snapshot.Connection == controller.ConnectionConnected,

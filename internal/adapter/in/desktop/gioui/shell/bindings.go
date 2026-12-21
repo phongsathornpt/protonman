@@ -24,6 +24,7 @@ type WindowBindings struct {
 // time.
 type Bindings struct {
 	Window                     WindowBindings
+	RequestFrame               func()
 	SetTheme                   func(string)
 	SelectSession              func(string, string)
 	SelectProject              func(string)
@@ -86,6 +87,9 @@ func (b Bindings) withDefaults() Bindings {
 	}
 	if b.Window.Close == nil {
 		b.Window.Close = func() {}
+	}
+	if b.RequestFrame == nil {
+		b.RequestFrame = func() {}
 	}
 	if b.SetTheme == nil {
 		b.SetTheme = func(string) {}

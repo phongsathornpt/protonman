@@ -16,9 +16,9 @@ import (
 	"gioui.org/op"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
+	"gioui.org/text"
 	"gioui.org/unit"
 	"gioui.org/widget"
-	"gioui.org/widget/material"
 
 	"github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/component/uikit"
 )
@@ -1359,9 +1359,12 @@ func monoPermissionLabel(gtx layout.Context, chrome Chrome, value string, size u
 	if chrome.MonoFont != nil {
 		face = chrome.MonoFont(font.Normal)
 	}
-	shaper := material.NewTheme().Shaper
-	if chrome.Material != nil && chrome.Material.Shaper != nil {
+	var shaper *text.Shaper
+	if chrome.Material != nil {
 		shaper = chrome.Material.Shaper
+	}
+	if shaper == nil {
+		shaper = uikit.FallbackShaper()
 	}
 	return widget.Label{MaxLines: maxLines}.Layout(gtx, shaper, face, size, value, macro.Stop())
 }

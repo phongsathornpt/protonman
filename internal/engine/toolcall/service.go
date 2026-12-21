@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/phongsathornpt/protonman/internal/base/pathutil"
 	"github.com/phongsathornpt/protonman/internal/core/permission"
 	"github.com/phongsathornpt/protonman/internal/core/tool"
 	"github.com/phongsathornpt/protonman/internal/core/workspace"
@@ -201,13 +202,11 @@ func (s *Service) SetAuthorizedRoots(primary string, additional ...string) {
 			return
 		}
 		clean := filepath.Clean(abs)
-		roots = append(roots, clean)
-		if resolved, err := filepath.EvalSymlinks(clean); err == nil {
-			resolved = filepath.Clean(resolved)
-			if resolved != clean {
-				roots = append(roots, resolved)
-			}
+		if resolved, err := pathutil.Canonical(clean); err == nil {
+			roots = append(roots, resolved)
+			return
 		}
+		roots = append(roots, clean)
 	}
 	appendRoot(primary)
 	for _, dir := range additional {

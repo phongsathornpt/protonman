@@ -72,6 +72,17 @@ func sshConnectProfiles(snapshot controller.Snapshot) []sshconnectcomponent.Prof
 	return profiles
 }
 
+func (s *Shell) cachedSSHProfilesFor(snapshot controller.Snapshot) []sshconnectcomponent.Profile {
+	if s.sshProfilesSet && s.sshProfilesRevision == snapshot.Revision {
+		return s.cachedSSHProfiles
+	}
+	profiles := sshConnectProfiles(snapshot)
+	s.cachedSSHProfiles = profiles
+	s.sshProfilesRevision = snapshot.Revision
+	s.sshProfilesSet = true
+	return profiles
+}
+
 func (s *Shell) sshConnectInput(snapshot controller.Snapshot) sshconnectcomponent.Input {
 	browse := s.bind.BrowsePrivateKey
 	if browse == nil {
@@ -79,9 +90,10 @@ func (s *Shell) sshConnectInput(snapshot controller.Snapshot) sshconnectcomponen
 	}
 	return sshconnectcomponent.Input{
 		Chrome:      s.baseChrome(),
-		Items:       sshConnectProfiles(snapshot),
+		Items:       s.cachedSSHProfilesFor(snapshot),
 		ActiveID:    s.sshConnectActiveID,
 		Async:       true,
+		OnWake:      s.bind.RequestFrame,
 		OnSelect:    func(id string) { s.sshConnectActiveID = id },
 		OnNew:       func() { s.sshConnectActiveID = "" },
 		OnBack:      s.closeSSHConnect,

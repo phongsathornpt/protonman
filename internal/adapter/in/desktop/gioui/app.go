@@ -107,6 +107,7 @@ func Run(ctx context.Context, mcpIntegrations application.MCPIntegrations, prefe
 			},
 			Close: func() { window.Perform(system.ActionClose) },
 		},
+		RequestFrame: window.Invalidate,
 		SetTheme: func(themeMode string) {
 			ctrl.SetTheme(themeMode)
 			applyTheme(themeMode)

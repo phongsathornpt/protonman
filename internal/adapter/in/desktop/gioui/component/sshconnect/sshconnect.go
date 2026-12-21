@@ -20,6 +20,7 @@ import (
 	"gioui.org/op"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
+	"gioui.org/text"
 	"gioui.org/unit"
 	"gioui.org/widget"
 	"gioui.org/widget/material"
@@ -81,6 +82,7 @@ type Input struct {
 	ActiveID      string
 	Error         string
 	Async         bool
+	OnWake        func()
 	OnSelect      func(string)
 	OnNew         func()
 	OnBack        func()
@@ -111,6 +113,11 @@ type Component struct {
 	loaded            bool
 	loadedFingerprint string
 	inputFingerprint  string
+	lastInputProfile  Profile
+	hasInputProfile   bool
+	lastUptimeAt      time.Time
+	lastUptimeSec     int64
+	lastUptimeLabel   string
 	loadedDraft       ProfileDraft
 	draft             ProfileDraft
 	dirty             bool
@@ -190,6 +197,7 @@ func (c *Component) Reset() {
 	c.loaded = false
 	c.loadedFingerprint = ""
 	c.inputFingerprint = ""
+	c.hasInputProfile = false
 	c.loadedDraft = ProfileDraft{}
 	c.draft = ProfileDraft{}
 	c.dirty = false
@@ -269,6 +277,8 @@ func (c *Component) LoadProfile(profile Profile) {
 	fp := profileFingerprint(profile)
 	c.loadedFingerprint = fp
 	c.inputFingerprint = fp
+	c.lastInputProfile = profile
+	c.hasInputProfile = true
 	c.loaded = true
 	c.dirty = false
 	c.localError = ""
@@ -292,6 +302,7 @@ func (c *Component) StartNew() {
 	c.loadedDraft = c.draft
 	c.loadedFingerprint = ""
 	c.inputFingerprint = ""
+	c.hasInputProfile = false
 	c.loaded = true
 	c.dirty = true
 	c.localError = ""
@@ -307,6 +318,7 @@ func (c *Component) loadEmptyDefault() {
 	c.loadedDraft = c.draft
 	c.loadedFingerprint = ""
 	c.inputFingerprint = ""
+	c.hasInputProfile = false
 	c.loaded = true
 	c.dirty = false
 	c.localError = ""
@@ -343,12 +355,60 @@ func draftFromProfile(profile Profile) ProfileDraft {
 	}
 }
 
+func writeFingerprint(b *strings.Builder, id, name, host string, port int, user, auth, key, workspace string, keepAlive, forwardAgent bool) {
+	b.Grow(len(id) + len(name) + len(host) + len(user) + len(auth) + len(key) + len(workspace) + 24)
+	b.WriteString(id)
+	b.WriteByte('\x00')
+	b.WriteString(name)
+	b.WriteByte('\x00')
+	b.WriteString(host)
+	b.WriteByte('\x00')
+	var numBuf [16]byte
+	b.Write(strconv.AppendInt(numBuf[:0], int64(port), 10))
+	b.WriteByte('\x00')
+	b.WriteString(user)
+	b.WriteByte('\x00')
+	b.WriteString(auth)
+	b.WriteByte('\x00')
+	b.WriteString(key)
+	b.WriteByte('\x00')
+	b.WriteString(workspace)
+	b.WriteByte('\x00')
+	if keepAlive {
+		b.WriteByte('1')
+	} else {
+		b.WriteByte('0')
+	}
+	if forwardAgent {
+		b.WriteByte('1')
+	} else {
+		b.WriteByte('0')
+	}
+}
+
 func profileFingerprint(profile Profile) string {
-	return strings.Join([]string{profile.ID, profile.Name, profile.Host, strconv.Itoa(profile.Port), profile.User, profile.AuthMethod, profile.PrivateKeyPath, profile.RemoteWorkspace, fmt.Sprintf("%t:%t", profile.KeepAlive, profile.ForwardAgent)}, "\x00")
+	var b strings.Builder
+	writeFingerprint(&b, profile.ID, profile.Name, profile.Host, profile.Port, profile.User, profile.AuthMethod, profile.PrivateKeyPath, profile.RemoteWorkspace, profile.KeepAlive, profile.ForwardAgent)
+	return b.String()
 }
 
 func draftFingerprint(draft ProfileDraft) string {
-	return strings.Join([]string{draft.ID, draft.Name, draft.Host, strconv.Itoa(draft.Port), draft.User, draft.AuthMethod, draft.PrivateKeyPath, draft.RemoteWorkspace, fmt.Sprintf("%t:%t", draft.KeepAlive, draft.ForwardAgent)}, "\x00")
+	var b strings.Builder
+	writeFingerprint(&b, draft.ID, draft.Name, draft.Host, draft.Port, draft.User, draft.AuthMethod, draft.PrivateKeyPath, draft.RemoteWorkspace, draft.KeepAlive, draft.ForwardAgent)
+	return b.String()
+}
+
+func sameProfileConfig(left, right Profile) bool {
+	return left.ID == right.ID &&
+		left.Name == right.Name &&
+		left.Host == right.Host &&
+		left.Port == right.Port &&
+		left.User == right.User &&
+		left.AuthMethod == right.AuthMethod &&
+		left.PrivateKeyPath == right.PrivateKeyPath &&
+		left.RemoteWorkspace == right.RemoteWorkspace &&
+		left.KeepAlive == right.KeepAlive &&
+		left.ForwardAgent == right.ForwardAgent
 }
 
 func (c *Component) sync(input Input) {
@@ -388,13 +448,20 @@ func (c *Component) sync(input Input) {
 		}
 		return
 	}
-	fp := profileFingerprint(*selected)
 	if c.loaded && c.selectedID == selected.ID {
-		if c.inputFingerprint == fp || c.dirty || c.busyAction != "" {
+		if (c.hasInputProfile && sameProfileConfig(c.lastInputProfile, *selected)) || c.dirty || c.busyAction != "" {
+			return
+		}
+		fp := profileFingerprint(*selected)
+		if c.inputFingerprint == fp {
+			c.lastInputProfile = *selected
+			c.hasInputProfile = true
 			return
 		}
 		if c.loadedFingerprint != fp {
 			c.inputFingerprint = fp
+			c.lastInputProfile = *selected
+			c.hasInputProfile = true
 			c.draft = draftFromProfile(*selected)
 			c.loadedDraft = c.draft
 			c.loadedFingerprint = fp
@@ -504,8 +571,27 @@ func draftsEqual(left, right ProfileDraft) bool {
 
 func (c *Component) refreshDirty() {
 	wasDirty := c.dirty
-	current := c.currentDraft()
-	c.dirty = !draftsEqual(current, c.loadedDraft)
+	port, err := parsePortInput(c.portEditor.Text())
+	if err != nil {
+		port = 0
+	}
+	privateKey := ""
+	if c.draft.AuthMethod == "key" {
+		privateKey = strings.TrimSpace(c.keyEditor.Text())
+	}
+	// Compare only persisted fields directly so hover/scroll frames never read or
+	// copy ephemeral password/passphrase editors into heap strings.
+	loaded := c.loadedDraft
+	c.dirty = c.draft.ID != loaded.ID ||
+		strings.TrimSpace(c.nameEditor.Text()) != loaded.Name ||
+		strings.TrimSpace(c.hostEditor.Text()) != loaded.Host ||
+		port != loaded.Port ||
+		strings.TrimSpace(c.userEditor.Text()) != loaded.User ||
+		c.draft.AuthMethod != loaded.AuthMethod ||
+		privateKey != loaded.PrivateKeyPath ||
+		strings.TrimSpace(c.workspaceEditor.Text()) != loaded.RemoteWorkspace ||
+		c.draft.KeepAlive != loaded.KeepAlive ||
+		c.draft.ForwardAgent != loaded.ForwardAgent
 	if c.dirty && !wasDirty {
 		c.saveStatus = ""
 		c.dismissedError = c.lastInputError
@@ -550,6 +636,9 @@ func (c *Component) runOp(input Input, action string, fn func() sshOpResult) {
 		select {
 		case ch <- res:
 		default:
+		}
+		if input.OnWake != nil {
+			input.OnWake()
 		}
 	}()
 }
@@ -650,11 +739,10 @@ func (c *Component) Layout(gtx layout.Context, input Input) layout.Dimensions {
 		c.dismissedError = ""
 	}
 	c.drainOpResult(input)
-	if c.busyAction != "" {
+	if c.busyAction != "" && input.OnWake == nil {
 		gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(40 * time.Millisecond)})
 	}
 	c.sync(input)
-	c.refreshDirty()
 	chrome := input.Chrome
 	if chrome.Colors.Surface.A == 0 {
 		chrome.Colors = uikit.ColorsForMode("mocha")
@@ -854,7 +942,15 @@ func targetLabel(profile Profile) string {
 	if port <= 0 {
 		port = 22
 	}
-	return fmt.Sprintf("%s@%s:%d", profile.User, host, port)
+	var b strings.Builder
+	var numBuf [16]byte
+	b.Grow(len(profile.User) + len(host) + 8)
+	b.WriteString(profile.User)
+	b.WriteByte('@')
+	b.WriteString(host)
+	b.WriteByte(':')
+	b.Write(strconv.AppendInt(numBuf[:0], int64(port), 10))
+	return b.String()
 }
 
 func (c *Component) layoutMain(gtx layout.Context, chrome uikit.Chrome, input Input) layout.Dimensions {
@@ -898,14 +994,15 @@ func (c *Component) layoutMain(gtx layout.Context, chrome uikit.Chrome, input In
 					if profile == nil {
 						return left(gtx)
 					}
+					target := targetLabel(*profile)
 					right := func(gtx layout.Context) layout.Dimensions {
 						return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return c.layoutStatusCard(gtx, chrome, input, *profile)
+								return c.layoutStatusCard(gtx, chrome, input, *profile, target)
 							}),
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 								return uikit.Inset{Top: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-									return c.layoutRemoteWorkspaceCard(gtx, chrome, input, *profile)
+									return c.layoutRemoteWorkspaceCard(gtx, chrome, input, *profile, target)
 								})
 							}),
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -940,7 +1037,8 @@ func (c *Component) layoutMain(gtx layout.Context, chrome uikit.Chrome, input In
 func (c *Component) layoutConnectionDetails(gtx layout.Context, chrome uikit.Chrome, input Input, profile *Profile) layout.Dimensions {
 	return chrome.BorderSurface(gtx, uikit.ShapeLarge, chrome.Colors.SurfaceContainer, uikit.WithAlpha(chrome.Colors.OutlineVariant, 0.75), 1, func(gtx layout.Context) layout.Dimensions {
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
-		children := []layout.FlexChild{
+		children := make([]layout.FlexChild, 0, 14)
+		children = append(children,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return uikit.Inset{Top: 9, Bottom: 9, Left: 14, Right: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					return chrome.Label(gtx, "Connection details", uikit.TextLabelMedium, font.SemiBold, chrome.Colors.OnSurface, 1)
@@ -995,7 +1093,7 @@ func (c *Component) layoutConnectionDetails(gtx layout.Context, chrome uikit.Chr
 					)
 				})
 			}),
-		}
+		)
 		if c.draft.AuthMethod == "key" {
 			children = append(children,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -1091,13 +1189,18 @@ func (c *Component) layoutConnectionDetails(gtx layout.Context, chrome uikit.Chr
 	})
 }
 
+var authMethodOptions = [...]struct{ value, label string }{
+	{"key", "Key"},
+	{"agent", "Agent"},
+	{"password", "Password"},
+}
+
 func (c *Component) layoutAuthSegment(gtx layout.Context, chrome uikit.Chrome) layout.Dimensions {
 	return chrome.BorderSurface(gtx, uikit.ShapeMedium, chrome.Colors.Surface, uikit.WithAlpha(chrome.Colors.OutlineVariant, 0.9), 1, func(gtx layout.Context) layout.Dimensions {
 		gtx.Constraints.Min.Y = gtx.Dp(32)
 		return uikit.Inset{Top: 2, Bottom: 2, Left: 2, Right: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			options := []struct{ value, label string }{{"key", "Key"}, {"agent", "Agent"}, {"password", "Password"}}
-			children := make([]layout.FlexChild, 0, len(options)*2)
-			for index, option := range options {
+			children := make([]layout.FlexChild, 0, len(authMethodOptions)*2-1)
+			for index, option := range authMethodOptions {
 				option := option
 				btn := c.AuthButton(option.value)
 				if btn.Clicked(gtx) && c.draft.AuthMethod != option.value {
@@ -1131,7 +1234,7 @@ func (c *Component) layoutAuthSegment(gtx layout.Context, chrome uikit.Chrome) l
 						})
 					})
 				}))
-				if index+1 < len(options) {
+				if index+1 < len(authMethodOptions) {
 					children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions { return layout.Spacer{Width: unit.Dp(2)}.Layout(gtx) }))
 				}
 			}
@@ -1158,7 +1261,7 @@ func (c *Component) fieldEditorWithBrowse(gtx layout.Context, chrome uikit.Chrom
 					return chrome.BorderSurface(gtx, uikit.ShapeMedium, chrome.Colors.Surface, uikit.WithAlpha(chrome.Colors.OutlineVariant, 0.9), 1, func(gtx layout.Context) layout.Dimensions {
 						gtx.Constraints.Min.Y = height
 						return uikit.Inset{Top: 7, Bottom: 7, Left: 10, Right: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							ed := material.Editor(chrome.Material, editor, hint)
+							ed := material.Editor(editorTheme(chrome), editor, hint)
 							ed.TextSize = uikit.TextLabelMedium
 							ed.Color = chrome.Colors.OnSurface
 							ed.HintColor = chrome.Colors.OnSurfaceVariant
@@ -1189,6 +1292,13 @@ func (c *Component) fieldEditorWithBrowse(gtx layout.Context, chrome uikit.Chrom
 	)
 }
 
+func editorTheme(chrome uikit.Chrome) *material.Theme {
+	if chrome.Material != nil {
+		return chrome.Material
+	}
+	return uikit.FallbackTheme()
+}
+
 func fieldEditor(gtx layout.Context, chrome uikit.Chrome, label, hint string, editor *widget.Editor) layout.Dimensions {
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -1205,7 +1315,7 @@ func fieldEditor(gtx layout.Context, chrome uikit.Chrome, label, hint string, ed
 			return chrome.BorderSurface(gtx, uikit.ShapeMedium, chrome.Colors.Surface, uikit.WithAlpha(chrome.Colors.OutlineVariant, 0.9), 1, func(gtx layout.Context) layout.Dimensions {
 				gtx.Constraints.Min.Y = height
 				return uikit.Inset{Top: 7, Bottom: 7, Left: 10, Right: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					ed := material.Editor(chrome.Material, editor, hint)
+					ed := material.Editor(editorTheme(chrome), editor, hint)
 					ed.TextSize = uikit.TextLabelMedium
 					ed.Color = chrome.Colors.OnSurface
 					ed.HintColor = chrome.Colors.OnSurfaceVariant
@@ -1275,7 +1385,7 @@ func toggleSwitch(gtx layout.Context, chrome uikit.Chrome, btn *widget.Clickable
 	})
 }
 
-func (c *Component) layoutStatusCard(gtx layout.Context, chrome uikit.Chrome, input Input, profile Profile) layout.Dimensions {
+func (c *Component) layoutStatusCard(gtx layout.Context, chrome uikit.Chrome, input Input, profile Profile, target string) layout.Dimensions {
 	connected := profile.State == "connected"
 	bg := chrome.Colors.SurfaceContainer
 	border := uikit.WithAlpha(chrome.Colors.OutlineVariant, 0.75)
@@ -1286,7 +1396,6 @@ func (c *Component) layoutStatusCard(gtx layout.Context, chrome uikit.Chrome, in
 	return chrome.BorderSurface(gtx, uikit.ShapeLarge, bg, border, 1, func(gtx layout.Context) layout.Dimensions {
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
 		title := sshStateLabel(profile.State)
-		target := targetLabel(profile)
 		remoteDir := defaultText(profile.RemoteWorkspace, "/srv/app")
 		return uikit.Inset{Top: 12, Bottom: 12, Left: 14, Right: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
@@ -1347,7 +1456,7 @@ func (c *Component) layoutStatusCard(gtx layout.Context, chrome uikit.Chrome, in
 							}),
 							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 								return uikit.Inset{Left: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-									return statusCell(gtx, chrome, "Connected", uptimeLabel(profile.ConnectedAt), false)
+									return statusCell(gtx, chrome, "Connected", c.cachedUptimeLabel(profile.ConnectedAt), false)
 								})
 							}),
 						)
@@ -1393,7 +1502,27 @@ func latencyLabel(ms int64) string {
 	if ms <= 0 {
 		return "—"
 	}
-	return fmt.Sprintf("%d ms", ms)
+	var buf [24]byte
+	return string(append(strconv.AppendInt(buf[:0], ms, 10), " ms"...))
+}
+
+func (c *Component) cachedUptimeLabel(connectedAt time.Time) string {
+	if connectedAt.IsZero() {
+		return "—"
+	}
+	duration := time.Since(connectedAt)
+	if duration < 0 {
+		duration = 0
+	}
+	total := int64(duration / time.Second)
+	if c.lastUptimeAt.Equal(connectedAt) && c.lastUptimeSec == total && c.lastUptimeLabel != "" {
+		return c.lastUptimeLabel
+	}
+	label := formatUptime(total)
+	c.lastUptimeAt = connectedAt
+	c.lastUptimeSec = total
+	c.lastUptimeLabel = label
+	return label
 }
 
 func uptimeLabel(connectedAt time.Time) string {
@@ -1404,11 +1533,26 @@ func uptimeLabel(connectedAt time.Time) string {
 	if duration < 0 {
 		duration = 0
 	}
-	total := int64(duration / time.Second)
-	return fmt.Sprintf("%02d:%02d:%02d", total/3600, (total%3600)/60, total%60)
+	return formatUptime(int64(duration / time.Second))
 }
 
-func (c *Component) layoutRemoteWorkspaceCard(gtx layout.Context, chrome uikit.Chrome, input Input, profile Profile) layout.Dimensions {
+func formatUptime(total int64) string {
+	var buf [16]byte
+	appendTwo := func(dst []byte, v int64) []byte {
+		if v < 10 {
+			dst = append(dst, '0')
+		}
+		return strconv.AppendInt(dst, v, 10)
+	}
+	out := appendTwo(buf[:0], total/3600)
+	out = append(out, ':')
+	out = appendTwo(out, (total%3600)/60)
+	out = append(out, ':')
+	out = appendTwo(out, total%60)
+	return string(out)
+}
+
+func (c *Component) layoutRemoteWorkspaceCard(gtx layout.Context, chrome uikit.Chrome, input Input, profile Profile, target string) layout.Dimensions {
 	return chrome.BorderSurface(gtx, uikit.ShapeLarge, chrome.Colors.SurfaceContainer, uikit.WithAlpha(chrome.Colors.OutlineVariant, 0.75), 1, func(gtx layout.Context) layout.Dimensions {
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
 		return uikit.Inset{Top: 12, Bottom: 12, Left: 14, Right: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -1427,7 +1571,7 @@ func (c *Component) layoutRemoteWorkspaceCard(gtx layout.Context, chrome uikit.C
 									}),
 									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 										return uikit.Inset{Top: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-											return chrome.Label(gtx, "Remote host · "+targetLabel(profile), unit.Sp(11), font.Normal, chrome.Colors.OnSurfaceVariant, 1)
+											return chrome.Label(gtx, "Remote host · "+target, unit.Sp(11), font.Normal, chrome.Colors.OnSurfaceVariant, 1)
 										})
 									}),
 								)
@@ -1507,7 +1651,8 @@ func (c *Component) layoutConnectionLog(gtx layout.Context, chrome uikit.Chrome,
 							return monoLabel(gtx, chrome, prefix+text, unit.Sp(10), tint, 1)
 						})
 					}
-					children := []layout.FlexChild{
+					children := make([]layout.FlexChild, 0, 1+max(1, len(logs)))
+					children = append(children,
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							port := profile.Port
 							if port <= 0 {
@@ -1515,7 +1660,7 @@ func (c *Component) layoutConnectionLog(gtx layout.Context, chrome uikit.Chrome,
 							}
 							return line(gtx, fmt.Sprintf("ssh %s@%s -p %d", defaultText(profile.User, "user"), defaultText(profile.Host, "host"), port), false)
 						}),
-					}
+					)
 					if len(logs) == 0 {
 						children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							return line(gtx, "Not connected · port forwards: none", false)
@@ -1910,9 +2055,12 @@ func monoLabel(gtx layout.Context, chrome uikit.Chrome, value string, size unit.
 	if chrome.MonoFont != nil {
 		face = chrome.MonoFont(font.Normal)
 	}
-	shaper := material.NewTheme().Shaper
-	if chrome.Material != nil && chrome.Material.Shaper != nil {
+	var shaper *text.Shaper
+	if chrome.Material != nil {
 		shaper = chrome.Material.Shaper
+	}
+	if shaper == nil {
+		shaper = uikit.FallbackShaper()
 	}
 	return widget.Label{MaxLines: maxLines}.Layout(gtx, shaper, face, size, value, macro.Stop())
 }

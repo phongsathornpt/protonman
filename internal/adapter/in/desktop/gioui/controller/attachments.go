@@ -67,15 +67,16 @@ func attachmentFromPath(path string, source string) desktopstate.AttachmentState
 		Format: format,
 		Source: source,
 	}
-	if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
-		attachment.SizeBytes = info.Size()
-	}
 	if snapshot, err := imageprep.SnapshotLocal(path); err == nil {
 		attachment.Width = snapshot.Width
 		attachment.Height = snapshot.Height
 		attachment.MIME = snapshot.MIMEType
 		attachment.SizeBytes = int64(len(snapshot.Bytes))
 		attachment.Format = formatForMIME(snapshot.MIMEType, filepath.Ext(path))
+		return attachment
+	}
+	if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
+		attachment.SizeBytes = info.Size()
 	}
 	return attachment
 }

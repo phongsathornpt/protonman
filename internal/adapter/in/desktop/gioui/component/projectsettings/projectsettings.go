@@ -19,6 +19,7 @@ import (
 	"gioui.org/op"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
+	"gioui.org/text"
 	"gioui.org/unit"
 	"gioui.org/widget"
 	"gioui.org/widget/material"
@@ -1471,11 +1472,11 @@ func fallbackChrome(chrome uikit.Chrome) uikit.Chrome {
 		chrome.Label = func(gtx layout.Context, value string, size unit.Sp, weight font.Weight, color color.NRGBA, maxLines int) layout.Dimensions {
 			macro := op.Record(gtx.Ops)
 			paint.ColorOp{Color: color}.Add(gtx.Ops)
-			return widget.Label{MaxLines: maxLines}.Layout(gtx, material.NewTheme().Shaper, font.Font{Weight: weight}, size, value, macro.Stop())
+			return widget.Label{MaxLines: maxLines}.Layout(gtx, uikit.FallbackShaper(), font.Font{Weight: weight}, size, value, macro.Stop())
 		}
 	}
 	if chrome.Material == nil {
-		chrome.Material = material.NewTheme()
+		chrome.Material = uikit.FallbackTheme()
 	}
 	return chrome
 }
@@ -1491,9 +1492,12 @@ func monoLabel(gtx layout.Context, chrome uikit.Chrome, value string, size unit.
 	if chrome.MonoFont != nil {
 		face = chrome.MonoFont(weight)
 	}
-	shaper := material.NewTheme().Shaper
+	var shaper *text.Shaper
 	if chrome.Material != nil {
 		shaper = chrome.Material.Shaper
+	}
+	if shaper == nil {
+		shaper = uikit.FallbackShaper()
 	}
 	return widget.Label{MaxLines: maxLines}.Layout(gtx, shaper, face, size, value, macro.Stop())
 }
