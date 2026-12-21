@@ -83,11 +83,13 @@ func (c *controller) applyProjectSettingsLocked() {
 		}
 		folders := make([]desktopstate.ProjectFolder, 0, len(saved.Folders))
 		for _, folder := range saved.Folders {
+			access, _ := app.NormalizeFolderAccess(folder.Access)
 			folders = append(folders, desktopstate.ProjectFolder{
 				Path:        folder.Path,
 				Primary:     folder.Primary,
 				Label:       folder.Label,
 				Description: folder.Description,
+				Access:      access,
 				Available:   availability[folder.Path],
 			})
 		}
@@ -101,6 +103,9 @@ func (c *controller) refreshProjectAvailability() {
 	c.mu.RLock()
 	paths := make(map[string]struct{})
 	for _, project := range c.state.Projects {
+		if _, remote := projectIsRemote(project); remote {
+			continue
+		}
 		for _, folder := range project.Folders {
 			if path := strings.TrimSpace(folder.Path); path != "" {
 				paths[path] = struct{}{}
@@ -118,6 +123,9 @@ func (c *controller) refreshProjectAvailability() {
 	c.mu.Lock()
 	changed := false
 	for index := range c.state.Projects {
+		if _, remote := projectIsRemote(c.state.Projects[index]); remote {
+			continue
+		}
 		for folderIndex := range c.state.Projects[index].Folders {
 			folder := &c.state.Projects[index].Folders[folderIndex]
 			available := availability[folder.Path]
@@ -152,6 +160,7 @@ func (c *controller) SaveProjectSettings(settings app.ProjectWorkspaceSettings) 
 	if projectID == "" {
 		projectID = strings.TrimSpace(c.state.ActiveProjectID)
 	}
+	project, hasProject := projectByID(c.state, projectID)
 	existing := app.CloneProjectSettings(c.projectSettingsValues)
 	c.mu.RUnlock()
 
@@ -159,6 +168,22 @@ func (c *controller) SaveProjectSettings(settings app.ProjectWorkspaceSettings) 
 	normalized, err := app.NormalizeProjectWorkspaceSettings(projectID, settings)
 	if err != nil {
 		return err
+	}
+	if hasProject {
+		if agentID, remote := projectIsRemote(project); remote {
+			if err := c.saveRemoteProjectSettings(agentID, normalized); err != nil {
+				c.setProjectSettingsError(err)
+				return err
+			}
+			c.mu.Lock()
+			c.mergeRemoteProjectsLocked(agentID, []app.ProjectWorkspaceSettings{normalized})
+			c.projectSettingsError = ""
+			c.revision++
+			c.snapshotCache = SnapshotCache{}
+			c.mu.Unlock()
+			c.notify()
+			return nil
+		}
 	}
 	if !service.Available() {
 		err := errors.New("project settings are unavailable")

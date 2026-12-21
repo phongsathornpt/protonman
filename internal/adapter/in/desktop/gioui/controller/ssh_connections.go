@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -111,8 +112,11 @@ func (c *controller) DeleteSSHConnection(id string) error {
 	if service == nil {
 		return errors.New("SSH connections are unavailable")
 	}
+	if err := service.DeleteProfile(id); err != nil {
+		return err
+	}
 	c.closeRemoteAgent(sshAgentID(id))
-	return service.DeleteProfile(id)
+	return nil
 }
 
 func (c *controller) TestSSHConnection(id, password, passphrase string) error {
@@ -173,7 +177,7 @@ func (c *controller) sessionIDsForAgentLocked(agentID string) []string {
 	return out
 }
 
-func (c *controller) closeAgentTerminals(agentID string, storageKeys []string) {
+func (c *controller) closeAgentTerminals(storageKeys []string) {
 	if c == nil || c.userTerminals == nil {
 		return
 	}
@@ -183,6 +187,7 @@ func (c *controller) closeAgentTerminals(agentID string, storageKeys []string) {
 }
 
 type sshTerminalFactory struct {
+	ctx          context.Context
 	service      *app.SSHConnections
 	connectionID string
 }
@@ -191,9 +196,13 @@ func (f sshTerminalFactory) StartTerminal(options app.TerminalStartOptions) (app
 	if f.service == nil {
 		return nil, errors.New("SSH connection service is unavailable")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), runtimepolicy.SSHDialTimeout)
+	parent := f.ctx
+	if parent == nil {
+		parent = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(parent, runtimepolicy.SSHDialTimeout)
 	defer cancel()
-	return f.service.OpenTerminal(ctx, f.connectionID, options.Cols, options.Rows)
+	return f.service.OpenTerminal(ctx, f.connectionID, options.Cols, options.Rows, options.Cwd)
 }
 
 // OpenSSHRemoteSession attaches a remote ACP runtime over the established SSH
@@ -348,11 +357,11 @@ func (c *controller) openOrSelectRemoteSession(client *acpclient.Client, agentID
 		applySessionSetupLocked(c, sess, result.ConfigOptions, result.Models, result.Modes)
 		sess.WorkspaceKey = workspaceKey(workspace, result.SessionID)
 		sess.WorkspaceName = workspaceName(workspace, result.SessionID)
-		sess.ProjectID = sess.WorkspaceKey
+		sess.ProjectID = projectIDForAgent(agentID, workspace, result.SessionID)
 	}
 	c.state.ActiveSessionID = result.SessionID
 	c.state.ActiveAgentID = agentID
-	c.state.ActiveProjectID = workspaceKey(workspace, result.SessionID)
+	c.state.ActiveProjectID = projectIDForAgent(agentID, workspace, result.SessionID)
 	storageKey := desktopSessionStorageKey(c.state, desktopstate.SessionRef{AgentID: agentID, SessionID: result.SessionID})
 	c.histories[storageKey] = HistoryStateLoaded
 	c.clearMessageStreamsLocked(result.SessionID, agentID)
@@ -363,8 +372,9 @@ func (c *controller) openOrSelectRemoteSession(client *acpclient.Client, agentID
 	c.notify()
 	c.RefreshActiveSession(true)
 	c.spawn(func() {
+		c.refreshProjectsForAgent(agentID)
 		if err := c.refreshSessionsForAgent(client, agentID); err != nil && !errors.Is(err, errSessionHistoryClientChanged) && c.context().Err() == nil {
-			// Session list refresh is best-effort after opening the new session.
+			slog.Debug("remote session list refresh failed", "agent_id", agentID, "err", err)
 		}
 	})
 	return nil

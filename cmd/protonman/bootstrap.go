@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"weak"
 
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui/runtime/questionbridge"
 	"github.com/phongsathornpt/protonman/internal/adapter/out/config"
@@ -41,24 +42,26 @@ import (
 )
 
 type appRuntime struct {
-	workDir         string
-	homeDir         string
-	configMu        sync.RWMutex
-	config          config.Snapshot
-	coordinator     *agent.Coordinator
-	todoStore       tododomain.Repository
-	registry        tool.Registry
-	stateStore      session.Repository
-	sessionsRoot    string
-	checkpointsRoot string
-	sessionID       string
-	state           session.State
-	service         *toolcall.Service
-	skills          *skill.Registry
-	runner          app.Conversation
-	application     app.Services
-	questionBridge  *questionbridge.Bridge
-	workspaceRoot   *workspace.Workspace
+	workDir             string
+	homeDir             string
+	configMu            sync.RWMutex
+	config              config.Snapshot
+	coordinator         *agent.Coordinator
+	todoStore           tododomain.Repository
+	registry            tool.Registry
+	stateStore          session.Repository
+	sessionsRoot        string
+	checkpointsRoot     string
+	sessionID           string
+	state               session.State
+	service             *toolcall.Service
+	skills              *skill.Registry
+	runner              app.Conversation
+	application         app.Services
+	questionBridge      *questionbridge.Bridge
+	workspaceRoot       *workspace.Workspace
+	sessionWorkspacesMu sync.Mutex
+	sessionWorkspaces   []weak.Pointer[workspace.Workspace]
 }
 
 func reconcileDelegatedTaskStatus(ctx context.Context, sessionsRoot, sessionID, taskID string, status tododomain.Status) error {
@@ -394,6 +397,7 @@ func buildRuntime(ctx context.Context, options cliOptions) (*appRuntime, error) 
 		toolcall.WithExecutionTimeout(loadedConfig.Runtime.ToolExecutionTimeout),
 		toolcall.WithWorkspaceMutationGate(workspaceRoot),
 		toolcall.WithSessionGrantsEnabled(loadedConfig.Approval.SessionGrants),
+		toolcall.WithOutsideWorkspaceWritesAsk(loadedConfig.Approval.OutsideWorkspaceWrites),
 	}
 	if observer != nil {
 		serviceOptions = append(serviceOptions, toolcall.WithObserver(observer))

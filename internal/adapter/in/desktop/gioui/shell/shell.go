@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"image"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -98,7 +99,6 @@ type Shell struct {
 	rightBarWidthDirty           bool
 	rightBarWidthDirtyAt         time.Time
 	authSignInButton             widget.Clickable
-	communityActionButton        widget.Clickable
 	composerError                string
 	composerErrorDismiss         widget.Clickable
 	focusComposerPending         bool
@@ -176,13 +176,19 @@ type Shell struct {
 	// Revision-keyed caches for snapshot conversions that Layout would
 	// otherwise rebuild (and allocate) on every frame before the callee's
 	// own revision gate can early-out.
-	mcpSyncRevision       uint64
-	mcpSyncSet            bool
-	providerItemsRevision uint64
-	providerItemsSet      bool
-	cachedProviderItems   []settingscomponent.ProviderItem
-	chromeCache           uikit.Chrome
-	chromeCacheTheme      *Theme
+	mcpSyncRevision         uint64
+	mcpSyncSet              bool
+	providerItemsRevision   uint64
+	providerItemsSet        bool
+	cachedProviderItems     []settingscomponent.ProviderItem
+	permissionDraftRevision uint64
+	permissionDraftSet      bool
+	cachedPermissionDraft   settingscomponent.PermissionsDraft
+	sshProfilesRevision     uint64
+	sshProfilesSet          bool
+	cachedSSHProfiles       []sshconnectcomponent.Profile
+	chromeCache             uikit.Chrome
+	chromeCacheTheme        *Theme
 
 	settingsComponent           *settingscomponent.Component
 	projectSettingsComponent    *projectsettingscomponent.Component
@@ -192,25 +198,24 @@ type Shell struct {
 	runtimeComponent            *runtimecomponent.Component
 
 	sshConnectComponent         *sshconnectcomponent.Component
-	sshConnectOpen              bool
 	sshConnectActiveID          string
-	sshConnectFocusPending      bool
 	shellRemoteConnectionButton widget.Clickable
 	browsePrivateKey            func() (string, error)
 
-	imageViewerComponent    *imageviewercomponent.Component
-	imageViewerOpen         bool
-	imageViewerOwner        string
-	imageViewerItems        []imageviewercomponent.Item
-	imageViewerIndex        int
-	imageViewerZoom         float64
-	imageViewerFit          bool
-	imageViewerRotation     int
-	imageViewerImageCache   map[string]viewerImageCacheEntry
-	imageViewerImageOrder   []string
-	viewerAttachmentButtons map[string]*widget.Clickable
-	openSystemPath          func(string)
-	activeSessionTitle      string
+	imageViewerComponent       *imageviewercomponent.Component
+	imageViewerOpen            bool
+	imageViewerOwner           string
+	imageViewerItems           []imageviewercomponent.Item
+	imageViewerIndex           int
+	imageViewerZoom            float64
+	imageViewerFit             bool
+	imageViewerRotation        int
+	imageViewerImageCache      map[string]viewerImageCacheEntry
+	imageViewerImageOrder      []string
+	imageViewerImageCacheBytes int64
+	viewerAttachmentButtons    map[string]*widget.Clickable
+	openSystemPath             func(string)
+	activeSessionTitle         string
 
 	tailFollowBeforeOverlay bool
 
@@ -224,6 +229,39 @@ type Shell struct {
 	shellSessionsCollapsed      bool
 	shellSessionList            layout.List
 	conversationLayoutButton    widget.Clickable
+
+	// Antigravity-style host switcher and remote folder picker state
+	shellHostFilter         string
+	shellHostMenuOpen       bool
+	shellHostTriggerButton  widget.Clickable
+	shellHostMenuBackdrop   widget.Clickable
+	shellHostNoticeBtn      widget.Clickable
+	shellHostButtons        map[string]*widget.Clickable
+	shellHostManageButton   widget.Clickable
+	shellHostAddProjectBtn  widget.Clickable
+	shellExpandedProjectID  string
+	shellShowAllSessions    bool
+	shellShowAllButton      widget.Clickable
+	remotePickerMu          sync.Mutex
+	remotePickerOpen        bool
+	remotePickerAgentID     string
+	remotePickerHostLabel   string
+	remotePickerPath        string
+	remotePickerParent      string
+	remotePickerEntries     []controller.RemoteDirEntry
+	remotePickerSelected    string
+	remotePickerLoading     bool
+	remotePickerError       string
+	remotePickerCallback    func(string)
+	remotePickerConfirmText string
+	remotePickerCloseBtn    widget.Clickable
+	remotePickerCancelBtn   widget.Clickable
+	remotePickerConfirmBtn  widget.Clickable
+	remotePickerUpBtn       widget.Clickable
+	remotePickerList        layout.List
+	remotePickerPendingHost string
+	remotePickerRowBtns     map[string]*widget.Clickable
+	remotePickerBackdrop    widget.Clickable
 
 	// Settings Providers tab widgets
 	backgroundAttentionButton widget.Clickable
@@ -286,6 +324,14 @@ func New(theme *Theme, bind Bindings) *Shell {
 	}
 	shell.inspectorComponent.SetVisible(true)
 	shell.rightBarComponent.SetChangeHandler(shell.handleRightBarStateChange)
+	shell.settingsComponent.SetRemoteHooks(settingscomponent.RemoteHooks{
+		Dirty:       shell.sshConnectComponent.Dirty,
+		Discard:     shell.sshConnectComponent.Discard,
+		OnEscape:    shell.sshConnectComponent.HandleEscape,
+		InDetail:    shell.sshConnectComponent.InDetail,
+		BackToList:  shell.sshConnectComponent.OpenList,
+		InlineGuard: true,
+	})
 	shell.onSetThemeNow = func(next *Theme) {
 		shell.conversationMarkdown.Config.DefaultFont = next.TextFont(font.Normal)
 		shell.conversationMarkdown.Config.DefaultColor = next.Colors.OnSurface
@@ -362,9 +408,9 @@ func (s *Shell) handleGlobalShortcuts(gtx layout.Context, snapshot controller.Sn
 			break
 		}
 		if ev, ok := event.(key.Event); ok && ev.State == key.Press {
-			if s.sshConnectOpen {
+			if s.isRemotePickerOpen() {
 				if ev.Name == key.NameEscape {
-					s.closeSSHConnect()
+					s.closeRemoteFolderPicker()
 				}
 				continue
 			}
@@ -452,6 +498,10 @@ func (s *Shell) handleGlobalShortcuts(gtx layout.Context, snapshot controller.Sn
 					s.settingsComponent.HandleEscape(func() {
 						gtx.Execute(key.FocusCmd{Tag: s.conversationUI.Editor()})
 					})
+					break
+				}
+				if s.shellHostMenuOpen {
+					s.shellHostMenuOpen = false
 					break
 				}
 				if s.hasRuntimePopoverOpen() {
@@ -545,13 +595,9 @@ func (s *Shell) Layout(gtx layout.Context, snapshot controller.Snapshot) layout.
 	s.syncRightBar(snapshot)
 	s.syncRuntimeEditors(snapshot.State)
 	s.syncMCPIntegrationEditors(snapshot.State)
-	if s.focusComposerPending && !s.settingsComponent.IsOpen() && !s.projectSettingsOpen && !s.sshConnectOpen {
+	if s.focusComposerPending && !s.settingsComponent.IsOpen() && !s.projectSettingsOpen {
 		s.focusComposerPending = false
 		gtx.Execute(key.FocusCmd{Tag: s.conversationUI.Editor()})
-	}
-	if s.sshConnectOpen && s.sshConnectFocusPending && s.sshConnectComponent != nil {
-		s.sshConnectFocusPending = false
-		gtx.Execute(key.FocusCmd{Tag: s.sshConnectComponent.NameEditor()})
 	}
 	if s.projectSettingsOpen && s.projectSettingsFocusPending && s.projectSettingsComponent != nil {
 		s.projectSettingsFocusPending = false
@@ -590,14 +636,6 @@ func (s *Shell) Layout(gtx layout.Context, snapshot controller.Snapshot) layout.
 				}),
 			)
 		}
-		if s.sshConnectOpen {
-			return layout.Stack{Alignment: layout.NW}.Layout(gtx,
-				layout.Stacked(mainWorkspace),
-				layout.Stacked(func(gtx layout.Context) layout.Dimensions {
-					return s.layoutSSHConnectModal(gtx, snapshot)
-				}),
-			)
-		}
 		return mainWorkspace(gtx)
 	}
 	dims := layout.Flex{Axis: layout.Vertical}.Layout(gtx,
@@ -606,7 +644,7 @@ func (s *Shell) Layout(gtx layout.Context, snapshot controller.Snapshot) layout.
 		}),
 		layout.Flexed(1, workspace),
 	)
-	if !s.settingsComponent.IsOpen() && !s.projectSettingsOpen && !s.sshConnectOpen && !s.sidebarData.HasDeleteTarget() {
+	if !s.settingsComponent.IsOpen() && !s.projectSettingsOpen && !s.sidebarData.HasDeleteTarget() && !s.isRemotePickerOpen() {
 		s.layoutSidebarResizer(gtx, panes, windowWidth, dims.Size.Y)
 	}
 	s.maybePersistRightBarWidth(gtx)
@@ -616,6 +654,7 @@ func (s *Shell) Layout(gtx layout.Context, snapshot controller.Snapshot) layout.
 	if s.settingsComponent.IsOpen() {
 		s.layoutSettingsModal(gtx, snapshot)
 	}
+	s.layoutRemoteFolderPickerModal(gtx)
 	if s.windowChrome == WindowChromeMacOS {
 		s.layoutMacOSTrafficLightsOverlay(gtx)
 	}
@@ -697,7 +736,7 @@ func (s *Shell) layoutMainWithPanesContent(gtx layout.Context, snapshot controll
 			return s.layoutRightBarFixed(gtx, session, snapshot, rightBarWidth, false)
 		}),
 	)
-	if !s.settingsComponent.IsOpen() && !s.projectSettingsOpen && !s.sshConnectOpen && !s.sidebarData.HasDeleteTarget() {
+	if !s.settingsComponent.IsOpen() && !s.projectSettingsOpen && !s.sidebarData.HasDeleteTarget() {
 		s.layoutInspectorResizer(gtx, panes, windowWidth, dims.Size.Y)
 	}
 	return dims

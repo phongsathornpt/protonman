@@ -109,7 +109,7 @@ func (c *sshTestRemoteClient) OpenACPStream(context.Context) (io.ReadWriteCloser
 	return c.stream, nil
 }
 
-func (c *sshTestRemoteClient) OpenTerminal(context.Context, int, int) (app.TerminalProcess, error) {
+func (c *sshTestRemoteClient) OpenTerminal(context.Context, int, int, string) (app.TerminalProcess, error) {
 	return c.terminal, nil
 }
 

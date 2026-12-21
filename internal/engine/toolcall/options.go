@@ -71,6 +71,16 @@ func WithSessionGrantsEnabled(enabled bool) Option {
 	}
 }
 
+// WithOutsideWorkspaceWritesAsk controls whether always-approve mode falls
+// back to interactive review for mutating calls targeting paths outside the
+// authorized workspace roots. The default is enabled.
+func WithOutsideWorkspaceWritesAsk(enabled bool) Option {
+	return func(service *Service) error {
+		service.outsideWorkspaceWritesAsk = enabled
+		return nil
+	}
+}
+
 // WithPrompt sets the interactive resolver used by ask and auto modes.
 func WithPrompt(prompt PermissionPrompt) Option {
 	return func(service *Service) error {

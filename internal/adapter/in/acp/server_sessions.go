@@ -91,6 +91,7 @@ func (s *Server) evictIdleSessions(ctx context.Context, keepID string) {
 			}
 			delete(s.sessions, id)
 			delete(s.sessionDirectories, id)
+			delete(s.sessionFolders, id)
 			s.removeSessionOrderLocked(id)
 			s.mu.Unlock()
 			victimID, victim = id, sess
@@ -119,6 +120,10 @@ func (s *Server) loadOrCreateSession(ctx context.Context, sessionID string, cwd 
 // returns zeroed timings, which is itself the signal that no disk load or
 // restore work happened on this request.
 func (s *Server) loadSession(ctx context.Context, sessionID string, cwd string, additionalDirectories []string, mcpSets ...[]MCPServerConfig) (*Session, loadTimings, error) {
+	return s.loadSessionWithFolders(ctx, sessionID, cwd, additionalDirectories, nil, mcpSets...)
+}
+
+func (s *Server) loadSessionWithFolders(ctx context.Context, sessionID string, cwd string, additionalDirectories []string, folders []AuthorizedFolder, mcpSets ...[]MCPServerConfig) (*Session, loadTimings, error) {
 	var timings loadTimings
 	var mcpServers []MCPServerConfig
 	if len(mcpSets) > 0 {
@@ -127,6 +132,7 @@ func (s *Server) loadSession(ctx context.Context, sessionID string, cwd string, 
 	s.mu.Lock()
 	existing, ok := s.sessions[sessionID]
 	currentDirectories := cloneDirectories(s.sessionDirectories[sessionID])
+	currentFolders := cloneAuthorizedFolders(s.sessionFolders[sessionID])
 	s.mu.Unlock()
 	hadResident := ok
 	if ok {
@@ -136,7 +142,8 @@ func (s *Server) loadSession(ctx context.Context, sessionID string, cwd string, 
 		if err := existing.matchMCPServers(mcpServers); err != nil {
 			return nil, timings, err
 		}
-		if sameDirectories(currentDirectories, additionalDirectories) {
+		foldersMatch := len(folders) == 0 && len(currentFolders) == 0 || sameAuthorizedFolders(currentFolders, folders)
+		if sameDirectories(currentDirectories, additionalDirectories) && foldersMatch {
 			s.mu.Lock()
 			s.touchSessionLocked(sessionID)
 			s.mu.Unlock()
@@ -154,6 +161,7 @@ func (s *Server) loadSession(ctx context.Context, sessionID string, cwd string, 
 		s.mu.Lock()
 		delete(s.sessions, sessionID)
 		delete(s.sessionDirectories, sessionID)
+		delete(s.sessionFolders, sessionID)
 		s.removeSessionOrderLocked(sessionID)
 		s.mu.Unlock()
 	}
@@ -179,7 +187,7 @@ func (s *Server) loadSession(ctx context.Context, sessionID string, cwd string, 
 	}
 
 	newSessionStart := time.Now()
-	sess, err := s.newSession(ctx, sessionID, cwd, additionalDirectories, mcpServers)
+	sess, err := s.newSessionWithFolders(ctx, sessionID, cwd, additionalDirectories, folders, mcpServers)
 	timings.newSession = time.Since(newSessionStart)
 	if err != nil {
 		return nil, timings, err
@@ -225,6 +233,7 @@ func (s *Server) loadSession(ctx context.Context, sessionID string, cwd string, 
 	s.mu.Lock()
 	s.sessions[sessionID] = sess
 	s.sessionDirectories[sessionID] = cloneDirectories(additionalDirectories)
+	s.sessionFolders[sessionID] = cloneAuthorizedFolders(folders)
 	s.touchSessionLocked(sessionID)
 	s.mu.Unlock()
 	s.evictIdleSessions(ctx, sessionID)
@@ -236,13 +245,28 @@ func (s *Server) loadSession(ctx context.Context, sessionID string, cwd string, 
 // fourth argument is the ACP full additional-root list; nil preserves the old
 // no-extra-roots behavior.
 func (s *Server) newSession(ctx context.Context, sessionID string, cwd string, additionalDirectories []string, mcpSets ...[]MCPServerConfig) (*Session, error) {
+	return s.newSessionWithFolders(ctx, sessionID, cwd, additionalDirectories, nil, mcpSets...)
+}
+
+func (s *Server) newSessionWithFolders(ctx context.Context, sessionID string, cwd string, additionalDirectories []string, folders []AuthorizedFolder, mcpSets ...[]MCPServerConfig) (*Session, error) {
 	var mcpServers []MCPServerConfig
 	if len(mcpSets) > 0 {
 		mcpServers = mcpSets[0]
 	}
 	registry := s.registry
 	var mcpResource io.Closer
-	if s.sessionRegistryFactory != nil {
+	switch {
+	case s.sessionRegistryAccessFactory != nil:
+		effectiveFolders := folders
+		if len(effectiveFolders) == 0 {
+			effectiveFolders, _ = parseAuthorizedFolders(cwd, additionalDirectories, nil)
+		}
+		created, err := s.sessionRegistryAccessFactory(sessionID, cwd, cloneAuthorizedFolders(effectiveFolders))
+		if err != nil {
+			return nil, fmt.Errorf("create registry for session %q: %w", sessionID, err)
+		}
+		registry = created
+	case s.sessionRegistryFactory != nil:
 		created, err := s.sessionRegistryFactory(sessionID, cwd, cloneDirectories(additionalDirectories))
 		if err != nil {
 			return nil, fmt.Errorf("create registry for session %q: %w", sessionID, err)
@@ -281,6 +305,12 @@ func (s *Server) newSession(ctx context.Context, sessionID string, cwd string, a
 		}
 		return nil, fmt.Errorf("%w: clone session tool-call service: %v", ErrInvalidServer, err)
 	}
+	if len(folders) > 0 {
+		primaryWritable, extraWritable := writableRootsFromFolders(cwd, folders)
+		service.SetAuthorizedRoots(primaryWritable, extraWritable...)
+	} else {
+		service.SetAuthorizedRoots(cwd, additionalDirectories...)
+	}
 	var runner app.Conversation
 	if s.runnerFactory != nil {
 		created, err := s.runnerFactory(service)
@@ -295,11 +325,14 @@ func (s *Server) newSession(ctx context.Context, sessionID string, cwd string, a
 	sess := NewSession(sessionID, cwd, service, registry, runner, s.sessionService, s.agents.ForSession(sessionID))
 	sess.skillRegistry = s.skillRegistry
 	bindSessionRuntime(s, sess)
-	// Without a prompt, ask/auto mode denies every non-statically-allowed call
-	// with "no permission prompt is configured". Install the ACP reverse request
-	// for this session and its subagents so delegated work asks the same client.
-	if s.permissions != nil && s.interactiveReviewEnabled() {
-		prompt := s.permissions.prompt(sessionID)
+	// Without a prompt, ask/auto mode denies every non-statically-allowed call.
+	// Install either the ACP reverse request or an explicit policy denial so
+	// disabled interactive review reports why the request was blocked.
+	if s.permissions != nil {
+		var prompt permission.Prompt = disabledInteractiveReviewPrompt
+		if s.interactiveReviewEnabled() {
+			prompt = s.permissions.prompt(sessionID)
+		}
 		service.SetPrompt(prompt)
 		sess.agents.SetPrompt(prompt)
 	}
@@ -504,6 +537,7 @@ func (s *Server) closeSession(ctx context.Context, sessionID string) error {
 	if ok {
 		delete(s.sessions, sessionID)
 		delete(s.sessionDirectories, sessionID)
+		delete(s.sessionFolders, sessionID)
 		s.removeSessionOrderLocked(sessionID)
 	}
 	s.mu.Unlock()

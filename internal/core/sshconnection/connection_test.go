@@ -25,6 +25,18 @@ func TestNormalizeProfileDefaultsAndValidation(t *testing.T) {
 	if _, err := NormalizeProfile(Profile{ID: "p", Name: "p", Host: "bad host", User: "u", AuthMethod: AuthPassword, RemoteWorkspace: "/srv"}); err == nil {
 		t.Fatal("host with whitespace must fail")
 	}
+	for _, invalid := range []Profile{
+		{ID: "p\x00id", Name: "p", Host: "h", User: "u", AuthMethod: AuthPassword, RemoteWorkspace: "/srv"},
+		{ID: "p", Name: "p\nname", Host: "h", User: "u", AuthMethod: AuthPassword, RemoteWorkspace: "/srv"},
+		{ID: "p", Name: "p", Host: "h\x7f", User: "u", AuthMethod: AuthPassword, RemoteWorkspace: "/srv"},
+		{ID: "p", Name: "p", Host: "h", User: "u\x00", AuthMethod: AuthPassword, RemoteWorkspace: "/srv"},
+		{ID: "p", Name: "p", Host: "h", User: "u", AuthMethod: AuthKey, PrivateKeyPath: "/tmp/id\x00", RemoteWorkspace: "/srv"},
+		{ID: "p", Name: "p", Host: "h", User: "u", AuthMethod: AuthPassword, RemoteWorkspace: "/srv\napp"},
+	} {
+		if _, err := NormalizeProfile(invalid); err == nil {
+			t.Fatalf("expected control char rejection for %#v", invalid)
+		}
+	}
 }
 
 func TestNormalizeProfilesRejectsDuplicates(t *testing.T) {

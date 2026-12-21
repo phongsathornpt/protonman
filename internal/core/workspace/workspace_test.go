@@ -56,6 +56,9 @@ func TestWorkspaceProtectedPathsCoverDescendantsAndGlobs(t *testing.T) {
 			}
 		})
 	}
+	if err := workspace.SetProtectedPaths([]string{"~/.ssh/**"}); !errors.Is(err, ErrInvalidWorkspace) {
+		t.Fatalf("SetProtectedPaths(~/.ssh/**) error = %v, want ErrInvalidWorkspace", err)
+	}
 }
 
 func TestWorkspaceAllowsNewPathInsideRoot(t *testing.T) {

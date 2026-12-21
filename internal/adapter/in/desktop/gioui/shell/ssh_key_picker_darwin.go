@@ -14,7 +14,7 @@ import (
 func defaultBrowsePrivateKey() (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	script := `choose file with prompt "Choose a private key" default location (POSIX file ((POSIX path of (path to home folder)) & ".ssh"))`
+	script := `POSIX path of (choose file with prompt "Choose a private key" default location (POSIX file ((POSIX path of (path to home folder)) & ".ssh")))`
 	output, err := exec.CommandContext(ctx, "osascript", "-e", script).Output()
 	if err != nil {
 		var exitErr *exec.ExitError

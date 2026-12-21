@@ -107,6 +107,7 @@ func Run(ctx context.Context, mcpIntegrations application.MCPIntegrations, prefe
 			},
 			Close: func() { window.Perform(system.ActionClose) },
 		},
+		RequestFrame: window.Invalidate,
 		SetTheme: func(themeMode string) {
 			ctrl.SetTheme(themeMode)
 			applyTheme(themeMode)
@@ -142,8 +143,8 @@ func Run(ctx context.Context, mcpIntegrations application.MCPIntegrations, prefe
 		SaveRightBarState:          ctrl.SetRightBarState,
 		SaveProjectSettings:        ctrl.SaveProjectSettings,
 		RefreshProjectAvailability: ctrl.RefreshProjectAvailability,
-		SavePermissionSettings:     ctrl.SavePermissionSettings,
-		RefreshPermissionSettings:  ctrl.RefreshPermissionSettings,
+		SavePermissionSettings:     ctrl.SavePermissionSettingsAsync,
+		RefreshPermissionSettings:  ctrl.RefreshPermissionSettingsAsync,
 		StartTerminal:              ctrl.StartTerminal,
 		WriteTerminal:              ctrl.WriteTerminal,
 		ResizeTerminal:             ctrl.ResizeTerminal,
@@ -156,6 +157,8 @@ func Run(ctx context.Context, mcpIntegrations application.MCPIntegrations, prefe
 		ConnectSSH:                 ctrl.ConnectSSH,
 		DisconnectSSH:              ctrl.DisconnectSSH,
 		OpenSSHRemoteSession:       ctrl.OpenSSHRemoteSession,
+		ListRemoteDirectories:      ctrl.ListRemoteDirectories,
+		AddRemoteProject:           ctrl.AddRemoteProject,
 	})
 	view.SetWindowChromeStyle(windowChrome)
 	window.SetExternalDropPolicy(func(pos f32.Point, mimes []string) string {

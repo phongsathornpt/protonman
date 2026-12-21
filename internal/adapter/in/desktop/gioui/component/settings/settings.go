@@ -34,6 +34,7 @@ const (
 	ProvidersTab
 	MCPTab
 	PermissionsTab
+	RemoteTab
 	AboutTab
 )
 
@@ -45,37 +46,53 @@ const (
 	modalCompactWidthDp   = 820
 )
 
-var tabLabels = [...]string{"General", "Authentication", "Model Providers", "MCP Integrations", "Permissions", "About"}
+var tabLabels = [...]string{"General", "Authentication", "Model Providers", "MCP Integrations", "Permissions", "Remote", "About"}
 
 // Chrome is the shared uikit surface; settings needs no extra primitives.
 type Chrome = uikit.Chrome
 
+// RemoteHooks lets an embedded Remote tab participate in settings dirty-edit
+// guarding and Escape stepping (Detail -> List) without coupling settings to
+// the remote-connection component.
+type RemoteHooks struct {
+	Dirty       func() bool
+	Discard     func()
+	OnEscape    func() bool
+	InDetail    func() bool
+	BackToList  func()
+	InlineGuard bool
+}
+
 type ViewInput struct {
-	Chrome  Chrome
-	Content func(layout.Context, int, bool) layout.Dimensions
-	OnClose func()
+	Chrome       Chrome
+	Content      func(layout.Context, int, bool) layout.Dimensions
+	OnClose      func()
+	RemoteOnline bool
 }
 
 type Component struct {
-	open               bool
-	activeTab          int
-	scrim              widget.Clickable
-	card               widget.Clickable
-	close              widget.Clickable
-	tabButtons         [len(tabLabels)]widget.Clickable
-	list               layout.List
-	providerList       layout.List
-	providerModelsList layout.List
-	providerForm       layout.List
-	mcpList            layout.List
-	mcpForm            layout.List
-	themeButtons       map[string]*widget.Clickable
-	mcp                MCPWidgets
-	provider           ProviderWidgets
-	permissions        PermissionWidgets
-	authMethodButtons  map[string]*widget.Clickable
-	authRefreshButton  widget.Clickable
-	authLogoutButton   widget.Clickable
+	open                    bool
+	activeTab               int
+	scrim                   widget.Clickable
+	card                    widget.Clickable
+	close                   widget.Clickable
+	tabButtons              [len(tabLabels)]widget.Clickable
+	list                    layout.List
+	providerList            layout.List
+	providerModelsList      layout.List
+	providerForm            layout.List
+	mcpList                 layout.List
+	mcpForm                 layout.List
+	themeButtons            map[string]*widget.Clickable
+	mcp                     MCPWidgets
+	provider                ProviderWidgets
+	permissions             PermissionWidgets
+	authMethodButtons       map[string]*widget.Clickable
+	authRefreshButton       widget.Clickable
+	authLogoutButton        widget.Clickable
+	authLogoutConfirmButton widget.Clickable
+	authLogoutCancelButton  widget.Clickable
+	authConfirmLogout       bool
 
 	aboutCopyButton widget.Clickable
 	aboutRepoButton widget.Clickable
@@ -85,6 +102,7 @@ type Component struct {
 	pendingGuard       func()
 	guardStayButton    widget.Clickable
 	guardDiscardButton widget.Clickable
+	remoteHooks        RemoteHooks
 }
 
 // ProviderWidgets keeps editor and interaction state for Model Providers in
@@ -190,6 +208,9 @@ func (c *Component) AuthRefreshButton() *widget.Clickable { return &c.authRefres
 // AuthLogoutButton returns the authentication sign-out action.
 func (c *Component) AuthLogoutButton() *widget.Clickable { return &c.authLogoutButton }
 
+// AuthLogoutConfirmButton returns the inline sign-out confirmation action.
+func (c *Component) AuthLogoutConfirmButton() *widget.Clickable { return &c.authLogoutConfirmButton }
+
 func (c *Component) Show() { c.open = true }
 
 func (c *Component) Close() {
@@ -203,6 +224,37 @@ func (c *Component) ActiveTab() int { return c.activeTab }
 
 func (c *Component) SetActiveTab(tab int) { c.activeTab = max(0, min(tab, len(tabLabels)-1)) }
 
+// SetRemoteHooks registers callbacks for the embedded Remote tab.
+func (c *Component) SetRemoteHooks(hooks RemoteHooks) { c.remoteHooks = hooks }
+
+// Navigate runs action immediately when clean or arms the unified unsaved-changes
+// guard when the active settings surface has pending edits.
+func (c *Component) Navigate(action func()) {
+	if action == nil {
+		return
+	}
+	c.navigate(action)
+}
+
+// NavigateToTab switches tabs through the unified unsaved-changes guard.
+func (c *Component) NavigateToTab(tab int) {
+	target := max(0, min(tab, len(tabLabels)-1))
+	if target == c.activeTab {
+		return
+	}
+	c.navigate(func() { c.setActiveTabClean(target) })
+}
+
+// LayoutGuardBar renders the unified unsaved-changes bar when active. Tabs with
+// their own bottom footer call this directly above the footer so the dock stays
+// intact as a single unit.
+func (c *Component) LayoutGuardBar(gtx layout.Context, chrome Chrome) layout.Dimensions {
+	if !c.guardActive {
+		return layout.Dimensions{}
+	}
+	return c.layoutGuardBar(gtx, chrome)
+}
+
 // GuardActive reports whether the unsaved-changes bar is waiting for a
 // Stay/Discard decision.
 func (c *Component) GuardActive() bool { return c.guardActive }
@@ -210,8 +262,9 @@ func (c *Component) GuardActive() bool { return c.guardActive }
 // Dirty reports whether the active settings page has unsaved edits.
 func (c *Component) Dirty() bool { return c.isDirty() }
 
-// HandleEscape applies Escape semantics: dismiss an active guard (Stay), or
-// request closing the modal (which arms the guard when edits are dirty).
+// HandleEscape applies Escape semantics: dismiss an active guard (Stay), let
+// the Remote tab consume inner confirmations or step back from Detail to List
+// (guarded if dirty), or request closing the modal.
 func (c *Component) HandleEscape(onClose func()) {
 	if !c.open {
 		return
@@ -219,6 +272,27 @@ func (c *Component) HandleEscape(onClose func()) {
 	if c.guardActive {
 		c.DismissGuard()
 		return
+	}
+	if c.activeTab == AuthenticationTab && c.authConfirmLogout {
+		c.authConfirmLogout = false
+		return
+	}
+	if c.activeTab == ProvidersTab && c.provider.ConfirmDelete {
+		c.provider.ConfirmDelete = false
+		return
+	}
+	if c.activeTab == MCPTab && c.mcp.ConfirmDelete {
+		c.mcp.ConfirmDelete = false
+		return
+	}
+	if c.activeTab == RemoteTab {
+		if c.remoteHooks.OnEscape != nil && c.remoteHooks.OnEscape() {
+			return
+		}
+		if c.remoteHooks.InDetail != nil && c.remoteHooks.InDetail() && c.remoteHooks.BackToList != nil {
+			c.navigate(c.remoteHooks.BackToList)
+			return
+		}
 	}
 	c.RequestClose(onClose)
 }
@@ -269,6 +343,9 @@ func (c *Component) isDirty() bool {
 	if c.activeTab == PermissionsTab && c.permissions.dirty {
 		return true
 	}
+	if c.activeTab == RemoteTab && c.remoteHooks.Dirty != nil && c.remoteHooks.Dirty() {
+		return true
+	}
 	return false
 }
 
@@ -294,6 +371,9 @@ func (c *Component) discardDirty() {
 	}
 	if c.permissions.dirty {
 		c.discardPermissionsDraft()
+	}
+	if c.remoteHooks.Dirty != nil && c.remoteHooks.Dirty() && c.remoteHooks.Discard != nil {
+		c.remoteHooks.Discard()
 	}
 }
 
@@ -360,9 +440,6 @@ func (c *Component) Layout(gtx layout.Context, input ViewInput) layout.Dimension
 		layout.Stacked(func(gtx layout.Context) layout.Dimensions {
 			width := min(gtx.Dp(modalMaxWidthDp), max(0, gtx.Constraints.Max.X-gtx.Dp(2*modalViewportMarginDp)))
 			maxHeightDp := unit.Dp(modalMaxHeightDp)
-			if c.activeTab == PermissionsTab {
-				maxHeightDp = 850
-			}
 			height := min(gtx.Dp(maxHeightDp), max(0, gtx.Constraints.Max.Y-gtx.Dp(2*modalViewportMarginDp)))
 			gtx.Constraints.Min = image.Pt(width, height)
 			gtx.Constraints.Max = image.Pt(width, height)
@@ -374,7 +451,7 @@ func (c *Component) Layout(gtx layout.Context, input ViewInput) layout.Dimension
 							navWidth := gtx.Dp(navWidthDp)
 							gtx.Constraints.Min.X = navWidth
 							gtx.Constraints.Max.X = navWidth
-							return c.layoutNav(gtx, input.Chrome)
+							return c.layoutNav(gtx, input.Chrome, input.RemoteOnline)
 						}),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							width := gtx.Dp(1)
@@ -394,7 +471,7 @@ func (c *Component) Layout(gtx layout.Context, input ViewInput) layout.Dimension
 	)
 }
 
-func (c *Component) layoutNav(gtx layout.Context, chrome Chrome) layout.Dimensions {
+func (c *Component) layoutNav(gtx layout.Context, chrome Chrome, remoteOnline bool) layout.Dimensions {
 	gtx = fillSettingsConstraints(gtx)
 	return chrome.RoundedSurface(gtx, uikit.ShapeNone, chrome.Colors.SurfaceContainerLow, func(gtx layout.Context) layout.Dimensions {
 		gtx = fillSettingsConstraints(gtx)
@@ -423,7 +500,7 @@ func (c *Component) layoutNav(gtx layout.Context, chrome Chrome) layout.Dimensio
 						index := i
 						items = append(items, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							return uikit.Inset{Bottom: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								return c.layoutNavItem(gtx, index, chrome)
+								return c.layoutNavItem(gtx, index, chrome, remoteOnline)
 							})
 						}))
 					}
@@ -436,7 +513,7 @@ func (c *Component) layoutNav(gtx layout.Context, chrome Chrome) layout.Dimensio
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return uikit.Inset{Left: 10, Right: 10, Bottom: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return c.layoutNavItem(gtx, AboutTab, chrome)
+					return c.layoutNavItem(gtx, AboutTab, chrome, remoteOnline)
 				})
 			}),
 		}
@@ -444,7 +521,7 @@ func (c *Component) layoutNav(gtx layout.Context, chrome Chrome) layout.Dimensio
 	})
 }
 
-func (c *Component) layoutNavItem(gtx layout.Context, index int, chrome Chrome) layout.Dimensions {
+func (c *Component) layoutNavItem(gtx layout.Context, index int, chrome Chrome, remoteOnline bool) layout.Dimensions {
 	button := &c.tabButtons[index]
 	if button.Clicked(gtx) && index != c.activeTab {
 		target := index
@@ -464,15 +541,34 @@ func (c *Component) layoutNavItem(gtx layout.Context, index int, chrome Chrome) 
 		background = chrome.Colors.SurfaceContainerHigh
 		foreground = chrome.Colors.OnSurface
 	}
+	showOnlineDot := index == RemoteTab && remoteOnline
 	gtx.Constraints.Min.Y = gtx.Dp(36)
 	semantic.Button.Add(gtx.Ops)
 	semantic.SelectedOp(active).Add(gtx.Ops)
-	semantic.DescriptionOp(tabLabels[index]).Add(gtx.Ops)
+	desc := tabLabels[index]
+	if showOnlineDot {
+		desc += ", connected"
+	}
+	semantic.DescriptionOp(desc).Add(gtx.Ops)
 	dims := button.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		gtx.Constraints.Min.Y = gtx.Dp(36)
 		return chrome.RoundedSurface(gtx, uikit.ShapeMedium, background, func(gtx layout.Context) layout.Dimensions {
 			return uikit.Inset{Top: 8, Bottom: 8, Left: 10, Right: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return chrome.Label(gtx, tabLabels[index], uikit.TextLabelMedium, weight, foreground, 1)
+				if !showOnlineDot {
+					return chrome.Label(gtx, tabLabels[index], uikit.TextLabelMedium, weight, foreground, 1)
+				}
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						return chrome.Label(gtx, tabLabels[index], uikit.TextLabelMedium, weight, foreground, 1)
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return uikit.Inset{Left: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							dot := max(6, gtx.Dp(7))
+							paint.FillShape(gtx.Ops, chrome.Colors.OnSuccessContainer, clip.Ellipse{Max: image.Pt(dot, dot)}.Op(gtx.Ops))
+							return layout.Dimensions{Size: image.Pt(dot, dot)}
+						})
+					}),
+				)
 			})
 		})
 	})
@@ -532,7 +628,8 @@ func (c *Component) layoutContentPane(gtx layout.Context, input ViewInput, compa
 			return input.Content(gtx, c.activeTab, compactDetail)
 		}),
 	}
-	if c.guardActive {
+	inlineGuard := c.activeTab == PermissionsTab || c.activeTab == MCPTab || (c.activeTab == RemoteTab && c.remoteHooks.InlineGuard)
+	if c.guardActive && !inlineGuard {
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return c.layoutGuardBar(gtx, chrome)
 		}))
@@ -550,6 +647,8 @@ func pageHeader(tab int) (string, string) {
 		return "MCP Integrations", "Connect external stdio tools to your sessions."
 	case PermissionsTab:
 		return "Permissions", "Choose how tools run, define allow/ask/deny rules, and protect workspace paths."
+	case RemoteTab:
+		return "Remote", "Manage saved SSH profiles and connect to remote Protonman runtimes."
 	case AboutTab:
 		return "About", "Version and runtime information."
 	default:

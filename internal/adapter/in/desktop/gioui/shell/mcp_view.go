@@ -14,7 +14,7 @@ import (
 func (s *Shell) syncMCPIntegrationEditors(state desktopstate.State) {
 	// Gate before converting: this runs every Layout, and the conversion
 	// allocates even when the callee would early-out on the same revision.
-	if s.mcpSyncSet && s.mcpSyncRevision == s.syncRevision {
+	if s.mcpSyncSet && s.mcpSyncRevision == s.syncRevision && !s.settingsComponent.MCPNeedsEditorSync() {
 		return
 	}
 	s.mcpSyncRevision = s.syncRevision

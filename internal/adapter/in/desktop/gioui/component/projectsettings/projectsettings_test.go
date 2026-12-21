@@ -209,3 +209,161 @@ func TestProjectSettingsComponentPreservesDirtyDraftOnSnapshotUpdate(t *testing.
 		t.Fatalf("monograms = %q / %q", projectMonogram("design-review"), projectMonogram("workspace-ui"))
 	}
 }
+
+func TestProjectSettingsFolderAccessDefaultsToggleAndUndo(t *testing.T) {
+	dir := t.TempDir()
+	root := filepath.Join(dir, "root")
+	frontend := filepath.Join(dir, "frontend")
+	backend := filepath.Join(dir, "backend")
+
+	comp := New()
+	input := Input{
+		Chrome:          testChrome(),
+		ActiveProjectID: "proj-multi",
+		Projects: []Project{{
+			ID:           "proj-multi",
+			WorkspaceKey: "proj-multi",
+			Name:         "multi-app",
+			Folders: []Folder{
+				{Path: root, Label: "Workspace", Primary: true, Access: "read_write", Available: true},
+				{Path: backend, Label: "Backend", Access: "read_write", Available: true},
+			},
+		}},
+	}
+	render := func() { comp.Layout(testContext(), input) }
+	render()
+
+	// Adding a secondary folder defaults to least-privilege read_only.
+	comp.addButton.Click()
+	render()
+	comp.addPathEditor.SetText(frontend)
+	comp.newFolderLabelButton("Frontend").Click()
+	render()
+	comp.addConfirmButton.Click()
+	render()
+	if got := comp.draft().Folders; len(got) != 3 || got[2].Access != "read_only" {
+		t.Fatalf("newly added folder = %#v, want Access=read_only", got)
+	}
+
+	// Toggle access on the newly added folder from read_only to read_write and back.
+	feWidgets := comp.folderWidgets(frontend)
+	feWidgets.accessButton.Click()
+	render()
+	if got := comp.draft().Folders[2].Access; got != "read_write" {
+		t.Fatalf("after first toggle Access = %q, want read_write", got)
+	}
+	feWidgets.accessButton.Click()
+	render()
+	if got := comp.draft().Folders[2].Access; got != "read_only" {
+		t.Fatalf("after second toggle Access = %q, want read_only", got)
+	}
+
+	// Removing a secondary folder offers Undo that restores its original index, label, and access.
+	beWidgets := comp.folderWidgets(backend)
+	beWidgets.removeButton.Click()
+	render()
+	if got := len(comp.draft().Folders); got != 2 {
+		t.Fatalf("folders after remove = %d, want 2", got)
+	}
+	if comp.undoFolder == nil || comp.undoFolder.Path != backend || comp.undoIndex != 1 {
+		t.Fatalf("undo state = (%#v, %d), want backend at index 1", comp.undoFolder, comp.undoIndex)
+	}
+	comp.undoButton.Click()
+	render()
+	restored := comp.draft().Folders
+	if len(restored) != 3 || restored[1].Path != backend || restored[1].Label != "Backend" || restored[1].Access != "read_write" {
+		t.Fatalf("folders after Undo = %#v, want backend restored at index 1", restored)
+	}
+	if comp.undoFolder != nil {
+		t.Fatal("undo state should clear after restore")
+	}
+
+	// Primary folder cannot be removed even via direct helper.
+	comp.removeFolder(0)
+	if len(comp.draft().Folders) != 3 {
+		t.Fatal("primary folder was removed")
+	}
+}
+
+func TestProjectSettingsDirtyGuardSearchAdvancedAndBrowseRemote(t *testing.T) {
+	dir := t.TempDir()
+	var switchedTo string
+	var browsedAgent string
+	var browseCb func(string)
+	comp := New()
+	input := Input{
+		Chrome:          testChrome(),
+		ActiveProjectID: "p1",
+		Projects: []Project{
+			{
+				ID: "p1", WorkspaceKey: "ssh:staging:app", Name: "ktj-commerce",
+				AgentID: "ssh:staging", HostLabel: "staging", Remote: true, HostConnected: true,
+				Folders: []Folder{{Path: "/srv/app", Label: "Backend", Primary: true, Access: "read_write", Available: true}},
+			},
+			{
+				ID: "p2", WorkspaceKey: "local:docs", Name: "docs-site",
+				HostLabel: "Local", Remote: false, HostConnected: true,
+				Folders: []Folder{{Path: dir, Label: "Workspace", Primary: true, Access: "read_write", Available: true}},
+			},
+		},
+		OnSelectProject: func(id string) { switchedTo = id },
+		OnBrowseRemote: func(agentID string, onSelect func(string)) {
+			browsedAgent = agentID
+			browseCb = onSelect
+		},
+	}
+	render := func() { comp.Layout(testContext(), input) }
+	render()
+
+	// Search filters project list by host label.
+	comp.searchEditor.SetText("staging")
+	if got := comp.filteredProjects(input.Projects); len(got) != 1 || got[0].ID != "p1" {
+		t.Fatalf("filteredProjects = %#v, want [p1]", got)
+	}
+	comp.searchEditor.SetText("")
+
+	// Advanced section starts collapsed and toggles open.
+	if comp.advancedOpen {
+		t.Fatal("advancedOpen should default false")
+	}
+	comp.advancedToggleBtn.Click()
+	render()
+	if !comp.advancedOpen {
+		t.Fatal("advancedToggleBtn did not open Advanced section")
+	}
+
+	// Browse remote populates the add-folder path input cleanly.
+	comp.addButton.Click()
+	render()
+	comp.browseRemoteBtn.Click()
+	render()
+	if browsedAgent != "ssh:staging" || browseCb == nil {
+		t.Fatalf("OnBrowseRemote = (%q, %v)", browsedAgent, browseCb != nil)
+	}
+	browseCb("/srv/app/frontend")
+	render()
+	if got := comp.addPathEditor.Text(); got != "/srv/app/frontend" {
+		t.Fatalf("addPathEditor after browse = %q, want /srv/app/frontend", got)
+	}
+
+	// Dirty guard intercepts rail switch until user discards or stays.
+	comp.nameEditor.SetText("ktj-commerce-edited")
+	render()
+	comp.projectButton("p2").Click()
+	render()
+	if comp.pendingSwitchID != "p2" || switchedTo != "" {
+		t.Fatalf("dirty guard failed: pending=%q switchedTo=%q", comp.pendingSwitchID, switchedTo)
+	}
+	comp.guardStayBtn.Click()
+	render()
+	if comp.pendingSwitchID != "" || switchedTo != "" {
+		t.Fatalf("Stay should cancel switch: pending=%q switchedTo=%q", comp.pendingSwitchID, switchedTo)
+	}
+	comp.projectButton("p2").Click()
+	render()
+	comp.guardDiscardBtn.Click()
+	render()
+	if switchedTo != "p2" || comp.pendingSwitchID != "" || comp.Dirty() {
+		t.Fatalf("Discard & switch failed: switchedTo=%q pending=%q dirty=%v", switchedTo, comp.pendingSwitchID, comp.Dirty())
+	}
+}

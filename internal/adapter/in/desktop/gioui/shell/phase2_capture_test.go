@@ -11,8 +11,10 @@ import (
 	"testing"
 	"time"
 
+	"gioui.org/f32"
 	"gioui.org/gpu/headless"
 	"gioui.org/io/input"
+	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/unit"
@@ -31,9 +33,9 @@ func phase2CaptureSnapshot() controller.Snapshot {
 			Projects: []desktopstate.ProjectState{{
 				ID: "workspace-design-review", Name: "design-review", WorkspaceKey: "workspace-7f9c2a",
 				Folders: []desktopstate.ProjectFolder{
-					{Path: "/workspaces/design-review", Primary: true, Label: "Workspace", Description: "ACP cwd · project root", Available: true},
-					{Path: "/workspaces/design-review/frontend", Label: "Frontend", Description: "Web client", Available: true},
-					{Path: "/workspaces/design-review/backend", Label: "Backend", Description: "API service", Available: true},
+					{Path: "/workspaces/design-review", Primary: true, Label: "Workspace", Description: "ACP cwd · project root", Access: "read_write", Available: true},
+					{Path: "/workspaces/design-review/frontend", Label: "Frontend", Description: "Web client", Access: "read_write", Available: true},
+					{Path: "/workspaces/design-review/backend", Label: "Backend", Description: "API service", Access: "read_only", Available: true},
 				},
 			}},
 			Sessions: []desktopstate.SessionState{{
@@ -54,7 +56,7 @@ func phase2CaptureSnapshot() controller.Snapshot {
 				{Action: "ask", Tool: "bash", Pattern: "git push*"},
 				{Action: "allow", Tool: "read", Pattern: "**/*.md"},
 			},
-			ProtectedPaths: []string{".git/**", "~/.ssh/**", "*.pem"},
+			ProtectedPaths: []string{".git/**", "secrets/**", "*.pem"},
 			Approval: controller.PermissionApprovalSnapshot{
 				SessionGrants: true, InteractiveReview: true, OutsideWorkspaceWrites: true,
 			},
@@ -141,7 +143,7 @@ func TestPhase2Capture(t *testing.T) {
 	}
 
 	const width, height = 1600, 1000
-	capture := func(name string, setup func(view *Shell, snapshot *controller.Snapshot)) {
+	capture := func(name, themeMode string, scrollDown bool, setup func(view *Shell, snapshot *controller.Snapshot)) {
 		t.Helper()
 		win, err := headless.NewWindow(width, height)
 		if err != nil {
@@ -149,7 +151,7 @@ func TestPhase2Capture(t *testing.T) {
 		}
 		defer win.Release()
 		snapshot := phase2CaptureSnapshot()
-		view := New(NewTheme("mocha"), Bindings{})
+		view := New(NewTheme(themeMode), Bindings{})
 		view.SetWindowChromeStyle(WindowChromeMacOS)
 		var ops op.Ops
 		var router input.Router
@@ -171,6 +173,15 @@ func TestPhase2Capture(t *testing.T) {
 		render()
 		setup(view, &snapshot)
 		render()
+		if scrollDown {
+			router.Queue(pointer.Event{
+				Kind:     pointer.Scroll,
+				Source:   pointer.Mouse,
+				Position: f32.Pt(800, 460),
+				Scroll:   f32.Pt(0, 900),
+			})
+			render()
+		}
 		render()
 		img := image.NewRGBA(image.Rect(0, 0, width, height))
 		if err := win.Screenshot(img); err != nil {
@@ -190,14 +201,60 @@ func TestPhase2Capture(t *testing.T) {
 		}
 	}
 
-	capture("m1-project-settings-our", func(view *Shell, _ *controller.Snapshot) {
+	capture("m1-project-settings-our", "mocha", false, func(view *Shell, _ *controller.Snapshot) {
 		view.openProjectSettings("workspace-design-review")
 	})
-	capture("m3-permissions-our", func(view *Shell, _ *controller.Snapshot) {
+	capture("m3-permissions-our", "mocha", false, func(view *Shell, _ *controller.Snapshot) {
 		view.openSettingsModalAt(settingscomponent.PermissionsTab)
 	})
+	capture("m3-permissions-remote-mocha", "mocha", false, func(view *Shell, snapshot *controller.Snapshot) {
+		remote := snapshot.State.Sessions[0]
+		remote.ID = "session-remote"
+		remote.AgentID = "ssh:staging"
+		remote.Workspace = "/srv/app/design-review"
+		snapshot.State.Sessions[0] = remote
+		snapshot.State.ActiveSessionID = "session-remote"
+		snapshot.State.ActiveAgentID = "ssh:staging"
+		view.openSettingsModalAt(settingscomponent.PermissionsTab)
+	})
+	capture("m3-permissions-rules-mocha", "mocha", false, func(view *Shell, _ *controller.Snapshot) {
+		view.openSettingsModalAt(settingscomponent.PermissionsTab)
+		view.settingsComponent.SetPermissionsSubTab(1)
+	})
+	capture("m3-permissions-safety-mocha", "mocha", false, func(view *Shell, _ *controller.Snapshot) {
+		view.openSettingsModalAt(settingscomponent.PermissionsTab)
+		view.settingsComponent.SetPermissionsSubTab(2)
+	})
+	capture("m3-permissions-policy-latte", "latte", false, func(view *Shell, _ *controller.Snapshot) {
+		view.openSettingsModalAt(settingscomponent.PermissionsTab)
+		view.settingsComponent.SetPermissionsSubTab(0)
+	})
+	capture("m5-auth-mocha", "mocha", false, func(view *Shell, snapshot *controller.Snapshot) {
+		active := true
+		snapshot.AuthState = "authenticated"
+		snapshot.AuthStatusSupported = true
+		snapshot.LogoutSupported = true
+		snapshot.AuthAccounts = []controller.ACPAuthAccount{{
+			Label: "Developer Account", Name: "Dev", Email: "dev@example.com", Organization: "Engineering",
+			Active: &active,
+		}}
+		snapshot.AuthMethods = []controller.ACPAuthMethod{
+			{ID: "login", Name: "Browser OAuth", Type: "agent", Description: "Opens your default browser to complete secure sign-in."},
+			{ID: "terminal", Name: "Terminal Login", Type: "terminal"},
+		}
+		view.openSettingsModalAt(settingscomponent.AuthenticationTab)
+	})
+	capture("m6-mcp-mocha", "mocha", false, func(view *Shell, snapshot *controller.Snapshot) {
+		snapshot.State.Integrations = []desktopstate.MCPIntegrationState{
+			{Name: "filesystem", Command: "npx", Args: []string{"-y", "@modelcontextprotocol/server-filesystem", "."}},
+			{Name: "github", Command: "npx", Args: []string{"-y", "@modelcontextprotocol/server-github"}, Env: []string{"GITHUB_PERSONAL_ACCESS_TOKEN"}},
+		}
+		view.openSettingsModalAt(settingscomponent.MCPTab)
+		view.settingsComponent.MCPWidgets().FormVisible = true
+		view.settingsComponent.MCPWidgets().SelectedName = "github"
+	})
 	dir := t.TempDir()
-	capture("m2-image-show-our", func(view *Shell, snapshot *controller.Snapshot) {
+	capture("m2-image-show-our", "mocha", false, func(view *Shell, snapshot *controller.Snapshot) {
 		snapshot.State.Sessions[0].Title = "Compare visual diffs"
 		path := filepath.Join(dir, "mocha.png")
 		writePhase2CaptureImage(t, path)
@@ -213,7 +270,7 @@ func TestPhase2Capture(t *testing.T) {
 		snapshot.State.Sessions[0].Timeline[0].Text = "Compare these screenshots"
 		view.openTimelineImageViewer(attachments, 0)
 	})
-	capture("m4-ssh-connect-our", func(view *Shell, snapshot *controller.Snapshot) {
+	capture("m4-ssh-connect-our", "mocha", false, func(view *Shell, snapshot *controller.Snapshot) {
 		remote := snapshot.State.Sessions[0]
 		remote.ID = "session-remote"
 		remote.AgentID = "ssh:staging"
@@ -221,6 +278,125 @@ func TestPhase2Capture(t *testing.T) {
 		snapshot.State.Sessions[0] = remote
 		snapshot.State.ActiveSessionID = "session-remote"
 		snapshot.State.ActiveAgentID = "ssh:staging"
+		snapshot.SSHConnections[1].State = "failed"
+		snapshot.SSHConnections[1].Error = "REMOTE HOST IDENTIFICATION HAS CHANGED in known_hosts"
 		view.openSSHConnect()
+	})
+	capture("m4-remote-detail-mocha", "mocha", false, func(view *Shell, snapshot *controller.Snapshot) {
+		view.openSSHConnect()
+		view.sshConnectComponent.EditProfile("staging")
+	})
+	capture("m4-remote-detail-bottom-mocha", "mocha", true, func(view *Shell, snapshot *controller.Snapshot) {
+		view.openSSHConnect()
+		view.sshConnectComponent.EditProfile("staging")
+	})
+	capture("m4-remote-list-latte", "latte", false, func(view *Shell, snapshot *controller.Snapshot) {
+		snapshot.SSHConnections[1].State = "failed"
+		snapshot.SSHConnections[1].Error = "REMOTE HOST IDENTIFICATION HAS CHANGED in known_hosts"
+		view.openSSHConnect()
+	})
+	capture("m4-remote-detail-failed-latte", "latte", false, func(view *Shell, snapshot *controller.Snapshot) {
+		snapshot.SSHConnections[1].State = "failed"
+		snapshot.SSHConnections[1].Error = "REMOTE HOST IDENTIFICATION HAS CHANGED in known_hosts"
+		snapshot.SSHConnections[1].Logs = []controller.SSHLogSnapshot{
+			{At: time.Now(), Text: "Connecting to deploy@prod.example.com:2222"},
+			{At: time.Now(), Text: "REMOTE HOST IDENTIFICATION HAS CHANGED"},
+		}
+		view.openSSHConnect()
+		view.sshConnectComponent.EditProfile("prod")
+	})
+	capture("m4-remote-detail-log-latte", "latte", true, func(view *Shell, snapshot *controller.Snapshot) {
+		snapshot.SSHConnections[1].State = "failed"
+		snapshot.SSHConnections[1].Error = "REMOTE HOST IDENTIFICATION HAS CHANGED in known_hosts"
+		snapshot.SSHConnections[1].Logs = []controller.SSHLogSnapshot{
+			{At: time.Now(), Text: "Connecting to deploy@prod.example.com:2222"},
+			{At: time.Now(), Text: "REMOTE HOST IDENTIFICATION HAS CHANGED"},
+		}
+		view.openSSHConnect()
+		view.sshConnectComponent.EditProfile("prod")
+	})
+	capture("m4-remote-empty-mocha", "mocha", false, func(view *Shell, snapshot *controller.Snapshot) {
+		snapshot.SSHConnections = nil
+		view.openSSHConnect()
+	})
+	setupRemoteSidebar := func(view *Shell, snapshot *controller.Snapshot) {
+		snapshot.SSHConnections[1].State = "failed"
+		snapshot.SSHConnections[1].Error = "Host key mismatch"
+		snapshot.State.Projects = append(snapshot.State.Projects, desktopstate.ProjectState{
+			ID: "ssh:staging:workspace:/srv/app/design-review", Name: "design-review",
+			DefaultAgentID: "ssh:staging", AgentIDs: []string{"ssh:staging"},
+			Folders: []desktopstate.ProjectFolder{
+				{Path: "/srv/app/design-review", Primary: true, Label: "Workspace", Access: "read_write", Available: true},
+			},
+		})
+		snapshot.State.Sessions = append(snapshot.State.Sessions,
+			desktopstate.SessionState{
+				ID: "remote-s1", ProjectID: "ssh:staging:workspace:/srv/app/design-review", AgentID: "ssh:staging",
+				Title: "Fix nginx proxy timeout", Workspace: "/srv/app/design-review", WorkspaceName: "design-review",
+				Status: desktopstate.TaskCompleted, LastActivityAt: time.Unix(500, 0),
+			},
+			desktopstate.SessionState{
+				ID: "remote-s2", ProjectID: "ssh:staging:workspace:/srv/app/design-review", AgentID: "ssh:staging",
+				Title: "Audit API rate limits", Workspace: "/srv/app/design-review", WorkspaceName: "design-review",
+				Status: desktopstate.TaskCompleted, LastActivityAt: time.Unix(480, 0),
+			},
+		)
+		snapshot.State.ActiveProjectID = "ssh:staging:workspace:/srv/app/design-review"
+		snapshot.State.ActiveSessionID = "remote-s1"
+		snapshot.State.ActiveAgentID = "ssh:staging"
+		snapshot.Revision++
+		view.shellHostFilter = "ssh:staging"
+	}
+	capture("m7-sidebar-remote-mocha", "mocha", false, setupRemoteSidebar)
+	capture("m7-sidebar-host-switcher-mocha", "mocha", false, func(view *Shell, snapshot *controller.Snapshot) {
+		setupRemoteSidebar(view, snapshot)
+		view.shellHostMenuOpen = true
+	})
+	capture("m7-sidebar-remote-picker-mocha", "mocha", false, func(view *Shell, snapshot *controller.Snapshot) {
+		setupRemoteSidebar(view, snapshot)
+		view.remotePickerMu.Lock()
+		view.remotePickerOpen = true
+		view.remotePickerAgentID = "ssh:staging"
+		view.remotePickerHostLabel = "staging-frontend"
+		view.remotePickerPath = "/srv/app"
+		view.remotePickerParent = "/srv"
+		view.remotePickerEntries = []controller.RemoteDirEntry{
+			{Name: "design-review", Path: "/srv/app/design-review", IsGit: true},
+			{Name: "billing-api", Path: "/srv/app/billing-api", IsGit: true},
+			{Name: "infra-scripts", Path: "/srv/app/infra-scripts", IsGit: false},
+		}
+		view.remotePickerSelected = "/srv/app/billing-api"
+		view.remotePickerMu.Unlock()
+	})
+	capture("m7-sidebar-remote-latte", "latte", false, setupRemoteSidebar)
+	capture("m7-sidebar-search-mocha", "mocha", false, func(view *Shell, snapshot *controller.Snapshot) {
+		setupRemoteSidebar(view, snapshot)
+		view.sidebarData.SearchEditor().SetText("e")
+		view.sidebarData.FocusSearch(layout.Context{
+			Ops:         &op.Ops{},
+			Constraints: layout.Exact(image.Pt(1600, 1000)),
+			Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+		})
+	})
+	capture("m7-sidebar-error-mocha", "mocha", false, func(view *Shell, snapshot *controller.Snapshot) {
+		setupRemoteSidebar(view, snapshot)
+		snapshot.SSHConnections[0].State = "failed"
+		snapshot.SSHConnections[0].Error = "Host key mismatch"
+		snapshot.Revision++
+	})
+	capture("m1-project-settings-disconnected-mocha", "mocha", false, func(view *Shell, snapshot *controller.Snapshot) {
+		setupRemoteSidebar(view, snapshot)
+		snapshot.SSHConnections[0].State = "disconnected"
+		snapshot.Revision++
+		view.openProjectSettings("ssh:staging:workspace:/srv/app/design-review")
+		view.projectSettingsComponent.Sync(view.projectSettingsInput(*snapshot))
+	})
+	capture("m1-project-settings-missing-mocha", "mocha", false, func(view *Shell, snapshot *controller.Snapshot) {
+		snapshot.State.Projects[0].Folders[2].Available = false
+		snapshot.Revision++
+		view.openProjectSettings("workspace-design-review")
+	})
+	capture("m1-project-settings-latte", "latte", false, func(view *Shell, snapshot *controller.Snapshot) {
+		view.openProjectSettings("workspace-design-review")
 	})
 }

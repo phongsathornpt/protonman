@@ -11,8 +11,10 @@ import (
 	_ "image/jpeg"
 	_ "image/png"
 	"io"
+	"log/slog"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
@@ -32,7 +34,8 @@ import (
 )
 
 const (
-	maxViewerImageCacheEntries = 16
+	maxViewerImageCacheEntries = 64
+	maxViewerImageCacheBytes   = 32 << 20
 	maxViewerAttachmentKeys    = 1024
 )
 
@@ -40,8 +43,18 @@ type viewerImageCacheEntry struct {
 	path    string
 	modTime time.Time
 	size    int64
+	bytes   int64
 	op      paint.ImageOp
 	ok      bool
+}
+
+func isAllowedViewerImageExtension(path string) bool {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".tiff":
+		return true
+	default:
+		return false
+	}
 }
 
 func defaultOpenSystemPath(path string) {
@@ -49,17 +62,29 @@ func defaultOpenSystemPath(path string) {
 	if path == "" {
 		return
 	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		slog.Debug("resolve attachment path failed", "err", err)
+		return
+	}
+	info, err := os.Stat(abs)
+	if err != nil || !info.Mode().IsRegular() || !isAllowedViewerImageExtension(abs) {
+		slog.Debug("refusing to open non-image attachment path", "path", abs, "err", err)
+		return
+	}
 	var cmd *exec.Cmd
 	switch runtime.GOOS {
 	case "darwin":
-		cmd = exec.Command("open", path)
+		cmd = exec.Command("open", "--", abs)
 	case "windows":
-		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", path)
+		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", abs)
 	default:
-		cmd = exec.Command("xdg-open", path)
+		cmd = exec.Command("xdg-open", abs)
 	}
 	if cmd != nil {
-		_ = cmd.Start()
+		if err := cmd.Start(); err != nil {
+			slog.Debug("open attachment failed", "path", abs, "err", err)
+		}
 	}
 }
 
@@ -76,16 +101,17 @@ func (s *Shell) loadViewerImage(path string) (paint.ImageOp, bool) {
 		s.imageViewerImageCache = make(map[string]viewerImageCacheEntry)
 	}
 	if entry, ok := s.imageViewerImageCache[path]; ok && entry.modTime.Equal(info.ModTime()) && entry.size == info.Size() {
+		s.touchViewerImageOrder(path)
 		return entry.op, entry.ok
 	}
 	snapshot, err := imageprep.SnapshotLocal(path)
 	if err != nil {
-		s.rememberViewerImage(path, info.ModTime(), info.Size(), paint.ImageOp{}, false)
+		s.rememberViewerImage(path, info.ModTime(), info.Size(), 0, paint.ImageOp{}, false)
 		return paint.ImageOp{}, false
 	}
 	decoded, _, err := image.Decode(bytes.NewReader(snapshot.Bytes))
 	if err != nil {
-		s.rememberViewerImage(path, info.ModTime(), info.Size(), paint.ImageOp{}, false)
+		s.rememberViewerImage(path, info.ModTime(), info.Size(), 0, paint.ImageOp{}, false)
 		return paint.ImageOp{}, false
 	}
 	// Convert to an owned RGBA surface so the decoded image does not alias
@@ -94,21 +120,59 @@ func (s *Shell) loadViewerImage(path string) (paint.ImageOp, bool) {
 	rgba := image.NewRGBA(image.Rect(0, 0, bounds.Dx(), bounds.Dy()))
 	draw.Draw(rgba, rgba.Bounds(), decoded, bounds.Min, draw.Src)
 	op := paint.NewImageOp(rgba)
-	s.rememberViewerImage(path, info.ModTime(), info.Size(), op, true)
+	entryBytes := int64(bounds.Dx()) * int64(bounds.Dy()) * 4
+	s.rememberViewerImage(path, info.ModTime(), info.Size(), entryBytes, op, true)
 	return op, true
 }
 
-func (s *Shell) rememberViewerImage(path string, modTime time.Time, size int64, op paint.ImageOp, ok bool) {
-	if len(s.imageViewerImageCache) >= maxViewerImageCacheEntries {
-		if len(s.imageViewerImageOrder) > 0 {
-			delete(s.imageViewerImageCache, s.imageViewerImageOrder[0])
-			s.imageViewerImageOrder = s.imageViewerImageOrder[1:]
+func (s *Shell) touchViewerImageOrder(path string) {
+	for index, key := range s.imageViewerImageOrder {
+		if key == path {
+			if index == len(s.imageViewerImageOrder)-1 {
+				return
+			}
+			s.imageViewerImageOrder = append(s.imageViewerImageOrder[:index], s.imageViewerImageOrder[index+1:]...)
+			s.imageViewerImageOrder = append(s.imageViewerImageOrder, path)
+			return
 		}
 	}
-	if _, exists := s.imageViewerImageCache[path]; !exists {
-		s.imageViewerImageOrder = append(s.imageViewerImageOrder, path)
+	s.imageViewerImageOrder = append(s.imageViewerImageOrder, path)
+}
+
+func (s *Shell) rememberViewerImage(path string, modTime time.Time, size, entryBytes int64, op paint.ImageOp, ok bool) {
+	if s.imageViewerImageCache == nil {
+		s.imageViewerImageCache = make(map[string]viewerImageCacheEntry)
 	}
-	s.imageViewerImageCache[path] = viewerImageCacheEntry{path: path, modTime: modTime, size: size, op: op, ok: ok}
+	if prev, exists := s.imageViewerImageCache[path]; exists {
+		s.imageViewerImageCacheBytes -= prev.bytes
+		s.touchViewerImageOrder(path)
+		s.imageViewerImageCache[path] = viewerImageCacheEntry{path: path, modTime: modTime, size: size, bytes: entryBytes, op: op, ok: ok}
+		s.imageViewerImageCacheBytes += entryBytes
+		s.evictViewerImageCacheLocked(path)
+		return
+	}
+	s.imageViewerImageOrder = append(s.imageViewerImageOrder, path)
+	s.imageViewerImageCache[path] = viewerImageCacheEntry{path: path, modTime: modTime, size: size, bytes: entryBytes, op: op, ok: ok}
+	s.imageViewerImageCacheBytes += entryBytes
+	s.evictViewerImageCacheLocked(path)
+}
+
+func (s *Shell) evictViewerImageCacheLocked(keepPath string) {
+	for len(s.imageViewerImageOrder) > 0 && (len(s.imageViewerImageCache) > maxViewerImageCacheEntries || s.imageViewerImageCacheBytes > maxViewerImageCacheBytes) {
+		oldest := s.imageViewerImageOrder[0]
+		if oldest == keepPath && len(s.imageViewerImageOrder) == 1 {
+			// Always retain the newly inserted image even if it exceeds the byte budget alone.
+			return
+		}
+		s.imageViewerImageOrder = s.imageViewerImageOrder[1:]
+		if entry, exists := s.imageViewerImageCache[oldest]; exists {
+			s.imageViewerImageCacheBytes -= entry.bytes
+			delete(s.imageViewerImageCache, oldest)
+		}
+	}
+	if s.imageViewerImageCacheBytes < 0 {
+		s.imageViewerImageCacheBytes = 0
+	}
 }
 
 func (s *Shell) viewerItemsFromComposer() []imageviewercomponent.Item {
@@ -189,9 +253,6 @@ func (s *Shell) openImageViewer(items []imageviewercomponent.Item, index int) {
 	s.settingsComponent.Close()
 	if s.projectSettingsOpen {
 		s.closeProjectSettings()
-	}
-	if s.sshConnectOpen {
-		s.closeSSHConnect()
 	}
 }
 
@@ -341,7 +402,11 @@ func (s *Shell) layoutUserAttachmentStrip(gtx layout.Context, sessionID string, 
 	for index := range item.Attachments {
 		index := index
 		attachment := item.Attachments[index]
-		btn := s.viewerAttachmentButton(fmt.Sprintf("%s:%s:%d", sessionID, item.ID, index))
+		itemKey := item.ID
+		if itemKey == "" {
+			itemKey = fmt.Sprintf("idx-%d", itemIndex)
+		}
+		btn := s.viewerAttachmentButton(fmt.Sprintf("%s:%s:%d", sessionID, itemKey, index))
 		if btn.Clicked(gtx) {
 			s.openTimelineImageViewer(item.Attachments, index)
 		}

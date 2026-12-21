@@ -24,6 +24,7 @@ type WindowBindings struct {
 // time.
 type Bindings struct {
 	Window                     WindowBindings
+	RequestFrame               func()
 	SetTheme                   func(string)
 	SelectSession              func(string, string)
 	SelectProject              func(string)
@@ -56,7 +57,7 @@ type Bindings struct {
 	SaveRightBarState          func(agentID, sessionID string, state app.DesktopRightBarState)
 	SaveProjectSettings        func(app.ProjectWorkspaceSettings) error
 	RefreshProjectAvailability func()
-	SavePermissionSettings     func(controller.PermissionSettingsSnapshot) error
+	SavePermissionSettings     func(controller.PermissionSettingsSnapshot, func(error))
 	RefreshPermissionSettings  func()
 	StartTerminal              func()
 	WriteTerminal              func(id string, data []byte)
@@ -71,6 +72,8 @@ type Bindings struct {
 	ConnectSSH                 func(id, password, passphrase string) error
 	DisconnectSSH              func(id string) error
 	OpenSSHRemoteSession       func(id string) error
+	ListRemoteDirectories      func(agentID, path string) (controller.RemoteDirList, error)
+	AddRemoteProject           func(agentID, remotePath, name string) error
 	BrowsePrivateKey           func() (string, error)
 }
 
@@ -86,6 +89,9 @@ func (b Bindings) withDefaults() Bindings {
 	}
 	if b.Window.Close == nil {
 		b.Window.Close = func() {}
+	}
+	if b.RequestFrame == nil {
+		b.RequestFrame = func() {}
 	}
 	if b.SetTheme == nil {
 		b.SetTheme = func(string) {}
@@ -184,7 +190,11 @@ func (b Bindings) withDefaults() Bindings {
 		b.RefreshProjectAvailability = func() {}
 	}
 	if b.SavePermissionSettings == nil {
-		b.SavePermissionSettings = func(controller.PermissionSettingsSnapshot) error { return nil }
+		b.SavePermissionSettings = func(_ controller.PermissionSettingsSnapshot, onDone func(error)) {
+			if onDone != nil {
+				onDone(nil)
+			}
+		}
 	}
 	if b.RefreshPermissionSettings == nil {
 		b.RefreshPermissionSettings = func() {}
@@ -229,6 +239,12 @@ func (b Bindings) withDefaults() Bindings {
 	}
 	if b.OpenSSHRemoteSession == nil {
 		b.OpenSSHRemoteSession = func(string) error { return nil }
+	}
+	if b.ListRemoteDirectories == nil {
+		b.ListRemoteDirectories = func(string, string) (controller.RemoteDirList, error) { return controller.RemoteDirList{}, nil }
+	}
+	if b.AddRemoteProject == nil {
+		b.AddRemoteProject = func(string, string, string) error { return nil }
 	}
 	if b.BrowsePrivateKey == nil {
 		b.BrowsePrivateKey = defaultBrowsePrivateKey

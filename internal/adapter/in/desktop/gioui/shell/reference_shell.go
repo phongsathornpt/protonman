@@ -6,12 +6,14 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"strconv"
 	"strings"
 
 	"gioui.org/font"
 	"gioui.org/io/key"
 	"gioui.org/io/semantic"
 	"gioui.org/layout"
+	"gioui.org/op"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 	"gioui.org/unit"
@@ -87,14 +89,6 @@ func (s *Shell) layoutMainTitleBar(gtx layout.Context, snapshot controller.Snaps
 							title = "Project settings"
 							if name := projectDisplayName(snapshot.State, s.projectSettingsProjectID); name != "" {
 								workspace = name
-							}
-						}
-						if s.sshConnectOpen {
-							title = "SSH Connect"
-							if name := projectDisplayName(snapshot.State, selectedProjectID(snapshot.State)); name != "" {
-								workspace = name
-							} else if workspace == "" || workspace == "trailhead" {
-								workspace = "Workspace"
 							}
 						}
 						// Stack drops Min.Y=44dp so the breadcrumb text centers vertically
@@ -293,118 +287,202 @@ func (s *Shell) layoutReferenceSidebar(gtx layout.Context, snapshot controller.S
 	gtx.Constraints.Min.X = gtx.Dp(width)
 	gtx.Constraints.Max.X = gtx.Dp(width)
 	paint.FillShape(gtx.Ops, s.theme.Colors.SurfaceContainerLow, clip.Rect{Max: image.Pt(gtx.Dp(width), gtx.Constraints.Max.Y)}.Op())
-	canCreate := snapshot.Connection == controller.ConnectionConnected && !snapshot.CreatingSession
-	return uikit.Inset{Top: 12, Bottom: 8, Left: 10, Right: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		children := make([]layout.FlexChild, 0, 10)
-		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			btn := s.sidebarData.NewSessionButton()
-			if btn.Clicked(gtx) && canCreate {
-				s.bind.NewSession()
-			}
-			gtx.Constraints.Min.Y = gtx.Dp(34)
-			gtx.Constraints.Min.X = gtx.Constraints.Max.X
-			fg := s.theme.Colors.OnSurface
-			bg := s.theme.Colors.SurfaceContainer
-			if btn.Hovered() || btn.Pressed() {
-				bg = s.theme.Colors.SurfaceContainerHigh
-			}
-			semantic.Button.Add(gtx.Ops)
-			semantic.DescriptionOp("New Conversation (⌘N)").Add(gtx.Ops)
-			return btn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	host := s.activeSidebarHost(snapshot)
+	canCreate := host.state == "online" && !snapshot.CreatingSession
+	base := func(gtx layout.Context) layout.Dimensions {
+		return uikit.Inset{Top: 12, Bottom: 8, Left: 10, Right: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			children := make([]layout.FlexChild, 0, 9)
+			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				btn := s.sidebarData.NewSessionButton()
+				if btn.Clicked(gtx) && canCreate {
+					s.bind.NewSession()
+				}
 				gtx.Constraints.Min.Y = gtx.Dp(34)
-				return s.roundedBorderSurface(gtx, shapeMedium, bg, uikit.WithAlpha(s.theme.Colors.OutlineVariant, 0.9), 1, func(gtx layout.Context) layout.Dimensions {
-					return uikit.Inset{Left: 10, Right: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return centerRowVertically(gtx, func(gtx layout.Context) layout.Dimensions {
-							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return uikit.LayoutActionIcon(gtx, uikit.KindAdd, 14, fg)
-								}),
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return uikit.Inset{Left: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-										return s.layoutLabel(gtx, "New Conversation", textLabelMedium, font.Medium, fg, 1)
-									})
-								}),
-							)
+				gtx.Constraints.Min.X = gtx.Constraints.Max.X
+				fg := s.theme.Colors.OnSurface
+				bg := s.theme.Colors.SurfaceContainer
+				if !canCreate {
+					fg = s.theme.Colors.Outline
+				} else if btn.Hovered() || btn.Pressed() {
+					bg = s.theme.Colors.SurfaceContainerHigh
+				}
+				semantic.Button.Add(gtx.Ops)
+				semantic.DescriptionOp("New Conversation in " + host.label + " (⌘N)").Add(gtx.Ops)
+				return btn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					gtx.Constraints.Min.Y = gtx.Dp(34)
+					return s.roundedBorderSurface(gtx, shapeMedium, bg, uikit.WithAlpha(s.theme.Colors.OutlineVariant, 0.9), 1, func(gtx layout.Context) layout.Dimensions {
+						return uikit.Inset{Left: 10, Right: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return centerRowVertically(gtx, func(gtx layout.Context) layout.Dimensions {
+								return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+										return uikit.LayoutActionIcon(gtx, uikit.KindAdd, 14, fg)
+									}),
+									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+										return uikit.Inset{Left: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+											return s.layoutLabel(gtx, "New Conversation", textLabelMedium, font.Medium, fg, 1)
+										})
+									}),
+								)
+							})
 						})
 					})
 				})
-			})
-		}))
-		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Spacer{Height: unit.Dp(10)}.Layout(gtx)
-		}))
-		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return s.layoutShellNavRow(gtx, &s.shellPluginsButton, uikit.KindBolt, "Plugins", false, func() {
-				s.openSettingsModalAt(settingscomponent.MCPTab)
-			})
-		}))
-		if s.sidebarData.SearchExpanded() {
-			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return s.layoutShellSidebarSearch(gtx)
 			}))
-		}
-		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return s.layoutShellSectionLabel(gtx, "Projects", &s.shellProjectsToggle, s.shellProjectsCollapsed, func() {
-				s.shellProjectsCollapsed = !s.shellProjectsCollapsed
-			})
-		}))
-		if !s.shellProjectsCollapsed {
-			activeProject := selectedProjectID(snapshot.State)
-			projects := snapshot.State.Projects
-			if len(projects) > 6 {
-				projects = projects[:6]
-			}
-			for _, project := range projects {
-				project := project
-				children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return s.layoutShellProjectRow(gtx, project, project.ID == activeProject)
-				}))
-			}
-		}
-		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return s.layoutShellSectionLabel(gtx, "Sessions", &s.shellSessionsToggle, s.shellSessionsCollapsed, func() {
-				s.shellSessionsCollapsed = !s.shellSessionsCollapsed
-			})
-		}))
-		if !s.shellSessionsCollapsed {
-			rows := s.sidebarRows(snapshot)
-			query := strings.ToLower(strings.TrimSpace(s.sidebarData.SearchQuery()))
-			sessions := make([]sidebarRow, 0, len(rows))
-			for _, row := range rows {
-				switch row.Kind {
-				case sidebarcomponent.PinnedHeaderRow:
-					if query == "" {
-						sessions = append(sessions, row)
-					}
-				case sidebarcomponent.SessionRow:
-					if query != "" && !strings.Contains(strings.ToLower(row.Title), query) {
-						continue
-					}
-					sessions = append(sessions, row)
-				}
-			}
-			children = append(children, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				if len(sessions) == 0 {
-					return layout.Dimensions{}
-				}
-				return s.shellSessionList.Layout(gtx, len(sessions), func(gtx layout.Context, index int) layout.Dimensions {
-					row := sessions[index]
-					if row.Kind == sidebarcomponent.PinnedHeaderRow {
-						return s.layoutShellPinnedLabel(gtx)
-					}
-					return s.layoutShellSessionRow(gtx, row, snapshot.State)
+			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Spacer{Height: unit.Dp(10)}.Layout(gtx)
+			}))
+			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return s.layoutShellNavRow(gtx, &s.shellPluginsButton, uikit.KindBolt, "Plugins", false, func() {
+					s.openSettingsModalAt(settingscomponent.MCPTab)
 				})
 			}))
-		} else {
-			children = append(children, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				return layout.Dimensions{Size: gtx.Constraints.Min}
+			if s.sidebarData.SearchExpanded() {
+				children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return s.layoutShellSidebarSearch(gtx)
+				}))
+			}
+			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						return s.layoutShellSectionLabel(gtx, "Projects", &s.shellProjectsToggle, s.shellProjectsCollapsed, func() {
+							s.shellProjectsCollapsed = !s.shellProjectsCollapsed
+						})
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return s.layoutHostTriggerPill(gtx, host)
+					}),
+				)
 			}))
-		}
-		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return s.layoutShellSidebarSettings(gtx, snapshot)
-		}))
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
-	})
+			if host.remote && host.state != "online" {
+				children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					note := "Disconnected · cached"
+					actionLabel := "Reconnect"
+					fg := s.theme.Colors.OnSurfaceVariant
+					bg := s.theme.Colors.SurfaceContainer
+					if host.state == "failed" {
+						note = "Host error"
+						actionLabel = "Open SSH"
+						fg = s.theme.Colors.OnErrorContainer
+						bg = uikit.WithAlpha(s.theme.Colors.ErrorContainer, 0.45)
+					}
+					if s.shellHostNoticeBtn.Clicked(gtx) {
+						s.openSSHConnect()
+					}
+					return uikit.Inset{Top: 2, Bottom: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return s.roundedSurface(gtx, shapeSmall, bg, func(gtx layout.Context) layout.Dimensions {
+							return uikit.Inset{Top: 5, Bottom: 5, Left: 8, Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+									layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+										return s.layoutLabel(gtx, note, textLabelSmall, font.Normal, fg, 1)
+									}),
+									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+										return s.shellHostNoticeBtn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+											return uikit.Inset{Left: 6, Right: 2, Top: 2, Bottom: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+												return s.layoutLabel(gtx, actionLabel, unit.Sp(11), font.SemiBold, fg, 1)
+											})
+										})
+									}),
+								)
+							})
+						})
+					})
+				}))
+			}
+			if !s.shellProjectsCollapsed {
+				entries := s.buildAccordionEntries(snapshot, host)
+				children = append(children, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					if len(entries) == 0 {
+						return layout.Dimensions{Size: gtx.Constraints.Min}
+					}
+					return s.shellSessionList.Layout(gtx, len(entries), func(gtx layout.Context, index int) layout.Dimensions {
+						entry := entries[index]
+						switch entry.kind {
+						case accProject:
+							return s.layoutShellProjectRow(gtx, entry.project, entry.active)
+						case accSession:
+							return uikit.Inset{Left: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return s.layoutShellSessionRowWithHost(gtx, entry.row, snapshot.State, entry.hostTag)
+							})
+						case accShowMore:
+							if s.shellShowAllButton.Clicked(gtx) {
+								s.shellShowAllSessions = !s.shellShowAllSessions
+							}
+							return s.shellShowAllButton.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return uikit.Inset{Top: 2, Bottom: 4, Left: 14, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+									return s.layoutLabel(gtx, entry.label, textLabelSmall, font.Normal, s.theme.Colors.OnSurfaceVariant, 1)
+								})
+							})
+						case accEmptySessions:
+							return uikit.Inset{Top: 2, Bottom: 6, Left: 14, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return s.layoutLabel(gtx, entry.label, textLabelSmall, font.Normal, s.theme.Colors.OnSurfaceVariant, 1)
+							})
+						case accAddRemoteProject:
+							if s.shellHostAddProjectBtn.Clicked(gtx) {
+								s.openRemoteFolderPicker(host)
+							}
+							bg := color.NRGBA{}
+							if s.shellHostAddProjectBtn.Hovered() {
+								bg = s.theme.Colors.SurfaceContainerHigh
+							}
+							semantic.Button.Add(gtx.Ops)
+							semantic.DescriptionOp("Add project on " + host.label).Add(gtx.Ops)
+							return s.shellHostAddProjectBtn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return s.roundedSurface(gtx, shapeSmall, bg, func(gtx layout.Context) layout.Dimensions {
+									return uikit.Inset{Top: 6, Bottom: 6, Left: 8, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+										return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+											layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+												return uikit.LayoutActionIcon(gtx, uikit.KindFolderPlus, 13, s.theme.Colors.OnSurfaceVariant)
+											}),
+											layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+												return uikit.Inset{Left: 7}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+													return s.layoutLabel(gtx, entry.label, textLabelSmall, font.Normal, s.theme.Colors.OnSurfaceVariant, 1)
+												})
+											}),
+										)
+									})
+								})
+							})
+						default:
+							return layout.Dimensions{}
+						}
+					})
+				}))
+			} else {
+				children = append(children, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					return layout.Dimensions{Size: gtx.Constraints.Min}
+				}))
+			}
+			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return s.layoutShellSidebarSettings(gtx, snapshot)
+			}))
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+		})
+	}
+	if !s.shellHostMenuOpen {
+		return base(gtx)
+	}
+	popoverTop := gtx.Dp(116)
+	if s.sidebarData.SearchExpanded() {
+		popoverTop += gtx.Dp(38)
+	}
+	return layout.Stack{Alignment: layout.NW}.Layout(gtx,
+		layout.Stacked(base),
+		layout.Expanded(func(gtx layout.Context) layout.Dimensions {
+			if s.shellHostMenuBackdrop.Clicked(gtx) {
+				s.shellHostMenuOpen = false
+			}
+			return s.shellHostMenuBackdrop.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Dimensions{Size: gtx.Constraints.Max}
+			})
+		}),
+		layout.Stacked(func(gtx layout.Context) layout.Dimensions {
+			defer op.Offset(image.Pt(gtx.Dp(8), popoverTop)).Push(gtx.Ops).Pop()
+			w := gtx.Dp(width) - gtx.Dp(16)
+			gtx.Constraints.Min.X = w
+			gtx.Constraints.Max.X = w
+			return s.layoutHostSwitcherPopover(gtx, snapshot, host)
+		}),
+	)
 }
 
 func (s *Shell) layoutShellNavRow(gtx layout.Context, btn *widget.Clickable, icon uikit.IconKind, label string, active bool, action func()) layout.Dimensions {
@@ -519,10 +597,8 @@ func (s *Shell) layoutShellSectionLabel(gtx layout.Context, label string, btn *w
 	height := gtx.Dp(28)
 	gtx.Constraints.Min.Y = height
 	gtx.Constraints.Max.Y = height
-	chevron := uikit.KindChevronDown
 	desc := "Collapse " + label
 	if collapsed {
-		chevron = uikit.KindChevronRight
 		desc = "Expand " + label
 	}
 	semantic.Button.Add(gtx.Ops)
@@ -537,18 +613,9 @@ func (s *Shell) layoutShellSectionLabel(gtx layout.Context, label string, btn *w
 		gtx.Constraints.Min.Y = height
 		return s.roundedSurface(gtx, shapeSmall, bg, func(gtx layout.Context) layout.Dimensions {
 			return centerRowVertically(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						return uikit.Inset{Left: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return s.layoutLabel(gtx, label, textLabelSmall, font.Normal, fg, 1)
-						})
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return uikit.Inset{Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return uikit.LayoutActionIcon(gtx, chevron, 11, fg)
-						})
-					}),
-				)
+				return uikit.Inset{Left: 8, Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return s.layoutLabel(gtx, label, textLabelSmall, font.Medium, fg, 1)
+				})
 			})
 		})
 	})
@@ -556,8 +623,16 @@ func (s *Shell) layoutShellSectionLabel(gtx layout.Context, label string, btn *w
 
 func (s *Shell) layoutShellProjectRow(gtx layout.Context, project desktopstate.ProjectState, active bool) layout.Dimensions {
 	btn := s.shellProjectButton(project.ID)
-	if btn.Clicked(gtx) && s.bind.SelectProject != nil {
-		s.bind.SelectProject(project.ID)
+	if btn.Clicked(gtx) {
+		if s.shellExpandedProjectID == project.ID {
+			s.shellExpandedProjectID = ""
+		} else {
+			s.shellExpandedProjectID = project.ID
+			s.shellShowAllSessions = false
+			if s.bind.SelectProject != nil {
+				s.bind.SelectProject(project.ID)
+			}
+		}
 	}
 	height := gtx.Dp(28)
 	gtx.Constraints.Min.Y = height
@@ -586,7 +661,11 @@ func (s *Shell) layoutShellProjectRow(gtx layout.Context, project desktopstate.P
 					return centerRowVertically(gtx, func(gtx layout.Context) layout.Dimensions {
 						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return uikit.LayoutActionIcon(gtx, uikit.KindFolder, 14, fg)
+								folderIcon := uikit.KindFolder
+								if active {
+									folderIcon = uikit.KindFolderOpen
+								}
+								return uikit.LayoutActionIcon(gtx, folderIcon, 14, fg)
 							}),
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 								return uikit.Inset{Left: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -635,6 +714,10 @@ func (s *Shell) layoutShellProjectRow(gtx layout.Context, project desktopstate.P
 }
 
 func (s *Shell) layoutShellSessionRow(gtx layout.Context, row sidebarRow, state desktopstate.State) layout.Dimensions {
+	return s.layoutShellSessionRowWithHost(gtx, row, state, "")
+}
+
+func (s *Shell) layoutShellSessionRowWithHost(gtx layout.Context, row sidebarRow, state desktopstate.State, hostTag string) layout.Dimensions {
 	if s.sidebarData.EditingSessionID() == row.SessionID && s.sidebarData.EditingAgentID() == row.AgentID {
 		return s.layoutShellSessionRenameRow(gtx, row)
 	}
@@ -689,7 +772,17 @@ func (s *Shell) layoutShellSessionRow(gtx layout.Context, row sidebarRow, state 
 				children = append(children, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 					return s.layoutLabel(gtx, title, textBodySmall, font.Normal, fg, 1)
 				}))
-				if subtitle != "" {
+				if hostTag != "" {
+					children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return uikit.Inset{Left: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return s.roundedSurface(gtx, shapeSmall, s.theme.Colors.SurfaceContainer, func(gtx layout.Context) layout.Dimensions {
+								return uikit.Inset{Top: 1, Bottom: 1, Left: 5, Right: 5}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+									return s.layoutLabel(gtx, compactInspectorText(hostTag, 12), unit.Sp(11), font.Medium, s.theme.Colors.OnSurfaceVariant, 1)
+								})
+							})
+						})
+					}))
+				} else if subtitle != "" {
 					children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return uikit.Inset{Left: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 							return s.layoutLabel(gtx, subtitle, textLabelSmall, font.Normal, s.theme.Colors.OnSurfaceVariant, 1)
@@ -801,14 +894,17 @@ func (s *Shell) layoutShellRemoteConnectionRow(gtx layout.Context, snapshot cont
 	if btn.Clicked(gtx) {
 		s.openSSHConnect()
 	}
-	online := false
-	for _, connection := range snapshot.SSHConnections {
-		if connection.State == "connected" {
-			online = true
-			break
+	host := s.activeSidebarHost(snapshot)
+	statusLabel := "Local"
+	statusRight := "SSH"
+	if host.remote {
+		statusLabel = host.label
+		statusRight = host.state
+		if host.state == "online" && host.latencyMs > 0 {
+			statusRight = strconv.FormatInt(host.latencyMs, 10) + "ms"
 		}
 	}
-	height := gtx.Dp(26)
+	height := gtx.Dp(28)
 	gtx.Constraints.Min.Y = height
 	gtx.Constraints.Max.Y = height
 	bg := color.NRGBA{}
@@ -818,7 +914,7 @@ func (s *Shell) layoutShellRemoteConnectionRow(gtx layout.Context, snapshot cont
 		fg = s.theme.Colors.OnSurface
 	}
 	semantic.Button.Add(gtx.Ops)
-	semantic.DescriptionOp("Remote connection: SSH Connect").Add(gtx.Ops)
+	semantic.DescriptionOp("Remote connections (Settings)").Add(gtx.Ops)
 	return btn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		gtx.Constraints.Min.Y = height
 		return s.roundedSurface(gtx, shapeSmall, bg, func(gtx layout.Context) layout.Dimensions {
@@ -826,21 +922,20 @@ func (s *Shell) layoutShellRemoteConnectionRow(gtx layout.Context, snapshot cont
 				return centerRowVertically(gtx, func(gtx layout.Context) layout.Dimensions {
 					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							tint := uikit.WithAlpha(s.theme.Colors.OnSurfaceVariant, 0.55)
-							if online {
-								tint = s.theme.Colors.Primary
-							}
-							dot := gtx.Dp(5)
+							dot := gtx.Dp(6)
 							gtx.Constraints.Min = image.Pt(dot, dot)
 							gtx.Constraints.Max = image.Pt(dot, dot)
-							return s.roundedSurface(gtx, shapeFull, tint, func(gtx layout.Context) layout.Dimensions {
+							return s.roundedSurface(gtx, shapeFull, s.hostDotColor(host.state), func(gtx layout.Context) layout.Dimensions {
 								return layout.Dimensions{Size: image.Pt(dot, dot)}
 							})
 						}),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 							return uikit.Inset{Left: 7}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								return s.layoutLabel(gtx, "Remote connection", textLabelSmall, font.Normal, fg, 1)
+								return s.layoutLabel(gtx, statusLabel, textLabelSmall, font.Normal, fg, 1)
 							})
+						}),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return s.layoutLabel(gtx, statusRight, unit.Sp(11), font.Normal, s.theme.Colors.OnSurfaceVariant, 1)
 						}),
 					)
 				})

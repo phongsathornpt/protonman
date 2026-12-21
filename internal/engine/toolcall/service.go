@@ -6,10 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/phongsathornpt/protonman/internal/base/pathutil"
 	"github.com/phongsathornpt/protonman/internal/core/permission"
 	"github.com/phongsathornpt/protonman/internal/core/tool"
 	"github.com/phongsathornpt/protonman/internal/core/workspace"
@@ -21,12 +23,14 @@ type Service struct {
 	policy   *permission.Policy
 	observer Observer
 
-	mu                   sync.RWMutex
-	mode                 permission.Mode
-	prompt               PermissionPrompt
-	guard                CallGuard
-	grants               map[permission.GrantKey]struct{}
-	sessionGrantsEnabled bool
+	mu                        sync.RWMutex
+	mode                      permission.Mode
+	prompt                    PermissionPrompt
+	guard                     CallGuard
+	grants                    map[permission.GrantKey]struct{}
+	sessionGrantsEnabled      bool
+	outsideWorkspaceWritesAsk bool
+	authorizedRoots           []string
 
 	permissionTimeout time.Duration
 	executionTimeout  time.Duration
@@ -44,14 +48,15 @@ func NewService(registry tool.Registry, policy *permission.Policy, options ...Op
 	}
 
 	service := &Service{
-		registry:             registry,
-		policy:               policy,
-		mode:                 permission.ModeAsk,
-		grants:               make(map[permission.GrantKey]struct{}),
-		sessionGrantsEnabled: true,
-		permissionTimeout:    DefaultPermissionTimeout,
-		executionTimeout:     DefaultExecutionTimeout,
-		validators:           make(map[string]compiledToolValidators),
+		registry:                  registry,
+		policy:                    policy,
+		mode:                      permission.ModeAsk,
+		grants:                    make(map[permission.GrantKey]struct{}),
+		sessionGrantsEnabled:      true,
+		outsideWorkspaceWritesAsk: true,
+		permissionTimeout:         DefaultPermissionTimeout,
+		executionTimeout:          DefaultExecutionTimeout,
+		validators:                make(map[string]compiledToolValidators),
 	}
 	for _, option := range options {
 		if option == nil {
@@ -84,18 +89,20 @@ func (s *Service) Clone() *Service {
 		validators[name] = compiled
 	}
 	return &Service{
-		registry:             s.registry,
-		policy:               s.policy,
-		observer:             s.observer,
-		mode:                 s.mode,
-		prompt:               s.prompt,
-		guard:                s.guard,
-		grants:               make(map[permission.GrantKey]struct{}),
-		sessionGrantsEnabled: s.sessionGrantsEnabled,
-		permissionTimeout:    s.permissionTimeout,
-		executionTimeout:     s.executionTimeout,
-		mutationWorkspace:    s.mutationWorkspace,
-		validators:           validators,
+		registry:                  s.registry,
+		policy:                    s.policy,
+		observer:                  s.observer,
+		mode:                      s.mode,
+		prompt:                    s.prompt,
+		guard:                     s.guard,
+		grants:                    make(map[permission.GrantKey]struct{}),
+		sessionGrantsEnabled:      s.sessionGrantsEnabled,
+		outsideWorkspaceWritesAsk: s.outsideWorkspaceWritesAsk,
+		authorizedRoots:           append([]string(nil), s.authorizedRoots...),
+		permissionTimeout:         s.permissionTimeout,
+		executionTimeout:          s.executionTimeout,
+		mutationWorkspace:         s.mutationWorkspace,
+		validators:                validators,
 	}
 }
 
@@ -119,6 +126,8 @@ func (s *Service) CloneWithRegistry(registry tool.Registry) (*Service, error) {
 	executionTimeout := s.executionTimeout
 	mutationWorkspace := s.mutationWorkspace
 	sessionGrantsEnabled := s.sessionGrantsEnabled
+	outsideWorkspaceWritesAsk := s.outsideWorkspaceWritesAsk
+	authorizedRoots := append([]string(nil), s.authorizedRoots...)
 	s.mu.RUnlock()
 	clone, err := NewService(registry, policy,
 		WithMode(mode),
@@ -133,6 +142,8 @@ func (s *Service) CloneWithRegistry(registry tool.Registry) (*Service, error) {
 	clone.guard = guard
 	clone.mutationWorkspace = mutationWorkspace
 	clone.sessionGrantsEnabled = sessionGrantsEnabled
+	clone.outsideWorkspaceWritesAsk = outsideWorkspaceWritesAsk
+	clone.authorizedRoots = authorizedRoots
 	return clone, nil
 }
 
@@ -159,6 +170,51 @@ func (s *Service) SessionGrantsEnabled() bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.sessionGrantsEnabled
+}
+
+// SetOutsideWorkspaceWritesAsk controls whether always-approve mode falls back
+// to interactive review for mutating calls targeting outside authorized roots.
+func (s *Service) SetOutsideWorkspaceWritesAsk(enabled bool) {
+	s.mu.Lock()
+	s.outsideWorkspaceWritesAsk = enabled
+	s.mu.Unlock()
+}
+
+// OutsideWorkspaceWritesAsk reports whether outside-workspace writes force
+// interactive review instead of auto-approval.
+func (s *Service) OutsideWorkspaceWritesAsk() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.outsideWorkspaceWritesAsk
+}
+
+// SetAuthorizedRoots overrides the workspace roots used when checking whether a
+// mutating call targets a path outside the active session's project folders.
+func (s *Service) SetAuthorizedRoots(primary string, additional ...string) {
+	roots := make([]string, 0, 1+len(additional))
+	appendRoot := func(raw string) {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			return
+		}
+		abs, err := filepath.Abs(trimmed)
+		if err != nil {
+			return
+		}
+		clean := filepath.Clean(abs)
+		if resolved, err := pathutil.Canonical(clean); err == nil {
+			roots = append(roots, resolved)
+			return
+		}
+		roots = append(roots, clean)
+	}
+	appendRoot(primary)
+	for _, dir := range additional {
+		appendRoot(dir)
+	}
+	s.mu.Lock()
+	s.authorizedRoots = roots
+	s.mu.Unlock()
 }
 
 // SetMode changes the permission mode for subsequent calls.

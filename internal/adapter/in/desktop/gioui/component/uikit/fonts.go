@@ -7,9 +7,11 @@ import (
 	"io/fs"
 	"path/filepath"
 	"sort"
+	"sync"
 
 	gioopentype "gioui.org/font/opentype"
 	"gioui.org/text"
+	"gioui.org/widget/material"
 )
 
 // Embedded static font faces (IBM Plex Sans, JetBrains Mono; OFL — see
@@ -30,6 +32,16 @@ var embeddedCollection = loadEmbeddedCollection()
 // e.g. on session switch, instead of letting caches grow across sessions.
 func NewShaper() *text.Shaper {
 	return text.NewShaper(text.WithCollection(embeddedCollection))
+}
+
+// FallbackTheme returns a lazily initialized process-wide Material theme for
+// callers that receive a Chrome without Material populated (typically tests).
+// Calling material.NewTheme() per label per frame wastes heap and GC cycles.
+var FallbackTheme = sync.OnceValue(material.NewTheme)
+
+// FallbackShaper returns the shared fallback shaper without per-call allocation.
+func FallbackShaper() *text.Shaper {
+	return FallbackTheme().Shaper
 }
 
 func loadEmbeddedCollection() []text.FontFace {

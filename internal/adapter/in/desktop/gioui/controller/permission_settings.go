@@ -7,6 +7,8 @@ import (
 	"errors"
 	"strings"
 	"time"
+
+	"github.com/phongsathornpt/protonman/internal/adapter/out/acpclient"
 )
 
 const (
@@ -156,6 +158,13 @@ func (c *controller) RefreshPermissionSettings() {
 	var wire permissionSettingsWire
 	if err := client.Call(ctx, methodPermissionsGet, map[string]any{}, &wire); err != nil {
 		if isACPMethodNotFound(err) {
+			c.mu.Lock()
+			c.permissionSettingsLoaded = false
+			c.permissionSettingsUnsupported = true
+			c.permissionSettingsError = ""
+			c.revision++
+			c.mu.Unlock()
+			c.notify()
 			return
 		}
 		c.setPermissionSettingsError(err)
@@ -165,10 +174,64 @@ func (c *controller) RefreshPermissionSettings() {
 	c.mu.Lock()
 	c.permissionSettings = next
 	c.permissionSettingsLoaded = true
+	c.permissionSettingsUnsupported = false
 	c.permissionSettingsError = ""
 	c.revision++
 	c.mu.Unlock()
 	c.notify()
+}
+
+// RefreshPermissionSettingsAsync loads permission settings without blocking the UI thread.
+func (c *controller) RefreshPermissionSettingsAsync() {
+	if c == nil {
+		return
+	}
+	c.spawn(c.RefreshPermissionSettings)
+}
+
+// SavePermissionSettingsAsync sends permission settings on a background
+// goroutine and invokes onDone with the result so the Gio UI thread never blocks.
+func (c *controller) SavePermissionSettingsAsync(settings PermissionSettingsSnapshot, onDone func(error)) {
+	if c == nil {
+		if onDone != nil {
+			onDone(errors.New("desktop controller is unavailable"))
+		}
+		return
+	}
+	c.mu.Lock()
+	if c.permissionSettingsSaving {
+		c.mu.Unlock()
+		if onDone != nil {
+			onDone(errors.New("permission settings save already in progress"))
+		}
+		return
+	}
+	client := c.client
+	connected := c.connection == ConnectionConnected && client != nil
+	if !connected {
+		c.mu.Unlock()
+		if onDone != nil {
+			onDone(errors.New("the ACP runtime is unavailable"))
+		}
+		return
+	}
+	c.permissionSettingsSaving = true
+	c.permissionSettingsError = ""
+	c.revision++
+	c.mu.Unlock()
+	c.notify()
+
+	c.spawn(func() {
+		err := c.savePermissionSettingsWithClient(client, settings)
+		c.mu.Lock()
+		c.permissionSettingsSaving = false
+		c.revision++
+		c.mu.Unlock()
+		c.notify()
+		if onDone != nil {
+			onDone(err)
+		}
+	})
 }
 
 // SavePermissionSettings sends the edited permission settings to the ACP
@@ -184,6 +247,10 @@ func (c *controller) SavePermissionSettings(settings PermissionSettingsSnapshot)
 	if !connected {
 		return errors.New("the ACP runtime is unavailable")
 	}
+	return c.savePermissionSettingsWithClient(client, settings)
+}
+
+func (c *controller) savePermissionSettingsWithClient(client *acpclient.Client, settings PermissionSettingsSnapshot) error {
 	ctx, cancel := context.WithTimeout(c.context(), permissionSettingsTimeout)
 	defer cancel()
 	var wire permissionSettingsWire
@@ -195,6 +262,7 @@ func (c *controller) SavePermissionSettings(settings PermissionSettingsSnapshot)
 	c.mu.Lock()
 	c.permissionSettings = next
 	c.permissionSettingsLoaded = true
+	c.permissionSettingsUnsupported = false
 	c.permissionSettingsError = ""
 	c.revision++
 	c.mu.Unlock()

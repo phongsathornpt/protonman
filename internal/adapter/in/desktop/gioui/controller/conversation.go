@@ -1163,8 +1163,10 @@ func (c *controller) eventsForSessionUpdateLocked(payload sessionUpdatePayload, 
 		}, true
 	case "user_message_chunk", "agent_message_chunk", "agent_thought_chunk", "session_message_chunk":
 		if update.Kind == "user_message_chunk" {
-			if attachment, ok := attachmentFromImageContent(payload.Update.Content); ok {
-				attachment.SessionID = update.SessionID
+			if attachments := attachmentsFromImageContent(payload.Update.Content); len(attachments) > 0 {
+				for index := range attachments {
+					attachments[index].SessionID = update.SessionID
+				}
 				return desktopstate.Event{
 					Kind:      desktopstate.EventTimelineAppended,
 					AgentID:   update.AgentID,
@@ -1172,7 +1174,7 @@ func (c *controller) eventsForSessionUpdateLocked(payload sessionUpdatePayload, 
 					Item: desktopstate.TimelineItem{
 						Kind:        desktopstate.TimelineUser,
 						ID:          c.nextTimelineIDLocked(update.SessionID, "attachment"),
-						Attachments: []desktopstate.AttachmentState{attachment},
+						Attachments: attachments,
 					},
 				}, true
 			}
@@ -1499,14 +1501,35 @@ func (c *controller) loadSessionHistory(sessionID string) {
 	c.historyStagingBytes[storageKey] = 0
 	delete(c.historyStagingTruncated, storageKey)
 	c.clearMessageStreamsLocked(sessionID)
+	additionalDirectories := c.additionalDirectoriesForAgentLocked(agentID, session.AdditionalDirectories)
 	c.revision++
 	c.mu.Unlock()
 	c.notify()
-	additionalDirectories := c.additionalDirectoriesForAgentLocked(agentID, session.AdditionalDirectories)
 	if workspace == "" {
 		additionalDirectories = nil
 	}
+	var folderMeta []map[string]any
+	if workspace != "" {
+		c.mu.RLock()
+		if proj, ok := projectByID(c.state, session.ProjectID); ok {
+			folderMeta = folderAccessMeta(proj, workspace, additionalDirectories)
+		}
+		c.mu.RUnlock()
+	}
 	params := c.sessionHistoryLoadParams(sessionID, workspace, additionalDirectories)
+	if len(folderMeta) > 0 {
+		meta, _ := params["_meta"].(map[string]any)
+		protonMeta, _ := meta["protonman"].(map[string]any)
+		if protonMeta == nil {
+			protonMeta = map[string]any{}
+		}
+		protonMeta["folders"] = folderMeta
+		if meta == nil {
+			meta = map[string]any{}
+		}
+		meta["protonman"] = protonMeta
+		params["_meta"] = meta
+	}
 
 	c.spawn(func() {
 		unlock, acquired := c.lockAgentSessionContext(callCtx)

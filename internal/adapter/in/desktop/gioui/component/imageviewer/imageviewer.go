@@ -142,9 +142,9 @@ func (c *Component) Layout(gtx layout.Context, input Input) layout.Dimensions {
 
 func viewerBackdrop(chrome uikit.Chrome) color.NRGBA {
 	if chrome.Colors.Surface.R < 0x80 {
-		return color.NRGBA{R: 8, G: 8, B: 16, A: 214}
+		return color.NRGBA{R: 8, G: 8, B: 16, A: 248}
 	}
-	return color.NRGBA{R: 18, G: 20, B: 34, A: 199}
+	return color.NRGBA{R: 18, G: 20, B: 34, A: 242}
 }
 
 func (c *Component) layoutTopBar(gtx layout.Context, chrome uikit.Chrome, input Input, item Item, index, count int) layout.Dimensions {
@@ -153,10 +153,12 @@ func (c *Component) layoutTopBar(gtx layout.Context, chrome uikit.Chrome, input 
 	gtx.Constraints.Max.Y = height
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Min.X = gtx.Constraints.Max.X
 			gtx.Constraints.Min.Y = height
 			gtx.Constraints.Max.Y = height
-			paint.FillShape(gtx.Ops, uikit.WithAlpha(chrome.Colors.SurfaceContainer, 0.86), clip.Rect{Max: image.Pt(gtx.Constraints.Max.X, height)}.Op())
+			paint.FillShape(gtx.Ops, chrome.Colors.SurfaceContainer, clip.Rect{Max: image.Pt(gtx.Constraints.Max.X, height)}.Op())
 			return uikit.Inset{Left: 18, Right: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				gtx.Constraints.Min.X = gtx.Constraints.Max.X
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						size := gtx.Dp(28)
@@ -173,8 +175,8 @@ func (c *Component) layoutTopBar(gtx layout.Context, chrome uikit.Chrome, input 
 							})
 						})
 					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return uikit.Inset{Left: 9}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						return uikit.Inset{Left: 9, Right: 16}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 							return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 									return chrome.Label(gtx, defaultString(item.Name, "Image"), uikit.TextLabelMedium, font.Medium, chrome.Colors.OnSurface, 1)
@@ -190,7 +192,6 @@ func (c *Component) layoutTopBar(gtx layout.Context, chrome uikit.Chrome, input 
 							)
 						})
 					}),
-					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return layout.Dimensions{} }),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						zoomLabel := fmt.Sprintf("%d%%", int(math.Round(normalizedZoom(input.Zoom)*100)))
 						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
@@ -355,7 +356,7 @@ func (c *Component) layoutInfoPanel(gtx layout.Context, chrome uikit.Chrome, inp
 	gtx.Constraints.Min.X = width
 	gtx.Constraints.Max.X = width
 	gtx.Constraints.Min.Y = gtx.Constraints.Max.Y
-	panelBg := uikit.WithAlpha(chrome.Colors.SurfaceContainer, 0.92)
+	panelBg := chrome.Colors.SurfaceContainer
 	paint.FillShape(gtx.Ops, panelBg, clip.Rect{Max: image.Pt(width, gtx.Constraints.Max.Y)}.Op())
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -403,7 +404,9 @@ func (c *Component) layoutInfoPanel(gtx layout.Context, chrome uikit.Chrome, inp
 				)
 			})
 		}),
-		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return layout.Dimensions{} }),
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			return layout.Dimensions{Size: image.Pt(0, gtx.Constraints.Min.Y)}
+		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			hasPath := strings.TrimSpace(item.Path) != ""
 			return uikit.Inset{Top: 8, Bottom: 14, Left: 14, Right: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -439,10 +442,12 @@ func (c *Component) layoutFilmstrip(gtx layout.Context, chrome uikit.Chrome, inp
 			return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, h)}
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Min.X = gtx.Constraints.Max.X
 			gtx.Constraints.Min.Y = height - gtx.Dp(1)
 			gtx.Constraints.Max.Y = height - gtx.Dp(1)
-			paint.FillShape(gtx.Ops, uikit.WithAlpha(chrome.Colors.SurfaceContainer, 0.88), clip.Rect{Max: image.Pt(gtx.Constraints.Max.X, gtx.Constraints.Max.Y)}.Op())
+			paint.FillShape(gtx.Ops, chrome.Colors.SurfaceContainer, clip.Rect{Max: image.Pt(gtx.Constraints.Max.X, gtx.Constraints.Max.Y)}.Op())
 			return uikit.Inset{Top: 12, Bottom: 12, Left: 20, Right: 20}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				gtx.Constraints.Min.X = gtx.Constraints.Max.X
 				children := make([]layout.FlexChild, 0, len(input.Items)+1)
 				for itemIndex := range input.Items {
 					itemIndex := itemIndex
@@ -462,7 +467,9 @@ func (c *Component) layoutFilmstrip(gtx layout.Context, chrome uikit.Chrome, inp
 						})
 					}))
 				}
-				children = append(children, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return layout.Dimensions{} }))
+				children = append(children, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					return layout.Dimensions{Size: image.Pt(gtx.Constraints.Min.X, 0)}
+				}))
 				children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return layout.Flex{Axis: layout.Vertical, Alignment: layout.End}.Layout(gtx,
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {

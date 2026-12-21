@@ -312,12 +312,18 @@ func layoutSettingsActionButton(gtx layout.Context, chrome Chrome, button *widge
 		})
 	}
 	var dims layout.Dimensions
-	if borderWidth > 0 {
-		dims = chrome.BorderSurface(gtx, uikit.ShapeMedium, background, borderColor, borderWidth, draw)
-	} else {
-		dims = chrome.RoundedSurface(gtx, uikit.ShapeMedium, background, draw)
+	surface := func(gtx layout.Context) layout.Dimensions {
+		if borderWidth > 0 {
+			return chrome.BorderSurface(gtx, uikit.ShapeMedium, background, borderColor, borderWidth, draw)
+		}
+		return chrome.RoundedSurface(gtx, uikit.ShapeMedium, background, draw)
 	}
-	if enabled && gtx.Focused(button) {
+	if button != nil {
+		dims = button.Layout(gtx, surface)
+	} else {
+		dims = surface(gtx)
+	}
+	if enabled && button != nil && gtx.Focused(button) {
 		widget.Border{Color: chrome.Colors.Primary, CornerRadius: uikit.ShapeMedium, Width: 1}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Dimensions{Size: dims.Size}
 		})

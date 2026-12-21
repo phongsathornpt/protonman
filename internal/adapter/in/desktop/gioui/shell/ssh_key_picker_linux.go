@@ -20,9 +20,6 @@ func defaultBrowsePrivateKey() (string, error) {
 		output, err := cmd.Output()
 		if err != nil {
 			var exitErr *exec.ExitError
-			if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 && len(strings.TrimSpace(string(output))) == 0 {
-				return "", nil
-			}
 			if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
 				return "", nil
 			}
@@ -34,6 +31,10 @@ func defaultBrowsePrivateKey() (string, error) {
 		cmd := exec.CommandContext(ctx, path, "--getopenfilename", mustUserHome()+"/.ssh")
 		output, err := cmd.Output()
 		if err != nil {
+			var exitErr *exec.ExitError
+			if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
+				return "", nil
+			}
 			return "", fmt.Errorf("choose private key: %w", err)
 		}
 		return strings.TrimSpace(string(output)), nil

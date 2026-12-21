@@ -15,6 +15,7 @@ import (
 
 	"github.com/phongsathornpt/protonman/internal/adapter/in/acp"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/tui"
+	configadapter "github.com/phongsathornpt/protonman/internal/adapter/out/config"
 	mcpadapter "github.com/phongsathornpt/protonman/internal/adapter/out/tool/mcp"
 	todotool "github.com/phongsathornpt/protonman/internal/adapter/out/tool/todo"
 	"github.com/phongsathornpt/protonman/internal/app"
@@ -124,8 +125,9 @@ func run(ctx context.Context, args []string) error {
 			acp.WithSessionConfigModelOptions(acpSessionModelOptionsProvider(runtimeState)),
 			acp.WithProvidersControl(acpProvidersControl(runtimeState)),
 			acp.WithPermissionsControl(acpPermissionsControl(runtimeState)),
-			acp.WithSessionRegistryFactory(func(sessionID, cwd string, additionalDirectories []string) (tool.Registry, error) {
-				return runtimeState.registryForACPSession(sessionID, cwd, additionalDirectories)
+			acp.WithProjectSettings(app.NewProjectSettings(configadapter.NewUserDesktopProjectSettingsStore(""))),
+			acp.WithSessionRegistryAccessFactory(func(sessionID, cwd string, folders []acp.AuthorizedFolder) (tool.Registry, error) {
+				return runtimeState.registryForACPSessionFolders(sessionID, cwd, folders)
 			}),
 			acp.WithMCPRegistryConfigurer(configureACPMCP),
 			acp.WithSkills(runtimeState.skills, runtimeState.application.SaveActiveSkills),

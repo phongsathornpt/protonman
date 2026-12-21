@@ -43,7 +43,7 @@ func (c *fakeSSHRemoteClient) OpenACPStream(context.Context) (io.ReadWriteCloser
 	return nil, nil
 }
 
-func (c *fakeSSHRemoteClient) OpenTerminal(context.Context, int, int) (TerminalProcess, error) {
+func (c *fakeSSHRemoteClient) OpenTerminal(context.Context, int, int, string) (TerminalProcess, error) {
 	return nil, nil
 }
 
@@ -173,5 +173,101 @@ func TestSSHConnectionsHandlesConnectFailureAndDelete(t *testing.T) {
 	}
 	if len(repo.saved) != 0 || len(service.Profiles()) != 0 {
 		t.Fatalf("profile not deleted: repo=%#v profiles=%#v", repo.saved, service.Profiles())
+	}
+}
+
+type blockingSSHConnector struct {
+	started chan struct{}
+	release chan struct{}
+	client  *fakeSSHRemoteClient
+}
+
+func (c *blockingSSHConnector) Test(context.Context, sshconnection.Profile, SSHSecrets) (sshconnection.ConnectionStatus, []sshconnection.LogEntry, error) {
+	return sshconnection.ConnectionStatus{}, nil, nil
+}
+
+func (c *blockingSSHConnector) Connect(context.Context, sshconnection.Profile, SSHSecrets, func(sshconnection.LogEntry)) (SSHRemoteClient, error) {
+	close(c.started)
+	<-c.release
+	return c.client, nil
+}
+
+func TestSSHConnectionsDeleteFailureKeepsLiveClientAndDisconnectIsIdempotent(t *testing.T) {
+	repo := &memorySSHRepo{}
+	client := &fakeSSHRemoteClient{}
+	connector := &fakeSSHConnector{client: client}
+	service := NewSSHConnections(repo, connector)
+	notifications := 0
+	service.SetOnChange(func() { notifications++ })
+	saved, err := service.SaveProfile(sshTestProfile("keep"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.Connect(context.Background(), saved.ID, SSHSecrets{Password: "pw"}); err != nil {
+		t.Fatal(err)
+	}
+	repo.err = errors.New("disk full")
+	if err := service.DeleteProfile(saved.ID); err == nil {
+		t.Fatal("expected delete save error")
+	}
+	if client.disconnected != 0 {
+		t.Fatalf("failed DeleteProfile disconnected live client %d times", client.disconnected)
+	}
+	if _, err := service.OpenACPStream(context.Background(), saved.ID); err != nil {
+		t.Fatalf("live client should remain connected after failed delete: %v", err)
+	}
+
+	if err := service.Disconnect(saved.ID); err != nil {
+		t.Fatal(err)
+	}
+	afterFirst := notifications
+	if err := service.Disconnect(saved.ID); err != nil {
+		t.Fatal(err)
+	}
+	if notifications != afterFirst {
+		t.Fatalf("second Disconnect notified redundantly: before=%d after=%d", afterFirst, notifications)
+	}
+}
+
+func TestSSHConnectionsConnectRacingWithDisconnectClosesLateClient(t *testing.T) {
+	repo := &memorySSHRepo{}
+	client := &fakeSSHRemoteClient{}
+	connector := &blockingSSHConnector{
+		started: make(chan struct{}),
+		release: make(chan struct{}),
+		client:  client,
+	}
+	service := NewSSHConnections(repo, connector)
+	saved, err := service.SaveProfile(sshTestProfile("race"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := service.Connect(context.Background(), saved.ID, SSHSecrets{})
+		done <- err
+	}()
+	<-connector.started
+	if err := service.Disconnect(saved.ID); err != nil {
+		t.Fatal(err)
+	}
+	close(connector.release)
+	if err := <-done; err == nil {
+		t.Fatal("expected canceled/deleted error for stale Connect")
+	}
+	if client.disconnected != 1 {
+		t.Fatalf("stale client disconnected = %d, want 1", client.disconnected)
+	}
+	if _, err := service.OpenACPStream(context.Background(), saved.ID); err == nil {
+		t.Fatal("stale client must not be stored")
+	}
+}
+
+func TestSSHConnectionsRedactsErrorBeforeTruncation(t *testing.T) {
+	secret := "super-long-secret-value-1234567890"
+	longErr := errors.New(strings.Repeat("a", 290) + " " + secret + " tail")
+	compacted := compactSSHError(longErr, SSHSecrets{Password: secret})
+	if strings.Contains(compacted, "super-long") {
+		t.Fatalf("secret prefix leaked after truncation: %q", compacted)
 	}
 }

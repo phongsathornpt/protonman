@@ -11,10 +11,12 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	gossh "golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
@@ -22,6 +24,7 @@ import (
 
 	"github.com/phongsathornpt/protonman/internal/app"
 	"github.com/phongsathornpt/protonman/internal/base/runtimepolicy"
+	"github.com/phongsathornpt/protonman/internal/base/strutil"
 	"github.com/phongsathornpt/protonman/internal/core/sshconnection"
 )
 
@@ -113,19 +116,9 @@ func (c *Connector) prepareAuth(profile sshconnection.Profile, secrets app.SSHSe
 	switch profile.AuthMethod {
 	case sshconnection.AuthKey:
 		path := expandHome(profile.PrivateKeyPath, c.home())
-		info, err := os.Stat(path)
+		raw, err := readPrivateKeyFile(path)
 		if err != nil {
-			return preparedAuth{}, fmt.Errorf("private key %q: %w", path, err)
-		}
-		if !info.Mode().IsRegular() {
-			return preparedAuth{}, fmt.Errorf("private key %q is not a regular file", path)
-		}
-		if info.Size() > maxPrivateKeyBytes {
-			return preparedAuth{}, fmt.Errorf("private key %q exceeds %d bytes", path, maxPrivateKeyBytes)
-		}
-		raw, err := os.ReadFile(path)
-		if err != nil {
-			return preparedAuth{}, fmt.Errorf("read private key %q: %w", path, err)
+			return preparedAuth{}, err
 		}
 		var signer gossh.Signer
 		if secrets.Passphrase != "" {
@@ -161,9 +154,16 @@ func (c *Connector) prepareAuth(profile sshconnection.Profile, secrets app.SSHSe
 			return preparedAuth{}, errors.New("SSH password is required")
 		}
 		password := secrets.Password
-		keyboard := gossh.KeyboardInteractive(func(_, _ string, questions []string, _ []bool) ([]string, error) {
+		keyboard := gossh.KeyboardInteractive(func(_, _ string, questions []string, echos []bool) ([]string, error) {
+			if len(questions) == 0 {
+				return nil, nil
+			}
 			answers := make([]string, len(questions))
-			for index := range questions {
+			for index, question := range questions {
+				echo := index < len(echos) && echos[index]
+				if echo || !isPasswordChallengePrompt(question) {
+					return nil, errors.New("interactive SSH prompt requires manual input and cannot be answered with the saved password")
+				}
 				answers[index] = password
 			}
 			return answers, nil
@@ -176,6 +176,48 @@ func (c *Connector) prepareAuth(profile sshconnection.Profile, secrets app.SSHSe
 	default:
 		return preparedAuth{}, fmt.Errorf("unsupported SSH authentication method %q", profile.AuthMethod)
 	}
+}
+
+func readPrivateKeyFile(path string) ([]byte, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("private key %q: %w", path, err)
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return nil, fmt.Errorf("private key %q: %w", path, err)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("private key %q is not a regular file", path)
+	}
+	if runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0 {
+		return nil, fmt.Errorf("private key %q permissions %04o are too open; restrict to 0600", path, info.Mode().Perm())
+	}
+	if info.Size() > maxPrivateKeyBytes {
+		return nil, fmt.Errorf("private key %q exceeds %d bytes", path, maxPrivateKeyBytes)
+	}
+	raw, err := io.ReadAll(io.LimitReader(file, maxPrivateKeyBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("read private key %q: %w", path, err)
+	}
+	if len(raw) > maxPrivateKeyBytes {
+		return nil, fmt.Errorf("private key %q exceeds %d bytes", path, maxPrivateKeyBytes)
+	}
+	return raw, nil
+}
+
+func isPasswordChallengePrompt(prompt string) bool {
+	lower := strings.ToLower(strings.TrimSpace(prompt))
+	if lower == "" || !strings.Contains(lower, "password") {
+		return false
+	}
+	for _, blocked := range []string{"otp", "one-time", "verification", "passcode", "token", "mfa", "2fa", "code", "pin"} {
+		if strings.Contains(lower, blocked) {
+			return false
+		}
+	}
+	return true
 }
 
 func expandHome(path, home string) string {
@@ -289,10 +331,8 @@ func (c *Connector) Connect(ctx context.Context, profile sshconnection.Profile, 
 	}
 	logEntry := func(text string) {
 		if onLog != nil {
-			if len(text) > maxLogLineBytes {
-				text = text[:maxLogLineBytes]
-			}
-			onLog(sshconnection.LogEntry{At: time.Now().UTC(), Text: text})
+			redacted := sshconnection.RedactText(text, secrets.Password, secrets.Passphrase)
+			onLog(sshconnection.LogEntry{At: time.Now().UTC(), Text: strutil.TruncateBytes(redacted, maxLogLineBytes, "")})
 		}
 	}
 	logEntry("Connected to " + profile.Target())
@@ -360,10 +400,8 @@ func (r *remoteClient) log(text string) {
 	if r.onLog == nil {
 		return
 	}
-	if len(text) > maxLogLineBytes {
-		text = text[:maxLogLineBytes]
-	}
-	r.onLog(sshconnection.LogEntry{At: time.Now().UTC(), Text: text})
+	redacted := sshconnection.RedactText(text)
+	r.onLog(sshconnection.LogEntry{At: time.Now().UTC(), Text: strutil.TruncateBytes(redacted, maxLogLineBytes, "")})
 }
 
 func (r *remoteClient) Disconnect() error {
@@ -443,7 +481,7 @@ func (s *acpStream) Close() error {
 	return nil
 }
 
-func (r *remoteClient) OpenTerminal(ctx context.Context, cols, rows int) (app.TerminalProcess, error) {
+func (r *remoteClient) OpenTerminal(ctx context.Context, cols, rows int, cwd string) (app.TerminalProcess, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -484,7 +522,11 @@ func (r *remoteClient) OpenTerminal(ctx context.Context, cols, rows int) (app.Te
 		_ = session.Close()
 		return nil, fmt.Errorf("open terminal stderr: %w", err)
 	}
-	remoteCommand := "cd " + shellSingleQuote(r.profile.RemoteWorkspace) + " && exec \"${SHELL:-/bin/sh}\" -l"
+	targetDir := strings.TrimSpace(cwd)
+	if targetDir == "" {
+		targetDir = r.profile.RemoteWorkspace
+	}
+	remoteCommand := "cd " + shellSingleQuote(targetDir) + " && exec \"${SHELL:-/bin/sh}\" -l"
 	if err := session.Start(remoteCommand); err != nil {
 		_ = session.Close()
 		return nil, fmt.Errorf("start remote shell: %w", err)
@@ -510,8 +552,13 @@ func (t *remoteTerminal) Resize(cols, rows int) error {
 	return t.session.WindowChange(rows, cols)
 }
 func (t *remoteTerminal) Kill() error {
-	_ = t.session.Signal(gossh.SIGTERM)
-	return t.session.Close()
+	var err error
+	t.once.Do(func() {
+		_ = t.session.Signal(gossh.SIGTERM)
+		_ = t.stdin.Close()
+		err = t.session.Close()
+	})
+	return err
 }
 func (t *remoteTerminal) Close() error {
 	var err error
@@ -557,7 +604,11 @@ func drainRemoteStderr(reader io.Reader, log func(string)) {
 				partial = partial[index+1:]
 			}
 			if len(partial) > maxLogLineBytes {
-				partial = partial[len(partial)-maxLogLineBytes:]
+				cut := len(partial) - maxLogLineBytes
+				for cut < len(partial) && !utf8.RuneStart(partial[cut]) {
+					cut++
+				}
+				partial = partial[cut:]
 			}
 		}
 		if err != nil {

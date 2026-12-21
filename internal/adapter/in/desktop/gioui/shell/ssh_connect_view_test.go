@@ -8,6 +8,7 @@ import (
 
 	"gioui.org/io/key"
 
+	settingscomponent "github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/component/settings"
 	sshconnectcomponent "github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/component/sshconnect"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/controller"
 	"github.com/phongsathornpt/protonman/internal/core/sshconnection"
@@ -47,7 +48,7 @@ func sshConnectTestSnapshot() controller.Snapshot {
 	}
 }
 
-func TestSSHConnectSidebarOpensAndMapsBindings(t *testing.T) {
+func TestSSHConnectSidebarOpensSettingsRemoteAndMapsBindings(t *testing.T) {
 	view := New(NewTheme("mocha"), Bindings{})
 	snapshot := sshConnectTestSnapshot()
 	var savedProfile sshconnection.Profile
@@ -76,8 +77,8 @@ func TestSSHConnectSidebarOpensAndMapsBindings(t *testing.T) {
 
 	view.shellRemoteConnectionButton.Click()
 	renderProjectSettingsShellFrame(t, view, snapshot)
-	if !view.sshConnectOpen {
-		t.Fatal("sidebar remote connection row did not open SSH Connect")
+	if !view.settingsComponent.IsOpen() || view.settingsComponent.ActiveTab() != settingscomponent.RemoteTab {
+		t.Fatalf("sidebar remote row did not open Settings -> Remote: open=%v tab=%d", view.settingsComponent.IsOpen(), view.settingsComponent.ActiveTab())
 	}
 
 	input := view.sshConnectInput(snapshot)
@@ -106,19 +107,67 @@ func TestSSHConnectSidebarOpensAndMapsBindings(t *testing.T) {
 	if err := input.OnOpenSession("staging"); err != nil || openedID != "staging" {
 		t.Fatalf("open callback id=%q err=%v", openedID, err)
 	}
-	if view.sshConnectOpen {
-		t.Fatal("successful Open remote session should close SSH Connect")
+	if !view.settingsComponent.IsOpen() {
+		t.Fatal("OnOpenSession itself should not close Settings modal before UI-thread OnClose")
+	}
+	input.OnClose()
+	if view.settingsComponent.IsOpen() {
+		t.Fatal("OnClose should close Settings modal")
 	}
 
-	// Errors from the binding surface without closing the modal.
 	view.openSSHConnect()
 	view.bind.OpenSSHRemoteSession = func(string) error { return errors.New("remote disconnected") }
 	input = view.sshConnectInput(snapshot)
 	if err := input.OnOpenSession("staging"); err == nil || err.Error() != "remote disconnected" {
 		t.Fatalf("open error = %v", err)
 	}
-	if !view.sshConnectOpen {
-		t.Fatal("failed Open remote session must keep the modal open")
+	if !view.settingsComponent.IsOpen() {
+		t.Fatal("failed Open remote session must keep Settings modal open")
+	}
+}
+
+func TestSSHConnectShellEmptyStateAndUnifiedEscapeGuard(t *testing.T) {
+	view := New(NewTheme("mocha"), Bindings{})
+	snapshot := sshConnectTestSnapshot()
+	snapshot.SSHConnections = nil
+	view.openSSHConnect()
+	gtx, ops, router := layoutTestContext(1600, 1000)
+	render := func() {
+		ops.Reset()
+		gtx.Ops = ops
+		view.Layout(gtx, snapshot)
+		router.Frame(gtx.Ops)
+	}
+	render()
+	if view.sshConnectComponent.InDetail() {
+		t.Fatal("Settings -> Remote should start on List View")
+	}
+	view.sshConnectComponent.StartNew()
+	render()
+	view.sshConnectComponent.AuthButton("password").Click()
+	view.sshConnectComponent.NameEditor().SetText("edge-box")
+	render()
+	render()
+	if got := view.sshConnectComponent.NameEditor().Text(); got != "edge-box" {
+		t.Fatalf("new connection state wiped name editor to %q", got)
+	}
+	// Escape in dirty Detail arms the unified Settings guard instead of closing.
+	router.Queue(key.Event{Name: key.NameEscape, State: key.Press})
+	render()
+	if !view.settingsComponent.IsOpen() || !view.settingsComponent.GuardActive() || !view.sshConnectComponent.InDetail() {
+		t.Fatalf("dirty Detail Escape state: open=%v guard=%v detail=%v", view.settingsComponent.IsOpen(), view.settingsComponent.GuardActive(), view.sshConnectComponent.InDetail())
+	}
+	// Confirming Discard steps back to List View while keeping Settings open.
+	view.settingsComponent.ConfirmDiscard()
+	render()
+	if !view.settingsComponent.IsOpen() || view.sshConnectComponent.InDetail() {
+		t.Fatalf("ConfirmDiscard should step back to List: open=%v detail=%v", view.settingsComponent.IsOpen(), view.sshConnectComponent.InDetail())
+	}
+	// Escape on clean List View closes Settings.
+	router.Queue(key.Event{Name: key.NameEscape, State: key.Press})
+	render()
+	if view.settingsComponent.IsOpen() {
+		t.Fatal("Escape on clean List View should close Settings")
 	}
 }
 
@@ -134,6 +183,9 @@ func TestSSHConnectEscapeAndRemotePill(t *testing.T) {
 	if view.remoteConnectionOnline(snapshot, "prod") {
 		t.Fatal("prod connection should be offline")
 	}
+	if !anyRemoteConnectionOnline(snapshot) {
+		t.Fatal("anyRemoteConnectionOnline should be true when staging is connected")
+	}
 
 	view.openSSHConnect()
 	gtx, ops, router := layoutTestContext(1280, 900)
@@ -146,7 +198,7 @@ func TestSSHConnectEscapeAndRemotePill(t *testing.T) {
 	render()
 	router.Queue(key.Event{Name: key.NameEscape, State: key.Press})
 	render()
-	if view.sshConnectOpen {
-		t.Fatal("Escape should close SSH Connect")
+	if view.settingsComponent.IsOpen() {
+		t.Fatal("Escape on clean List View should close Settings")
 	}
 }

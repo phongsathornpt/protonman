@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/phongsathornpt/protonman/internal/adapter/in/acp"
 	"github.com/phongsathornpt/protonman/internal/adapter/out/config"
@@ -14,6 +15,7 @@ import (
 
 func acpPermissionsControl(runtimeState *appRuntime) acp.PermissionsControl {
 	store := app.NewPermissionSettings(config.NewUserPermissionSettingsStore(runtimeState.homeDir))
+	var saveMu sync.Mutex
 	return acp.PermissionsControl{
 		Get: func(ctx context.Context) (acp.ProtonmanPermissionsResult, error) {
 			settings, err := store.Load(ctx)
@@ -31,11 +33,15 @@ func acpPermissionsControl(runtimeState *appRuntime) acp.PermissionsControl {
 			if err != nil {
 				return acp.ProtonmanPermissionsResult{}, err
 			}
-			if err := store.Save(ctx, normalized); err != nil {
-				return acp.ProtonmanPermissionsResult{}, fmt.Errorf("save permission settings: %w", err)
-			}
+			saveMu.Lock()
+			defer saveMu.Unlock()
+			prev := snapshotRuntimePermissionSettings(runtimeState)
 			if err := applyRuntimePermissionSettings(runtimeState, normalized); err != nil {
 				return acp.ProtonmanPermissionsResult{}, err
+			}
+			if err := store.Save(ctx, normalized); err != nil {
+				_ = applyRuntimePermissionSettings(runtimeState, prev)
+				return acp.ProtonmanPermissionsResult{}, fmt.Errorf("save permission settings: %w", err)
 			}
 			return permissionSettingsResult(normalized), nil
 		},
@@ -147,23 +153,49 @@ func permissionSettingsFromResult(params acp.ProtonmanPermissionsResult) (permis
 	}, nil
 }
 
+func snapshotRuntimePermissionSettings(runtimeState *appRuntime) permission.Settings {
+	if runtimeState == nil {
+		return permission.Settings{Approval: permission.DefaultApprovalConfig()}
+	}
+	runtimeState.configMu.RLock()
+	defer runtimeState.configMu.RUnlock()
+	return permission.Settings{
+		Mode:           runtimeState.config.Mode,
+		Default:        runtimeState.config.Permission.Default,
+		Rules:          slices.Clone(runtimeState.config.Permission.Rules),
+		ProtectedPaths: slices.Clone(runtimeState.config.ProtectedPaths),
+		Approval:       runtimeState.config.Approval,
+	}
+}
+
 func applyRuntimePermissionSettings(runtimeState *appRuntime, settings permission.Settings) error {
 	if runtimeState == nil {
 		return fmt.Errorf("runtime is unavailable")
 	}
+	prev := snapshotRuntimePermissionSettings(runtimeState)
+	if err := runtimeState.updateProtectedPaths(settings.ProtectedPaths); err != nil {
+		return err
+	}
 	if runtimeState.service != nil {
 		if err := runtimeState.service.SetMode(settings.Mode); err != nil {
+			_ = runtimeState.updateProtectedPaths(prev.ProtectedPaths)
 			return err
 		}
 		if policy := runtimeState.service.Policy(); policy != nil {
 			if err := policy.SetDefault(settings.Default); err != nil {
+				_ = runtimeState.service.SetMode(prev.Mode)
+				_ = runtimeState.updateProtectedPaths(prev.ProtectedPaths)
 				return err
 			}
 			if err := policy.SetRules(settings.Rules); err != nil {
+				_ = policy.SetDefault(prev.Default)
+				_ = runtimeState.service.SetMode(prev.Mode)
+				_ = runtimeState.updateProtectedPaths(prev.ProtectedPaths)
 				return err
 			}
 		}
 		runtimeState.service.SetSessionGrantsEnabled(settings.Approval.SessionGrants)
+		runtimeState.service.SetOutsideWorkspaceWritesAsk(settings.Approval.OutsideWorkspaceWrites)
 	}
 	runtimeState.configMu.Lock()
 	runtimeState.config.Permission.Default = settings.Default

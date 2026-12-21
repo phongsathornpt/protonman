@@ -36,10 +36,12 @@ func TestPermissionSettingsViewRendersAndSavesThroughBindings(t *testing.T) {
 	var refreshes int
 	var saved *controller.PermissionSettingsSnapshot
 	view.bind.RefreshPermissionSettings = func() { refreshes++ }
-	view.bind.SavePermissionSettings = func(settings controller.PermissionSettingsSnapshot) error {
+	view.bind.SavePermissionSettings = func(settings controller.PermissionSettingsSnapshot, onDone func(error)) {
 		copied := settings
 		saved = &copied
-		return nil
+		if onDone != nil {
+			onDone(nil)
+		}
 	}
 	view.openSettingsModal()
 	if refreshes != 1 {
@@ -67,6 +69,7 @@ func TestPermissionSettingsViewRendersAndSavesThroughBindings(t *testing.T) {
 	}
 	widgets.SaveButton.Click()
 	render()
+	render()
 	if saved == nil {
 		t.Fatal("Save permissions did not call SavePermissionSettings binding")
 	}
@@ -81,8 +84,10 @@ func TestPermissionSettingsViewRendersAndSavesThroughBindings(t *testing.T) {
 func TestPermissionSettingsViewSurfacesBindingError(t *testing.T) {
 	view := New(NewTheme("mocha"), Bindings{})
 	snapshot := permissionsTestSnapshot(t)
-	view.bind.SavePermissionSettings = func(controller.PermissionSettingsSnapshot) error {
-		return errors.New("runtime rejected permissions")
+	view.bind.SavePermissionSettings = func(_ controller.PermissionSettingsSnapshot, onDone func(error)) {
+		if onDone != nil {
+			onDone(errors.New("runtime rejected permissions"))
+		}
 	}
 	view.openSettingsModal()
 	view.settingsComponent.SetActiveTab(settingscomponent.PermissionsTab)
@@ -98,6 +103,7 @@ func TestPermissionSettingsViewSurfacesBindingError(t *testing.T) {
 	widgets.ModeButtons["always-approve"].Click()
 	render()
 	widgets.SaveButton.Click()
+	render()
 	render()
 	if !view.settingsComponent.Dirty() {
 		t.Fatal("failed save should keep the permissions draft dirty")
@@ -124,4 +130,44 @@ func TestPermissionSettingsSnapshotConversionRoundTrip(t *testing.T) {
 	if back.Approval.SessionGrants || !back.Approval.InteractiveReview || back.Approval.OutsideWorkspaceWrites {
 		t.Fatalf("approval round trip = %#v", back.Approval)
 	}
+}
+
+func TestPermissionSettingsViewHandlesUnsupportedAndRemoteSession(t *testing.T) {
+	view := New(NewTheme("mocha"), Bindings{})
+	snapshot := permissionsTestSnapshot(t)
+	snapshot.PermissionSettingsLoaded = false
+	snapshot.PermissionSettingsUnsupported = true
+	saved := 0
+	view.bind.SavePermissionSettings = func(_ controller.PermissionSettingsSnapshot, onDone func(error)) {
+		saved++
+		if onDone != nil {
+			onDone(nil)
+		}
+	}
+	view.openSettingsModal()
+	view.settingsComponent.SetActiveTab(settingscomponent.PermissionsTab)
+	gtx, ops, router := layoutTestContext(1180, 760)
+	render := func() {
+		ops.Reset()
+		gtx.Ops = ops
+		view.Layout(gtx, snapshot)
+		router.Frame(gtx.Ops)
+	}
+	render()
+	widgets := view.settingsComponent.PermissionWidgets()
+	widgets.ModeButtons["plan"].Click()
+	render()
+	widgets.SaveButton.Click()
+	render()
+	if saved != 0 {
+		t.Fatalf("unsupported runtime must not invoke SavePermissionSettings, got %d", saved)
+	}
+	// Remote SSH session banner renders cleanly when active session belongs to ssh: agent.
+	snapshot.PermissionSettingsUnsupported = false
+	snapshot.PermissionSettingsLoaded = true
+	if len(snapshot.State.Sessions) > 0 {
+		snapshot.State.Sessions[0].AgentID = "ssh:staging"
+		snapshot.State.ActiveAgentID = "ssh:staging"
+	}
+	render()
 }

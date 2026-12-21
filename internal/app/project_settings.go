@@ -19,14 +19,35 @@ const (
 	maxProjectKeyBytes               = 256
 )
 
-// ProjectFolderSettings is one local folder associated with a desktop project.
+const (
+	FolderAccessReadOnly  = "read_only"
+	FolderAccessReadWrite = "read_write"
+)
+
+// NormalizeFolderAccess validates and normalizes a folder access level.
+// An empty value defaults to read_write to keep legacy persisted project
+// settings backward compatible.
+func NormalizeFolderAccess(raw string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", FolderAccessReadWrite:
+		return FolderAccessReadWrite, nil
+	case FolderAccessReadOnly:
+		return FolderAccessReadOnly, nil
+	default:
+		return "", fmt.Errorf("invalid folder access %q (want %q or %q)", raw, FolderAccessReadOnly, FolderAccessReadWrite)
+	}
+}
+
+// ProjectFolderSettings is one folder associated with a desktop project.
 // The primary folder becomes the ACP session cwd; every other available folder
-// is shared with supporting agents as an additional directory.
+// is shared with supporting agents as an additional directory. Access controls
+// whether tools may mutate files below that folder (read_only vs read_write).
 type ProjectFolderSettings struct {
 	Path        string `json:"path"`
 	Label       string `json:"label,omitempty"`
 	Description string `json:"description,omitempty"`
 	Primary     bool   `json:"primary,omitempty"`
+	Access      string `json:"access,omitempty"`
 }
 
 // ProjectWorkspaceSettings is the desktop-owned multi-folder project configuration.
@@ -192,11 +213,16 @@ func NormalizeProjectWorkspaceSettings(key string, item ProjectWorkspaceSettings
 		if utf8.RuneCountInString(description) > maxProjectFolderDescriptionRunes {
 			return ProjectWorkspaceSettings{}, fmt.Errorf("folder description for %q exceeds %d characters", cleanPath, maxProjectFolderDescriptionRunes)
 		}
+		access, err := NormalizeFolderAccess(folder.Access)
+		if err != nil {
+			return ProjectWorkspaceSettings{}, fmt.Errorf("folder %q: %w", cleanPath, err)
+		}
 		folders = append(folders, ProjectFolderSettings{
 			Path:        cleanPath,
 			Label:       label,
 			Description: description,
 			Primary:     index == primaryIndex,
+			Access:      access,
 		})
 	}
 	return ProjectWorkspaceSettings{

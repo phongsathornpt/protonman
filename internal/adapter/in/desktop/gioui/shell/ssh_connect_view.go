@@ -7,37 +7,34 @@ import (
 
 	"gioui.org/layout"
 
+	settingscomponent "github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/component/settings"
 	sshconnectcomponent "github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/component/sshconnect"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/controller"
 	"github.com/phongsathornpt/protonman/internal/core/sshconnection"
 )
 
 func (s *Shell) openSSHConnect() {
-	if s.sshConnectComponent == nil {
+	if s.sshConnectComponent == nil || s.settingsComponent == nil {
 		return
 	}
 	if s.projectSettingsOpen {
 		s.closeProjectSettings()
 	}
 	s.closeImageViewer()
-	s.closePopovers()
-	s.mentionActive = false
-	if s.settingsComponent != nil {
-		s.settingsComponent.Close()
-	}
-	s.sshConnectOpen = true
-	s.sshConnectFocusPending = true
 	s.sshConnectComponent.Reset()
+	s.sshConnectActiveID = ""
+	s.openSettingsModalAt(settingscomponent.RemoteTab)
 	s.focusComposerPending = false
 }
 
-func (s *Shell) closeSSHConnect() {
+func (s *Shell) closeRemotePanelModal() {
 	if s.sshConnectComponent != nil {
 		s.sshConnectComponent.Reset()
 	}
-	s.sshConnectOpen = false
 	s.sshConnectActiveID = ""
-	s.sshConnectFocusPending = false
+	if s.settingsComponent != nil {
+		s.settingsComponent.Close()
+	}
 	s.focusComposerPending = true
 }
 
@@ -72,21 +69,38 @@ func sshConnectProfiles(snapshot controller.Snapshot) []sshconnectcomponent.Prof
 	return profiles
 }
 
+func (s *Shell) cachedSSHProfilesFor(snapshot controller.Snapshot) []sshconnectcomponent.Profile {
+	if s.sshProfilesSet && s.sshProfilesRevision == snapshot.Revision {
+		return s.cachedSSHProfiles
+	}
+	profiles := sshConnectProfiles(snapshot)
+	s.cachedSSHProfiles = profiles
+	s.sshProfilesRevision = snapshot.Revision
+	s.sshProfilesSet = true
+	return profiles
+}
+
 func (s *Shell) sshConnectInput(snapshot controller.Snapshot) sshconnectcomponent.Input {
 	browse := s.bind.BrowsePrivateKey
 	if browse == nil {
 		browse = s.browsePrivateKey
 	}
 	return sshconnectcomponent.Input{
-		Chrome:      s.baseChrome(),
-		Items:       sshConnectProfiles(snapshot),
-		ActiveID:    s.sshConnectActiveID,
-		OnSelect:    func(id string) { s.sshConnectActiveID = id },
-		OnNew:       func() { s.sshConnectActiveID = "" },
-		OnBack:      s.closeSSHConnect,
-		OnClose:     s.closeSSHConnect,
-		OnBrowseKey: browse,
-		OnDelete:    func(id string) error { return s.bind.DeleteSSHConnection(id) },
+		Chrome:   s.baseChrome(),
+		Items:    s.cachedSSHProfilesFor(snapshot),
+		ActiveID: s.sshConnectActiveID,
+		Async:    true,
+		GuardBar: func(gtx layout.Context) layout.Dimensions {
+			return s.settingsComponent.LayoutGuardBar(gtx, s.settingsChrome())
+		},
+		OnWake:        s.bind.RequestFrame,
+		OnSelect:      func(id string) { s.sshConnectActiveID = id },
+		OnNew:         func() { s.sshConnectActiveID = "" },
+		OnBack:        s.sshConnectComponent.OpenList,
+		OnRequestBack: s.settingsComponent.Navigate,
+		OnClose:       s.closeRemotePanelModal,
+		OnBrowseKey:   browse,
+		OnDelete:      func(id string) error { return s.bind.DeleteSSHConnection(id) },
 		OnSave: func(draft sshconnectcomponent.ProfileDraft) (string, error) {
 			saved, err := s.bind.SaveSSHConnection(sshconnection.Profile{
 				ID:              draft.ID,
@@ -103,7 +117,8 @@ func (s *Shell) sshConnectInput(snapshot controller.Snapshot) sshconnectcomponen
 			if err != nil {
 				return "", err
 			}
-			s.sshConnectActiveID = saved.ID
+			// Do not mutate s.sshConnectActiveID here: OnSave runs off the UI
+			// thread when Async is true; Component calls OnSelect on the UI thread.
 			return saved.ID, nil
 		},
 		OnTest: func(id, password, passphrase string) error {
@@ -116,20 +131,27 @@ func (s *Shell) sshConnectInput(snapshot controller.Snapshot) sshconnectcomponen
 			return s.bind.DisconnectSSH(id)
 		},
 		OnOpenSession: func(id string) error {
-			if err := s.bind.OpenSSHRemoteSession(id); err != nil {
-				return err
-			}
-			s.closeSSHConnect()
-			return nil
+			// Do not close the modal here: OnOpenSession runs off the UI thread
+			// when Async is true; Component calls OnClose on the UI thread.
+			return s.bind.OpenSSHRemoteSession(id)
 		},
 	}
 }
 
-func (s *Shell) layoutSSHConnectModal(gtx layout.Context, snapshot controller.Snapshot) layout.Dimensions {
+func (s *Shell) layoutRemotePanel(gtx layout.Context, snapshot controller.Snapshot) layout.Dimensions {
 	if s.sshConnectComponent == nil {
 		return layout.Dimensions{}
 	}
 	return s.sshConnectComponent.Layout(gtx, s.sshConnectInput(snapshot))
+}
+
+func anyRemoteConnectionOnline(snapshot controller.Snapshot) bool {
+	for _, connection := range snapshot.SSHConnections {
+		if connection.State == string(sshconnection.StateConnected) {
+			return true
+		}
+	}
+	return false
 }
 
 // activeRemoteConnection reports the remote SSH connection backing the active

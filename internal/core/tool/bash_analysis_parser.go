@@ -229,6 +229,74 @@ func teePaths(args []string) ([]string, bool) {
 	return paths, hasTarget
 }
 
+func isLiteralMutationTarget(path string) bool {
+	path = strings.TrimSpace(path)
+	if path == "" || strings.ContainsAny(path, "$*?[]{}`)\n\r") {
+		return false
+	}
+	return true
+}
+
+// CommandMutationPaths returns literal file paths targeted for mutation by a
+// shell command, including absolute, parent-relative, and home-relative paths.
+// It does not alter AnalyzeCommand's workspace-relative AffectedPaths contract.
+func CommandMutationPaths(command string) []string {
+	segments, _, ok := splitSimpleShell(strings.TrimSpace(command))
+	if !ok || len(segments) == 0 {
+		return nil
+	}
+	var out []string
+	appendTargets := func(candidates []string) {
+		for _, candidate := range candidates {
+			if isLiteralMutationTarget(candidate) {
+				out = appendUniquePaths(out, candidate)
+			}
+		}
+	}
+	for _, segment := range segments {
+		words, redirects, ok := shellWords(segment)
+		if !ok || len(words) == 0 {
+			continue
+		}
+		for _, redirect := range redirects {
+			if !isStreamOnlyRedirect(redirect) && isLiteralMutationTarget(redirect) {
+				out = appendUniquePaths(out, redirect)
+			}
+		}
+		name := strings.TrimPrefix(words[0], "./")
+		args := words[1:]
+		switch name {
+		case "rm", "rmdir", "truncate", "touch", "mkdir", "chmod", "chown", "install", "ln", "tee":
+			for _, arg := range args {
+				if !strings.HasPrefix(arg, "-") {
+					appendTargets([]string{arg})
+				}
+			}
+		case "cp":
+			pos := make([]string, 0, len(args))
+			for _, arg := range args {
+				if !strings.HasPrefix(arg, "-") && isLiteralMutationTarget(arg) {
+					pos = append(pos, arg)
+				}
+			}
+			if len(pos) >= 2 {
+				appendTargets(pos[len(pos)-1:])
+			}
+		case "mv":
+			pos := make([]string, 0, len(args))
+			for _, arg := range args {
+				if !strings.HasPrefix(arg, "-") && isLiteralMutationTarget(arg) {
+					pos = append(pos, arg)
+				}
+			}
+			if len(pos) >= 2 {
+				appendTargets(pos)
+			}
+		}
+	}
+	return out
+}
+
 func isLiteralWorkspacePath(path string) bool {
 	path = strings.TrimSpace(path)
 	if path == "" || filepath.IsAbs(path) || strings.ContainsAny(path, "$*?[]{}~`)\n\r") {

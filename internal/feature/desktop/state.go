@@ -508,6 +508,7 @@ type ProjectFolder struct {
 	Primary     bool
 	Label       string
 	Description string
+	Access      string
 	Available   bool
 }
 
