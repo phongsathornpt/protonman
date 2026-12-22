@@ -323,6 +323,13 @@ func renderDeltaSync(w http.ResponseWriter, r *http.Request, ui *uiState, rev ui
 		}
 		next.hasAttachments = true
 
+		next.composerError, err = appendSyncPartial(r, outBuf, partBuf, "#composer-error", "outerMorph", prev.composerError, prev.hasComposerError, renderComp(workspace.ComposerError(vm)))
+		if err != nil {
+			http.Error(w, "render error", http.StatusInternalServerError)
+			return
+		}
+		next.hasComposerError = true
+
 		next.composerControls, err = appendSyncPartial(r, outBuf, partBuf, "#composer-controls", "outerMorph", prev.composerControls, prev.hasComposerControls, renderComp(workspace.ComposerControls(vm)))
 		if err != nil {
 			http.Error(w, "render error", http.StatusInternalServerError)

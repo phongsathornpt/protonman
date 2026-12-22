@@ -9,6 +9,8 @@ import (
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/controller"
 	desktopstate "github.com/phongsathornpt/protonman/apps/desktop/internal/state"
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/wails/views"
+	"github.com/phongsathornpt/protonman/apps/desktop/internal/wails/views/model"
+	"github.com/phongsathornpt/protonman/apps/desktop/internal/wails/views/workspace"
 )
 
 func registerSessionRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiState) {
@@ -123,6 +125,7 @@ func registerSessionRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSta
 		ui.closePopoversLocked()
 		ui.searchOpen = false
 		ui.query = ""
+		ui.draftError = ""
 		ui.timelineLimit = defaultTimelinePageSize
 		ui.mu.Unlock()
 		ctrl.SelectSessionForAgent(hostID, sessID)
@@ -133,16 +136,43 @@ func registerSessionRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSta
 		ui.mu.Lock()
 		ui.view = "session"
 		ui.closePopoversLocked()
+		ui.draftError = ""
 		ui.timelineLimit = defaultTimelinePageSize
 		ui.mu.Unlock()
 		ctrl.NewSession()
 		renderComponent(w, r, http.StatusOK, views.PartialResponse(ui.buildViewModel(ctrl), true))
 	})
 
+	mux.HandleFunc("GET /partials/composer/suggest", func(w http.ResponseWriter, r *http.Request) {
+		trigger := strings.TrimSpace(r.URL.Query().Get("trigger"))
+		query := r.URL.Query().Get("q")
+		snap := ctrl.Snapshot()
+		workDir, _, isLocal, commands := activeSessionContext(snap)
+		var items []model.ComposerSuggestItem
+		heading := ""
+		emptyMsg := ""
+		switch trigger {
+		case "slash":
+			heading = "Commands"
+			emptyMsg = "No matching commands"
+			items = buildSlashSuggestions(commands, query)
+		case "mention":
+			heading = "Mention agent or file"
+			emptyMsg = "No matching agents or files"
+			items = buildMentionSuggestions(workDir, isLocal, query)
+		default:
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		renderComponent(w, r, http.StatusOK, workspace.ComposerSuggestMenu(trigger, heading, emptyMsg, items))
+	})
+
 	mux.HandleFunc("POST /actions/prompt/send", func(w http.ResponseWriter, r *http.Request) {
 		_ = r.ParseForm()
 		text := strings.TrimSpace(r.FormValue("prompt"))
-		atts := ui.takeDraftAttachments()
+		ui.mu.Lock()
+		atts := append([]desktopstate.AttachmentState(nil), ui.draftAttachments...)
+		ui.mu.Unlock()
 		if text != "" || len(atts) > 0 {
 			paths := make([]string, 0, len(atts))
 			for _, a := range atts {
@@ -150,12 +180,35 @@ func registerSessionRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSta
 					paths = append(paths, p)
 				}
 			}
-			ctrl.SendExpandedPrompt(controller.ExpandedPrompt{
+			expanded := controller.ExpandedPrompt{
 				DisplayText: text,
 				TurnPrompt:  text,
 				ImagePaths:  paths,
 				Attachments: atts,
-			})
+			}
+			if strings.Contains(text, "@") {
+				workDir, _, isLocal, _ := activeSessionContext(ctrl.Snapshot())
+				if isLocal {
+					exp, err := controller.ExpandPrompt(text, workDir, paths)
+					if err != nil {
+						ui.mu.Lock()
+						ui.draftError = err.Error()
+						ui.mu.Unlock()
+						w.Header().Set("X-Proton-Keep-Draft", "1")
+						renderComponent(w, r, http.StatusOK, views.SyncResponse(ui.buildViewModel(ctrl)))
+						return
+					}
+					expanded = exp
+					if len(atts) > 0 {
+						expanded.Attachments = atts
+					}
+				}
+			}
+			_ = ui.takeDraftAttachments()
+			ui.mu.Lock()
+			ui.draftError = ""
+			ui.mu.Unlock()
+			ctrl.SendExpandedPrompt(expanded)
 		}
 		renderComponent(w, r, http.StatusOK, views.SyncResponse(ui.buildViewModel(ctrl)))
 	})

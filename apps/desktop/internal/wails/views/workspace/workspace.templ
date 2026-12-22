@@ -172,12 +172,14 @@ templ Workspace(vm model.ViewModel) {
 			</div>
 			<div class="composer-wrap" id="composer-wrap">
 				<form class="composer-ref" id="composerForm" hx-post="/actions/prompt/send" hx-swap="none">
+					<div id="composer-suggest" class="composer-suggest-host" hidden></div>
 					<div class="composer-drop-overlay" aria-hidden="true">
 						<span>Drop images to attach</span>
 					</div>
+					@ComposerError(vm)
 					@DraftAttachmentsRow(vm)
 					<div class="composer-input-wrap" hx-morph-skip-children>
-						<textarea id="composerInput" name="prompt" placeholder="Ask anything about your workspace…" aria-label="Prompt composer"></textarea>
+						<textarea id="composerInput" name="prompt" placeholder="Ask anything… (/ commands, @ files or agents)" aria-label="Prompt composer" aria-controls="composer-suggest" aria-autocomplete="list"></textarea>
 					</div>
 					<div class="composer-ref-bar">
 						@ComposerControls(vm)
@@ -189,6 +191,54 @@ templ Workspace(vm model.ViewModel) {
 			<div class="sr-only" id="copyLiveStatus" aria-live="polite"></div>
 		</div>
 	}
+}
+
+templ ComposerError(vm model.ViewModel) {
+	if vm.DraftError != "" {
+		<div id="composer-error" class="composer-error" role="alert">
+			@shared.Icon("i-warn", "ic ic-xs")
+			<span>{ vm.DraftError }</span>
+		</div>
+	} else {
+		<div id="composer-error" hidden></div>
+	}
+}
+
+templ ComposerSuggestMenu(trigger string, heading string, emptyMsg string, items []model.ComposerSuggestItem) {
+	<div class="composer-suggest-card" data-suggest-open="true" data-suggest-trigger={ trigger } role="listbox" aria-label={ heading }>
+		<div class="comp-popover-head">
+			<span class="comp-popover-eyebrow">{ heading }</span>
+			<span class="comp-popover-badge">Tab / Enter</span>
+		</div>
+		if len(items) == 0 {
+			<div class="comp-pop-empty">{ emptyMsg }</div>
+		} else {
+			<div class="comp-popover-list">
+				for idx, item := range items {
+					<button
+						type="button"
+						role="option"
+						aria-selected={ shared.BoolStr(idx == 0) }
+						class={ "comp-pop-item comp-suggest-item", templ.KV("selected", idx == 0) }
+						data-suggest-insert={ item.InsertValue }
+					>
+						@shared.Icon(item.Icon, "ic ic-xs comp-pop-lead-ic")
+						<span class="comp-pop-text">
+							<span class={ "comp-pop-name", templ.KV("mono", item.Kind == "file" || item.Kind == "dir" || item.Kind == "command") }>{ item.Label }</span>
+							if item.Description != "" {
+								<span class="comp-pop-sub">{ item.Description }</span>
+							}
+						</span>
+						if item.Hint != "" {
+							<span class="comp-suggest-hint">{ item.Hint }</span>
+						} else if item.Badge != "" {
+							<span class="comp-popover-badge">{ item.Badge }</span>
+						}
+					</button>
+				}
+			</div>
+		}
+	</div>
 }
 
 templ DraftAttachmentsRow(vm model.ViewModel) {

@@ -427,8 +427,10 @@ func buildViewModelFromSnapshot(snap controller.Snapshot, ui uiViewSnapshot, now
 			visible := s.Timeline[start:]
 			collectInspector := ui.rightBarOpen && ui.rightBarTab != "terminal"
 			if includeTimeline || collectInspector {
+				var timelineMetas []activityMeta
 				if includeTimeline {
 					timelineItems = make([]model.TimelineEntry, 0, len(visible))
+					timelineMetas = make([]activityMeta, 0, len(visible))
 				}
 				for idx := 0; idx < len(visible); idx++ {
 					it := visible[idx]
@@ -437,9 +439,9 @@ func buildViewModelFromSnapshot(snap controller.Snapshot, ui uiViewSnapshot, now
 						if includeTimeline {
 							steps = make([]model.ToolStepView, 0, 4)
 						}
-						var minStart, maxEnd time.Time
-						groupActive := false
-						var readCnt, editCnt, runCnt, searchCnt, otherCnt int
+						var meta activityMeta
+						groupStartIdx := start + idx
+						var activeStepLabel string
 						for idx < len(visible) && visible[idx].Kind == desktopstate.TimelineTool {
 							tit := visible[idx]
 							if !includeTimeline {
@@ -457,26 +459,34 @@ func buildViewModelFromSnapshot(snap controller.Snapshot, ui uiViewSnapshot, now
 								continue
 							}
 							step := buildToolStepView(tit, idx, collectInspector, &inspector, &recentTools)
+							if step.Status == "failed" || step.Status == "error" {
+								meta.failedCnt++
+							}
 							if step.Status == "" || step.Status == "running" || step.Status == "in_progress" || step.Status == "pending" || tit.Streaming {
-								groupActive = true
+								meta.active = true
+								if step.Target != "" && step.Target != step.Verb {
+									activeStepLabel = step.Verb + " " + step.Target
+								} else if step.Verb != "" {
+									activeStepLabel = step.Verb
+								}
 							}
-							if !tit.StartedAt.IsZero() && (minStart.IsZero() || tit.StartedAt.Before(minStart)) {
-								minStart = tit.StartedAt
+							if !tit.StartedAt.IsZero() && (meta.minStart.IsZero() || tit.StartedAt.Before(meta.minStart)) {
+								meta.minStart = tit.StartedAt
 							}
-							if !tit.FinishedAt.IsZero() && tit.FinishedAt.After(maxEnd) {
-								maxEnd = tit.FinishedAt
+							if !tit.FinishedAt.IsZero() && tit.FinishedAt.After(meta.maxEnd) {
+								meta.maxEnd = tit.FinishedAt
 							}
 							switch step.Verb {
 							case "Read":
-								readCnt++
+								meta.readCnt++
 							case "Edited":
-								editCnt++
+								meta.editCnt++
 							case "Ran":
-								runCnt++
+								meta.runCnt++
 							case "Searched":
-								searchCnt++
+								meta.searchCnt++
 							default:
-								otherCnt++
+								meta.otherCnt++
 							}
 							steps = append(steps, step)
 							idx++
@@ -487,15 +497,19 @@ func buildViewModelFromSnapshot(snap controller.Snapshot, ui uiViewSnapshot, now
 							if groupID == "" {
 								groupID = fmt.Sprintf("tool-group-%d", idx)
 							}
+							meta.liveLabel = activeStepLabel
 							timelineItems = append(timelineItems, model.TimelineEntry{
 								ID:           "grp-" + groupID,
+								AbsIndex:     groupStartIdx,
 								Kind:         "tool-group",
 								GroupTools:   steps,
-								GroupActive:  groupActive,
-								GroupSummary: formatToolGroupSummary(readCnt, editCnt, runCnt, searchCnt, otherCnt),
-								Duration:     formatDurationSpan(minStart, maxEnd),
-								Streaming:    groupActive,
+								GroupActive:  meta.active,
+								GroupFailed:  meta.failedCnt,
+								GroupSummary: formatToolGroupSummary(meta.readCnt, meta.editCnt, meta.runCnt, meta.searchCnt, meta.otherCnt),
+								Duration:     formatDurationSpan(meta.minStart, meta.maxEnd),
+								Streaming:    meta.active,
 							})
+							timelineMetas = append(timelineMetas, meta)
 						}
 						continue
 					}
@@ -511,6 +525,13 @@ func buildViewModelFromSnapshot(snap controller.Snapshot, ui uiViewSnapshot, now
 						Status:    it.Status,
 						Streaming: it.Streaming,
 						Duration:  formatDurationSpan(it.StartedAt, it.FinishedAt),
+					}
+					var meta activityMeta
+					if !it.StartedAt.IsZero() {
+						meta.minStart = it.StartedAt
+					}
+					if !it.FinishedAt.IsZero() {
+						meta.maxEnd = it.FinishedAt
 					}
 					if len(it.Attachments) > 0 {
 						atts := make([]model.AttachmentView, 0, len(it.Attachments))
@@ -539,6 +560,16 @@ func buildViewModelFromSnapshot(snap controller.Snapshot, ui uiViewSnapshot, now
 						}
 						entry.Text = prose
 						entry.SafeHTML = renderAssistantHTML(prose)
+						if thinking != "" && prose == "" && len(entry.Attachments) == 0 {
+							meta.thoughtCnt = 1
+							meta.active = thinkActive
+							if thinkActive {
+								meta.liveLabel = "Thinking…"
+								if meta.maxEnd.IsZero() && !it.StartedAt.IsZero() {
+									meta.maxEnd = now
+								}
+							}
+						}
 					case desktopstate.TimelineStatus:
 						if strings.EqualFold(it.Status, "thought") {
 							entry.Kind = "thinking"
@@ -547,9 +578,21 @@ func buildViewModelFromSnapshot(snap controller.Snapshot, ui uiViewSnapshot, now
 							if it.Streaming && entry.Duration == "" {
 								entry.Duration = formatDurationSpan(it.StartedAt, now)
 							}
+							meta.thoughtCnt = 1
+							meta.active = it.Streaming
+							if it.Streaming {
+								meta.liveLabel = "Thinking…"
+								if meta.maxEnd.IsZero() && !it.StartedAt.IsZero() {
+									meta.maxEnd = now
+								}
+							}
 						}
 					}
 					timelineItems = append(timelineItems, entry)
+					timelineMetas = append(timelineMetas, meta)
+				}
+				if includeTimeline {
+					timelineItems = coalesceActivityGroups(timelineItems, timelineMetas, now, busy)
 				}
 			}
 			if len(recentTools) > 8 {
@@ -892,6 +935,7 @@ func buildViewModelFromSnapshot(snap controller.Snapshot, ui uiViewSnapshot, now
 		SessionBusy:             busy,
 		Runtime:                 runtimeVM,
 		DraftAttachments:        draftAttViews,
+		DraftError:              ui.draftError,
 		Permissions:             perms,
 		Questions:               questions,
 		Inspector:               inspector,

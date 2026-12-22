@@ -288,3 +288,130 @@ func formatToolGroupSummary(readCnt, editCnt, runCnt, searchCnt, otherCnt int) s
 	}
 	return out
 }
+
+type activityMeta struct {
+	minStart   time.Time
+	maxEnd     time.Time
+	readCnt    int
+	editCnt    int
+	runCnt     int
+	searchCnt  int
+	otherCnt   int
+	failedCnt  int
+	thoughtCnt int
+	active     bool
+	liveLabel  string
+}
+
+func isActivityCoalesceable(e model.TimelineEntry) bool {
+	switch e.Kind {
+	case "tool-group", "thinking":
+		return true
+	case "assistant":
+		return e.Thinking != "" && e.Text == "" && e.SafeHTML == "" && len(e.Attachments) == 0
+	default:
+		return false
+	}
+}
+
+func mergeActivityMeta(dst *activityMeta, src activityMeta) {
+	if !src.minStart.IsZero() && (dst.minStart.IsZero() || src.minStart.Before(dst.minStart)) {
+		dst.minStart = src.minStart
+	}
+	if !src.maxEnd.IsZero() && src.maxEnd.After(dst.maxEnd) {
+		dst.maxEnd = src.maxEnd
+	}
+	dst.readCnt += src.readCnt
+	dst.editCnt += src.editCnt
+	dst.runCnt += src.runCnt
+	dst.searchCnt += src.searchCnt
+	dst.otherCnt += src.otherCnt
+	dst.failedCnt += src.failedCnt
+	dst.thoughtCnt += src.thoughtCnt
+	if src.active {
+		dst.active = true
+	}
+	if src.liveLabel != "" {
+		dst.liveLabel = src.liveLabel
+	}
+}
+
+func coalesceActivityGroups(entries []model.TimelineEntry, metas []activityMeta, now time.Time, sessionBusy bool) []model.TimelineEntry {
+	if len(entries) == 0 {
+		return entries
+	}
+	out := make([]model.TimelineEntry, 0, len(entries))
+	for i := 0; i < len(entries); {
+		if !isActivityCoalesceable(entries[i]) {
+			out = append(out, entries[i])
+			i++
+			continue
+		}
+		j := i
+		var total activityMeta
+		for j < len(entries) && isActivityCoalesceable(entries[j]) {
+			mergeActivityMeta(&total, metas[j])
+			j++
+		}
+		if j-i < 2 {
+			out = append(out, entries[i])
+			i = j
+			continue
+		}
+		steps := make([]model.TimelineEntry, 0, j-i)
+		for k := i; k < j; k++ {
+			step := entries[k]
+			if step.Kind == "assistant" {
+				step.Kind = "thinking"
+			}
+			steps = append(steps, step)
+		}
+		first := steps[0]
+		groupID := first.ID
+		if groupID == "" {
+			groupID = fmt.Sprintf("idx-%d", first.AbsIndex)
+		}
+		hasTools := total.readCnt+total.editCnt+total.runCnt+total.searchCnt+total.otherCnt > 0
+		summary := ""
+		metaText := ""
+		if hasTools {
+			summary = formatToolGroupSummary(total.readCnt, total.editCnt, total.runCnt, total.searchCnt, total.otherCnt)
+			if total.thoughtCnt == 1 {
+				metaText = "1 thought"
+			} else if total.thoughtCnt > 1 {
+				metaText = fmt.Sprintf("%d thoughts", total.thoughtCnt)
+			}
+		} else if total.thoughtCnt > 1 {
+			summary = fmt.Sprintf("Thought through %d steps", total.thoughtCnt)
+		} else {
+			summary = "Thought"
+		}
+		end := total.maxEnd
+		if (total.active || (sessionBusy && j == len(entries))) && !total.minStart.IsZero() && end.Before(now) {
+			end = now
+		}
+		live := total.liveLabel
+		active := total.active
+		if sessionBusy && j == len(entries) {
+			active = true
+			if live == "" {
+				live = "Working…"
+			}
+		}
+		out = append(out, model.TimelineEntry{
+			ID:           "ag-" + groupID,
+			AbsIndex:     first.AbsIndex,
+			Kind:         "activity-group",
+			GroupSteps:   steps,
+			GroupActive:  active,
+			GroupSummary: summary,
+			GroupMeta:    metaText,
+			GroupLive:    live,
+			GroupFailed:  total.failedCnt,
+			Duration:     formatDurationSpan(total.minStart, end),
+			Streaming:    active,
+		})
+		i = j
+	}
+	return out
+}

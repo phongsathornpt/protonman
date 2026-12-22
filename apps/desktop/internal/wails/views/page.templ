@@ -121,6 +121,9 @@ templ SyncResponse(vm model.ViewModel) {
 		<hx-partial hx-target="#inbox-dock" hx-swap="innerMorph">
 			@workspace.InboxCards(vm)
 		</hx-partial>
+		<hx-partial hx-target="#composer-error" hx-swap="outerMorph">
+			@workspace.ComposerError(vm)
+		</hx-partial>
 		<hx-partial hx-target="#composer-attachments" hx-swap="outerMorph">
 			@workspace.DraftAttachmentsRow(vm)
 		</hx-partial>

@@ -105,6 +105,10 @@ type TimelineEntry struct {
 	GroupTools   []ToolStepView
 	GroupActive  bool
 	GroupSummary string
+	GroupMeta    string
+	GroupLive    string
+	GroupFailed  int
+	GroupSteps   []TimelineEntry
 }
 
 type ToolSummary struct {
@@ -345,6 +349,7 @@ type ViewModel struct {
 	SessionBusy             bool
 	Runtime                 RuntimeView
 	DraftAttachments        []AttachmentView
+	DraftError              string
 	Permissions             []PermissionCard
 	Questions               []QuestionCard
 	Inspector               InspectorView
@@ -603,6 +608,16 @@ func HostMeta(h HostItem) string {
 		status = h.Latency
 	}
 	return fmt.Sprintf("%s · %s", Plural(len(h.Projects), "project", "projects"), status)
+}
+
+type ComposerSuggestItem struct {
+	Kind        string // "command" | "agent" | "file" | "dir"
+	Label       string
+	InsertValue string
+	Description string
+	Hint        string
+	Badge       string
+	Icon        string
 }
 
 type ComposerOptionMeta struct {

@@ -23,6 +23,182 @@
   var lastNativeRectKey = "";
   var nativeRectRAF = 0;
   var openToolIDs = new Set();
+  var suggestTimer = null;
+  var suggestAbort = null;
+  var suggestStart = -1;
+  var suggestEnd = -1;
+  var suggestIndex = 0;
+  var suggestLastKey = "";
+
+  function getSuggestHost() {
+    return document.getElementById("composer-suggest");
+  }
+
+  function isSuggestOpen() {
+    var host = getSuggestHost();
+    return !!(host && !host.hidden && host.querySelector("[data-suggest-open='true']"));
+  }
+
+  function getSuggestOptions() {
+    var host = getSuggestHost();
+    if (!host) return [];
+    return Array.prototype.slice.call(host.querySelectorAll("[role='option']"));
+  }
+
+  function closeSuggest() {
+    if (suggestTimer) {
+      clearTimeout(suggestTimer);
+      suggestTimer = null;
+    }
+    if (suggestAbort) {
+      suggestAbort.abort();
+      suggestAbort = null;
+    }
+    suggestStart = -1;
+    suggestEnd = -1;
+    suggestIndex = 0;
+    suggestLastKey = "";
+    var host = getSuggestHost();
+    if (host) {
+      host.hidden = true;
+      host.innerHTML = "";
+    }
+    var ta = document.getElementById("composerInput");
+    if (ta) {
+      ta.removeAttribute("aria-activedescendant");
+      ta.setAttribute("aria-expanded", "false");
+    }
+  }
+
+  function detectComposerTrigger(ta) {
+    if (!ta || typeof ta.value !== "string") return null;
+    if (typeof ta.selectionStart === "number" && typeof ta.selectionEnd === "number" && ta.selectionStart !== ta.selectionEnd) {
+      return null;
+    }
+    var caret = typeof ta.selectionStart === "number" ? ta.selectionStart : ta.value.length;
+    var before = ta.value.slice(0, caret);
+    var slashMatch = /^\s*\/([^\s]*)$/.exec(before);
+    if (slashMatch) {
+      return {
+        trigger: "slash",
+        query: slashMatch[1],
+        start: before.lastIndexOf("/"),
+        end: caret
+      };
+    }
+    var mentionMatch = /(?:^|\s)@([^\s"'`;()[\]{}]*)$/.exec(before);
+    if (mentionMatch) {
+      return {
+        trigger: "mention",
+        query: mentionMatch[1],
+        start: caret - mentionMatch[1].length - 1,
+        end: caret
+      };
+    }
+    return null;
+  }
+
+  function setSuggestIndex(idx) {
+    var opts = getSuggestOptions();
+    var ta = document.getElementById("composerInput");
+    if (opts.length === 0) {
+      suggestIndex = 0;
+      if (ta) ta.removeAttribute("aria-activedescendant");
+      return;
+    }
+    suggestIndex = ((idx % opts.length) + opts.length) % opts.length;
+    opts.forEach(function (opt, i) {
+      var active = i === suggestIndex;
+      opt.classList.toggle("selected", active);
+      opt.setAttribute("aria-selected", active ? "true" : "false");
+    });
+    var activeOpt = opts[suggestIndex];
+    if (ta && activeOpt && activeOpt.id) {
+      ta.setAttribute("aria-activedescendant", activeOpt.id);
+    }
+    if (activeOpt && typeof activeOpt.scrollIntoView === "function") {
+      activeOpt.scrollIntoView({ block: "nearest" });
+    }
+  }
+
+  function fetchSuggest(match) {
+    suggestStart = match.start;
+    suggestEnd = match.end;
+    var key = match.trigger + ":" + match.query;
+    if (key === suggestLastKey && isSuggestOpen()) return;
+    if (suggestTimer) clearTimeout(suggestTimer);
+    if (suggestAbort) {
+      suggestAbort.abort();
+      suggestAbort = null;
+    }
+    suggestTimer = setTimeout(function () {
+      suggestTimer = null;
+      var ta = document.getElementById("composerInput");
+      if (!ta || document.activeElement !== ta) return;
+      var controller = typeof AbortController === "function" ? new AbortController() : null;
+      suggestAbort = controller;
+      var url = "/partials/composer/suggest?trigger=" + encodeURIComponent(match.trigger) + "&q=" + encodeURIComponent(match.query);
+      fetch(url, {
+        credentials: "same-origin",
+        signal: controller ? controller.signal : undefined
+      }).then(function (res) {
+        if (!res.ok) return null;
+        return res.text();
+      }).then(function (html) {
+        if (html === null || controller !== suggestAbort) return;
+        suggestAbort = null;
+        var curTa = document.getElementById("composerInput");
+        var host = getSuggestHost();
+        if (!curTa || !host || document.activeElement !== curTa) return;
+        var curMatch = detectComposerTrigger(curTa);
+        if (!curMatch || (curMatch.trigger + ":" + curMatch.query) !== key) return;
+        suggestStart = curMatch.start;
+        suggestEnd = curMatch.end;
+        suggestLastKey = key;
+        host.innerHTML = html;
+        host.hidden = false;
+        getSuggestOptions().forEach(function (opt, i) {
+          opt.id = "composer-suggest-opt-" + i;
+        });
+        curTa.setAttribute("aria-expanded", "true");
+        setSuggestIndex(0);
+      }).catch(function () {
+        if (controller === suggestAbort) suggestAbort = null;
+      });
+    }, 90);
+  }
+
+  function updateSuggestFromComposer(ta) {
+    var match = detectComposerTrigger(ta);
+    if (!match) {
+      closeSuggest();
+      return;
+    }
+    fetchSuggest(match);
+  }
+
+  function applySuggestItem(el) {
+    var ta = document.getElementById("composerInput");
+    var insert = el ? (el.getAttribute("data-suggest-insert") || "") : "";
+    if (!ta || !insert || suggestStart < 0 || suggestEnd < suggestStart) {
+      closeSuggest();
+      return;
+    }
+    ta.value = ta.value.slice(0, suggestStart) + insert + ta.value.slice(suggestEnd);
+    var nextCaret = suggestStart + insert.length;
+    ta.focus();
+    if (typeof ta.setSelectionRange === "function") {
+      ta.setSelectionRange(nextCaret, nextCaret);
+    }
+    ta.style.height = "auto";
+    ta.style.height = Math.min(160, ta.scrollHeight) + "px";
+    if (insert.slice(-1) === "/") {
+      suggestLastKey = "";
+      updateSuggestFromComposer(ta);
+    } else {
+      closeSuggest();
+    }
+  }
 
   function syncNativeTermRect(force) {
     if (!force && lastNativeRectKey === "" && !document.getElementById("term-native-slot")) return;
@@ -192,6 +368,38 @@
         e.preventDefault();
         enqueueTermInput(e.target.getAttribute("data-term-id"), seq);
         return;
+      }
+    }
+    // Composer slash/mention autocomplete keyboard navigation (IME-safe).
+    if (e.target && e.target.id === "composerInput" && isSuggestOpen()) {
+      if (!e.isComposing && e.keyCode !== 229) {
+        if (e.key === "ArrowDown") {
+          e.preventDefault();
+          setSuggestIndex(suggestIndex + 1);
+          return;
+        }
+        if (e.key === "ArrowUp") {
+          e.preventDefault();
+          setSuggestIndex(suggestIndex - 1);
+          return;
+        }
+        if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopPropagation();
+          closeSuggest();
+          return;
+        }
+        if ((e.key === "Tab" || e.key === "Enter") && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey) {
+          var suggestOpts = getSuggestOptions();
+          if (suggestOpts.length > 0) {
+            e.preventDefault();
+            applySuggestItem(suggestOpts[suggestIndex] || suggestOpts[0]);
+            return;
+          }
+          if (e.key === "Enter") {
+            closeSuggest();
+          }
+        }
       }
     }
     // Thai/CJK IME-safe Enter submit (Shift+Enter inserts newline).
@@ -469,6 +677,28 @@
     if (e.target && e.target.id === "composerInput") {
       e.target.style.height = "auto";
       e.target.style.height = Math.min(160, e.target.scrollHeight) + "px";
+      updateSuggestFromComposer(e.target);
+    }
+  });
+
+  document.addEventListener("keyup", function (e) {
+    if (!e.target || e.target.id !== "composerInput") return;
+    if (e.isComposing || e.keyCode === 229) return;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Enter" || e.key === "Tab" || e.key === "Escape") return;
+    updateSuggestFromComposer(e.target);
+  });
+
+  document.addEventListener("focusout", function (e) {
+    if (!e.target || e.target.id !== "composerInput") return;
+    var host = getSuggestHost();
+    if (host && e.relatedTarget && host.contains(e.relatedTarget)) return;
+    closeSuggest();
+  });
+
+  document.addEventListener("mousedown", function (e) {
+    var suggestOpt = e.target && e.target.closest ? e.target.closest("[data-suggest-insert]") : null;
+    if (suggestOpt) {
+      e.preventDefault();
     }
   });
 
@@ -526,6 +756,15 @@
   window.addEventListener("resize", updateTimelineFade);
 
   document.addEventListener("click", function (e) {
+    var suggestOpt = e.target && e.target.closest ? e.target.closest("[data-suggest-insert]") : null;
+    if (suggestOpt) {
+      applySuggestItem(suggestOpt);
+      return;
+    }
+    if (e.target && e.target.id === "composerInput") {
+      updateSuggestFromComposer(e.target);
+      return;
+    }
     var jumpBtn = e.target && e.target.closest ? e.target.closest("#jumpToBottom") : null;
     if (jumpBtn) {
       var tl = document.getElementById("timeline");
@@ -694,9 +933,14 @@
   document.addEventListener("htmx:after:request", function (e) {
     var src = e.detail && e.detail.elt ? e.detail.elt : e.target;
     if (!src) return;
-    var status = e.detail && e.detail.ctx && e.detail.ctx.response ? e.detail.ctx.response.status : 200;
+    var resp = e.detail && e.detail.ctx ? e.detail.ctx.response : null;
+    var status = resp ? resp.status : 200;
     if (status >= 400) return;
+    var headers = resp && resp.headers ? resp.headers : (resp && resp.raw ? resp.raw.headers : null);
+    var keepDraft = headers && typeof headers.get === "function" && headers.get("X-Proton-Keep-Draft") === "1";
     if (src.id === "composerForm") {
+      if (keepDraft) return;
+      closeSuggest();
       var ta = document.getElementById("composerInput");
       if (ta) {
         ta.value = "";
@@ -914,6 +1158,7 @@
       if (sid !== lastSessionID) {
         lastSessionID = sid;
         openToolIDs.clear();
+        closeSuggest();
         tlWasAtBottom = true;
         tl.scrollTop = tl.scrollHeight;
       } else if (loadEarlierState) {

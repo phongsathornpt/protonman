@@ -27,6 +27,7 @@ type fakeController struct {
 	snap            controller.Snapshot
 	prompts         []string
 	lastImagePaths  []string
+	lastExpanded    controller.ExpandedPrompt
 	cancels         int
 	themes          []string
 	runtimeModel    string
@@ -162,6 +163,7 @@ func (f *fakeController) SendExpandedPrompt(p controller.ExpandedPrompt) string 
 	defer f.mu.Unlock()
 	f.prompts = append(f.prompts, p.TurnPrompt)
 	f.lastImagePaths = append([]string(nil), p.ImagePaths...)
+	f.lastExpanded = p
 	return ""
 }
 
@@ -1433,7 +1435,9 @@ func TestChatTimelinePhase3ThinkingToolGroupAndSubagents(t *testing.T) {
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
 	body := rec.Body.String()
 	for _, want := range []string{
-		`Thought for 4s`,
+		`class="tl-item tl-activity-group"`,
+		`class="ag-meta">1 thought<`,
+		`class="think-elapsed">4s<`,
 		`Inspecting thought chunk`,
 		`Explored 1 item, ran 1 command, edited 1 file`,
 		`<span class="tg-elapsed">12s</span>`,
@@ -1867,5 +1871,334 @@ func TestBuildViewModelNoTimelineSkipsMarkdownAndKeepsInspector(t *testing.T) {
 	}
 	if vm.Inspector.DiffAdd != 1 || vm.Inspector.DiffDel != 1 || len(vm.Inspector.RecentTools) != 1 {
 		t.Fatalf("inspector stats lost when skipping timeline: %+v", vm.Inspector)
+	}
+}
+
+func TestComposerSuggestSlashAndMention(t *testing.T) {
+	workDir := t.TempDir()
+	outsideDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(workDir, "main.go"), []byte("package main\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(workDir, "pkg"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(workDir, "pkg", "util.go"), []byte("package pkg\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, hiddenDir := range []string{".git", ".hidden", "node_modules"} {
+		dir := filepath.Join(workDir, hiddenDir)
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "secret.txt"), []byte("secret"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	outsideFile := filepath.Join(outsideDir, "escape.txt")
+	if err := os.WriteFile(outsideFile, []byte("nope"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Symlink(outsideFile, filepath.Join(workDir, "linked.txt"))
+
+	ctrl := newFakeController()
+	ctrl.snap.State.Sessions[0].Workspace = workDir
+	ctrl.snap.State.Sessions[0].AvailableCommands = []desktopstate.AvailableCommandState{
+		{Name: "mode", Description: "Switch mode", InputHint: "<ask|plan>"},
+		{Name: "model", Description: "Switch model"},
+		{Name: "new", Description: "Start a new session"},
+	}
+	ui := newUIState("mocha")
+	ui.view = "session"
+	h := newHandler(ctrl, ui)
+
+	// Slash suggestions filter commands by prefix and carry hints.
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/partials/composer/suggest?trigger=slash&q=mo", nil))
+	slashBody := rec.Body.String()
+	for _, want := range []string{
+		`role="listbox"`,
+		`data-suggest-trigger="slash"`,
+		`data-suggest-insert="/mode "`,
+		`data-suggest-insert="/model "`,
+		`&lt;ask|plan&gt;`,
+	} {
+		if !strings.Contains(slashBody, want) {
+			t.Fatalf("slash suggest missing %q: %.500s", want, slashBody)
+		}
+	}
+	if strings.Contains(slashBody, `data-suggest-insert="/new "`) {
+		t.Fatalf("slash suggest did not filter out /new: %.500s", slashBody)
+	}
+
+	// Empty slash match renders empty state.
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/partials/composer/suggest?trigger=slash&q=zzz", nil))
+	if !strings.Contains(rec.Body.String(), "No matching commands") {
+		t.Fatalf("expected empty slash message, got: %.300s", rec.Body.String())
+	}
+
+	// Mention suggestions include agents + workspace files/dirs, skipping dot-dirs/node_modules/symlinks.
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/partials/composer/suggest?trigger=mention&q=", nil))
+	mentionBody := rec.Body.String()
+	for _, want := range []string{
+		`data-suggest-insert="@strength "`,
+		`data-suggest-insert="@agility "`,
+		`data-suggest-insert="@intelligence "`,
+		`data-suggest-insert="@main.go "`,
+		`data-suggest-insert="@pkg/"`,
+	} {
+		if !strings.Contains(mentionBody, want) {
+			t.Fatalf("mention suggest missing %q: %.600s", want, mentionBody)
+		}
+	}
+	for _, forbidden := range []string{".git", ".hidden", "node_modules", "linked.txt", "secret.txt"} {
+		if strings.Contains(mentionBody, forbidden) {
+			t.Fatalf("mention suggest leaked %q: %.600s", forbidden, mentionBody)
+		}
+	}
+
+	// Remote SSH sessions offer agents only and must not scan local workspace files.
+	ctrl.snap.State.ActiveAgentID = "ssh:dev"
+	ctrl.snap.State.Sessions[0].AgentID = "ssh:dev"
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/partials/composer/suggest?trigger=mention&q=", nil))
+	remoteBody := rec.Body.String()
+	if !strings.Contains(remoteBody, `data-suggest-insert="@strength "`) {
+		t.Fatalf("remote mention suggest missing @strength: %.400s", remoteBody)
+	}
+	if strings.Contains(remoteBody, "main.go") || strings.Contains(remoteBody, "pkg/") {
+		t.Fatalf("remote mention suggest must not list local files: %.400s", remoteBody)
+	}
+
+	// Unknown trigger returns empty 200.
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/partials/composer/suggest?trigger=unknown&q=x", nil))
+	if rec.Code != http.StatusOK || rec.Body.Len() != 0 {
+		t.Fatalf("unknown trigger got status=%d body=%q", rec.Code, rec.Body.String())
+	}
+
+	// Verify page markup and CSS/JS assets wire autocomplete cleanly without backdrop-filter.
+	pageRec := httptest.NewRecorder()
+	h.ServeHTTP(pageRec, httptest.NewRequest(http.MethodGet, "/", nil))
+	for _, want := range []string{`id="composer-suggest"`, `aria-controls="composer-suggest"`, `aria-autocomplete="list"`, `id="composer-error"`} {
+		if !strings.Contains(pageRec.Body.String(), want) {
+			t.Fatalf("session page missing %q", want)
+		}
+	}
+	cssRec := httptest.NewRecorder()
+	h.ServeHTTP(cssRec, httptest.NewRequest(http.MethodGet, "/assets/app.css", nil))
+	css := cssRec.Body.String()
+	if !strings.Contains(css, ".composer-suggest-card") || !strings.Contains(css, ".composer-error") {
+		t.Fatal("app.css missing composer suggest/error styles")
+	}
+	if strings.Contains(css, "backdrop-filter") {
+		t.Fatal("app.css must not use backdrop-filter")
+	}
+	jsRec := httptest.NewRecorder()
+	h.ServeHTTP(jsRec, httptest.NewRequest(http.MethodGet, "/assets/app.js", nil))
+	js := jsRec.Body.String()
+	for _, want := range []string{"detectComposerTrigger", "X-Proton-Keep-Draft", "/partials/composer/suggest"} {
+		if !strings.Contains(js, want) {
+			t.Fatalf("app.js missing %q", want)
+		}
+	}
+}
+
+func TestPromptSendExpandsMentionsAndKeepsDraftOnError(t *testing.T) {
+	workDir := t.TempDir()
+	helloPath := filepath.Join(workDir, "hello.go")
+	if err := os.WriteFile(helloPath, []byte("package main\nfunc hello() {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	imgPath := filepath.Join(workDir, "shot.png")
+	if err := os.WriteFile(imgPath, []byte("png"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	ctrl := newFakeController()
+	ctrl.snap.State.Sessions[0].Workspace = workDir
+	ui := newUIState("mocha")
+	ui.view = "session"
+	ui.draftAttachments = []desktopstate.AttachmentState{
+		{ID: "att-1", Name: "shot.png", Path: imgPath},
+	}
+	h := newHandler(ctrl, ui)
+
+	postForm := func(path, data string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodPost, path, strings.NewReader(data))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+
+	// Missing @file surfaces inline error, keeps draft header, and preserves attachments.
+	rec := postForm("/actions/prompt/send", "prompt="+url.QueryEscape("check @missing.go"))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if rec.Header().Get("X-Proton-Keep-Draft") != "1" {
+		t.Fatalf("expected X-Proton-Keep-Draft=1, got %q", rec.Header().Get("X-Proton-Keep-Draft"))
+	}
+	if !strings.Contains(rec.Body.String(), `id="composer-error"`) || !strings.Contains(rec.Body.String(), "missing.go") {
+		t.Fatalf("expected #composer-error mentioning missing.go, got: %.500s", rec.Body.String())
+	}
+	if len(ctrl.prompts) != 0 {
+		t.Fatalf("expected prompt not sent on mention error, got %#v", ctrl.prompts)
+	}
+	ui.mu.Lock()
+	keptAtts := len(ui.draftAttachments)
+	ui.mu.Unlock()
+	if keptAtts != 1 {
+		t.Fatalf("draftAttachments lost on mention error: %d", keptAtts)
+	}
+
+	// Switching sessions clears stale draft error.
+	postForm("/actions/session/select", "hostId="+url.QueryEscape(controller.ProtonmanAgentID)+"&sessionId=s1")
+	ui.mu.Lock()
+	errAfterSelect := ui.draftError
+	ui.mu.Unlock()
+	if errAfterSelect != "" {
+		t.Fatalf("expected draftError cleared on session select, got %q", errAfterSelect)
+	}
+
+	// Valid @agent + @file expands locally and consumes draft attachments.
+	rec = postForm("/actions/prompt/send", "prompt="+url.QueryEscape("@strength inspect @hello.go"))
+	if rec.Header().Get("X-Proton-Keep-Draft") != "" {
+		t.Fatalf("unexpected X-Proton-Keep-Draft header on success: %q", rec.Header().Get("X-Proton-Keep-Draft"))
+	}
+	if len(ctrl.prompts) != 1 {
+		t.Fatalf("expected 1 sent prompt, got %d", len(ctrl.prompts))
+	}
+	if len(ctrl.lastExpanded.MentionedAgents) != 1 || ctrl.lastExpanded.MentionedAgents[0] != "strength" {
+		t.Fatalf("MentionedAgents = %#v, want [strength]", ctrl.lastExpanded.MentionedAgents)
+	}
+	if len(ctrl.lastExpanded.MentionedFiles) != 1 || ctrl.lastExpanded.MentionedFiles[0] != "hello.go" {
+		t.Fatalf("MentionedFiles = %#v, want [hello.go]", ctrl.lastExpanded.MentionedFiles)
+	}
+	if !strings.Contains(ctrl.lastExpanded.TurnPrompt, "func hello() {}") {
+		t.Fatalf("TurnPrompt did not inline hello.go: %q", ctrl.lastExpanded.TurnPrompt)
+	}
+	if len(ctrl.lastExpanded.Attachments) != 1 || ctrl.lastExpanded.Attachments[0].ID != "att-1" {
+		t.Fatalf("Attachments not preserved: %#v", ctrl.lastExpanded.Attachments)
+	}
+
+	// Remote SSH sessions skip local @file expansion and forward raw prompt.
+	ctrl.snap.State.ActiveAgentID = "ssh:dev"
+	ctrl.snap.State.Sessions[0].AgentID = "ssh:dev"
+	rec = postForm("/actions/prompt/send", "prompt="+url.QueryEscape("check @missing.go"))
+	if rec.Header().Get("X-Proton-Keep-Draft") != "" {
+		t.Fatalf("remote prompt should not fail local expansion: %q", rec.Header().Get("X-Proton-Keep-Draft"))
+	}
+	if len(ctrl.prompts) != 2 || ctrl.prompts[1] != "check @missing.go" {
+		t.Fatalf("remote prompt = %#v, want raw 'check @missing.go'", ctrl.prompts)
+	}
+}
+
+func TestMultiTurnInterleavedThinkingActivityGroup(t *testing.T) {
+	t0 := time.Date(2026, 12, 23, 1, 0, 0, 0, time.UTC)
+	var items []desktopstate.TimelineItem
+	for round := range 5 {
+		base := t0.Add(time.Duration(round*2) * time.Second)
+		items = append(items,
+			desktopstate.TimelineItem{
+				ID:         fmt.Sprintf("r%d-t1", round),
+				Kind:       desktopstate.TimelineTool,
+				Title:      fmt.Sprintf("read file_%d_a.go", round),
+				Text:       "package main",
+				Status:     "completed",
+				StartedAt:  base,
+				FinishedAt: base.Add(500 * time.Millisecond),
+			},
+			desktopstate.TimelineItem{
+				ID:         fmt.Sprintf("r%d-t2", round),
+				Kind:       desktopstate.TimelineTool,
+				Title:      fmt.Sprintf("grep sym_%d", round),
+				Text:       "hit",
+				Status:     "completed",
+				StartedAt:  base.Add(500 * time.Millisecond),
+				FinishedAt: base.Add(time.Second),
+			},
+			desktopstate.TimelineItem{
+				ID:         fmt.Sprintf("r%d-th", round),
+				Kind:       desktopstate.TimelineStatus,
+				Title:      "Thinking",
+				Text:       fmt.Sprintf("Considering step %d\nmore detail", round),
+				Status:     "thought",
+				StartedAt:  base.Add(time.Second),
+				FinishedAt: base.Add(2 * time.Second),
+			},
+		)
+	}
+	items = append(items, desktopstate.TimelineItem{
+		ID:         "r5-t1",
+		Kind:       desktopstate.TimelineTool,
+		Title:      "read final.go",
+		Text:       "package main",
+		Status:     "completed",
+		StartedAt:  t0.Add(10 * time.Second),
+		FinishedAt: t0.Add(11 * time.Second),
+	})
+
+	ctrl := newFakeController()
+	ctrl.snap.State.Sessions[0].Status = "running"
+	ctrl.snap.State.Sessions[0].Timeline = items
+
+	ui := newUIState("mocha")
+	ui.view = "session"
+	h := newHandler(ctrl, ui)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	body := rec.Body.String()
+
+	if count := strings.Count(body, `class="tl-item tl-activity-group`); count != 1 {
+		t.Fatalf("expected 1 coalesced activity-group, got %d", count)
+	}
+	for _, want := range []string{
+		`id="tl-ag-grp-r0-t1"`,
+		`Explored 11 items`,
+		`class="ag-meta">5 thoughts<`,
+		`class="ag-live-line"`,
+		`<span class="shimmer">Working…</span>`,
+		`class="activity-rail"`,
+		`Considering step 0`,
+		`file_4_a.go`,
+		`final.go`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("multi-turn activity group missing %q", want)
+		}
+	}
+	if strings.Contains(body, `class="agent-loading"`) {
+		t.Fatal("must not render duplicate orphan .agent-loading row when trailing activity-group is active")
+	}
+
+	// Completing the turn with assistant prose collapses the trace cleanly and keeps prose top-level.
+	ctrl.snap.State.Sessions[0].Status = "idle"
+	ctrl.snap.State.Sessions[0].Timeline = append(items, desktopstate.TimelineItem{
+		ID:   "final-ans",
+		Kind: desktopstate.TimelineAssistant,
+		Text: "All done with **summary**.",
+	})
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	doneBody := rec.Body.String()
+	if strings.Contains(doneBody, `class="ag-live-line"`) {
+		t.Fatal("completed activity-group must not show live status line")
+	}
+	if strings.Contains(doneBody, `<details data-tool-id="tl-ag-grp-r0-t1" open`) {
+		t.Fatal("activity-group must default collapsed")
+	}
+	if !strings.Contains(doneBody, `<strong>summary</strong>`) {
+		t.Fatal("final assistant prose missing")
+	}
+	// Verify failed tool inside activity-group surfaces a danger pill on the summary header.
+	ctrl.snap.State.Sessions[0].Timeline[0].Status = "failed"
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	if !strings.Contains(rec.Body.String(), `class="ag-err-pill">1 failed<`) {
+		t.Fatal("expected failed count badge on collapsed activity-group header")
 	}
 }

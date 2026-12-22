@@ -75,6 +75,8 @@ type syncDigestSet struct {
 	hasInboxDock        bool
 	attachments         uint64
 	hasAttachments      bool
+	composerError       uint64
+	hasComposerError    bool
 	composerControls    uint64
 	hasComposerControls bool
 	composerSubmit      uint64
@@ -269,6 +271,7 @@ type uiViewSnapshot struct {
 	imageRotate             int
 	questionSteps           map[string]int
 	draftAttachments        []desktopstate.AttachmentState
+	draftError              string
 }
 
 func (u *uiState) viewSnapshotLocked(snap controller.Snapshot) uiViewSnapshot {
@@ -336,6 +339,7 @@ func (u *uiState) viewSnapshotLocked(snap controller.Snapshot) uiViewSnapshot {
 		imageRotate:             u.imageRotate,
 		questionSteps:           qSteps,
 		draftAttachments:        draftAtts,
+		draftError:              u.draftError,
 	}
 }
 

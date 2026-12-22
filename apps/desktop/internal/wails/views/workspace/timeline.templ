@@ -3,10 +3,47 @@ package workspace
 import (
 	"fmt"
 	"net/url"
+	"strings"
 
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/wails/views/model"
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/wails/views/shared"
 )
+
+func thoughtPreview(text string) string {
+	for len(text) > 0 {
+		line, rest, ok := strings.Cut(text, "\n")
+		trimmed := strings.TrimSpace(line)
+		if trimmed != "" {
+			r := []rune(trimmed)
+			if len(r) > 72 {
+				return string(r[:72]) + "…"
+			}
+			return trimmed
+		}
+		if !ok {
+			break
+		}
+		text = rest
+	}
+	return ""
+}
+
+func timelineTailShowsBusy(items []model.TimelineEntry) bool {
+	if len(items) == 0 {
+		return false
+	}
+	last := items[len(items)-1]
+	switch last.Kind {
+	case "activity-group", "tool-group":
+		return last.GroupActive
+	case "thinking":
+		return last.ThinkActive
+	case "assistant":
+		return last.ThinkActive && last.Text == "" && last.SafeHTML == ""
+	default:
+		return false
+	}
+}
 
 func timelineDomID(item model.TimelineEntry, idx int) string {
 	if item.ID != "" {
@@ -127,6 +164,70 @@ templ TimelineContent(vm model.ViewModel) {
 								</div>
 							}
 						</article>
+					case "activity-group":
+						<article class={ "tl-item", "tl-activity-group", templ.KV("is-active", item.GroupActive) } id={ timelineDomID(item, idx) } aria-busy={ shared.BoolStr(item.GroupActive) }>
+							<details data-tool-id={ timelineDomID(item, idx) }>
+								<summary class="activity-head">
+									@shared.Icon("i-chev-right", "ic ic-xs tool-chev")
+									if item.GroupActive {
+										<span class="step-spin ag-spin" aria-hidden="true"></span>
+									} else {
+										@shared.Icon("i-spark", "ic ic-xs think-spark")
+									}
+									<span class="ag-title-wrap">
+										<span class={ "ag-summary", templ.KV("shimmer", item.GroupActive && item.GroupLive == "") }>{ item.GroupSummary }</span>
+										if item.GroupMeta != "" {
+											<span class="ag-meta">{ item.GroupMeta }</span>
+										}
+										if item.GroupFailed > 0 {
+											<span class="ag-err-pill">{ fmt.Sprintf("%d failed", item.GroupFailed) }</span>
+										}
+									</span>
+									if item.Duration != "" {
+										<span class="tg-elapsed">{ item.Duration }</span>
+									}
+								</summary>
+								<div class="activity-rail">
+									for sIdx, step := range item.GroupSteps {
+										if step.Kind == "thinking" {
+											@ActivityThinkingStep(timelineDomID(item, idx)+fmt.Sprintf("-th%d", sIdx), step)
+										} else if step.Kind == "tool-group" {
+											<div class="ag-tool-wrap" id={ timelineDomID(step, sIdx) }>
+												<details data-tool-id={ timelineDomID(step, sIdx) } open?={ step.GroupActive }>
+													<summary class="ag-step-head">
+														@shared.Icon("i-chev-right", "ic ic-xs tool-chev")
+														if step.GroupActive {
+															<span class="step-spin ag-spin" aria-hidden="true"></span>
+														} else if step.GroupFailed > 0 {
+															<span class="step-dot err" aria-hidden="true"></span>
+														} else {
+															<span class="step-dot" aria-hidden="true"></span>
+														}
+														<span class={ "ag-step-label", templ.KV("shimmer", step.GroupActive) }>{ step.GroupSummary }</span>
+														if step.GroupFailed > 0 {
+															<span class="ag-err-pill">{ fmt.Sprintf("%d failed", step.GroupFailed) }</span>
+														}
+														if step.Duration != "" {
+															<span class="tg-elapsed">{ step.Duration }</span>
+														}
+													</summary>
+													<div class="tool-steps ag-nested-tools">
+														for tIdx, toolStep := range step.GroupTools {
+															@ToolStepRow(timelineDomID(step, sIdx)+fmt.Sprintf("-s%d", tIdx), toolStep)
+														}
+													</div>
+												</details>
+											</div>
+										}
+									}
+								</div>
+							</details>
+							if item.GroupActive && item.GroupLive != "" {
+								<div class="ag-live-line" aria-live="polite">
+									<span class="shimmer">{ item.GroupLive }</span>
+								</div>
+							}
+						</article>
 					case "thinking":
 						<article class={ "tl-item", "tl-thinking-item", templ.KV("tl-streaming", item.ThinkActive) } id={ timelineDomID(item, idx) } aria-busy={ shared.BoolStr(item.ThinkActive) }>
 							@ThinkingBlock(timelineDomID(item, idx)+"-think", item.Thinking, item.ThinkActive, item.Duration)
@@ -136,7 +237,15 @@ templ TimelineContent(vm model.ViewModel) {
 							<details data-tool-id={ timelineDomID(item, idx) } open?={ item.GroupActive }>
 								<summary class="tool-group-head">
 									@shared.Icon("i-chev-right", "ic ic-xs tool-chev")
+									if item.GroupActive {
+										<span class="step-spin ag-spin" aria-hidden="true"></span>
+									} else if item.GroupFailed > 0 {
+										<span class="step-dot err" aria-hidden="true"></span>
+									}
 									<span class={ "tg-label", templ.KV("shimmer", item.GroupActive) }>{ item.GroupSummary }</span>
+									if item.GroupFailed > 0 {
+										<span class="ag-err-pill">{ fmt.Sprintf("%d failed", item.GroupFailed) }</span>
+									}
 									if item.Duration != "" {
 										<span class="tg-elapsed">{ item.Duration }</span>
 									}
@@ -276,7 +385,7 @@ templ TimelineContent(vm model.ViewModel) {
 				}
 			</section>
 		}
-		if vm.SessionBusy {
+		if vm.SessionBusy && !timelineTailShowsBusy(vm.Timeline) {
 			<div class="agent-loading" aria-live="polite">
 				<span class="tb-spinner" aria-hidden="true"></span>
 				<span class="shimmer">Working…</span>
@@ -285,21 +394,53 @@ templ TimelineContent(vm model.ViewModel) {
 	</div>
 }
 
+templ ActivityThinkingStep(id string, step model.TimelineEntry) {
+	<div class="ag-think-wrap" id={ id }>
+		<details class="thinking-wrap ag-think-details" data-tool-id={ id } open?={ step.ThinkActive }>
+			<summary class="ag-step-head">
+				@shared.Icon("i-chev-right", "ic ic-xs tool-chev")
+				if step.ThinkActive {
+					<span class="step-spin ag-spin" aria-hidden="true"></span>
+				} else {
+					@shared.Icon("i-spark", "ic ic-xs think-spark")
+				}
+				<span class={ "ag-step-label", templ.KV("shimmer", step.ThinkActive) }>
+					if step.ThinkActive {
+						Thinking…
+					} else {
+						Thought
+					}
+				</span>
+				if !step.ThinkActive && thoughtPreview(step.Thinking) != "" {
+					<span class="ag-step-preview">{ thoughtPreview(step.Thinking) }</span>
+				}
+				if step.Duration != "" {
+					<span class="think-elapsed">{ step.Duration }</span>
+				}
+			</summary>
+			<div class="thinking-body ag-think-body">{ step.Thinking }</div>
+		</details>
+	</div>
+}
+
 templ ThinkingBlock(id, text string, active bool, duration string) {
 	<details class="thinking-wrap" data-tool-id={ id } open?={ active }>
 		<summary class="thinking-trigger">
-			@shared.Icon("i-spark", "ic ic-xs think-spark")
+			@shared.Icon("i-chev-right", "ic ic-xs tool-chev")
 			if active {
+				<span class="step-spin ag-spin" aria-hidden="true"></span>
 				<span class="shimmer">Thinking…</span>
-			} else if duration != "" {
-				<span>{ "Thought for " + duration }</span>
 			} else {
-				<span>Thought</span>
+				@shared.Icon("i-spark", "ic ic-xs think-spark")
+				if duration != "" {
+					<span>{ "Thought for " + duration }</span>
+				} else {
+					<span>Thought</span>
+				}
 			}
-			if active && duration != "" {
+			if duration != "" && active {
 				<span class="think-elapsed">{ duration }</span>
 			}
-			@shared.Icon("i-chev-right", "ic ic-xs tool-chev")
 		</summary>
 		<div class="thinking-body">{ text }</div>
 	</details>
