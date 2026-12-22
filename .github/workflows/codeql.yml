@@ -5,8 +5,8 @@ on:
     branches: [main]
     paths:
       - '**/*.go'
-      - go.mod
-      - go.sum
+      - '**/go.mod'
+      - '**/go.sum'
   schedule:
     - cron: '23 3 * * 1'
 
@@ -27,7 +27,7 @@ jobs:
       - uses: actions/checkout@v6
       - uses: actions/setup-go@v7
         with:
-          go-version-file: go.mod
+          go-version-file: apps/cli/go.mod
           cache: true
       - name: Install Linux desktop dependencies
         run: |
@@ -45,6 +45,8 @@ jobs:
         run: make templ-generate
       - name: Build default and desktop targets
         run: |
-          go build ./...
-          CGO_ENABLED=1 go build -tags "desktop_wails,gtk3" ./cmd/protonman-desktop-wails
+          (cd packages/proton-sdk && go build ./...)
+          (cd packages/shared && go build ./...)
+          (cd apps/cli && go build ./...)
+          (cd apps/desktop && CGO_ENABLED=1 go build -tags "desktop_wails,gtk3" ./cmd/protonman-desktop-wails)
       - uses: github/codeql-action/analyze@v4

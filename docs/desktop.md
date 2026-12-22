@@ -6,8 +6,8 @@ Protonman Desktop is a Wails v3.1 + Templ + HTMX v4 frontend for the existing Pr
 
 ```text
 protonman-desktop (Wails v3.1 + Templ + HTMX v4)
-  internal/adapter/in/desktop/wails (routes + feature views + shared components)
-  internal/adapter/in/desktop/controller (framework-neutral ACP state)
+  apps/desktop/internal/wails (routes + feature views + shared components)
+  apps/desktop/internal/controller (framework-neutral ACP state)
             |
             | ACP JSON-RPC / stdio
             v

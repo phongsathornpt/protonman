@@ -13,7 +13,6 @@ INSTALL_OS=""
 TMP_DIR=""
 INSTALL_TMP=""
 INSTALL_TMP_CLI=""
-INSTALL_TMP_LAUNCHER=""
 INSTALL_TMP_ENTRY=""
 INSTALL_TMP_ICON=""
 RELEASE_JSON=""
@@ -45,7 +44,7 @@ die() {
 }
 
 cleanup() {
-	for tmp in "$INSTALL_TMP" "$INSTALL_TMP_CLI" "$INSTALL_TMP_LAUNCHER" "$INSTALL_TMP_ENTRY" "$INSTALL_TMP_ICON"; do
+	for tmp in "$INSTALL_TMP" "$INSTALL_TMP_CLI" "$INSTALL_TMP_ENTRY" "$INSTALL_TMP_ICON"; do
 		if [ -n "$tmp" ]; then
 			rm -f "$tmp"
 		fi
@@ -226,7 +225,7 @@ stage_file() {
 }
 
 desktop_entry_quote() {
-	escaped=$(printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/`/\\`/g' -e 's/\$/\\$/g')
+	escaped=$(printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/`/\\`/g' -e 's/\$/\\$/g' -e 's/%/%%/g')
 	printf '"%s"' "$escaped"
 }
 
@@ -321,12 +320,12 @@ install_cli_release() {
 	[ -f "$extracted" ] || die "release archive did not contain $BINARY_NAME"
 	chmod 0755 "$extracted" || die "could not make downloaded binary executable"
 	expected_version="Protonman $plain_version"
-	actual_version=$($extracted --version 2>/dev/null) || die "downloaded binary failed version verification"
+	actual_version=$("$extracted" --version 2>/dev/null) || die "downloaded binary failed version verification"
 	[ "$actual_version" = "$expected_version" ] ||
 		die "downloaded binary version mismatch: got '$actual_version', want '$expected_version'"
 
 	install_binary "$extracted" "$BIN_DIR"
-	installed_version=$($BIN_DIR/$BINARY_NAME --version 2>/dev/null) || die "installed binary failed verification"
+	installed_version=$("$BIN_DIR/$BINARY_NAME" --version 2>/dev/null) || die "installed binary failed verification"
 	[ "$installed_version" = "$expected_version" ] || die "installed binary version mismatch: $installed_version"
 
 	printf 'Installed %s to %s/%s\n' "$expected_version" "$BIN_DIR" "$BINARY_NAME"
@@ -399,6 +398,7 @@ main() {
 	require_command tar
 	require_command awk
 	require_command grep
+	require_command sed
 	require_command uname
 	require_command mktemp
 

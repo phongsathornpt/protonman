@@ -1,7 +1,28 @@
 version: 2
 updates:
   - package-ecosystem: gomod
-    directory: "/"
+    directory: "/apps/cli"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    labels:
+      - dependencies
+  - package-ecosystem: gomod
+    directory: "/apps/desktop"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    labels:
+      - dependencies
+  - package-ecosystem: gomod
+    directory: "/packages/proton-sdk"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    labels:
+      - dependencies
+  - package-ecosystem: gomod
+    directory: "/packages/shared"
     schedule:
       interval: weekly
     open-pull-requests-limit: 5

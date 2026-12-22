@@ -11,14 +11,14 @@ MERGED_OUT="${REPO_ROOT}/coverage.out"
 trap 'rm -rf "${COVER_DIR}" "${UNIT_OUT}"' EXIT
 
 echo "================================================="
-echo "Running Unit Tests with Coverage..."
+echo "Running CLI Unit Tests with Coverage..."
 echo "================================================="
-go test -tags desktop -count=1 -coverprofile="${UNIT_OUT}" -covermode=set ./...
+(cd "${REPO_ROOT}/apps/cli" && go test -count=1 -coverprofile="${UNIT_OUT}" -covermode=set ./...)
 
 echo "================================================="
 echo "Running Comprehensive E2E Tests with Subprocess Coverage..."
 echo "================================================="
-PROTON_COVERDIR="${COVER_DIR}" PROTON_E2E_COVERAGE=1 go test -tags desktop -count=1 -v ./test/e2e/...
+(cd "${REPO_ROOT}/apps/cli" && PROTON_COVERDIR="${COVER_DIR}" PROTON_E2E_COVERAGE=1 go test -count=1 -v ./test/e2e/...)
 
 echo "================================================="
 echo "Subprocess Package Coverage Breakdown:"

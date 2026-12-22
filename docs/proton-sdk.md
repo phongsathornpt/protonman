@@ -33,7 +33,7 @@ termination behavior should live with the runtime/turn engine that actually uses
 - **`provider/`**: Protocol provider implementations (`openai`, `anthropic`).
 
 ```text
-pkg/proton-sdk/
+packages/proton-sdk/
   domain/
     model.go               # ModelCapabilities, RequestRequirements, ModelMetadata, TokenLimits
     message.go             # Role, ContentPart, Message, ReasoningEffort
@@ -216,8 +216,8 @@ the primary error.
 
 ## Providers
 
-- `pkg/proton-sdk/provider/openai`: Chat Completions, Responses API, OpenAI-compatible gateways, streaming tools, images, usage, and retries.
-- `pkg/proton-sdk/provider/anthropic`: Messages API, system mapping, images, `tool_use` / `tool_result`, streaming tool input, usage, and retries.
+- `packages/proton-sdk/provider/openai`: Chat Completions, Responses API, OpenAI-compatible gateways, streaming tools, images, usage, and retries.
+- `packages/proton-sdk/provider/anthropic`: Messages API, system mapping, images, `tool_use` / `tool_result`, streaming tool input, usage, and retries.
 
 The CLI provider registry selects the protocol from provider configuration.
 Model discovery is protocol-aware and does not embed fallback model catalogs.

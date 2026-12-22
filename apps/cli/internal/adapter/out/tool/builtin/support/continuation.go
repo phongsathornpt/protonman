@@ -1,0 +1,53 @@
+package support
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"os"
+
+	"github.com/phongsathornpt/protonman/apps/cli/internal/core/tool"
+)
+
+func ContinuationToken(toolName string, query any, snapshot string) (string, error) {
+	canonical, err := json.Marshal(query)
+	if err != nil {
+		return "", fmt.Errorf("encode continuation query: %w", err)
+	}
+	hash := sha256.New()
+	_, _ = hash.Write([]byte(toolName))
+	_, _ = hash.Write([]byte{0})
+	_, _ = hash.Write(canonical)
+	_, _ = hash.Write([]byte{0})
+	_, _ = hash.Write([]byte(snapshot))
+	return hex.EncodeToString(hash.Sum(nil)), nil
+}
+
+func FileSnapshot(info os.FileInfo) string {
+	return fmt.Sprintf("%d:%d:%d", info.Size(), info.ModTime().UnixNano(), uint32(info.Mode()))
+}
+
+func PaginationState(truncated bool, kind string, nextOffset *int64, nextLine *int, continuation string) *tool.Pagination {
+	if !truncated {
+		return nil
+	}
+	return &tool.Pagination{Kind: kind, NextOffset: nextOffset, NextLine: nextLine, Continuation: continuation}
+}
+
+func StalePaginationError(toolName, message string, arguments json.RawMessage) *tool.ToolError {
+	err := tool.NewToolError(tool.ErrorCodeStaleContinuation, message)
+	var object map[string]json.RawMessage
+	if json.Unmarshal(arguments, &object) != nil || object == nil {
+		return err
+	}
+	delete(object, "offset")
+	delete(object, "continuation")
+	recoveryArgs, marshalErr := json.Marshal(object)
+	if marshalErr != nil {
+		return err
+	}
+	return err.WithRecovery(tool.Recovery{
+		Action: tool.RecoveryRestartPagination, Tool: toolName, Arguments: recoveryArgs,
+	})
+}

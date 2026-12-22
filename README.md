@@ -258,7 +258,7 @@ TUI / Headless / ACP
         ▼
 Application turn loop
         │
-        ├── Model providers / pkg/proton-sdk
+        ├── Model providers / packages/proton-sdk
         ├── Session + memory
         └── Subagent orchestration
         │

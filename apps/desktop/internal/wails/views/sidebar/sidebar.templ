@@ -1,0 +1,438 @@
+package sidebar
+
+import (
+	"fmt"
+	"net/url"
+
+	"github.com/phongsathornpt/protonman/apps/desktop/internal/wails/views/model"
+	"github.com/phongsathornpt/protonman/apps/desktop/internal/wails/views/shared"
+)
+
+templ Sidebar(vm model.ViewModel) {
+	<div class="sb-chrome">
+		<button
+			id="btnSidebarToggle"
+			class="chrome-btn"
+			type="button"
+			title="Hide sidebar (⌘B)"
+			aria-label="Hide sidebar"
+			aria-expanded="true"
+			hx-post="/actions/sidebar/toggle"
+			hx-swap="none"
+		>
+			@shared.Icon("i-sidebar", "ic ic-sm")
+		</button>
+		<button
+			id="btnSearchToggle"
+			class={ "chrome-btn", templ.KV("active", vm.SearchOpen) }
+			type="button"
+			title="Search sessions (⌘K)"
+			aria-label="Search sessions across all hosts"
+			aria-expanded={ shared.BoolStr(vm.SearchOpen) }
+			hx-post="/actions/search/toggle"
+			hx-swap="none"
+		>
+			@shared.Icon("i-search", "ic ic-sm")
+		</button>
+	</div>
+	<button
+		class="btn-new-conv"
+		type="button"
+		disabled?={ vm.Host.State != "online" || vm.ActiveProj == nil }
+		hx-post="/actions/session/new"
+		hx-swap="none"
+	>
+		@shared.Icon("i-plus", "ic ic-sm")
+		<span>New Conversation</span>
+	</button>
+	<nav class="sb-nav" aria-label="Primary">
+		<button
+			id="btnHome"
+			class={ "nav-row", templ.KV("active", vm.View == "home") }
+			type="button"
+			if vm.View == "home" {
+				aria-current="page"
+			}
+			hx-get="/views/home"
+			hx-swap="none"
+		>
+			@shared.Icon("i-home", "ic ic-sm")
+			<span>Home</span>
+		</button>
+		<button
+			class="nav-row"
+			type="button"
+			hx-get="/modals/settings/mcp"
+			hx-swap="none"
+		>
+			@shared.Icon("i-bolt", "ic ic-sm")
+			<span>Plugins</span>
+		</button>
+	</nav>
+	if vm.SearchOpen {
+		<form class="sb-search" hx-get="/partials/search" hx-target="#sb-tree" hx-swap="innerMorph" hx-trigger="input delay:120ms from:#sbSearchInput, submit">
+			@shared.Icon("i-search", "ic ic-xs")
+			<span class="sb-search-input-wrap" hx-morph-skip-children>
+				<input
+					id="sbSearchInput"
+					name="q"
+					type="text"
+					value={ vm.Query }
+					placeholder="Search all hosts…"
+					aria-label="Search sessions across all hosts"
+					data-autofocus="true"
+				/>
+			</span>
+			<button
+				id="btnCloseSearch"
+				class="mini-icon"
+				type="button"
+				aria-label="Close search"
+				hx-post="/actions/search/toggle"
+				hx-swap="none"
+			>
+				@shared.Icon("i-close", "ic ic-xs")
+			</button>
+		</form>
+	}
+	<div class={ "sb-proj-head", templ.KV("popover-open", vm.SwitcherOpen || vm.FilterOpen) }>
+		<button
+			class="sb-proj-label"
+			type="button"
+			aria-expanded={ shared.BoolStr(!vm.ProjectsCollapsed) }
+			hx-post="/actions/projects/collapse"
+			hx-swap="none"
+		>
+			Projects
+		</button>
+		<button
+			id="btnHostTrigger"
+			class={ "host-trigger", templ.KV("open", vm.SwitcherOpen) }
+			type="button"
+			aria-haspopup="menu"
+			aria-expanded={ shared.BoolStr(vm.SwitcherOpen) }
+			aria-label={ "Switch host, current: " + vm.Host.Name }
+			hx-post="/actions/host-switcher/toggle"
+			hx-swap="none"
+		>
+			<span class={ "dot", model.DotClass(vm.Host.State) }></span>
+			<span class="hname">{ vm.Host.Name }</span>
+			@shared.Icon("i-chev-down", "ic ic-xs")
+		</button>
+		<button
+			id="btnFilterTrigger"
+			class={ "mini-icon", templ.KV("active", vm.FilterOpen || vm.FilterMode != "all") }
+			type="button"
+			title={ "Filter: " + vm.FilterMode }
+			aria-label="Filter sessions"
+			aria-haspopup="menu"
+			aria-expanded={ shared.BoolStr(vm.FilterOpen) }
+			hx-post="/actions/filter/toggle"
+			hx-swap="none"
+		>
+			@shared.Icon("i-sliders", "ic ic-xs")
+		</button>
+		if vm.SwitcherOpen {
+			<div class="host-popover" role="menu" aria-label="Switch host">
+				<div class="pop-head">Host</div>
+				for _, h := range vm.Hosts {
+					<button
+						class={ "pop-item", templ.KV("selected", h.ID == vm.Host.ID) }
+						type="button"
+						role="menuitemradio"
+						aria-checked={ shared.BoolStr(h.ID == vm.Host.ID) }
+						hx-post="/actions/host/select"
+						hx-vals={ fmt.Sprintf(`{"hostId":%q}`, h.ID) }
+						hx-swap="none"
+					>
+						<span class={ "dot", model.DotClass(h.State) }></span>
+						<span class="pop-item-text">
+							<span class="pop-item-name">{ h.Name }</span>
+							<span class="pop-item-sub">
+								if h.State == "error" && h.ErrorText != "" {
+									{ h.ErrorText }
+								} else {
+									{ h.Target }
+								}
+							</span>
+						</span>
+						if h.ID == vm.Host.ID {
+							@shared.Icon("i-check", "ic ic-xs")
+						}
+					</button>
+				}
+				<div class="pop-div"></div>
+				<button class="pop-item" type="button" role="menuitem" hx-get="/modals/settings/remote" hx-swap="none">
+					@shared.Icon("i-settings", "ic ic-xs")
+					<span>Manage SSH hosts…</span>
+				</button>
+			</div>
+		}
+		if vm.FilterOpen {
+			<div class="host-popover" role="menu" aria-label="Filter sessions">
+				<div class="pop-head">Filter</div>
+				for _, mode := range []string{"all", "pinned", "running"} {
+					<button
+						class={ "pop-item", templ.KV("selected", vm.FilterMode == mode) }
+						type="button"
+						role="menuitemradio"
+						aria-checked={ shared.BoolStr(vm.FilterMode == mode) }
+						hx-post="/actions/filter"
+						hx-vals={ fmt.Sprintf(`{"mode":%q}`, mode) }
+						hx-swap="none"
+					>
+						<span class="pop-item-text"><span class="pop-item-name">{ mode }</span></span>
+						if vm.FilterMode == mode {
+							@shared.Icon("i-check", "ic ic-xs")
+						}
+					</button>
+				}
+			</div>
+		}
+	</div>
+	if vm.Host.Remote && vm.Host.State != "online" {
+		<div class={ "sb-notice", templ.KV("err", vm.Host.State == "error") } role="alert">
+			@shared.Icon("i-warn", "ic ic-xs")
+			<span>
+				if vm.Host.State == "error" && vm.Host.ErrorText != "" {
+					{ vm.Host.ErrorText }
+				} else {
+					Disconnected · cached list
+				}
+			</span>
+			<button type="button" hx-get="/modals/settings/remote" hx-swap="none">Review</button>
+		</div>
+	}
+	<div class="sb-tree" id="sb-tree">
+		@SidebarTree(vm)
+	</div>
+	<div class="sb-footer">
+		<button class="foot-row" type="button" hx-get="/modals/settings/general" hx-swap="none">
+			@shared.Icon("i-settings", "ic ic-sm")
+			<span>Settings</span>
+		</button>
+		<button class="foot-status" type="button" hx-get="/modals/settings/remote" hx-swap="none" aria-label="Open Remote SSH settings">
+			<span class={ "dot", model.DotClass(vm.Host.State) }></span>
+			<span>{ vm.Host.Name }</span>
+			<span class="f-right">{ vm.Host.Latency }</span>
+		</button>
+	</div>
+}
+
+templ SidebarTree(vm model.ViewModel) {
+	if vm.ProjectsCollapsed && !(vm.SearchOpen && vm.Query != "") {
+		return
+	}
+	if vm.SearchOpen && vm.Query != "" {
+		if len(vm.SearchMatches) == 0 {
+			<div class="sb-notice">{ fmt.Sprintf("No matches for %q", vm.Query) }</div>
+		} else {
+			for _, m := range vm.SearchMatches {
+				<button
+					class={ "sess-row", templ.KV("active", vm.View == "session" && vm.ActiveSession != nil && vm.ActiveSession.ID == m.Session.ID) }
+					type="button"
+					hx-post="/actions/session/select"
+					hx-vals={ fmt.Sprintf(`{"hostId":%q,"projectId":%q,"sessionId":%q}`, m.HostID, m.ProjectID, m.Session.ID) }
+					hx-swap="none"
+				>
+					<span class="sess-title">{ m.Session.Title }</span>
+					<span class="sess-time">{ m.HostName }</span>
+				</button>
+			}
+		}
+	} else if len(vm.Host.Projects) == 0 {
+		<div class="sb-notice">{ "No projects on " + vm.Host.Name + " yet." }</div>
+	} else {
+		for _, p := range vm.Host.Projects {
+			<div class={ "proj-wrap", templ.KV("expanded", p.ID == vm.ExpandedProjID) }>
+				<button
+					class={ "proj-row", templ.KV("expanded", p.ID == vm.ExpandedProjID) }
+					type="button"
+					aria-expanded={ shared.BoolStr(p.ID == vm.ExpandedProjID) }
+					hx-post="/actions/project/toggle"
+					hx-vals={ fmt.Sprintf(`{"projectId":%q}`, p.ID) }
+					hx-swap="none"
+				>
+					if p.ID == vm.ExpandedProjID {
+						@shared.Icon("i-folder-open", "ic ic-sm")
+					} else {
+						@shared.Icon("i-folder", "ic ic-sm")
+					}
+					<span class="sess-title">{ p.Name }</span>
+				</button>
+				if p.ID == vm.ExpandedProjID {
+					<button
+						class="proj-gear"
+						type="button"
+						title={ "Project settings for " + p.Name }
+						aria-label={ "Project settings for " + p.Name }
+						hx-get={ "/modals/project?id=" + url.QueryEscape(p.ID) }
+						hx-swap="none"
+					>
+						@shared.Icon("i-settings", "ic ic-xs")
+					</button>
+				}
+			</div>
+			if p.ID == vm.ExpandedProjID {
+				<div class="proj-sessions">
+					if len(p.Sessions) == 0 {
+						<div class="sb-notice">
+							if vm.FilterMode != "all" {
+								{ "No " + vm.FilterMode + " sessions" }
+							} else {
+								No sessions yet
+							}
+						</div>
+					} else {
+						for _, s := range p.Sessions {
+							if vm.RenamingSessionID == s.ID {
+								<form class="sess-rename-form" hx-post="/actions/session/rename" hx-swap="none">
+									<input type="hidden" name="agentId" value={ s.AgentID }/>
+									<input type="hidden" name="sessionId" value={ s.ID }/>
+									<input
+										id="sessRenameInput"
+										class="sess-rename-input"
+										type="text"
+										name="title"
+										value={ s.Title }
+										aria-label="Rename session"
+										data-autofocus="true"
+									/>
+									<button class="sess-act" type="submit" title="Save title" aria-label="Save title">
+										@shared.Icon("i-check", "ic ic-xs")
+									</button>
+									<button id="btnCancelRename" class="sess-act" type="button" title="Cancel rename" aria-label="Cancel rename" hx-post="/actions/session/rename-cancel" hx-swap="none">
+										@shared.Icon("i-close", "ic ic-xs")
+									</button>
+								</form>
+							} else {
+								<div class={ "sess-wrap", templ.KV("active", vm.View == "session" && vm.ActiveSession != nil && vm.ActiveSession.ID == s.ID), templ.KV("menu-open", vm.SessionMenuID == s.ID) }>
+									<button
+										class={ "sess-row", templ.KV("active", vm.View == "session" && vm.ActiveSession != nil && vm.ActiveSession.ID == s.ID) }
+										type="button"
+										if vm.View == "session" && vm.ActiveSession != nil && vm.ActiveSession.ID == s.ID {
+											aria-current="page"
+										}
+										hx-post="/actions/session/select"
+										hx-vals={ fmt.Sprintf(`{"hostId":%q,"projectId":%q,"sessionId":%q}`, vm.Host.ID, p.ID, s.ID) }
+										hx-swap="none"
+									>
+										if s.Running {
+											<span class="dot dot-ok" aria-label="Running"></span>
+										}
+										<span class="sess-title">{ s.Title }</span>
+										<span class="sess-time">{ s.Time }</span>
+									</button>
+									<button
+										class={ "sess-pin", templ.KV("pinned", s.Pinned) }
+										type="button"
+										title="Pin session"
+										aria-label={ "Toggle pin for " + s.Title }
+										aria-pressed={ shared.BoolStr(s.Pinned) }
+										hx-post="/actions/session/pin"
+										hx-vals={ fmt.Sprintf(`{"agentId":%q,"sessionId":%q}`, s.AgentID, s.ID) }
+										hx-swap="none"
+									>
+										@shared.Icon("i-star", "ic ic-xs")
+									</button>
+									<button
+										class={ "sess-more", templ.KV("open", vm.SessionMenuID == s.ID) }
+										type="button"
+										title="Session actions"
+										aria-label={ "Session actions for " + s.Title }
+										aria-haspopup="menu"
+										aria-expanded={ shared.BoolStr(vm.SessionMenuID == s.ID) }
+										hx-post="/actions/session/menu"
+										hx-vals={ fmt.Sprintf(`{"sessionId":%q}`, s.ID) }
+										hx-swap="none"
+									>
+										@shared.Icon("i-more-vert", "ic ic-xs")
+									</button>
+									if vm.SessionMenuID == s.ID {
+										<div class="host-popover sess-menu" role="menu" aria-label="Session actions">
+											<button
+												class="pop-item"
+												type="button"
+												role="menuitem"
+												hx-post="/actions/session/rename-start"
+												hx-vals={ fmt.Sprintf(`{"sessionId":%q}`, s.ID) }
+												hx-swap="none"
+											>
+												<span>Rename</span>
+											</button>
+											<button
+												class="pop-item"
+												type="button"
+												role="menuitem"
+												hx-post="/actions/session/pin"
+												hx-vals={ fmt.Sprintf(`{"agentId":%q,"sessionId":%q}`, s.AgentID, s.ID) }
+												hx-swap="none"
+											>
+												@shared.Icon("i-star", "ic ic-xs")
+												if s.Pinned {
+													<span>Unpin</span>
+												} else {
+													<span>Pin</span>
+												}
+											</button>
+											<div class="pop-div"></div>
+											if vm.ConfirmDeleteID == s.ID {
+												<button
+													class="pop-item danger"
+													type="button"
+													role="menuitem"
+													hx-post="/actions/session/delete"
+													hx-vals={ fmt.Sprintf(`{"agentId":%q,"sessionId":%q,"confirm":"true"}`, s.AgentID, s.ID) }
+													hx-swap="none"
+												>
+													@shared.Icon("i-trash", "ic ic-xs")
+													<span>Confirm delete</span>
+												</button>
+											} else {
+												<button
+													class="pop-item danger"
+													type="button"
+													role="menuitem"
+													hx-post="/actions/session/delete"
+													hx-vals={ fmt.Sprintf(`{"agentId":%q,"sessionId":%q}`, s.AgentID, s.ID) }
+													hx-swap="none"
+												>
+													@shared.Icon("i-trash", "ic ic-xs")
+													<span>Delete</span>
+												</button>
+											}
+										</div>
+									}
+								</div>
+							}
+						}
+						if p.TotalSessions > len(p.Sessions) || (vm.ShowAllSessions && len(p.Sessions) > 6) {
+							<button class="show-more-btn" type="button" hx-post="/actions/sessions/show-all" hx-swap="none">
+								if vm.ShowAllSessions {
+									if p.TotalSessions > len(p.Sessions) {
+										{ fmt.Sprintf("Showing %d of %d · Show Less", len(p.Sessions), p.TotalSessions) }
+									} else {
+										Show Less
+									}
+								} else {
+									{ fmt.Sprintf("Show More (%d total)", p.TotalSessions) }
+								}
+							</button>
+						}
+					}
+				</div>
+			}
+		}
+		if vm.Host.Remote && vm.Host.State == "online" {
+			<button
+				class="add-proj-inline"
+				type="button"
+				hx-get={ "/modals/remote-picker?agent=" + url.QueryEscape(vm.Host.ID) + "&path=/" }
+				hx-swap="none"
+			>
+				@shared.Icon("i-plus", "ic ic-xs")
+				<span>Add project</span>
+			</button>
+		}
+	}
+}

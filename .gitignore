@@ -1,5 +1,6 @@
 # Generated code
 *_templ.go
+apps/desktop/native/macos/ProtonTermBridge/.build/
 
 # Binaries & build artifacts
 /bin/
@@ -24,9 +25,7 @@ coverage.txt
 cpu.pprof
 mem.pprof
 
-# Go workspace & dependencies
-go.work
-go.work.sum
+# Go dependencies
 vendor/
 
 # Protonman runtime & atomic write temporary files

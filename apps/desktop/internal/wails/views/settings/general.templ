@@ -1,0 +1,67 @@
+package settings
+
+import (
+	"fmt"
+
+	"github.com/phongsathornpt/protonman/apps/desktop/internal/wails/views/model"
+	"github.com/phongsathornpt/protonman/apps/desktop/internal/wails/views/shared"
+)
+
+templ GeneralTab(vm model.ViewModel) {
+	<div class="section-label-ref">Appearance</div>
+	<p class="ref-desc">Select the color scheme for application chrome and components. Changes apply immediately.</p>
+	<div class="theme-grid" role="radiogroup" aria-label="Color theme">
+		for _, t := range []string{"system", "latte", "frappe", "macchiato", "mocha"} {
+			{{ label, _ := model.ThemeMetaInfo(t) }}
+			<button
+				class={ "theme-tile", templ.KV("selected", vm.Theme == t) }
+				type="button"
+				role="radio"
+				aria-checked={ shared.BoolStr(vm.Theme == t) }
+				hx-post="/actions/theme"
+				hx-vals={ fmt.Sprintf(`{"theme":%q}`, t) }
+				hx-swap="none"
+			>
+				<span class={ "swatch", "sw-" + t } aria-hidden="true">
+					<span class="swatch-top"></span>
+					<span class="swatch-side"></span>
+					<span class="swatch-l1"></span>
+					<span class="swatch-l2"></span>
+					<span class="swatch-pill"></span>
+				</span>
+				<span class="theme-meta">
+					<span>{ label }</span>
+					if vm.Theme == t {
+						@shared.Icon("i-check", "ic ic-xs theme-check")
+					}
+				</span>
+			</button>
+		}
+	</div>
+	{{ activeLabel, activeDesc := model.ThemeMetaInfo(vm.Theme) }}
+	<p class="theme-desc">{ activeLabel + ": " + activeDesc }</p>
+	<div class="section-label-ref section-gap">Window &amp; Accessibility</div>
+	<div class="ref-card">
+		<div class="kv-row">
+			<div>
+				<strong>Config source</strong>
+				<small>Layered precedence: defaults → user → trusted project.</small>
+			</div>
+			<span class="chip-ref accent">User</span>
+		</div>
+		<div class="kv-row">
+			<div>
+				<strong>Reduced motion</strong>
+				<small>Follows OS reduced-motion preference automatically.</small>
+			</div>
+			<span class="chip-ref ok">@shared.Icon("i-check", "ic ic-xs") System</span>
+		</div>
+		<div class="kv-row">
+			<div>
+				<strong>Keyboard shortcuts</strong>
+				<small>Toggle sidebar, search all hosts, or close active modals.</small>
+			</div>
+			<span class="chip-ref mono-sub">⌘B · ⌘K · Esc</span>
+		</div>
+	</div>
+}

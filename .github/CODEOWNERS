@@ -1,9 +1,10 @@
 # Security-sensitive and release-critical surfaces
 /.github/workflows/ @phongsathornpt
 /install.sh @phongsathornpt
-/pkg/proton-sdk/ @phongsathornpt
-/internal/core/permission/ @phongsathornpt
-/internal/core/workspace/ @phongsathornpt
-/internal/engine/toolcall/ @phongsathornpt
-/internal/adapter/out/tool/ @phongsathornpt
-/internal/platform/sandbox/ @phongsathornpt
+/packages/proton-sdk/ @phongsathornpt
+/packages/shared/ @phongsathornpt
+/apps/cli/internal/core/permission/ @phongsathornpt
+/apps/cli/internal/core/workspace/ @phongsathornpt
+/apps/cli/internal/engine/toolcall/ @phongsathornpt
+/apps/cli/internal/adapter/out/tool/ @phongsathornpt
+/apps/cli/internal/platform/sandbox/ @phongsathornpt

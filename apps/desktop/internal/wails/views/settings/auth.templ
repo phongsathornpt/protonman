@@ -1,0 +1,86 @@
+package settings
+
+import (
+	"fmt"
+
+	"github.com/phongsathornpt/protonman/apps/desktop/internal/wails/views/model"
+	"github.com/phongsathornpt/protonman/apps/desktop/internal/wails/views/shared"
+)
+
+templ AuthTab(vm model.ViewModel) {
+	<div class="section-label-ref">Authentication Status</div>
+	<div class={ "ref-card", templ.KV("connected", vm.Auth.State == "signed_in" || vm.Auth.State == "authenticated") }>
+		<div class="card-body-ref">
+			<div class="row-top-ref">
+				<div class="item-main">
+					<div class="row-title-ref">
+						<span class={ "chip-ref", templ.KV("ok", vm.Auth.State == "signed_in" || vm.Auth.State == "authenticated") }>
+							{ model.NonEmpty(vm.Auth.State, "unknown") }
+						</span>
+						<span>Protonman ACP runtime</span>
+					</div>
+					<p class="ref-desc">Credentials stay managed by the connected ACP agent runtime and are never exposed to desktop views.</p>
+				</div>
+				<div class="perm-actions">
+					<button class="btn-ref" type="button" hx-post="/actions/auth/refresh" hx-swap="none">Refresh</button>
+					if vm.Auth.LogoutSupported {
+						<button class="btn-ref danger" type="button" hx-post="/actions/auth/logout" hx-swap="none">Sign out</button>
+					}
+				</div>
+			</div>
+			if vm.Auth.Busy && vm.Auth.Progress != "" {
+				<div class="sb-notice">{ vm.Auth.Progress }</div>
+			}
+			if vm.Auth.Error != "" {
+				<div class="sb-notice err" role="alert">{ vm.Auth.Error }</div>
+			}
+		</div>
+	</div>
+	if len(vm.Auth.Accounts) > 0 {
+		<div class="section-label-ref section-gap">Accounts</div>
+		<div class="ref-card">
+			for _, acc := range vm.Auth.Accounts {
+				<div class="kv-row">
+					<div>
+						<strong>{ acc.Label }</strong>
+						if acc.Email != "" || acc.Organization != "" {
+							<small>{ acc.Email + " " + acc.Organization }</small>
+						}
+					</div>
+					if acc.Active {
+						<span class="chip-ref ok">@shared.Icon("i-check", "ic ic-xs") Active</span>
+					}
+				</div>
+			}
+		</div>
+	}
+	<div class="section-label-ref section-gap">Sign-in Methods</div>
+	if len(vm.Auth.Methods) == 0 {
+		<p class="ref-desc">No authentication methods advertised by the active agent.</p>
+	} else {
+		<div class="row-list-ref">
+			for _, m := range vm.Auth.Methods {
+				<article class="row-card-ref">
+					<div class="row-top-ref">
+						<div class="item-main">
+							<div class="row-title-ref">{ m.Name }</div>
+							if m.Description != "" {
+								<div class="item-sub">{ m.Description }</div>
+							}
+						</div>
+						<button
+							class="btn-ref primary"
+							type="button"
+							disabled?={ vm.Auth.Busy }
+							hx-post="/actions/auth/login"
+							hx-vals={ fmt.Sprintf(`{"methodId":%q}`, m.ID) }
+							hx-swap="none"
+						>
+							Sign in
+						</button>
+					</div>
+				</article>
+			}
+		</div>
+	}
+}
