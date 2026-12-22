@@ -45,6 +45,7 @@ templ InboxCards(vm model.ViewModel) {
 								<button
 									class={ "perm-btn", templ.KV("allow-once", opt.Kind == "allow_once"), templ.KV("deny", opt.Kind == "reject_once" || opt.Kind == "reject_always") }
 									type="button"
+									data-perm-action={ func() string { if opt.Kind == "allow_once" { return "allow" }; if opt.Kind == "reject_once" || opt.Kind == "reject_always" { return "deny" }; return "" }() }
 									hx-post="/actions/permission"
 									hx-vals={ fmt.Sprintf(`{"requestId":%q,"optionId":%q}`, perm.RequestID, opt.ID) }
 									hx-swap="none"
@@ -80,13 +81,13 @@ templ InboxCards(vm model.ViewModel) {
 					<div class="q-ref-list">
 						for idx, opt := range q.Options {
 							<button
-								class={ "q-num-row", templ.KV("recommended", idx == 0 || (q.Recommended != "" && q.Recommended == opt)) }
+								class={ "q-num-row", templ.KV("recommended", q.IsRecommended(opt, idx)) }
 								type="button"
 								hx-post="/actions/question"
 								hx-vals={ fmt.Sprintf(`{"requestId":%q,"status":"answered","answer":%q}`, q.RequestID, opt) }
 								hx-swap="none"
 							>
-								<span class={ "q-num", templ.KV("primary", idx == 0 || (q.Recommended != "" && q.Recommended == opt)) }>{ fmt.Sprintf("%d", idx+1) }</span>
+								<span class={ "q-num", templ.KV("primary", q.IsRecommended(opt, idx)) }>{ fmt.Sprintf("%d", idx+1) }</span>
 								<span class="q-opt-text">{ opt }</span>
 							</button>
 						}
@@ -95,29 +96,48 @@ templ InboxCards(vm model.ViewModel) {
 							<input type="hidden" name="status" value="answered"/>
 							<span class="q-num">{ fmt.Sprintf("%d", len(q.Options)+1) }</span>
 							<input class="q-other-input" type="text" name="answer" placeholder="Other (write your answer)" aria-label="Answer"/>
-							<button class="q-submit-pill" type="submit">Next</button>
+							<button class="q-submit-pill" type="submit">
+								if q.StepIndex+1 >= q.TotalCount {
+									Submit
+								} else {
+									Next
+								}
+							</button>
 						</form>
 					</div>
 					<div class="q-ref-foot">
 						<div class="q-segs">
 							if q.TotalCount > 1 {
 								for sIdx := range q.TotalCount {
-									<span class={ "q-seg", templ.KV("active", sIdx == 0) }></span>
+									<span class={ "q-seg", templ.KV("active", sIdx <= q.StepIndex) }></span>
 								}
-								<span class="q-progress-label">{ fmt.Sprintf("Question 1 of %d", q.TotalCount) }</span>
+								<span class="q-progress-label">{ fmt.Sprintf("Question %d of %d", q.StepIndex+1, q.TotalCount) }</span>
 							} else {
 								<span class="q-seg active"></span>
 							}
 						</div>
-						<button
-							class="q-skip-btn"
-							type="button"
-							hx-post="/actions/question"
-							hx-vals={ fmt.Sprintf(`{"requestId":%q,"status":"declined"}`, q.RequestID) }
-							hx-swap="none"
-						>
-							Skip
-						</button>
+						<div class="q-foot-actions">
+							if q.StepIndex > 0 {
+								<button
+									class="q-skip-btn"
+									type="button"
+									hx-post="/actions/question"
+									hx-vals={ fmt.Sprintf(`{"requestId":%q,"nav":"prev"}`, q.RequestID) }
+									hx-swap="none"
+								>
+									Back
+								</button>
+							}
+							<button
+								class="q-skip-btn"
+								type="button"
+								hx-post="/actions/question"
+								hx-vals={ fmt.Sprintf(`{"requestId":%q,"status":"declined"}`, q.RequestID) }
+								hx-swap="none"
+							>
+								Skip
+							</button>
+						</div>
 					</div>
 				</article>
 			}

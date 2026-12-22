@@ -141,3 +141,34 @@ func TestTerminalScreenToHTMLColorsAndEscaping(t *testing.T) {
 		t.Fatalf("missing reverse/indexed bg classes: %q", got2)
 	}
 }
+
+func TestRenderAssistantHTMLTableWrapFloatingCodeAndExternalLinks(t *testing.T) {
+	input := strings.Join([]string{
+		"See [docs](https://example.com/docs) and [http](http://example.com).",
+		"",
+		"| Col A | Col B |",
+		"|---|---|",
+		"| 1 | 2 |",
+		"",
+		"```go",
+		"func ok() {}",
+		"```",
+	}, "\n")
+	out := renderAssistantHTML(input)
+	for _, want := range []string{
+		`<div class="table-wrap"><table>`,
+		`</table></div>`,
+		`target="_blank" rel="noopener noreferrer" href="https://example.com/docs"`,
+		`target="_blank" rel="noopener noreferrer" href="http://example.com"`,
+		`<div class="code-float">`,
+		`<span class="code-lang">go</span>`,
+		`class="code-copy"`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("rendered markdown missing %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, `class="code-head"`) {
+		t.Fatalf("code card must use floating overlay instead of code-head bar:\n%s", out)
+	}
+}

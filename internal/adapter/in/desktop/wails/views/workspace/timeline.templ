@@ -2,15 +2,23 @@ package workspace
 
 import (
 	"fmt"
+	"net/url"
 
 	"github.com/phongsathornpt/protonman/internal/adapter/in/desktop/wails/views/model"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/desktop/wails/views/shared"
 )
 
+func timelineDomID(item model.TimelineEntry, idx int) string {
+	if item.ID != "" {
+		return "tl-" + item.ID
+	}
+	return fmt.Sprintf("tl-idx-%d", idx)
+}
+
 templ TimelineContent(vm model.ViewModel) {
-	<div class="tl-inner">
+	<div class="tl-inner" data-session-id={ func() string { if vm.ActiveSession != nil { return vm.ActiveSession.ID }; return "" }() }>
 		if vm.TotalTimelineItems > len(vm.Timeline) {
-			<button class="load-more" type="button" hx-post="/actions/timeline/more" hx-swap="none">
+			<button class="load-more" id="btnLoadEarlier" type="button" hx-post="/actions/timeline/more" hx-swap="none">
 				{ fmt.Sprintf("Load earlier (%d hidden)", vm.TotalTimelineItems-len(vm.Timeline)) }
 			</button>
 		}
@@ -25,13 +33,50 @@ templ TimelineContent(vm model.ViewModel) {
 				}
 			</div>
 		} else {
-			for _, item := range vm.Timeline {
+			for idx, item := range vm.Timeline {
 				switch item.Kind {
-				case "user":
-					<article class="tl-item tl-user-wrap" id={ "tl-" + item.ID }>
-						<div class="user-bubble">
+					case "user":
+						<article class="tl-item tl-user-wrap" id={ timelineDomID(item, idx) }>
+							<div class="user-bubble">
+								if item.Text != "" {
+									<pre class="tl-text" id={ timelineDomID(item, idx) + "-body" }>{ item.Text }</pre>
+								}
+								if len(item.Attachments) > 0 {
+									<div class="tl-attachments">
+										for _, att := range item.Attachments {
+											<button
+												class="att-thumb"
+												type="button"
+												aria-label={ "Inspect image " + att.Name }
+												hx-get={ "/modals/image-viewer?id=" + url.QueryEscape(att.ID) }
+												hx-swap="none"
+											>
+												<img src={ "/assets/attachment?id=" + url.QueryEscape(att.ID) } alt={ att.Name } loading="lazy" decoding="async"/>
+												<span>{ att.Name }</span>
+											</button>
+										}
+									</div>
+								}
+							</div>
 							if item.Text != "" {
-								<pre class="tl-text">{ item.Text }</pre>
+								<div class="msg-actions">
+									<button class="mini-msg-btn" type="button" data-copy-target={ "#" + timelineDomID(item, idx) + "-body" } aria-label="Copy message">
+										@shared.Icon("i-copy", "ic ic-xs")
+									</button>
+								</div>
+							}
+						</article>
+					case "assistant":
+						<article class={ "tl-item", "tl-assistant-plain", templ.KV("tl-streaming", item.Streaming) } id={ timelineDomID(item, idx) } aria-busy={ shared.BoolStr(item.Streaming) }>
+							if item.Thinking != "" {
+								@ThinkingBlock(timelineDomID(item, idx)+"-think", item.Thinking, item.ThinkActive, item.Duration)
+							}
+							if item.SafeHTML != "" {
+								<div class="md-body" id={ timelineDomID(item, idx) + "-body" }>
+									@templ.Raw(item.SafeHTML)
+								</div>
+							} else if item.Text != "" {
+								<pre class="tl-text" id={ timelineDomID(item, idx) + "-body" }>{ item.Text }</pre>
 							}
 							if len(item.Attachments) > 0 {
 								<div class="tl-attachments">
@@ -40,97 +85,258 @@ templ TimelineContent(vm model.ViewModel) {
 											class="att-thumb"
 											type="button"
 											aria-label={ "Inspect image " + att.Name }
-											hx-get={ "/modals/image-viewer/" + att.ID }
+											hx-get={ "/modals/image-viewer?id=" + url.QueryEscape(att.ID) }
 											hx-swap="none"
 										>
-											<img src={ "/assets/attachment/" + att.ID } alt={ att.Name } loading="lazy" decoding="async"/>
+											<img src={ "/assets/attachment?id=" + url.QueryEscape(att.ID) } alt={ att.Name } loading="lazy" decoding="async"/>
 											<span>{ att.Name }</span>
 										</button>
 									}
 								</div>
 							}
-						</div>
-						<div class="msg-actions">
-							<button class="mini-msg-btn" type="button" data-copy-text={ item.Text } aria-label="Copy message">
-								@shared.Icon("i-copy", "ic ic-xs")
-							</button>
-						</div>
-					</article>
-				case "assistant":
-					<article class={ "tl-item", "tl-assistant-plain", templ.KV("tl-streaming", item.Streaming) } id={ "tl-" + item.ID }>
-						if item.SafeHTML != "" {
-							<div class="md-body">
-								@templ.Raw(item.SafeHTML)
-							</div>
-						} else if item.Text != "" {
-							<pre class="tl-text">{ item.Text }</pre>
-						}
-						if len(item.Attachments) > 0 {
-							<div class="tl-attachments">
-								for _, att := range item.Attachments {
-									<button
-										class="att-thumb"
-										type="button"
-										aria-label={ "Inspect image " + att.Name }
-										hx-get={ "/modals/image-viewer/" + att.ID }
-										hx-swap="none"
-									>
-										<img src={ "/assets/attachment/" + att.ID } alt={ att.Name } loading="lazy" decoding="async"/>
-										<span>{ att.Name }</span>
+							if !item.Streaming && item.Text != "" {
+								<div class="msg-actions left">
+									<button class="mini-msg-btn" type="button" data-copy-target={ "#" + timelineDomID(item, idx) + "-body" } aria-label="Copy response">
+										@shared.Icon("i-copy", "ic ic-xs")
 									</button>
-								}
-							</div>
-						}
-						if !item.Streaming && item.Text != "" {
-							<div class="msg-actions left">
-								<button class="mini-msg-btn" type="button" data-copy-text={ item.Text } aria-label="Copy response">
-									@shared.Icon("i-copy", "ic ic-xs")
-								</button>
-							</div>
-						}
-					</article>
-				case "tool":
-					<article class="tl-item tl-tool-row" id={ "tl-" + item.ID }>
-						<details open?={ item.SafeHTML != "" }>
-							<summary class="tool-summary">
-								<span class={ "dot", templ.KV("dot-ok", item.Status == "completed" || item.Status == "done"), templ.KV("dot-err", item.Status == "failed" || item.Status == "error"), templ.KV("dot-off", item.Status != "completed" && item.Status != "done" && item.Status != "failed" && item.Status != "error") }></span>
-								<span class="tool-title">{ item.Title }</span>
-								if item.Status != "" {
-									<span class="tl-status">{ item.Status }</span>
-								}
-								@shared.Icon("i-chev-right", "ic ic-xs tool-chev")
-							</summary>
-							<div class="tool-detail">
-								if item.SafeHTML != "" {
-									<div class="md-body">
-										@templ.Raw(item.SafeHTML)
-									</div>
-								} else if item.Text != "" {
-									<pre class="tl-text">{ item.Text }</pre>
-								}
-							</div>
-						</details>
-					</article>
-				default:
-					<article class={ "tl-item", "tl-" + item.Kind, templ.KV("tl-streaming", item.Streaming) } id={ "tl-" + item.ID }>
-						if item.Title != "" {
-							<div class="tl-head">
-								<span>{ item.Title }</span>
+								</div>
+							}
+						</article>
+					case "thinking":
+						<article class={ "tl-item", "tl-thinking-item", templ.KV("tl-streaming", item.ThinkActive) } id={ timelineDomID(item, idx) } aria-busy={ shared.BoolStr(item.ThinkActive) }>
+							@ThinkingBlock(timelineDomID(item, idx)+"-think", item.Thinking, item.ThinkActive, item.Duration)
+						</article>
+					case "tool-group":
+						<article class="tl-item tl-tool-group" id={ timelineDomID(item, idx) }>
+							<details data-tool-id={ timelineDomID(item, idx) } open?={ item.GroupActive }>
+								<summary class="tool-group-head">
+									@shared.Icon("i-chev-right", "ic ic-xs tool-chev")
+									<span class={ "tg-label", templ.KV("shimmer", item.GroupActive) }>{ item.GroupSummary }</span>
+									if item.Duration != "" {
+										<span class="tg-elapsed">{ item.Duration }</span>
+									}
+								</summary>
+								<div class="tool-steps">
+									for sIdx, step := range item.GroupTools {
+										@ToolStepRow(timelineDomID(item, idx)+fmt.Sprintf("-s%d", sIdx), step)
+									}
+								</div>
+							</details>
+						</article>
+					case "subagent":
+						<article class="tl-item tl-subagent-item" id={ timelineDomID(item, idx) }>
+							<div class="subagent-line">
+								<span class={ "sub-dot", templ.KV("done", item.Status == "completed" || item.Status == "done"), templ.KV("err", item.Status == "failed" || item.Status == "error") }></span>
+								<span class="sub-name">{ model.NonEmpty(item.Title, "Subagent") }</span>
+								<span class="sub-kind">subagent</span>
 								if item.Status != "" {
 									<span class="tl-status">{ item.Status }</span>
 								}
 							</div>
-						}
-						if item.SafeHTML != "" {
-							<div class="md-body">
-								@templ.Raw(item.SafeHTML)
+							if item.Text != "" {
+								<pre class="tl-text sub-summary">{ item.Text }</pre>
+							}
+						</article>
+					case "tool":
+						<article class="tl-item tl-tool-row" id={ timelineDomID(item, idx) }>
+							<details data-tool-id={ timelineDomID(item, idx) }>
+								<summary class="tool-summary">
+									<span class={ "dot", templ.KV("dot-ok", item.Status == "completed" || item.Status == "done"), templ.KV("dot-err", item.Status == "failed" || item.Status == "error"), templ.KV("dot-off", item.Status != "completed" && item.Status != "done" && item.Status != "failed" && item.Status != "error") }></span>
+									<span class="tool-title">{ item.Title }</span>
+									if item.Status != "" {
+										<span class="tl-status">{ item.Status }</span>
+									}
+									@shared.Icon("i-chev-right", "ic ic-xs tool-chev")
+								</summary>
+								<div class="tool-detail">
+									if item.SafeHTML != "" {
+										<div class="md-body">
+											@templ.Raw(item.SafeHTML)
+										</div>
+									} else if item.Text != "" {
+										<pre class="tl-text">{ item.Text }</pre>
+									}
+								</div>
+							</details>
+						</article>
+					case "status":
+						<article class={ "tl-item", "tl-status-card", model.StatusTone(item.Status, item.Title) } id={ timelineDomID(item, idx) } role="status">
+							<div class="tl-status-head">
+								if model.StatusTone(item.Status, item.Title) == "warn" || model.StatusTone(item.Status, item.Title) == "danger" {
+									@shared.Icon("i-warn", "ic ic-xs")
+								} else {
+									@shared.Icon("i-spark", "ic ic-xs")
+								}
+								<span class="tl-status-title">{ model.NonEmpty(item.Title, "Status") }</span>
+								if item.Status != "" {
+									<span class="tl-status">{ item.Status }</span>
+								}
 							</div>
-						} else if item.Text != "" {
-							<pre class="tl-text">{ item.Text }</pre>
-						}
-					</article>
+							if item.Text != "" {
+								<pre class="tl-text">{ item.Text }</pre>
+							}
+						</article>
+					case "permission":
+						<article class="tl-item tl-perm-audit" id={ timelineDomID(item, idx) }>
+							@shared.Icon("i-shield", "ic ic-xs")
+							<span class="tl-perm-audit-title">{ item.Title }</span>
+							if item.Text != "" {
+								<span class="tl-perm-audit-sub">{ item.Text }</span>
+							}
+							if item.Status != "" {
+								<span class="tl-status">{ item.Status }</span>
+							}
+						</article>
+					default:
+						<article class={ "tl-item", "tl-" + item.Kind, templ.KV("tl-streaming", item.Streaming) } id={ timelineDomID(item, idx) } aria-busy={ shared.BoolStr(item.Streaming) }>
+							if item.Title != "" {
+								<div class="tl-head">
+									<span>{ item.Title }</span>
+									if item.Status != "" {
+										<span class="tl-status">{ item.Status }</span>
+									}
+								</div>
+							}
+							if item.SafeHTML != "" {
+								<div class="md-body">
+									@templ.Raw(item.SafeHTML)
+								</div>
+							} else if item.Text != "" {
+								<pre class="tl-text">{ item.Text }</pre>
+							}
+						</article>
 				}
 			}
+		}
+		if len(vm.Subagents) > 0 {
+			<section class="tl-subagents" aria-label="Subagents">
+				for _, sa := range vm.Subagents {
+					<div class="subagent-node" id={ "sa-" + sa.ID }>
+						<details data-tool-id={ "sa-" + sa.ID } open?={ sa.Status == "running" || sa.Status == "in_progress" }>
+							<summary class="subagent-line">
+								<span class={ "sub-dot", templ.KV("done", sa.Status == "completed" || sa.Status == "done"), templ.KV("err", sa.Status == "failed" || sa.Status == "error") }></span>
+								<span class="sub-name">{ model.NonEmpty(sa.Task, sa.ID) }</span>
+								if sa.Profile != "" {
+									<span class="sub-kind">{ sa.Profile }</span>
+								} else {
+									<span class="sub-kind">subagent</span>
+								}
+								<span class="sub-detail">
+									if len(sa.Steps) > 0 {
+										{ fmt.Sprintf("%d steps", len(sa.Steps)) }
+									} else if sa.Status != "" {
+										{ sa.Status }
+									}
+									@shared.Icon("i-chev-right", "ic ic-xs tool-chev")
+								</span>
+							</summary>
+							if len(sa.Steps) > 0 || sa.Summary != "" {
+								<div class="subagent-steps">
+									for _, st := range sa.Steps {
+										<div class="step-row">
+											if st.Status == "running" || st.Status == "in_progress" {
+												<span class="step-spin" aria-hidden="true"></span>
+											} else {
+												<span class={ "step-dot", templ.KV("err", st.Status == "failed" || st.Status == "error") }></span>
+											}
+											<span class="step-main">{ st.Title }</span>
+											if st.Status != "" {
+												<span class="step-time">{ st.Status }</span>
+											}
+										</div>
+									}
+									if sa.Summary != "" {
+										<div class="step-out">{ sa.Summary }</div>
+									}
+								</div>
+							}
+						</details>
+					</div>
+				}
+			</section>
+		}
+		if vm.SessionBusy {
+			<div class="agent-loading" aria-live="polite">
+				<span class="tb-spinner" aria-hidden="true"></span>
+				<span class="shimmer">Working…</span>
+			</div>
+		}
+	</div>
+}
+
+templ ThinkingBlock(id, text string, active bool, duration string) {
+	<details class="thinking-wrap" data-tool-id={ id } open?={ active }>
+		<summary class="thinking-trigger">
+			<span class="think-spark" aria-hidden="true">✦</span>
+			if active {
+				<span class="shimmer">Thinking…</span>
+			} else if duration != "" {
+				<span>{ "Thought for " + duration }</span>
+			} else {
+				<span>Thought</span>
+			}
+			if active && duration != "" {
+				<span class="think-elapsed">{ duration }</span>
+			}
+			@shared.Icon("i-chev-right", "ic ic-xs tool-chev")
+		</summary>
+		<div class="thinking-body">{ text }</div>
+	</details>
+}
+
+templ ToolStepRow(domID string, step model.ToolStepView) {
+	<div class="tool-step-wrap" id={ domID }>
+		if step.SafeHTML != "" || step.Text != "" {
+			<details data-tool-id={ domID }>
+				<summary class="step-row">
+					if step.Status == "running" || step.Status == "in_progress" || step.Status == "pending" {
+						<span class="step-spin" aria-hidden="true"></span>
+					} else {
+						<span class={ "step-dot", templ.KV("err", step.Status == "failed" || step.Status == "error") }></span>
+					}
+					<span class="step-main">
+						<b>{ step.Verb }</b>
+						if step.Target != "" && step.Target != step.Verb {
+							<span>{ " " + step.Target }</span>
+						}
+						if step.DiffAdd > 0 || step.DiffDel > 0 {
+							<span class="step-stat">
+								{ " · " }<span class="diff-stat-add">{ fmt.Sprintf("+%d", step.DiffAdd) }</span>{ " " }<span class="diff-stat-del">{ fmt.Sprintf("−%d", step.DiffDel) }</span>
+							</span>
+						}
+					</span>
+					if step.Duration != "" {
+						<span class="step-time">{ step.Duration }</span>
+					} else if step.Status != "" && step.Status != "completed" && step.Status != "done" {
+						<span class="step-time">{ step.Status }</span>
+					}
+					@shared.Icon("i-chev-right", "ic ic-xs tool-chev")
+				</summary>
+				if step.SafeHTML != "" {
+					<div class="step-diff-wrap">
+						@templ.Raw(step.SafeHTML)
+					</div>
+				} else {
+					<pre class="step-out">{ step.Text }</pre>
+				}
+			</details>
+		} else {
+			<div class="step-row">
+				if step.Status == "running" || step.Status == "in_progress" || step.Status == "pending" {
+					<span class="step-spin" aria-hidden="true"></span>
+				} else {
+					<span class={ "step-dot", templ.KV("err", step.Status == "failed" || step.Status == "error") }></span>
+				}
+				<span class="step-main">
+					<b>{ step.Verb }</b>
+					if step.Target != "" && step.Target != step.Verb {
+						<span>{ " " + step.Target }</span>
+					}
+				</span>
+				if step.Duration != "" {
+					<span class="step-time">{ step.Duration }</span>
+				}
+			</div>
 		}
 	</div>
 }

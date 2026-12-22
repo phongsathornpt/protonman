@@ -15,6 +15,7 @@ import (
 
 	"github.com/phongsathornpt/protonman/internal/adapter/in/desktop/controller"
 	"github.com/phongsathornpt/protonman/internal/adapter/in/desktop/wails/views/model"
+	desktopstate "github.com/phongsathornpt/protonman/internal/feature/desktop"
 )
 
 //go:embed assets/*
@@ -44,6 +45,11 @@ func releaseBuffer(buf *bytes.Buffer) {
 	}
 	buf.Reset()
 	renderBufPool.Put(buf)
+}
+
+type questionDraftState struct {
+	step    int
+	answers []string
 }
 
 type uiState struct {
@@ -81,7 +87,13 @@ type uiState struct {
 	imageRotate        int
 	lastSyncedRevision uint64
 	syncedOnce         bool
+	questionDrafts     map[string]questionDraftState
+	draftAttachments   []desktopstate.AttachmentState
+	draftError         string
+	pickImages         func() ([]string, error)
 }
+
+const maxDraftAttachments = 8
 
 func newUIState(initialTheme string) *uiState {
 	return &uiState{

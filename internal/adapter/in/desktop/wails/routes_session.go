@@ -57,10 +57,19 @@ func registerSessionRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSta
 	mux.HandleFunc("POST /actions/prompt/send", func(w http.ResponseWriter, r *http.Request) {
 		_ = r.ParseForm()
 		text := strings.TrimSpace(r.FormValue("prompt"))
-		if text != "" {
+		atts := ui.takeDraftAttachments()
+		if text != "" || len(atts) > 0 {
+			paths := make([]string, 0, len(atts))
+			for _, a := range atts {
+				if p := strings.TrimSpace(a.Path); p != "" {
+					paths = append(paths, p)
+				}
+			}
 			ctrl.SendExpandedPrompt(controller.ExpandedPrompt{
 				DisplayText: text,
 				TurnPrompt:  text,
+				ImagePaths:  paths,
+				Attachments: atts,
 			})
 		}
 		renderComponent(w, r, http.StatusOK, views.SyncResponse(ui.buildViewModel(ctrl)))
@@ -85,11 +94,72 @@ func registerSessionRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSta
 		_ = r.ParseForm()
 		reqID := strings.TrimSpace(r.FormValue("requestId"))
 		status := strings.ToLower(strings.TrimSpace(r.FormValue("status")))
+		nav := strings.ToLower(strings.TrimSpace(r.FormValue("nav")))
 		if reqID != "" {
 			if status == "declined" {
+				ui.mu.Lock()
+				delete(ui.questionDrafts, reqID)
+				ui.mu.Unlock()
 				ctrl.ResolveQuestion(reqID, desktopstate.QuestionResponse{Status: "declined"})
+			} else if nav == "prev" {
+				ui.mu.Lock()
+				if ui.questionDrafts != nil {
+					draft := ui.questionDrafts[reqID]
+					if draft.step > 0 {
+						draft.step--
+						ui.questionDrafts[reqID] = draft
+					}
+				}
+				ui.mu.Unlock()
 			} else if answer := strings.TrimSpace(r.FormValue("answer")); answer != "" {
-				ctrl.ResolveQuestion(reqID, desktopstate.QuestionResponse{Status: "answered", Answer: answer})
+				snap := ctrl.Snapshot()
+				var matched *desktopstate.QuestionRequest
+				for i := range snap.State.QuestionInbox {
+					if snap.State.QuestionInbox[i].RequestID == reqID {
+						matched = &snap.State.QuestionInbox[i]
+						break
+					}
+				}
+				if matched == nil || len(matched.Questions) <= 1 {
+					ui.mu.Lock()
+					delete(ui.questionDrafts, reqID)
+					ui.mu.Unlock()
+					ctrl.ResolveQuestion(reqID, desktopstate.QuestionResponse{Status: "answered", Answer: answer})
+				} else {
+					total := len(matched.Questions)
+					ui.mu.Lock()
+					if ui.questionDrafts == nil {
+						ui.questionDrafts = make(map[string]questionDraftState)
+					}
+					draft := ui.questionDrafts[reqID]
+					if len(draft.answers) < total {
+						grown := make([]string, total)
+						copy(grown, draft.answers)
+						draft.answers = grown
+					}
+					step := min(max(0, draft.step), total-1)
+					draft.answers[step] = answer
+					if step+1 < total {
+						draft.step = step + 1
+						ui.questionDrafts[reqID] = draft
+						ui.mu.Unlock()
+					} else {
+						answers := make([]desktopstate.QuestionAnswerItem, total)
+						for i := range total {
+							answers[i] = desktopstate.QuestionAnswerItem{
+								Question: matched.Questions[i].Question,
+								Answer:   draft.answers[i],
+							}
+						}
+						delete(ui.questionDrafts, reqID)
+						ui.mu.Unlock()
+						ctrl.ResolveQuestion(reqID, desktopstate.QuestionResponse{
+							Status:  "answered",
+							Answer:  answers[0].Answer,
+							Answers: answers,
+						})
+					}
+				}
 			}
 		}
 		renderComponent(w, r, http.StatusOK, views.SyncResponse(ui.buildViewModel(ctrl)))

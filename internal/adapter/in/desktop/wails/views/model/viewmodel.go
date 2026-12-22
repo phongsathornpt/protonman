@@ -61,15 +61,49 @@ type AttachmentView struct {
 	MIME      string
 }
 
+type ToolStepView struct {
+	ID       string
+	Title    string
+	Verb     string
+	Target   string
+	Status   string
+	Duration string
+	DiffAdd  int
+	DiffDel  int
+	Text     string
+	SafeHTML string
+}
+
+type SubagentStepView struct {
+	ID     string
+	Title  string
+	Status string
+}
+
+type SubagentView struct {
+	ID      string
+	Profile string
+	Task    string
+	Summary string
+	Status  string
+	Steps   []SubagentStepView
+}
+
 type TimelineEntry struct {
-	ID          string
-	Kind        string
-	Title       string
-	Text        string
-	SafeHTML    string
-	Status      string
-	Streaming   bool
-	Attachments []AttachmentView
+	ID           string
+	Kind         string
+	Title        string
+	Text         string
+	SafeHTML     string
+	Thinking     string
+	ThinkActive  bool
+	Duration     string
+	Status       string
+	Streaming    bool
+	Attachments  []AttachmentView
+	GroupTools   []ToolStepView
+	GroupActive  bool
+	GroupSummary string
 }
 
 type ToolSummary struct {
@@ -121,7 +155,30 @@ type QuestionCard struct {
 	Question    string
 	Options     []string
 	Recommended string
+	StepIndex   int
 	TotalCount  int
+}
+
+func (q QuestionCard) IsRecommended(opt string, idx int) bool {
+	if q.Recommended != "" {
+		return q.Recommended == opt
+	}
+	return idx == 0
+}
+
+func StatusTone(status, title string) string {
+	lowerStatus := strings.ToLower(strings.TrimSpace(status))
+	lowerTitle := strings.ToLower(strings.TrimSpace(title))
+	switch {
+	case lowerStatus == "failed" || lowerStatus == "error" || strings.Contains(lowerTitle, "failed") || strings.Contains(lowerTitle, "error"):
+		return "danger"
+	case lowerStatus == "warning" || lowerStatus == "warn" || strings.Contains(lowerTitle, "limit") || strings.Contains(lowerTitle, "retry") || strings.Contains(lowerTitle, "rate"):
+		return "warn"
+	case lowerStatus == "completed" || lowerStatus == "done":
+		return "ok"
+	default:
+		return ""
+	}
 }
 
 type TerminalView struct {
@@ -279,8 +336,10 @@ type ViewModel struct {
 	SearchMatches          []RecentEntry
 	Timeline               []TimelineEntry
 	TotalTimelineItems     int
+	Subagents              []SubagentView
 	SessionBusy            bool
 	Runtime                RuntimeView
+	DraftAttachments       []AttachmentView
 	Permissions            []PermissionCard
 	Questions              []QuestionCard
 	Inspector              InspectorView

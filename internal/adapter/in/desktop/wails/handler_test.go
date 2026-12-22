@@ -6,6 +6,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -22,6 +25,7 @@ type fakeController struct {
 	mu              sync.Mutex
 	snap            controller.Snapshot
 	prompts         []string
+	lastImagePaths  []string
 	cancels         int
 	themes          []string
 	runtimeModel    string
@@ -144,6 +148,7 @@ func (f *fakeController) SendExpandedPrompt(p controller.ExpandedPrompt) string 
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.prompts = append(f.prompts, p.TurnPrompt)
+	f.lastImagePaths = append([]string(nil), p.ImagePaths...)
 	return ""
 }
 
@@ -758,5 +763,329 @@ func TestAuditFixesShellPopoversAndProjectModalQuery(t *testing.T) {
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/modals/project?id=ssh%3Ahost%2Frepo", nil))
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "/srv/repo") || !strings.Contains(rec.Body.String(), `hx-get="/modals/project?id=ssh%3Ahost%2Frepo"`) || !strings.Contains(rec.Body.String(), `class="proj-host-tag">dev-box<`) || !strings.Contains(rec.Body.String(), "Browse remote") {
 		t.Fatalf("GET /modals/project with encoded id failed: code=%d body=%.300s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestChatTimelinePhase1And2Parity(t *testing.T) {
+	ctrl := newFakeController()
+	ctrl.snap.State.Sessions[0].Status = desktopstate.TaskRunning
+	ctrl.snap.State.Sessions[0].Timeline = []desktopstate.TimelineItem{
+		{
+			ID:   "u-1",
+			Kind: desktopstate.TimelineUser,
+			Text: "hello full payload check",
+			Attachments: []desktopstate.AttachmentState{
+				{ID: "dir/file name.png", Name: "file name.png", MIME: "image/png"},
+			},
+		},
+		{
+			ID:        "a-1",
+			Kind:      desktopstate.TimelineAssistant,
+			Text:      "streaming reply text",
+			Streaming: true,
+		},
+		{
+			ID:     "s-1",
+			Kind:   desktopstate.TimelineStatus,
+			Title:  "OpenCode Free Limit Reached",
+			Text:   "Switch providers or wait.",
+			Status: "warning",
+		},
+		{
+			ID:     "p-1",
+			Kind:   desktopstate.TimelinePermission,
+			Title:  "Allowed once",
+			Text:   "bash: ls",
+			Status: "allowed",
+		},
+		{
+			ID:     "t-1",
+			Kind:   desktopstate.TimelineTool,
+			Title:  "edit app.css",
+			Text:   "@@ -1 +1 @@\n-a\n+b\n",
+			Status: "completed",
+		},
+		{
+			ID:   "",
+			Kind: desktopstate.TimelineAssistant,
+			Text: "fallback id message",
+		},
+	}
+	ctrl.snap.State.QuestionInbox = []desktopstate.QuestionRequest{
+		{
+			RequestID: "q-multi",
+			Questions: []desktopstate.QuestionItemState{
+				{Question: "First?", Options: []string{"Alpha", "Beta"}, Recommended: "Beta"},
+				{Question: "Second?", Options: []string{"One", "Two"}},
+			},
+		},
+	}
+
+	ui := newUIState("mocha")
+	ui.view = "session"
+	h := newHandler(ctrl, ui)
+
+	// Full page render checks.
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	body := rec.Body.String()
+	for _, want := range []string{
+		`class="tb-spinner"`,
+		`>Working</span>`,
+		`id="goal-strip"`,
+		`id="tlFade"`,
+		`id="jumpToBottom"`,
+		`id="composer-submit"`,
+		`id="composer-busy-hint"`,
+		`data-copy-target="#tl-u-1-body"`,
+		`/assets/attachment?id=dir%2Ffile+name.png`,
+		`/modals/image-viewer?id=dir%2Ffile+name.png`,
+		`aria-busy="true"`,
+		`tl-status-card warn`,
+		`tl-perm-audit`,
+		`data-tool-id="tl-grp-t-1"`,
+		`id="tl-idx-5"`,
+		`Question 1 of 2`,
+		`class="q-num-row recommended" type="button" hx-post="/actions/question" hx-vals="{&#34;requestId&#34;:&#34;q-multi&#34;,&#34;status&#34;:&#34;answered&#34;,&#34;answer&#34;:&#34;Beta&#34;}"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("timeline HTML missing %q", want)
+		}
+	}
+	if strings.Contains(body, `class="q-num-row recommended" type="button" hx-post="/actions/question" hx-vals="{&#34;requestId&#34;:&#34;q-multi&#34;,&#34;status&#34;:&#34;answered&#34;,&#34;answer&#34;:&#34;Alpha&#34;}"`) {
+		t.Fatal("non-recommended option Alpha must not be highlighted when Recommended is Beta")
+	}
+	if strings.Contains(body, `data-copy-text="hello full payload check"`) {
+		t.Fatal("timeline user message must not duplicate full text into data-copy-text")
+	}
+	if strings.Contains(body, `<details data-tool-id="tl-grp-t-1" open`) {
+		t.Fatal("completed tool group must start collapsed instead of forcing open on every morph")
+	}
+
+	// SyncResponse morphs goal-strip, composer-submit, and composer-busy-hint.
+	ctrl.snap.Revision++
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/partials/sync", nil))
+	syncBody := rec.Body.String()
+	for _, want := range []string{
+		`hx-target="#goal-strip"`,
+		`hx-target="#composer-submit"`,
+		`hx-target="#composer-busy-hint"`,
+	} {
+		if !strings.Contains(syncBody, want) {
+			t.Fatalf("SyncResponse missing %q", want)
+		}
+	}
+
+	// Multi-question stepper: step 1 -> step 2 -> Back -> step 1 -> step 2 -> Submit.
+	postForm := func(values string) string {
+		req := httptest.NewRequest(http.MethodPost, "/actions/question", strings.NewReader(values))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		return w.Body.String()
+	}
+	step2 := postForm("requestId=q-multi&status=answered&answer=Beta")
+	if !strings.Contains(step2, "Question 2 of 2") || !strings.Contains(step2, "Second?") || !strings.Contains(step2, "Submit") || !strings.Contains(step2, "Back") {
+		t.Fatalf("expected step 2 with Back/Submit, got: %.300s", step2)
+	}
+	if len(ctrl.resolvedQs) != 0 {
+		t.Fatal("multi-question should not resolve on step 1")
+	}
+	back := postForm("requestId=q-multi&nav=prev")
+	if !strings.Contains(back, "Question 1 of 2") || !strings.Contains(back, "First?") {
+		t.Fatalf("expected Back to return to step 1, got: %.300s", back)
+	}
+	_ = postForm("requestId=q-multi&status=answered&answer=Alpha")
+	_ = postForm("requestId=q-multi&status=answered&answer=Two")
+	if len(ctrl.resolvedQs) != 1 || len(ctrl.resolvedQs[0].Answers) != 2 || ctrl.resolvedQs[0].Answers[0].Answer != "Alpha" || ctrl.resolvedQs[0].Answers[1].Answer != "Two" {
+		t.Fatalf("resolved multi-question unexpected: %#v", ctrl.resolvedQs)
+	}
+}
+
+func TestChatTimelinePhase3ThinkingToolGroupAndSubagents(t *testing.T) {
+	t0 := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	ctrl := newFakeController()
+	ctrl.snap.State.Sessions[0].Timeline = []desktopstate.TimelineItem{
+		{
+			ID:         "th-1",
+			Kind:       desktopstate.TimelineStatus,
+			Title:      "Thinking",
+			Text:       "Inspecting thought chunk",
+			Status:     "thought",
+			StartedAt:  t0,
+			FinishedAt: t0.Add(4 * time.Second),
+		},
+		{
+			ID:         "tool-1",
+			Kind:       desktopstate.TimelineTool,
+			Title:      "read app.go",
+			Text:       "package wailsdesktop",
+			Status:     "completed",
+			StartedAt:  t0,
+			FinishedAt: t0.Add(2 * time.Second),
+		},
+		{
+			ID:         "tool-2",
+			Kind:       desktopstate.TimelineTool,
+			Title:      "edit app.css",
+			Text:       "@@ -1 +1 @@\n-old\n+new\n+more\n",
+			Status:     "completed",
+			StartedAt:  t0.Add(2 * time.Second),
+			FinishedAt: t0.Add(12 * time.Second),
+		},
+		{
+			ID:     "tool-3",
+			Kind:   desktopstate.TimelineTool,
+			Title:  "bash go test ./...",
+			Text:   "PASS",
+			Status: "completed",
+		},
+		{
+			ID:         "a-think",
+			Kind:       desktopstate.TimelineAssistant,
+			Text:       "<think>Plan the change carefully.</think>\nFinal **answer** here.",
+			StartedAt:  t0,
+			FinishedAt: t0.Add(7 * time.Second),
+		},
+		{
+			ID:        "a-stream-think",
+			Kind:      desktopstate.TimelineAssistant,
+			Text:      "<think>Still reasoning...",
+			Streaming: true,
+		},
+	}
+	ctrl.snap.State.Sessions[0].Subagents = []desktopstate.SubagentState{
+		{
+			ID:      "child-1",
+			Profile: "agility",
+			Task:    "Trace layout overflow",
+			Summary: "Found 2 missing min-height rules",
+			Status:  "running",
+			Steps: []desktopstate.SubagentStepState{
+				{ID: "s1", Title: "read app.css", Status: "completed"},
+				{ID: "s2", Title: "grep overflow", Status: "running"},
+			},
+		},
+	}
+
+	ui := newUIState("mocha")
+	ui.view = "session"
+	h := newHandler(ctrl, ui)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	body := rec.Body.String()
+	for _, want := range []string{
+		`Thought for 4s`,
+		`Inspecting thought chunk`,
+		`Explored 1 item, ran 1 command, edited 1 file`,
+		`<span class="tg-elapsed">12s</span>`,
+		`<b>Read</b>`,
+		`app.go`,
+		`<b>Edited</b>`,
+		`app.css`,
+		`+2`,
+		`−1`,
+		`<b>Ran</b>`,
+		`go test ./...`,
+		`Thought for 7s`,
+		`Plan the change carefully.`,
+		`<strong>answer</strong>`,
+		`<span class="shimmer">Thinking…</span>`,
+		`Still reasoning...`,
+		`Trace layout overflow`,
+		`<span class="sub-kind">agility</span>`,
+		`2 steps`,
+		`grep overflow`,
+		`Found 2 missing min-height rules`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("Phase 3 timeline missing %q in:\n%s", want, body)
+		}
+	}
+}
+
+func TestChatTimelinePhase4DragDropAndDraftAttachments(t *testing.T) {
+	dir := t.TempDir()
+	imgPath := filepath.Join(dir, "sample.png")
+	// Minimal valid 1x1 PNG header bytes.
+	pngBytes := []byte{
+		0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+		0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+		0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+		0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4, 0x89,
+		0x00, 0x00, 0x00, 0x0a, 0x49, 0x44, 0x41, 0x54,
+		0x78, 0x9c, 0x63, 0x00, 0x01, 0x00, 0x00, 0x05, 0x00, 0x01,
+		0x0d, 0x0a, 0x2d, 0xb4,
+		0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+	}
+	if err := os.WriteFile(imgPath, pngBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	badPath := filepath.Join(dir, "notes.txt")
+	if err := os.WriteFile(badPath, []byte("not an image"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	ctrl := newFakeController()
+	ui := newUIState("mocha")
+	ui.view = "session"
+	ui.pickImages = func() ([]string, error) {
+		return []string{imgPath, imgPath, badPath}, nil
+	}
+	h := newHandler(ctrl, ui)
+
+	// Session view exposes enabled attach button and drop zone overlay.
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	body := rec.Body.String()
+	for _, want := range []string{
+		`id="session-drop-scope" data-file-drop-target`,
+		`class="drop-pane-tint"`,
+		`Drop images to attach`,
+		`hx-post="/actions/composer/attach-pick"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("Phase 4 composer missing %q", want)
+		}
+	}
+
+	// Pick images attaches 1 deduped PNG and skips unsupported .txt.
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/actions/composer/attach-pick", nil))
+	if !strings.Contains(rec.Body.String(), `class="draft-chip"`) {
+		t.Fatalf("expected draft chip after attach-pick, got: %.300s", rec.Body.String())
+	}
+	if len(ui.draftAttachments) != 1 || ui.draftAttachments[0].Path != imgPath {
+		t.Fatalf("draftAttachments = %#v, want single %q", ui.draftAttachments, imgPath)
+	}
+
+	// Draft preview serves image with no-store.
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/assets/draft-attachment?id="+url.QueryEscape(imgPath), nil))
+	if rec.Code != http.StatusOK || rec.Header().Get("Cache-Control") != "no-store" || rec.Header().Get("Content-Type") != "image/png" {
+		t.Fatalf("draft-attachment response unexpected: code=%d headers=%v", rec.Code, rec.Header())
+	}
+
+	// Sending prompt forwards image paths and clears draft attachments.
+	req := httptest.NewRequest(http.MethodPost, "/actions/prompt/send", strings.NewReader("prompt=check+this"))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if len(ctrl.lastImagePaths) != 1 || ctrl.lastImagePaths[0] != imgPath {
+		t.Fatalf("SendExpandedPrompt ImagePaths = %#v, want [%q]", ctrl.lastImagePaths, imgPath)
+	}
+	if len(ui.draftAttachments) != 0 {
+		t.Fatalf("draftAttachments not cleared after send: %#v", ui.draftAttachments)
+	}
+
+	// Attach then remove works.
+	ui.addDraftAttachmentPaths([]string{imgPath})
+	remReq := httptest.NewRequest(http.MethodPost, "/actions/composer/attach-remove", strings.NewReader("id="+url.QueryEscape(imgPath)))
+	remReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, remReq)
+	if len(ui.draftAttachments) != 0 {
+		t.Fatalf("draftAttachments not removed: %#v", ui.draftAttachments)
 	}
 }

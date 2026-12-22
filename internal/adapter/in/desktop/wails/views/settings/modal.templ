@@ -73,22 +73,22 @@ templ UnifiedSettingsModal(vm model.ViewModel) {
 					<div class="pane-scroll-ref">
 						@shared.ModalStatusBanners(vm.ModalError, vm.ModalNotice)
 						switch vm.SettingsTab {
-						case "general":
-							@GeneralTab(vm)
-						case "auth":
-							@AuthTab(vm)
-						case "providers":
-							@ProvidersTab(vm)
-						case "mcp":
-							@MCPTab(vm)
-						case "permissions":
-							@PermissionsTab(vm)
-						case "remote":
-							@RemoteTab(vm)
-						case "about":
-							@AboutTab(vm)
-						default:
-							@GeneralTab(vm)
+							case "general":
+								@GeneralTab(vm)
+							case "auth":
+								@AuthTab(vm)
+							case "providers":
+								@ProvidersTab(vm)
+							case "mcp":
+								@MCPTab(vm)
+							case "permissions":
+								@PermissionsTab(vm)
+							case "remote":
+								@RemoteTab(vm)
+							case "about":
+								@AboutTab(vm)
+							default:
+								@GeneralTab(vm)
 						}
 					</div>
 					if vm.SettingsTab == "permissions" {

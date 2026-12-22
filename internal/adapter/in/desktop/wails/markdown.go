@@ -48,13 +48,13 @@ func renderAssistantHTML(source string) string {
 	parts := splitFencedBlocks(source)
 	for _, part := range parts {
 		if part.isCode {
-			buf.WriteString(`<div class="code-card"><div class="code-head"><span>`)
-			lang := part.lang
-			if lang == "" {
-				lang = "text"
+			buf.WriteString(`<div class="code-card"><div class="code-float">`)
+			if part.lang != "" {
+				buf.WriteString(`<span class="code-lang">`)
+				buf.WriteString(html.EscapeString(part.lang))
+				buf.WriteString(`</span>`)
 			}
-			buf.WriteString(html.EscapeString(lang))
-			buf.WriteString(`</span><button class="code-copy" type="button" aria-label="Copy code">Copy</button></div><pre class="code-pre"><code>`)
+			buf.WriteString(`<button class="code-copy" type="button" aria-label="Copy code">Copy</button></div><pre class="code-pre"><code>`)
 			writeHighlightedCode(buf, part.text)
 			buf.WriteString(`</code></pre></div>`)
 			continue
@@ -76,7 +76,16 @@ func convertMarkdownInto(dst *bytes.Buffer, text string) {
 		dst.WriteString(`</pre>`)
 		return
 	}
-	dst.Write(mdBuf.Bytes())
+	rendered := mdBuf.String()
+	if strings.Contains(rendered, "<table>") {
+		rendered = strings.ReplaceAll(rendered, "<table>", `<div class="table-wrap"><table>`)
+		rendered = strings.ReplaceAll(rendered, "</table>", `</table></div>`)
+	}
+	if strings.Contains(rendered, `<a href="http`) {
+		rendered = strings.ReplaceAll(rendered, `<a href="https://`, `<a target="_blank" rel="noopener noreferrer" href="https://`)
+		rendered = strings.ReplaceAll(rendered, `<a href="http://`, `<a target="_blank" rel="noopener noreferrer" href="http://`)
+	}
+	dst.WriteString(rendered)
 }
 
 type mdBlock struct {
@@ -250,7 +259,7 @@ func isCodeKeyword(word string) bool {
 }
 
 func isUnifiedDiff(text string) bool {
-	return strings.Contains(text, "\n@@ ") || strings.HasPrefix(text, "diff --git ") || strings.HasPrefix(text, "--- ")
+	return strings.HasPrefix(text, "@@ ") || strings.Contains(text, "\n@@ ") || strings.HasPrefix(text, "diff --git ") || strings.HasPrefix(text, "--- ")
 }
 
 func renderDiffHTML(source string) string {

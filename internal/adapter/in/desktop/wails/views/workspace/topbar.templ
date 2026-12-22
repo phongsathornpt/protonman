@@ -49,14 +49,19 @@ templ Topbar(vm model.ViewModel) {
 	</div>
 	<div class="topbar-right">
 		<span class="status-pill">
-			<span class={ "dot", model.DotClass(vm.Host.State) }></span>
-			<span>
-				if vm.Host.State == "online" {
-					Connected
-				} else {
-					{ vm.Host.State }
-				}
-			</span>
+			if vm.SessionBusy && vm.View == "session" {
+				<span class="tb-spinner" aria-hidden="true"></span>
+				<span>Working</span>
+			} else {
+				<span class={ "dot", model.DotClass(vm.Host.State) }></span>
+				<span>
+					if vm.Host.State == "online" {
+						Connected
+					} else {
+						{ vm.Host.State }
+					}
+				</span>
+			}
 		</span>
 		<button
 			class="chrome-btn"
@@ -85,7 +90,7 @@ templ Topbar(vm model.ViewModel) {
 
 templ GoalStrip(vm model.ViewModel) {
 	if vm.View == "session" && vm.Inspector.Goal != "" {
-		<div class="goal-strip">
+		<div class="goal-strip" id="goal-strip">
 			@shared.Icon("i-spark", "ic ic-xs goal-ic")
 			<span class="goal-text">{ "Goal: " + vm.Inspector.Goal }</span>
 			if vm.Inspector.TodoCount > 0 {
@@ -97,5 +102,7 @@ templ GoalStrip(vm model.ViewModel) {
 				</div>
 			}
 		</div>
+	} else {
+		<div id="goal-strip" hidden></div>
 	}
 }

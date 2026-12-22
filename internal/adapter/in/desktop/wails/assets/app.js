@@ -3,6 +3,9 @@
   "use strict";
 
   var lastPopoverTrigger = null;
+  var lastSessionID = "";
+  var openToolIDs = new Set();
+  var loadEarlierState = null;
   var systemSchemeQuery = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
   var selectedTheme = document.documentElement.getAttribute("data-theme") || "mocha";
 
@@ -85,9 +88,42 @@
         closeSearch.click();
         var sb = document.getElementById("btnSearchToggle");
         if (sb) sb.focus();
+        return;
+      }
+      var permDeny = !isEditable(e.target) && document.querySelector("[data-perm-action='deny']");
+      if (permDeny) {
+        permDeny.click();
+      }
+    }
+    if (e.key === "Enter" && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      if (!isEditable(e.target) &&
+          !document.getElementById("modalBackdrop") &&
+          !document.getElementById("popoverBackdrop") &&
+          !document.getElementById("btnCloseSearch")) {
+        var permAllow = document.querySelector("[data-perm-action='allow']");
+        if (permAllow) {
+          e.preventDefault();
+          permAllow.click();
+        }
       }
     }
   });
+
+  function isEditable(el) {
+    if (!el || !el.tagName) return false;
+    var tag = el.tagName.toUpperCase();
+    return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || el.isContentEditable;
+  }
+
+  function updateTimelineFade() {
+    var tl = document.getElementById("timeline");
+    var fade = document.getElementById("tlFade");
+    var jump = document.getElementById("jumpToBottom");
+    if (!tl || !fade || !jump) return;
+    var atBottom = tl.scrollHeight - tl.scrollTop - tl.clientHeight < 24;
+    fade.hidden = atBottom;
+    jump.hidden = atBottom;
+  }
 
   // Lightweight sidebar splitter (200px - 380px, viewport-clamped, persisted via localStorage).
   var SIDEBAR_DEFAULT_W = 244;
@@ -155,7 +191,79 @@
     }
   });
 
+  document.addEventListener("toggle", function (e) {
+    var det = e.target;
+    if (!det || !det.matches || !det.matches("details[data-tool-id]")) return;
+    var tid = det.getAttribute("data-tool-id");
+    if (!tid) return;
+    if (det.open) {
+      if (openToolIDs.size >= 100) {
+        var first = openToolIDs.values().next().value;
+        openToolIDs.delete(first);
+      }
+      openToolIDs.add(tid);
+    } else {
+      openToolIDs.delete(tid);
+    }
+  }, true);
+
+  document.addEventListener("scroll", function (e) {
+    if (e.target && e.target.id === "timeline") {
+      updateTimelineFade();
+    }
+  }, true);
+
+  // Drag-and-drop image overlay feedback (native Wails WindowFilesDropped handles actual file paths).
+  var dragDepth = 0;
+  function setDragOverlay(active) {
+    var scope = document.getElementById("session-drop-scope");
+    if (scope) scope.classList.toggle("is-drag-over", active);
+  }
+  document.addEventListener("dragenter", function (e) {
+    if (e.dataTransfer && e.dataTransfer.types && Array.prototype.indexOf.call(e.dataTransfer.types, "Files") >= 0) {
+      dragDepth++;
+      setDragOverlay(true);
+    }
+  });
+  document.addEventListener("dragover", function (e) {
+    if (e.dataTransfer && e.dataTransfer.types && Array.prototype.indexOf.call(e.dataTransfer.types, "Files") >= 0) {
+      e.preventDefault();
+    }
+  });
+  document.addEventListener("dragleave", function () {
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (dragDepth === 0) setDragOverlay(false);
+  });
+  document.addEventListener("drop", function (e) {
+    if (e.dataTransfer && e.dataTransfer.types && Array.prototype.indexOf.call(e.dataTransfer.types, "Files") >= 0) {
+      e.preventDefault();
+    }
+    dragDepth = 0;
+    setDragOverlay(false);
+  });
+
+  window.addEventListener("resize", updateTimelineFade);
+
   document.addEventListener("click", function (e) {
+    var jumpBtn = e.target && e.target.closest ? e.target.closest("#jumpToBottom") : null;
+    if (jumpBtn) {
+      var tl = document.getElementById("timeline");
+      if (tl) tl.scrollTop = tl.scrollHeight;
+      updateTimelineFade();
+      return;
+    }
+    // Keep external markdown links from navigating the single Wails WebView away from the app.
+    var extLink = e.target && e.target.closest ? e.target.closest(".md-body a[href]") : null;
+    if (extLink) {
+      var href = extLink.getAttribute("href") || "";
+      if (/^https?:\/\//i.test(href)) {
+        e.preventDefault();
+        if (window.wails && window.wails.Browser && typeof window.wails.Browser.OpenURL === "function") {
+          window.wails.Browser.OpenURL(href);
+        }
+        return;
+      }
+    }
     // Remember which trigger opened the active popover so Escape returns focus accurately.
     var popTrigger = e.target && e.target.closest ? e.target.closest("#btnHostTrigger, #btnFilterTrigger, [aria-label='Terminal actions']") : null;
     if (popTrigger) {
@@ -203,6 +311,18 @@
       }
       return;
     }
+    var copyTargetBtn = e.target && e.target.closest ? e.target.closest("[data-copy-target]") : null;
+    if (copyTargetBtn && navigator.clipboard) {
+      var sel = copyTargetBtn.getAttribute("data-copy-target") || "";
+      var id = sel.charAt(0) === "#" ? sel.slice(1) : sel;
+      var srcEl = id ? document.getElementById(id) : null;
+      var targetText = srcEl ? (srcEl.textContent || "") : "";
+      navigator.clipboard.writeText(targetText).then(function () {
+        copyTargetBtn.classList.add("copied");
+        setTimeout(function () { copyTargetBtn.classList.remove("copied"); }, 1200);
+      }).catch(function () {});
+      return;
+    }
     var copyAttrBtn = e.target && e.target.closest ? e.target.closest("[data-copy-text]") : null;
     if (copyAttrBtn && navigator.clipboard) {
       var text = copyAttrBtn.getAttribute("data-copy-text") || "";
@@ -247,9 +367,41 @@
     }
   });
 
+  document.addEventListener("htmx:before:request", function (e) {
+    var src = e.detail && e.detail.elt ? e.detail.elt : e.target;
+    if (src && src.id === "btnLoadEarlier") {
+      var tl = document.getElementById("timeline");
+      if (tl) {
+        loadEarlierState = { height: tl.scrollHeight, top: tl.scrollTop };
+      }
+    }
+  });
+
   document.addEventListener("htmx:after:swap", function () {
     if (lastPopoverTrigger && !document.contains(lastPopoverTrigger)) {
       lastPopoverTrigger = null;
+    }
+    var tl = document.getElementById("timeline");
+    if (tl) {
+      var inner = tl.querySelector(".tl-inner");
+      var sid = inner ? (inner.getAttribute("data-session-id") || "") : "";
+      if (sid !== lastSessionID) {
+        lastSessionID = sid;
+        openToolIDs.clear();
+        tl.scrollTop = tl.scrollHeight;
+      } else if (loadEarlierState) {
+        var delta = tl.scrollHeight - loadEarlierState.height;
+        if (delta > 0) tl.scrollTop = loadEarlierState.top + delta;
+        loadEarlierState = null;
+      } else if (tl.scrollHeight - tl.scrollTop - tl.clientHeight < 88) {
+        tl.scrollTop = tl.scrollHeight;
+      }
+      if (openToolIDs.size > 0) {
+        tl.querySelectorAll("details[data-tool-id]").forEach(function (det) {
+          if (openToolIDs.has(det.getAttribute("data-tool-id"))) det.open = true;
+        });
+      }
+      updateTimelineFade();
     }
     var inp = document.getElementById("sbSearchInput");
     if (inp && inp.dataset.autofocus === "true") {

@@ -405,6 +405,7 @@ func snapshotToViewModel(snap controller.Snapshot, ui *uiState, now time.Time) m
 
 	var activeSess *model.SessionItem
 	var timelineItems []model.TimelineEntry
+	var subViews []model.SubagentView
 	var recentTools []model.ToolSummary
 	var inspector model.InspectorView
 	var runtimeVM model.RuntimeView
@@ -471,7 +472,56 @@ func snapshotToViewModel(snap controller.Snapshot, ui *uiState, now time.Time) m
 			start := max(0, totalTimeline-limit)
 			visible := s.Timeline[start:]
 			timelineItems = make([]model.TimelineEntry, 0, len(visible))
-			for _, it := range visible {
+			for idx := 0; idx < len(visible); idx++ {
+				it := visible[idx]
+				if it.Kind == desktopstate.TimelineTool {
+					steps := make([]model.ToolStepView, 0, 4)
+					var minStart, maxEnd time.Time
+					groupActive := false
+					var readCnt, editCnt, runCnt, searchCnt, otherCnt int
+					for idx < len(visible) && visible[idx].Kind == desktopstate.TimelineTool {
+						tit := visible[idx]
+						step := buildToolStepView(tit, idx, ui.rightBarOpen && ui.rightBarTab != "terminal", &inspector, &recentTools)
+						if step.Status == "" || step.Status == "running" || step.Status == "in_progress" || step.Status == "pending" || tit.Streaming {
+							groupActive = true
+						}
+						if !tit.StartedAt.IsZero() && (minStart.IsZero() || tit.StartedAt.Before(minStart)) {
+							minStart = tit.StartedAt
+						}
+						if !tit.FinishedAt.IsZero() && tit.FinishedAt.After(maxEnd) {
+							maxEnd = tit.FinishedAt
+						}
+						switch step.Verb {
+						case "Read":
+							readCnt++
+						case "Edited":
+							editCnt++
+						case "Ran":
+							runCnt++
+						case "Searched":
+							searchCnt++
+						default:
+							otherCnt++
+						}
+						steps = append(steps, step)
+						idx++
+					}
+					idx--
+					groupID := steps[0].ID
+					if groupID == "" {
+						groupID = fmt.Sprintf("tool-group-%d", idx)
+					}
+					timelineItems = append(timelineItems, model.TimelineEntry{
+						ID:           "grp-" + groupID,
+						Kind:         "tool-group",
+						GroupTools:   steps,
+						GroupActive:  groupActive,
+						GroupSummary: formatToolGroupSummary(readCnt, editCnt, runCnt, searchCnt, otherCnt),
+						Duration:     formatDurationSpan(minStart, maxEnd),
+						Streaming:    groupActive,
+					})
+					continue
+				}
 				entry := model.TimelineEntry{
 					ID:        it.ID,
 					Kind:      string(it.Kind),
@@ -479,6 +529,7 @@ func snapshotToViewModel(snap controller.Snapshot, ui *uiState, now time.Time) m
 					Text:      it.Text,
 					Status:    it.Status,
 					Streaming: it.Streaming,
+					Duration:  formatDurationSpan(it.StartedAt, it.FinishedAt),
 				}
 				if len(it.Attachments) > 0 {
 					atts := make([]model.AttachmentView, 0, len(it.Attachments))
@@ -499,22 +550,16 @@ func snapshotToViewModel(snap controller.Snapshot, ui *uiState, now time.Time) m
 				}
 				switch it.Kind {
 				case desktopstate.TimelineAssistant:
-					entry.SafeHTML = renderAssistantHTML(it.Text)
-				case desktopstate.TimelineTool:
-					if isUnifiedDiff(it.Text) {
-						entry.SafeHTML = renderDiffHTML(it.Text)
-						if ui.rightBarOpen && ui.rightBarTab != "terminal" {
-							add, del := countDiffLines(it.Text)
-							inspector.DiffAdd += add
-							inspector.DiffDel += del
-						}
-					}
-					if ui.rightBarOpen && ui.rightBarTab != "terminal" {
-						recentTools = append(recentTools, model.ToolSummary{
-							Title:    it.Title,
-							Subtitle: firstLinePreview(it.Text, 64),
-							Status:   it.Status,
-						})
+					thinking, prose, thinkActive := extractThinking(it.Text, it.Streaming)
+					entry.Thinking = thinking
+					entry.ThinkActive = thinkActive
+					entry.Text = prose
+					entry.SafeHTML = renderAssistantHTML(prose)
+				case desktopstate.TimelineStatus:
+					if strings.EqualFold(it.Status, "thought") {
+						entry.Kind = "thinking"
+						entry.Thinking = it.Text
+						entry.ThinkActive = it.Streaming
 					}
 				}
 				timelineItems = append(timelineItems, entry)
@@ -523,6 +568,29 @@ func snapshotToViewModel(snap controller.Snapshot, ui *uiState, now time.Time) m
 				recentTools = recentTools[len(recentTools)-8:]
 			}
 			inspector.RecentTools = recentTools
+			if len(s.Subagents) > 0 {
+				subStart := max(0, len(s.Subagents)-16)
+				subSlice := s.Subagents[subStart:]
+				subViews = make([]model.SubagentView, 0, len(subSlice))
+				for _, sa := range subSlice {
+					steps := make([]model.SubagentStepView, 0, len(sa.Steps))
+					for _, st := range sa.Steps {
+						steps = append(steps, model.SubagentStepView{
+							ID:     st.ID,
+							Title:  st.Title,
+							Status: st.Status,
+						})
+					}
+					subViews = append(subViews, model.SubagentView{
+						ID:      sa.ID,
+						Profile: sa.Profile,
+						Task:    sa.Task,
+						Summary: sa.Summary,
+						Status:  sa.Status,
+						Steps:   steps,
+					})
+				}
+			}
 			break
 		}
 	}
@@ -546,18 +614,36 @@ func snapshotToViewModel(snap controller.Snapshot, ui *uiState, now time.Time) m
 	}
 
 	var questions []model.QuestionCard
+	liveQuestions := make(map[string]struct{}, len(snap.State.QuestionInbox))
 	for _, qItem := range snap.State.QuestionInbox {
 		if len(qItem.Questions) == 0 {
 			continue
 		}
-		first := qItem.Questions[0]
+		liveQuestions[qItem.RequestID] = struct{}{}
+		step := 0
+		if ui.questionDrafts != nil {
+			step = ui.questionDrafts[qItem.RequestID].step
+		}
+		if step < 0 {
+			step = 0
+		}
+		if step >= len(qItem.Questions) {
+			step = len(qItem.Questions) - 1
+		}
+		cur := qItem.Questions[step]
 		questions = append(questions, model.QuestionCard{
 			RequestID:   qItem.RequestID,
-			Question:    first.Question,
-			Options:     first.Options,
-			Recommended: first.Recommended,
+			Question:    cur.Question,
+			Options:     cur.Options,
+			Recommended: cur.Recommended,
+			StepIndex:   step,
 			TotalCount:  len(qItem.Questions),
 		})
+	}
+	for reqID := range ui.questionDrafts {
+		if _, ok := liveQuestions[reqID]; !ok {
+			delete(ui.questionDrafts, reqID)
+		}
 	}
 
 	var terminals []model.TerminalView
@@ -769,6 +855,21 @@ func snapshotToViewModel(snap controller.Snapshot, ui *uiState, now time.Time) m
 		}
 	}
 
+	var draftAttViews []model.AttachmentView
+	if len(ui.draftAttachments) > 0 {
+		draftAttViews = make([]model.AttachmentView, 0, len(ui.draftAttachments))
+		for _, a := range ui.draftAttachments {
+			draftAttViews = append(draftAttViews, model.AttachmentView{
+				ID:        a.ID,
+				Name:      a.Name,
+				Width:     a.Width,
+				Height:    a.Height,
+				SizeBytes: a.SizeBytes,
+				MIME:      a.MIME,
+			})
+		}
+	}
+
 	return model.ViewModel{
 		Theme:                  theme,
 		View:                   ui.view,
@@ -793,8 +894,10 @@ func snapshotToViewModel(snap controller.Snapshot, ui *uiState, now time.Time) m
 		SearchMatches:          matches,
 		Timeline:               timelineItems,
 		TotalTimelineItems:     totalTimeline,
+		Subagents:              subViews,
 		SessionBusy:            busy,
 		Runtime:                runtimeVM,
+		DraftAttachments:       draftAttViews,
 		Permissions:            perms,
 		Questions:              questions,
 		Inspector:              inspector,
@@ -880,4 +983,122 @@ func countDiffLines(text string) (add, del int) {
 		text = rest
 	}
 	return add, del
+}
+
+// extractThinking splits a leading <think>...</think> block (or unclosed
+// <think>... while streaming) out of assistant prose. Zero extra allocations
+// when no <think> tag is present.
+func extractThinking(text string, streaming bool) (thinking, rest string, active bool) {
+	trimmed := strings.TrimLeft(text, " \t\r\n")
+	if !strings.HasPrefix(trimmed, "<think>") {
+		return "", text, false
+	}
+	afterOpen := trimmed[len("<think>"):]
+	if end := strings.Index(afterOpen, "</think>"); end >= 0 {
+		think := strings.TrimSpace(afterOpen[:end])
+		body := strings.TrimLeft(afterOpen[end+len("</think>"):], "\r\n")
+		return think, body, false
+	}
+	return strings.TrimSpace(afterOpen), "", streaming
+}
+
+func formatDurationSpan(start, end time.Time) string {
+	if start.IsZero() || end.IsZero() || end.Before(start) {
+		return ""
+	}
+	d := end.Sub(start)
+	sec := int(d.Round(time.Second).Seconds())
+	if sec < 60 {
+		return fmt.Sprintf("%ds", max(1, sec))
+	}
+	return fmt.Sprintf("%d:%02d", sec/60, sec%60)
+}
+
+func classifyToolVerb(title string) (verb, target string) {
+	trimmed := strings.TrimSpace(title)
+	head, tail, _ := strings.Cut(trimmed, " ")
+	lower := strings.ToLower(head)
+	switch lower {
+	case "read", "ls", "cat":
+		return "Read", strings.TrimSpace(tail)
+	case "edit", "edited", "write", "replace", "patch":
+		return "Edited", strings.TrimSpace(tail)
+	case "bash", "run", "ran", "shell", "exec":
+		return "Ran", strings.TrimSpace(tail)
+	case "grep", "find", "search", "searched":
+		return "Searched", strings.TrimSpace(tail)
+	default:
+		return head, strings.TrimSpace(tail)
+	}
+}
+
+func buildToolStepView(it desktopstate.TimelineItem, idx int, collectInspector bool, inspector *model.InspectorView, recentTools *[]model.ToolSummary) model.ToolStepView {
+	verb, target := classifyToolVerb(it.Title)
+	if target == "" {
+		target = it.Title
+	}
+	id := it.ID
+	if id == "" {
+		id = fmt.Sprintf("tool-%d", idx)
+	}
+	step := model.ToolStepView{
+		ID:       id,
+		Title:    it.Title,
+		Verb:     verb,
+		Target:   target,
+		Status:   it.Status,
+		Duration: formatDurationSpan(it.StartedAt, it.FinishedAt),
+		Text:     it.Text,
+	}
+	if isUnifiedDiff(it.Text) {
+		step.SafeHTML = renderDiffHTML(it.Text)
+		add, del := countDiffLines(it.Text)
+		step.DiffAdd = add
+		step.DiffDel = del
+		if collectInspector {
+			inspector.DiffAdd += add
+			inspector.DiffDel += del
+		}
+	}
+	if collectInspector {
+		*recentTools = append(*recentTools, model.ToolSummary{
+			Title:    it.Title,
+			Subtitle: firstLinePreview(it.Text, 64),
+			Status:   it.Status,
+		})
+	}
+	return step
+}
+
+func formatToolGroupSummary(readCnt, editCnt, runCnt, searchCnt, otherCnt int) string {
+	parts := make([]string, 0, 4)
+	explored := readCnt + searchCnt
+	if explored == 1 {
+		parts = append(parts, "Explored 1 item")
+	} else if explored > 1 {
+		parts = append(parts, fmt.Sprintf("Explored %d items", explored))
+	}
+	if runCnt == 1 {
+		parts = append(parts, "ran 1 command")
+	} else if runCnt > 1 {
+		parts = append(parts, fmt.Sprintf("ran %d commands", runCnt))
+	}
+	if editCnt == 1 {
+		parts = append(parts, "edited 1 file")
+	} else if editCnt > 1 {
+		parts = append(parts, fmt.Sprintf("edited %d files", editCnt))
+	}
+	if otherCnt == 1 {
+		parts = append(parts, "1 step")
+	} else if otherCnt > 1 {
+		parts = append(parts, fmt.Sprintf("%d steps", otherCnt))
+	}
+	if len(parts) == 0 {
+		return "Tool activity"
+	}
+	out := strings.Join(parts, ", ")
+	if out[0] >= 'a' && out[0] <= 'z' {
+		return strings.ToUpper(out[:1]) + out[1:]
+	}
+	return out
 }

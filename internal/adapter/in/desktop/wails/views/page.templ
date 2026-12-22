@@ -12,16 +12,16 @@ import (
 
 templ ModalRoot(vm model.ViewModel) {
 	switch vm.Modal {
-	case "settings", "project":
-		@settings.UnifiedSettingsModal(vm)
-	case "remote-picker":
-		if vm.RemotePicker != nil {
-			@modals.RemotePickerModal(vm.RemotePicker)
-		}
-	case "image":
-		if vm.ImageViewer != nil {
-			@modals.ImageViewerModal(vm.ImageViewer)
-		}
+		case "settings", "project":
+			@settings.UnifiedSettingsModal(vm)
+		case "remote-picker":
+			if vm.RemotePicker != nil {
+				@modals.RemotePickerModal(vm.RemotePicker)
+			}
+		case "image":
+			if vm.ImageViewer != nil {
+				@modals.ImageViewerModal(vm.ImageViewer)
+			}
 	}
 }
 
@@ -104,11 +104,23 @@ templ SyncResponse(vm model.ViewModel) {
 		@workspace.Topbar(vm)
 	</hx-partial>
 	if vm.View == "session" {
+		<hx-partial hx-target="#goal-strip" hx-swap="outerMorph">
+			@workspace.GoalStrip(vm)
+		</hx-partial>
 		<hx-partial hx-target="#timeline" hx-swap="innerMorph">
 			@workspace.TimelineContent(vm)
 		</hx-partial>
 		<hx-partial hx-target="#inbox-dock" hx-swap="innerMorph">
 			@workspace.InboxCards(vm)
+		</hx-partial>
+		<hx-partial hx-target="#composer-attachments" hx-swap="outerMorph">
+			@workspace.DraftAttachmentsRow(vm)
+		</hx-partial>
+		<hx-partial hx-target="#composer-submit" hx-swap="outerMorph">
+			@workspace.ComposerSubmit(vm)
+		</hx-partial>
+		<hx-partial hx-target="#composer-busy-hint" hx-swap="outerMorph">
+			@workspace.ComposerBusyHint(vm)
 		</hx-partial>
 	}
 	if vm.RightBarOpen {

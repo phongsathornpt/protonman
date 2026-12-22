@@ -44,7 +44,9 @@ templ EmptyCard(iconID string, title string, desc string, ctaLabel string, ctaUR
 		<h3>{ title }</h3>
 		<p>{ desc }</p>
 		if ctaLabel != "" && ctaURL != "" {
-			<button class="btn-ref primary" type="button" hx-get={ ctaURL } hx-swap="none">@Icon("i-plus", "ic ic-xs") { ctaLabel }</button>
+			<button class="btn-ref primary" type="button" hx-get={ ctaURL } hx-swap="none">@Icon("i-plus", "ic ic-xs") {
+	ctaLabel 
+}</button>
 		}
 	</div>
 }
