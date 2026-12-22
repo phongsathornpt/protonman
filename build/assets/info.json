@@ -1,0 +1,14 @@
+{
+	"fixed": {
+		"file_version": "0.1.0"
+	},
+	"info": {
+		"0000": {
+			"ProductVersion": "0.1.0",
+			"CompanyName": "Protonman",
+			"FileDescription": "Protonman AI coding agent desktop client",
+			"ProductName": "Protonman",
+			"Comments": "Wails v3.1 + Templ + HTMX v4 desktop client"
+		}
+	}
+}

@@ -28,10 +28,6 @@ func TestLegacyToolIdentifiersDoNotReturn(t *testing.T) {
 			switch entry.Name() {
 			case ".git":
 				return filepath.SkipDir
-			case "gioui":
-				if filepath.Base(filepath.Dir(path)) == "pkg" {
-					return filepath.SkipDir
-				}
 			}
 			return nil
 		}

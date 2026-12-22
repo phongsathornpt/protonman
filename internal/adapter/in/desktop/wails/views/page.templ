@@ -1,0 +1,135 @@
+package views
+
+import (
+	"github.com/phongsathornpt/protonman/internal/adapter/in/desktop/wails/views/modals"
+	"github.com/phongsathornpt/protonman/internal/adapter/in/desktop/wails/views/model"
+	"github.com/phongsathornpt/protonman/internal/adapter/in/desktop/wails/views/rightbar"
+	"github.com/phongsathornpt/protonman/internal/adapter/in/desktop/wails/views/settings"
+	"github.com/phongsathornpt/protonman/internal/adapter/in/desktop/wails/views/shared"
+	"github.com/phongsathornpt/protonman/internal/adapter/in/desktop/wails/views/sidebar"
+	"github.com/phongsathornpt/protonman/internal/adapter/in/desktop/wails/views/workspace"
+)
+
+templ ModalRoot(vm model.ViewModel) {
+	switch vm.Modal {
+	case "settings", "project":
+		@settings.UnifiedSettingsModal(vm)
+	case "remote-picker":
+		if vm.RemotePicker != nil {
+			@modals.RemotePickerModal(vm.RemotePicker)
+		}
+	case "image":
+		if vm.ImageViewer != nil {
+			@modals.ImageViewerModal(vm.ImageViewer)
+		}
+	}
+}
+
+templ Page(vm model.ViewModel) {
+	<!DOCTYPE html>
+	<html lang="en" data-theme={ vm.Theme }>
+		<head>
+			<meta charset="UTF-8"/>
+			<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+			<title>Protonman</title>
+			<link rel="stylesheet" href="/assets/tokens.css"/>
+			<link rel="stylesheet" href="/assets/app.css"/>
+			<script type="module" src="/wails/runtime.js"></script>
+			<script src="/assets/htmx.min.js" defer></script>
+			<script src="/assets/app.js" defer></script>
+		</head>
+		<body>
+			@shared.Icons()
+			<div id="sync-hook" hidden hx-get="/partials/sync" hx-trigger="proton:refresh from:body" hx-swap="none"></div>
+			<div class="app-shell">
+				<aside class={ "sidebar", templ.KV("collapsed", vm.SidebarCollapsed) } id="sidebar">
+					@sidebar.Sidebar(vm)
+				</aside>
+				<div class={ "sidebar-resizer", templ.KV("hidden", vm.SidebarCollapsed) } id="sidebarResizer" role="separator" aria-orientation="vertical" aria-label="Resize sidebar"></div>
+				<main class="main-pane">
+					<header class="topbar" id="topbar">
+						@workspace.Topbar(vm)
+					</header>
+					<div class="workspace" id="workspace">
+						@workspace.Workspace(vm)
+					</div>
+				</main>
+				@rightbar.RightBar(vm)
+				<div id="overlay-host">
+					@shared.OverlayBackdrop(vm.SwitcherOpen || vm.FilterOpen || vm.TermMenuOpen)
+				</div>
+				<div id="modal-root">
+					@ModalRoot(vm)
+				</div>
+			</div>
+		</body>
+	</html>
+}
+
+templ PartialResponse(vm model.ViewModel, includeWorkspace bool) {
+	<hx-partial hx-target="#sidebar" hx-swap="outerMorph">
+		<aside class={ "sidebar", templ.KV("collapsed", vm.SidebarCollapsed) } id="sidebar">
+			@sidebar.Sidebar(vm)
+		</aside>
+	</hx-partial>
+	<hx-partial hx-target="#sidebarResizer" hx-swap="outerHTML">
+		<div class={ "sidebar-resizer", templ.KV("hidden", vm.SidebarCollapsed) } id="sidebarResizer" role="separator" aria-orientation="vertical" aria-label="Resize sidebar"></div>
+	</hx-partial>
+	<hx-partial hx-target="#topbar" hx-swap="innerMorph">
+		@workspace.Topbar(vm)
+	</hx-partial>
+	if includeWorkspace {
+		<hx-partial hx-target="#workspace" hx-swap="innerMorph">
+			@workspace.Workspace(vm)
+		</hx-partial>
+	}
+	<hx-partial hx-target="#rightbar" hx-swap="outerMorph">
+		@rightbar.RightBar(vm)
+	</hx-partial>
+	<hx-partial hx-target="#overlay-host" hx-swap="innerHTML">
+		@shared.OverlayBackdrop(vm.SwitcherOpen || vm.FilterOpen || vm.TermMenuOpen)
+	</hx-partial>
+	<hx-partial hx-target="#modal-root" hx-swap="innerMorph">
+		@ModalRoot(vm)
+	</hx-partial>
+}
+
+templ SyncResponse(vm model.ViewModel) {
+	<hx-partial hx-target="#sidebar" hx-swap="outerMorph">
+		<aside class={ "sidebar", templ.KV("collapsed", vm.SidebarCollapsed) } id="sidebar">
+			@sidebar.Sidebar(vm)
+		</aside>
+	</hx-partial>
+	<hx-partial hx-target="#topbar" hx-swap="innerMorph">
+		@workspace.Topbar(vm)
+	</hx-partial>
+	if vm.View == "session" {
+		<hx-partial hx-target="#timeline" hx-swap="innerMorph">
+			@workspace.TimelineContent(vm)
+		</hx-partial>
+		<hx-partial hx-target="#inbox-dock" hx-swap="innerMorph">
+			@workspace.InboxCards(vm)
+		</hx-partial>
+	}
+	if vm.RightBarOpen {
+		if vm.RightBarTab == "terminal" {
+			if active := model.ActiveTerminal(vm); active != nil {
+				<hx-partial hx-target={ "#term-screen-" + active.ID } hx-swap="innerHTML">
+					@templ.Raw(active.SafeHTML)
+				</hx-partial>
+			}
+		} else {
+			<hx-partial hx-target="#rightbar" hx-swap="outerMorph">
+				@rightbar.RightBar(vm)
+			</hx-partial>
+		}
+	}
+}
+
+func Sidebar(vm model.ViewModel) templ.Component {
+	return sidebar.Sidebar(vm)
+}
+
+func SidebarTree(vm model.ViewModel) templ.Component {
+	return sidebar.SidebarTree(vm)
+}

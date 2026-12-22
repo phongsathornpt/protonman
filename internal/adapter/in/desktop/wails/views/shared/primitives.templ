@@ -1,0 +1,98 @@
+package shared
+
+import "fmt"
+
+templ OverlayBackdrop(open bool) {
+	if open {
+		<button
+			id="popoverBackdrop"
+			class="popover-backdrop"
+			type="button"
+			aria-label="Dismiss menu"
+			hx-post="/actions/popover/close"
+			hx-swap="none"
+		></button>
+	}
+}
+
+templ WarnBanner(text string) {
+	<div class="banner-ref warn">
+		@Icon("i-warn", "ic ic-xs")
+		<span>{ text }</span>
+	</div>
+}
+
+templ DetailCrumb(backLabel string, backURL string, title string, chipText string, chipClass string) {
+	<div class="detail-crumb-ref">
+		<div class="crumb-left-ref">
+			<button id="btnDetailBack" class="btn-ref sm" type="button" hx-post={ backURL } hx-swap="none">
+				@Icon("i-back", "ic ic-xs")
+				<span>{ backLabel }</span>
+			</button>
+			<strong>{ title }</strong>
+			if chipText != "" {
+				<span class={ "chip-ref", chipClass }>{ chipText }</span>
+			}
+		</div>
+		<span class="crumb-hint-ref">Esc: back to list</span>
+	</div>
+}
+
+templ EmptyCard(iconID string, title string, desc string, ctaLabel string, ctaURL string) {
+	<div class="empty-card-ref">
+		<div class="empty-ic">@Icon(iconID, "ic ic-sm")</div>
+		<h3>{ title }</h3>
+		<p>{ desc }</p>
+		if ctaLabel != "" && ctaURL != "" {
+			<button class="btn-ref primary" type="button" hx-get={ ctaURL } hx-swap="none">@Icon("i-plus", "ic ic-xs") { ctaLabel }</button>
+		}
+	</div>
+}
+
+templ DangerZone(desc string, btnLabel string, postURL string, hxVals string, confirmMsg string) {
+	<div class="ref-card danger-zone-ref section-gap">
+		<div class="danger-row-ref">
+			<div>
+				<strong class="danger-title-ref">Danger zone</strong>
+				<div class="item-sub">{ desc }</div>
+			</div>
+			<button
+				class="btn-ref sm danger"
+				type="button"
+				hx-post={ postURL }
+				hx-vals={ hxVals }
+				hx-confirm={ confirmMsg }
+				hx-swap="none"
+			>
+				@Icon("i-trash", "ic ic-xs")
+				<span>{ btnLabel }</span>
+			</button>
+		</div>
+	</div>
+}
+
+templ ModalStatusBanners(errMsg string, noticeMsg string) {
+	if errMsg != "" {
+		<div class="sb-notice err" role="alert">{ errMsg }</div>
+	}
+	if noticeMsg != "" {
+		<div class="sb-notice ok-note" role="status">{ noticeMsg }</div>
+	}
+}
+
+templ KvCopyRow(label string, path string) {
+	<div class="kv-row">
+		<div><strong>{ label }</strong><small class="mono-sub">{ path }</small></div>
+		<button class="btn-ref" type="button" data-copy-text={ path }>Copy</button>
+	</div>
+}
+
+templ HostTag(name string, show bool) {
+	if show {
+		<span class="proj-host-tag">{ name }</span>
+	}
+}
+
+func BoolStr(v bool) string {
+	return fmt.Sprintf("%t", v)
+}

@@ -1,0 +1,143 @@
+//go:build desktop_wails
+
+package wailsdesktop
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/phongsathornpt/protonman/internal/app"
+)
+
+func TestRenderAssistantHTMLGFMAndXSSNeutralization(t *testing.T) {
+	input := strings.Join([]string{
+		"# Title",
+		"",
+		"Hello **world** and [bad](javascript:alert(1))",
+		"",
+		"| A | B |",
+		"|---|---|",
+		"| 1 | 2 |",
+		"",
+		"> quote note",
+		"",
+		"<script>alert(1)</script>",
+		"<img src=x onerror=alert(2)>",
+	}, "\n")
+
+	out := renderAssistantHTML(input)
+	for _, want := range []string{"<h1>Title</h1>", "<strong>world</strong>", "<table>", "<blockquote>", "<td>1</td>"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("rendered markdown missing %q:\n%s", want, out)
+		}
+	}
+	for _, forbidden := range []string{"<script>", "onerror=", "javascript:"} {
+		if strings.Contains(strings.ToLower(out), forbidden) {
+			t.Fatalf("rendered markdown leaked unsafe substring %q:\n%s", forbidden, out)
+		}
+	}
+}
+
+func TestRenderAssistantHTMLCapsProseAndHighlighting(t *testing.T) {
+	big := strings.Repeat("a", maxMarkdownRenderBytes+128) + "<script>"
+	out := renderAssistantHTML(big)
+	if !strings.HasPrefix(out, `<pre class="md-plain">`) || strings.Contains(out, "<script>") {
+		t.Fatalf("oversized markdown should fall back to escaped plain pre, got prefix %.80s", out)
+	}
+
+	// Oversized code block skips syntax tokenization.
+	bigCode := "```go\n" + strings.Repeat("func foo() {}\n", 800) + "```"
+	outCode := renderAssistantHTML(bigCode)
+	if strings.Contains(outCode, `class="t-k"`) {
+		t.Fatal("oversized code block should not emit syntax highlight spans")
+	}
+
+	// Many tokens in a small-enough block stops at maxSyntaxTokens.
+	var sb strings.Builder
+	sb.WriteString("```go\n")
+	for range 700 {
+		sb.WriteString("if ")
+	}
+	sb.WriteString("\n```")
+	outTok := renderAssistantHTML(sb.String())
+	if got := strings.Count(outTok, `class="t-k"`); got != maxSyntaxTokens {
+		t.Fatalf("syntax token span count = %d, want %d", got, maxSyntaxTokens)
+	}
+}
+
+func TestRenderDiffHTMLCapsLinesAndEscapes(t *testing.T) {
+	var sb strings.Builder
+	sb.WriteString("diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n")
+	for i := range 220 {
+		fmt.Fprintf(&sb, "+line %d <tag>\n", i)
+	}
+	raw := sb.String()
+	if !isUnifiedDiff(raw) {
+		t.Fatal("expected isUnifiedDiff true")
+	}
+	out := renderDiffHTML(raw)
+	for _, want := range []string{`class="diff-hdr"`, `class="diff-hunk"`, `class="diff-add"`, "&lt;tag&gt;", "more lines omitted"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("diff HTML missing %q", want)
+		}
+	}
+	if strings.Contains(out, "<tag>") {
+		t.Fatal("diff HTML failed to escape raw HTML")
+	}
+
+	// Trailing newline at exact cap must not report a phantom omitted line.
+	var exact strings.Builder
+	for i := range maxDiffDisplayLines {
+		fmt.Fprintf(&exact, "+line %d\n", i)
+	}
+	if got := renderDiffHTML(exact.String()); strings.Contains(got, "more lines omitted") {
+		t.Fatalf("exact %d-line diff with trailing newline should not report omitted lines", maxDiffDisplayLines)
+	}
+}
+
+func TestTerminalScreenToTextBoundsAndTrims(t *testing.T) {
+	scroll := make([][]app.TerminalCell, 5)
+	for i := range scroll {
+		scroll[i] = []app.TerminalCell{{Text: fmt.Sprintf("s%d", i)}, {Text: " "}, {Text: " "}}
+	}
+	view := [][]app.TerminalCell{
+		{{Text: "v0"}, {Text: " "}},
+		{{Text: "v1"}, {Text: ""}},
+	}
+	out := terminalScreenToText(app.TerminalScreen{Scrollback: scroll, Viewport: view}, 3)
+	want := "s4\nv0\nv1"
+	if out != want {
+		t.Fatalf("terminalScreenToText = %q, want %q", out, want)
+	}
+}
+
+func TestTerminalScreenToHTMLColorsAndEscaping(t *testing.T) {
+	green := app.TerminalStyle{FG: app.TerminalColor{Kind: app.TerminalColorIndex, Index: 2}, Bold: true}
+	red := app.TerminalStyle{FG: app.TerminalColor{Kind: app.TerminalColorIndex, Index: 1}}
+	rgb := app.TerminalStyle{FG: app.TerminalColor{Kind: app.TerminalColorRGB, R: 12, G: 34, B: 56}}
+	screen := app.TerminalScreen{
+		Viewport: [][]app.TerminalCell{
+			{{Text: "o", Style: green}, {Text: "k", Style: green}, {Text: " "}, {Text: "<script>"}},
+			{{Text: "F", Style: red}, {Text: "A", Style: red}, {Text: " ", Style: rgb}, {Text: "x", Style: rgb}},
+		},
+	}
+	got := terminalScreenToHTML(screen, 10)
+	for _, want := range []string{`<span class="tf-2 t-bold">ok</span>`, `&lt;script&gt;`, `<span class="tf-1">FA</span>`, `style="color:rgb(12,34,56)"`} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("terminalScreenToHTML missing %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "<script>") {
+		t.Fatal("terminalScreenToHTML leaked raw <script>")
+	}
+
+	rev := app.TerminalStyle{Reverse: true}
+	bgGreen := app.TerminalStyle{BG: app.TerminalColor{Kind: app.TerminalColorIndex, Index: 2}}
+	got2 := terminalScreenToHTML(app.TerminalScreen{
+		Viewport: [][]app.TerminalCell{{{Text: " ", Style: rev}, {Text: "B", Style: bgGreen}}},
+	}, 10)
+	if !strings.Contains(got2, `class="t-rev"`) || !strings.Contains(got2, `class="tb-2"`) {
+		t.Fatalf("missing reverse/indexed bg classes: %q", got2)
+	}
+}

@@ -1,0 +1,196 @@
+package settings
+
+import (
+	"fmt"
+
+	"github.com/phongsathornpt/protonman/internal/adapter/in/desktop/wails/views/model"
+	"github.com/phongsathornpt/protonman/internal/adapter/in/desktop/wails/views/shared"
+)
+
+templ PermissionsSubTabs(vm model.ViewModel) {
+	{{ activeSub := model.NonEmpty(vm.PermSubTab, "policy") }}
+	{{ pathCount := model.CountNonEmptyLines(vm.PermissionSettings.ProtectedPaths) }}
+	<div class="subtabs-ref" role="tablist" aria-label="Permission sections">
+		<button
+			type="button"
+			class={ "subtab-ref", templ.KV("active", activeSub == "policy") }
+			role="tab"
+			aria-selected={ shared.BoolStr(activeSub == "policy") }
+			hx-get="/modals/settings/permissions?sub=policy"
+			hx-swap="none"
+		>
+			@shared.Icon("i-shield", "ic ic-xs")
+			<span>Policy</span>
+		</button>
+		<button
+			type="button"
+			class={ "subtab-ref", templ.KV("active", activeSub == "rules") }
+			role="tab"
+			aria-selected={ shared.BoolStr(activeSub == "rules") }
+			hx-get="/modals/settings/permissions?sub=rules"
+			hx-swap="none"
+		>
+			@shared.Icon("i-sliders", "ic ic-xs")
+			<span>Rules</span>
+			<span class="subtab-count-ref">{ fmt.Sprintf("%d", len(vm.PermissionSettings.Rules)) }</span>
+		</button>
+		<button
+			type="button"
+			class={ "subtab-ref", templ.KV("active", activeSub == "safety") }
+			role="tab"
+			aria-selected={ shared.BoolStr(activeSub == "safety") }
+			hx-get="/modals/settings/permissions?sub=safety"
+			hx-swap="none"
+		>
+			@shared.Icon("i-lock", "ic ic-xs")
+			<span>Safety</span>
+			<span class="subtab-count-ref">{ fmt.Sprintf("%d", pathCount) }</span>
+		</button>
+	</div>
+}
+
+templ PermissionsTab(vm model.ViewModel) {
+	{{ activeSub := model.NonEmpty(vm.PermSubTab, "policy") }}
+	{{ pathCount := model.CountNonEmptyLines(vm.PermissionSettings.ProtectedPaths) }}
+	if vm.PermissionSettings.Unsupported {
+		@shared.WarnBanner("Connected runtime does not support editing permission settings. Changes are read-only.")
+	}
+	if vm.PermissionSettings.Error != "" {
+		<div class="sb-notice err" role="alert">{ vm.PermissionSettings.Error }</div>
+	}
+	<form id="permForm" hx-post="/actions/settings/permissions" hx-swap="none">
+		<div class={ templ.KV("hidden", activeSub != "policy") }>
+			<div class="policy-strip">
+				<div class="kpi-cell"><small>Active mode</small><strong>{ model.NonEmpty(vm.PermissionSettings.Mode, "ask") }</strong></div>
+				<div class="kpi-cell"><small>Default action</small><strong>{ model.NonEmpty(vm.PermissionSettings.DefaultAction, "ask") }</strong></div>
+				<div class="kpi-cell"><small>Rules</small><strong>{ fmt.Sprintf("%d rules", len(vm.PermissionSettings.Rules)) }</strong></div>
+				<div class="kpi-cell"><small>Protected paths</small><strong>{ fmt.Sprintf("%d globs", pathCount) }</strong></div>
+			</div>
+			<div class="section-label-ref">Default Mode</div>
+			<div class="mode-grid" role="radiogroup" aria-label="Default permission mode">
+				for _, m := range []struct {
+					id    string
+					name  string
+					badge string
+					desc  string
+				}{
+					{"ask", "Ask", "Recommended", "Review sensitive or mutating tool calls before running."},
+					{"plan", "Plan", "Read-only", "Read-only exploration guard without modifying workspace."},
+					{"always-approve", "Always Approve", "High trust", "Auto-approve normal workspace calls (deny rules still block)."},
+				} {
+					<label class={ "mode-card-ref", templ.KV("selected", vm.PermissionSettings.Mode == m.id || (vm.PermissionSettings.Mode == "" && m.id == "ask")), templ.KV("risk", m.id == "always-approve") }>
+						<input type="radio" name="mode" value={ m.id } checked?={ vm.PermissionSettings.Mode == m.id || (vm.PermissionSettings.Mode == "" && m.id == "ask") } hidden/>
+						<span class="mode-head-ref">
+							<span class="mode-head-left">
+								<span class="mode-radio" aria-hidden="true"></span>
+								<span>{ m.name }</span>
+							</span>
+							<span class={ "chip-ref", templ.KV("ok", m.id == "ask"), templ.KV("accent", m.id == "plan"), templ.KV("danger", m.id == "always-approve") }>{ m.badge }</span>
+						</span>
+						<span class="mode-desc-ref">{ m.desc }</span>
+					</label>
+				}
+			</div>
+			if vm.PermissionSettings.Mode == "always-approve" {
+				<div class="section-gap">
+					@shared.WarnBanner("Elevated autonomy: mutating commands and edits run automatically unless blocked by a Deny rule or Protected path.")
+				</div>
+			}
+			<div class="ref-card section-gap">
+				<div class="card-head-ref">
+					<span>How decisions are resolved</span>
+					<span class="item-sub">Deny &gt; Ask &gt; Allow</span>
+				</div>
+				<div class="card-body-ref">
+					<div class="prec-steps">
+						<div class="prec-step"><strong style="color:var(--danger)">1. Deny</strong><small>Always blocks execution</small></div>
+						<span class="prec-arrow">&gt;</span>
+						<div class="prec-step"><strong style="color:var(--warn)">2. Ask</strong><small>Prompts for approval</small></div>
+						<span class="prec-arrow">&gt;</span>
+						<div class="prec-step"><strong style="color:var(--success)">3. Allow</strong><small>Permits matching calls</small></div>
+					</div>
+					<div class="form-grid section-gap">
+						<label class="field">
+							<span>Default Action</span>
+							<select class="q-input" name="defaultAction">
+								for _, a := range []string{"ask", "allow", "deny"} {
+									<option value={ a } selected?={ vm.PermissionSettings.DefaultAction == a }>{ a }</option>
+								}
+							</select>
+						</label>
+					</div>
+				</div>
+			</div>
+		</div>
+		<div class={ templ.KV("hidden", activeSub != "rules") }>
+			if len(vm.PermissionSettings.Rules) == 0 {
+				@shared.EmptyCard(
+					"i-sliders",
+					"No custom rules configured",
+					"Default mode and built-in fail-closed boundaries govern tool execution. Define rules in config.json to customize allow/ask/deny behavior.",
+					"",
+					"",
+				)
+			} else {
+				<div class="ref-card">
+					<div class="card-head-ref">
+						<span>Active rules (precedence order)</span>
+						<span class="chip-ref">{ fmt.Sprintf("%d rules", len(vm.PermissionSettings.Rules)) }</span>
+					</div>
+					for _, r := range vm.PermissionSettings.Rules {
+						<div class="rule-row-ref">
+							<span class={ "chip-ref", model.RuleChipClass(r.Action) }>{ r.Action }</span>
+							<span class="rule-tool-ref">{ r.Tool }</span>
+							<span class="rule-pat-ref">{ r.Pattern }</span>
+							if r.PatternMode != "" {
+								<span class="item-sub">{ r.PatternMode }</span>
+							}
+						</div>
+					}
+				</div>
+			}
+		</div>
+		<div class={ templ.KV("hidden", activeSub != "safety") }>
+			<div class="ref-card">
+				<div class="card-head-ref">
+					<span>Protected paths</span>
+					<span class="chip-ref danger">@shared.Icon("i-lock", "ic ic-xs") Fail-closed</span>
+				</div>
+				<div class="card-body-ref">
+					<p class="ref-desc">Workspace-relative paths and globs rejected across read, grep, find, and edit tools — even with Always Approve.</p>
+					<label class="field">
+						<span>Protected Paths (one per line)</span>
+						<textarea class="q-textarea mono-sub" name="protectedPaths" rows="4" placeholder=".env*&#10;secrets/**">{ vm.PermissionSettings.ProtectedPaths }</textarea>
+					</label>
+				</div>
+			</div>
+			<div class="ref-card section-gap">
+				<div class="card-head-ref">
+					<span>Approval behavior</span>
+					<span class="item-sub">Applies to local runtime calls</span>
+				</div>
+				<div class="kv-row">
+					<div>
+						<strong>Outside workspace writes</strong>
+						<small>Prompt before creating or editing files outside authorized project folders.</small>
+					</div>
+					<input type="checkbox" name="outsideWorkspaceWrites" value="true" checked?={ vm.PermissionSettings.OutsideWorkspaceWrites }/>
+				</div>
+				<div class="kv-row">
+					<div>
+						<strong>Interactive review</strong>
+						<small>Show permission requests inline inside the conversation and approval dock.</small>
+					</div>
+					<input type="checkbox" name="interactiveReview" value="true" checked?={ vm.PermissionSettings.InteractiveReview }/>
+				</div>
+				<div class="kv-row">
+					<div>
+						<strong>Narrow read-only session grants</strong>
+						<small>Reuse normal-risk, read-only approvals with matching normalized arguments.</small>
+					</div>
+					<input type="checkbox" name="sessionGrants" value="true" checked?={ vm.PermissionSettings.SessionGrants }/>
+				</div>
+			</div>
+		</div>
+	</form>
+}

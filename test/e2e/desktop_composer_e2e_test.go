@@ -1,4 +1,4 @@
-//go:build desktop || desktop_gio
+//go:build desktop_wails
 
 package e2e_test
 
@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/phongsathornpt/protonman/internal/adapter/in/desktop/gioui/controller"
+	"github.com/phongsathornpt/protonman/internal/adapter/in/desktop/controller"
 	"github.com/phongsathornpt/protonman/internal/app"
 	desktopstate "github.com/phongsathornpt/protonman/internal/feature/desktop"
 )

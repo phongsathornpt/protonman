@@ -1,12 +1,13 @@
 # Protonman Desktop
 
-Protonman Desktop is a native Gio frontend for the existing Protonman runtime. It does not embed a second agent loop. The Desktop starts or connects to `protonman --acp` and drives sessions through Agent Client Protocol (ACP) JSON-RPC over stdio.
+Protonman Desktop is a Wails v3.1 + Templ + HTMX v4 frontend for the existing Protonman runtime. It does not embed a second agent loop. The Desktop starts or connects to `protonman --acp` and drives sessions through Agent Client Protocol (ACP) JSON-RPC over stdio.
 
 ## Architecture
 
 ```text
-protonman-desktop-gio (Gio)
-  UI + reducer-owned presentation state
+protonman-desktop (Wails v3.1 + Templ + HTMX v4)
+  internal/adapter/in/desktop/wails (routes + feature views + shared components)
+  internal/adapter/in/desktop/controller (framework-neutral ACP state)
             |
             | ACP JSON-RPC / stdio
             v
@@ -139,13 +140,9 @@ clipboard content as local image files, then raw image data, then plain text;
 unsupported file lists fall back to text. The toolbar picker uses the native
 file dialog on macOS and Windows, and `zenity`/`kdialog` on Linux.
 
-External drag-and-drop is supported on macOS (AppKit pasteboard) and Linux (X11
-XDND and Wayland `wl_data_device`), with hit-test targets and hover overlays for
-both the timeline and composer. On Windows, drag-and-drop is not part of this
-slice; the toolbar picker and clipboard paste remain available there. Native
-drop support lives in the vendored `pkg/gioui` fork pinned from the root
-`go.mod`; see `pkg/gioui/PATCHES.md` for the upstream base, license audit, and patched
-files.
+External drag-and-drop and native file dialogs are provided by the Wails v3.1
+host bridge and OS WebView. On platforms without native drop integration, the
+toolbar picker and clipboard paste remain available.
 
 ## Settings
 
@@ -248,35 +245,32 @@ Environment values are never persisted; they are resolved from the Protonman pro
 
 ## Native notifications
 
-Native desktop notifications are not yet implemented by the Gio client. Permission,
+Native desktop notifications are not yet implemented by the desktop client. Permission,
 completion, and failure events remain visible in the session timeline and permission
 inbox; notification parity is tracked separately.
 
 ## UI glyphs
 
-Desktop chrome icons are Gio vector paths rendered from the shared `uikit` icon
-set, including request-card status indicators, todo state, and option
-selection controls. Portable Unicode is limited to punctuation and text hints;
-no external font asset is downloaded or bundled. IBM Plex Sans and JetBrains
-Mono are embedded for UI and code text; Thai text falls back to installed
-Sukhumvit Set, Thonburi, or Noto Sans Thai faces in both proportional and
-monospace roles.
+Desktop chrome icons are inline SVG symbols rendered from the shared
+`views/shared/icons.templ` sprite, including request-card status indicators,
+todo state, and option selection controls. No external icon or font asset is
+downloaded at runtime.
 
 ## Build
 
-Desktop is guarded by the `desktop` build tag so normal CLI builds do not acquire GUI dependencies.
+Desktop is guarded by the `desktop_wails` build tag so normal CLI builds do not acquire GUI dependencies.
 The package remains importable without the tag for tooling compatibility, but
-`gioui.Run` returns an explicit build-tag error until the desktop binary is
-built with `-tags desktop`.
+`wailsdesktop.Run` returns an explicit build-tag error until the desktop binary is
+built with `-tags desktop_wails`.
 
 ```sh
+make templ-generate
 make test-desktop
 make test-architecture-desktop
 make desktop
 make desktop-run
-make desktop-gio
-make desktop-gio-run
-./bin/protonman-desktop-gio --version
+make desktop-wails-app
+./bin/protonman-desktop --version
 ```
 
 The desktop binary supports `--version` and `--help` without starting the GUI,
@@ -285,30 +279,29 @@ so release smoke checks can verify the embedded tag without a display.
 Release packaging builds the CLI/TUI and Desktop from the same Git tag/version
 so the bundled ACP runtime and UI stay aligned. Desktop packages are published
 as `protonman-desktop_<version>_<os>_<arch>.tar.gz` containing
-`protonman-desktop-gio`, `run.sh`, and `libexec/protonman`; macOS also publishes
+`protonman-desktop` and `libexec/protonman`; macOS also publishes
 a `protonman-desktop_<version>_darwin_arm64.dmg` containing `Protonman.app`
-(`Contents/MacOS/protonman-desktop-gio` plus
+(`Contents/MacOS/protonman-desktop` plus
 `Contents/MacOS/libexec/protonman`) and an `Applications` shortcut.
 
 Linux desktop bundles also contain `dev.protonman.desktop` and its scalable SVG
-icon; the desktop binary is linked with Gio app ID `dev.protonman.desktop` so
-GNOME Wayland app_id and X11 WM_CLASS match the launcher entry. The canonical
-app icon source is `packaging/linux/dev.protonman.desktop.svg`; Linux installs
-use it directly, and macOS embeds `packaging/macos/AppIcon.icns` (generated from
-that SVG) as `Contents/Resources/AppIcon.icns`.
+icon. The canonical app icon source is `packaging/linux/dev.protonman.desktop.svg`;
+Linux installs use it directly, and macOS embeds `packaging/macos/AppIcon.icns`
+as `Contents/Resources/AppIcon.icns`.
 
 Install the desktop app through the release installer with
-`install.sh --desktop`, which creates the `protonman-desktop` launcher against
-the bundled runtime. On Linux this also installs the GNOME/XDG application
-entry and icon. On macOS you can instead open the DMG and drag `Protonman.app`
-onto `Applications`. `scripts/package_macos_dmg.sh` builds and ad-hoc signs the
-nested executables and `Protonman.app`, verifies the signature and DMG, and
-`protonman-desktop-gio --version` reports `Protonman Desktop <version>` from
+`install.sh --desktop`, which installs `protonman-desktop` alongside the
+bundled `libexec/protonman` runtime (discovered automatically via `resolveACPBinaryFor`).
+On Linux this also installs the GNOME/XDG application entry and icon. On macOS
+you can instead open the DMG and drag `Protonman.app` onto `Applications`.
+`scripts/package_macos_dmg.sh` builds and ad-hoc signs the nested executables
+and `Protonman.app`, verifies the signature and DMG, and
+`protonman-desktop --version` reports `Protonman Desktop <version>` from
 both the raw binary and the app bundle. Ad-hoc signing protects bundle
 integrity but does not provide Developer ID trust or notarization, so Gatekeeper
 may still require first-launch approval in System Settings → Privacy &
 Security. For local development, `make install-desktop` installs the same
-desktop launcher and Linux GNOME integration.
+desktop binary and Linux GNOME integration.
 
 Sessions are also retained in Desktop's local session index. Newly created
 sessions appear immediately and are resumed through the Protonman ACP process

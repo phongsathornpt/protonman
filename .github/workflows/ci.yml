@@ -54,8 +54,10 @@ jobs:
           cache: true
       - name: Lint
         run: make lint
+      - name: Install Templ CLI
+        run: go install github.com/a-h/templ/cmd/templ@v0.3.1070
       - name: Vet Desktop
-        run: go vet -tags desktop ./...
+        run: go vet -tags desktop_wails ./...
       - name: Test
         run: make test
       - name: Test Desktop

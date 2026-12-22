@@ -1,0 +1,136 @@
+package workspace
+
+import (
+	"fmt"
+
+	"github.com/phongsathornpt/protonman/internal/adapter/in/desktop/wails/views/model"
+	"github.com/phongsathornpt/protonman/internal/adapter/in/desktop/wails/views/shared"
+)
+
+templ TimelineContent(vm model.ViewModel) {
+	<div class="tl-inner">
+		if vm.TotalTimelineItems > len(vm.Timeline) {
+			<button class="load-more" type="button" hx-post="/actions/timeline/more" hx-swap="none">
+				{ fmt.Sprintf("Load earlier (%d hidden)", vm.TotalTimelineItems-len(vm.Timeline)) }
+			</button>
+		}
+		if len(vm.Timeline) == 0 && len(vm.Permissions) == 0 && len(vm.Questions) == 0 {
+			<div class="tl-empty">
+				if vm.ActiveSession != nil {
+					<h2>{ vm.ActiveSession.Title }</h2>
+					<p>No messages loaded yet.</p>
+				} else {
+					<h2>New Conversation</h2>
+					<p>Ask anything below to start a session via the live ACP controller.</p>
+				}
+			</div>
+		} else {
+			for _, item := range vm.Timeline {
+				switch item.Kind {
+				case "user":
+					<article class="tl-item tl-user-wrap" id={ "tl-" + item.ID }>
+						<div class="user-bubble">
+							if item.Text != "" {
+								<pre class="tl-text">{ item.Text }</pre>
+							}
+							if len(item.Attachments) > 0 {
+								<div class="tl-attachments">
+									for _, att := range item.Attachments {
+										<button
+											class="att-thumb"
+											type="button"
+											aria-label={ "Inspect image " + att.Name }
+											hx-get={ "/modals/image-viewer/" + att.ID }
+											hx-swap="none"
+										>
+											<img src={ "/assets/attachment/" + att.ID } alt={ att.Name } loading="lazy" decoding="async"/>
+											<span>{ att.Name }</span>
+										</button>
+									}
+								</div>
+							}
+						</div>
+						<div class="msg-actions">
+							<button class="mini-msg-btn" type="button" data-copy-text={ item.Text } aria-label="Copy message">
+								@shared.Icon("i-copy", "ic ic-xs")
+							</button>
+						</div>
+					</article>
+				case "assistant":
+					<article class={ "tl-item", "tl-assistant-plain", templ.KV("tl-streaming", item.Streaming) } id={ "tl-" + item.ID }>
+						if item.SafeHTML != "" {
+							<div class="md-body">
+								@templ.Raw(item.SafeHTML)
+							</div>
+						} else if item.Text != "" {
+							<pre class="tl-text">{ item.Text }</pre>
+						}
+						if len(item.Attachments) > 0 {
+							<div class="tl-attachments">
+								for _, att := range item.Attachments {
+									<button
+										class="att-thumb"
+										type="button"
+										aria-label={ "Inspect image " + att.Name }
+										hx-get={ "/modals/image-viewer/" + att.ID }
+										hx-swap="none"
+									>
+										<img src={ "/assets/attachment/" + att.ID } alt={ att.Name } loading="lazy" decoding="async"/>
+										<span>{ att.Name }</span>
+									</button>
+								}
+							</div>
+						}
+						if !item.Streaming && item.Text != "" {
+							<div class="msg-actions left">
+								<button class="mini-msg-btn" type="button" data-copy-text={ item.Text } aria-label="Copy response">
+									@shared.Icon("i-copy", "ic ic-xs")
+								</button>
+							</div>
+						}
+					</article>
+				case "tool":
+					<article class="tl-item tl-tool-row" id={ "tl-" + item.ID }>
+						<details open?={ item.SafeHTML != "" }>
+							<summary class="tool-summary">
+								<span class={ "dot", templ.KV("dot-ok", item.Status == "completed" || item.Status == "done"), templ.KV("dot-err", item.Status == "failed" || item.Status == "error"), templ.KV("dot-off", item.Status != "completed" && item.Status != "done" && item.Status != "failed" && item.Status != "error") }></span>
+								<span class="tool-title">{ item.Title }</span>
+								if item.Status != "" {
+									<span class="tl-status">{ item.Status }</span>
+								}
+								@shared.Icon("i-chev-right", "ic ic-xs tool-chev")
+							</summary>
+							<div class="tool-detail">
+								if item.SafeHTML != "" {
+									<div class="md-body">
+										@templ.Raw(item.SafeHTML)
+									</div>
+								} else if item.Text != "" {
+									<pre class="tl-text">{ item.Text }</pre>
+								}
+							</div>
+						</details>
+					</article>
+				default:
+					<article class={ "tl-item", "tl-" + item.Kind, templ.KV("tl-streaming", item.Streaming) } id={ "tl-" + item.ID }>
+						if item.Title != "" {
+							<div class="tl-head">
+								<span>{ item.Title }</span>
+								if item.Status != "" {
+									<span class="tl-status">{ item.Status }</span>
+								}
+							</div>
+						}
+						if item.SafeHTML != "" {
+							<div class="md-body">
+								@templ.Raw(item.SafeHTML)
+							</div>
+						} else if item.Text != "" {
+							<pre class="tl-text">{ item.Text }</pre>
+						}
+					</article>
+				}
+			}
+		}
+	</div>
+}

@@ -488,3 +488,21 @@ func TestIncomingCancelRequestMatchesStringRequestID(t *testing.T) {
 		t.Fatal("string requestId cancellation did not cancel context")
 	}
 }
+
+func TestShutdownCancelsAndClearsIncomingCancels(t *testing.T) {
+	client, _ := newTestClient(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	client.registerIncomingCancel(canonicalRequestID(json.RawMessage(`"queued-1"`)), cancel)
+	client.shutdown(ErrClosed)
+	select {
+	case <-ctx.Done():
+	case <-time.After(time.Second):
+		t.Fatal("shutdown did not cancel registered incoming request context")
+	}
+	client.incomingMu.Lock()
+	remaining := len(client.incomingCancels)
+	client.incomingMu.Unlock()
+	if remaining != 0 {
+		t.Fatalf("incomingCancels retained %d entries after shutdown", remaining)
+	}
+}

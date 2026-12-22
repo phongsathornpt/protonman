@@ -58,7 +58,7 @@ trap cleanup EXIT HUP INT TERM
 
 app="$work/Protonman.app"
 mkdir -p "$app/Contents/MacOS/libexec" "$app/Contents/Resources"
-install -m 0755 "$desktop_binary" "$app/Contents/MacOS/protonman-desktop-gio"
+install -m 0755 "$desktop_binary" "$app/Contents/MacOS/protonman-desktop"
 install -m 0755 "$cli_runtime" "$app/Contents/MacOS/libexec/protonman"
 install -m 0644 "$icon_path" "$app/Contents/Resources/AppIcon.icns"
 printf 'APPL????' > "$app/Contents/PkgInfo"
@@ -73,7 +73,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 	<key>CFBundleDisplayName</key>
 	<string>Protonman</string>
 	<key>CFBundleExecutable</key>
-	<string>protonman-desktop-gio</string>
+	<string>protonman-desktop</string>
 	<key>CFBundleIconFile</key>
 	<string>AppIcon</string>
 	<key>CFBundleIdentifier</key>
@@ -106,7 +106,7 @@ fi
 # the app as not Developer ID signed / not notarized.
 codesign --force --sign - --timestamp=none "$app/Contents/MacOS/libexec/protonman" >/dev/null ||
 	die "ad-hoc codesign failed for bundled Protonman runtime"
-codesign --force --sign - --timestamp=none "$app/Contents/MacOS/protonman-desktop-gio" >/dev/null ||
+codesign --force --sign - --timestamp=none "$app/Contents/MacOS/protonman-desktop" >/dev/null ||
 	die "ad-hoc codesign failed for desktop binary"
 codesign --force --sign - --timestamp=none "$app" >/dev/null ||
 	die "ad-hoc codesign failed for Protonman.app"
@@ -146,7 +146,7 @@ signature_info=$(codesign -dv --verbose=4 "$mount_dir/Protonman.app" 2>&1) ||
 	die "could not inspect DMG app signature"
 printf '%s\n' "$signature_info" | grep -q 'Signature=adhoc' ||
 	die "DMG app is not ad-hoc signed"
-actual_desktop=$("$mount_dir/Protonman.app/Contents/MacOS/protonman-desktop-gio" --version 2>/dev/null) ||
+actual_desktop=$("$mount_dir/Protonman.app/Contents/MacOS/protonman-desktop" --version 2>/dev/null) ||
 	die "DMG app binary failed version verification"
 [ "$actual_desktop" = "Protonman Desktop $version" ] ||
 	die "DMG app version mismatch: got '$actual_desktop', want 'Protonman Desktop $version'"

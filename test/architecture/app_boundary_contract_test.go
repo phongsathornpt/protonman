@@ -72,14 +72,14 @@ func TestAppInternalImportsStayRatcheted(t *testing.T) {
 }
 
 // TestAppImportsDoNotReachAdaptersEvenWithDesktopTag covers the same ratchet
-// with the desktop build tag enabled, so tag-gated code paths cannot introduce
+// with the desktop_wails build tag enabled, so tag-gated code paths cannot introduce
 // an application-to-adapter edge invisible to the default package graph.
 func TestAppImportsDoNotReachAdaptersEvenWithDesktopTag(t *testing.T) {
-	packages := listDesktopGioPackages(t)
+	packages := listDesktopWailsPackages(t)
 	source := modulePath + "/internal/app"
 	pkg, ok := packages[source]
 	if !ok {
-		t.Fatalf("package %s not found in the Gio desktop package graph", source)
+		t.Fatalf("package %s not found in the Wails desktop package graph", source)
 	}
 	for _, imported := range pkg.Imports {
 		if strings.Contains(imported, "/internal/adapter/") {

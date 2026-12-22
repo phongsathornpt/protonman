@@ -81,7 +81,7 @@ PROTONMAN_ACP_AGENTS_JSON='[
   {"id":"protonman","displayName":"Protonman","command":"protonman","args":["--acp"]},
   {"id":"cline","displayName":"Cline","command":"cline","args":["--acp"]},
   {"id":"opencode","displayName":"OpenCode","command":"opencode","args":["acp"]}
-]' bin/protonman-desktop-gio
+]' bin/protonman-desktop
 ```
 
 ---

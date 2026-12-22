@@ -29,9 +29,9 @@ var (
 )
 
 var (
-	desktopGioGraphOnce sync.Once
-	desktopGioGraph     map[string]listedPackage
-	desktopGioGraphErr  error
+	desktopWailsGraphOnce sync.Once
+	desktopWailsGraph     map[string]listedPackage
+	desktopWailsGraphErr  error
 )
 
 func assertNoImports(t *testing.T, packages map[string]listedPackage, source string, forbidden []string) {
@@ -104,16 +104,16 @@ func listPackages(t *testing.T) map[string]listedPackage {
 	return packageGraph
 }
 
-func listDesktopGioPackages(t *testing.T) map[string]listedPackage {
+func listDesktopWailsPackages(t *testing.T) map[string]listedPackage {
 	t.Helper()
 	root := repositoryRoot(t)
-	desktopGioGraphOnce.Do(func() {
-		desktopGioGraph, desktopGioGraphErr = loadPackageGraph(root, "desktop")
+	desktopWailsGraphOnce.Do(func() {
+		desktopWailsGraph, desktopWailsGraphErr = loadPackageGraph(root, "desktop_wails")
 	})
-	if desktopGioGraphErr != nil {
-		t.Fatalf("load Gio desktop package graph: %v", desktopGioGraphErr)
+	if desktopWailsGraphErr != nil {
+		t.Fatalf("load Wails desktop package graph: %v", desktopWailsGraphErr)
 	}
-	return desktopGioGraph
+	return desktopWailsGraph
 }
 
 // runGoList executes `go list` capturing stderr for diagnostics. Under a

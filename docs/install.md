@@ -1,6 +1,6 @@
 # Installing Protonman
 
-Protonman release binaries are distributed through GitHub Releases. The currently published and supported release targets are Linux amd64 and macOS arm64. This includes the terminal CLI/TUI (`protonman`) and the native Gio desktop app (`protonman-desktop`).
+Protonman release binaries are distributed through GitHub Releases. The currently published and supported release targets are Linux amd64 and macOS arm64. This includes the terminal CLI/TUI (`protonman`) and the Wails v3.1 desktop app (`protonman-desktop`).
 
 ## Public release install
 
@@ -29,10 +29,10 @@ Download the latest `protonman-desktop_<version>_darwin_arm64.dmg` from [GitHub 
 Verify the installed app version:
 
 ```sh
-/Applications/Protonman.app/Contents/MacOS/protonman-desktop-gio --version
+/Applications/Protonman.app/Contents/MacOS/protonman-desktop --version
 ```
 
-The DMG contains `Protonman.app` with the Gio desktop executable and its bundled `libexec/protonman` ACP runtime inside the app bundle. The DMG is compressed and verified during release packaging.
+The DMG contains `Protonman.app` with the desktop executable and its bundled `libexec/protonman` ACP runtime inside the app bundle. The DMG is compressed and verified during release packaging.
 
 > macOS desktop builds are **ad-hoc signed** (`codesign --sign -`) for bundle integrity, but are not Developer ID signed or notarized. Gatekeeper may still warn about or block the first launch; approve it from **System Settings → Privacy & Security**, or remove quarantine with:
 >
@@ -51,20 +51,15 @@ curl -fsSL https://github.com/phongsathornpt/protonman/releases/latest/download/
 
 It installs:
 
-- `~/.local/bin/protonman-desktop` — launcher
-- `~/.local/bin/protonman-desktop-gio` — Gio desktop binary
+- `~/.local/bin/protonman-desktop` — Wails desktop binary
 - `~/.local/bin/libexec/protonman` — bundled CLI/ACP runtime
 - `~/.local/share/applications/dev.protonman.desktop` — GNOME/XDG application entry
 - `~/.local/share/icons/hicolor/scalable/apps/dev.protonman.desktop.svg` — application icon
 
-`XDG_DATA_HOME` overrides the `~/.local/share` data root. The desktop binary is built with Gio app ID `dev.protonman.desktop`, so the Wayland app_id / X11 WM_CLASS and `StartupWMClass` match the installed `.desktop` entry for correct GNOME grouping and icon display. GNOME light/dark appearance is detected through `org.gnome.desktop.interface color-scheme` (via `gsettings`).
-
-On Debian/Ubuntu GNOME, the runtime libraries are typically installed with:
+`XDG_DATA_HOME` overrides the `~/.local/share` data root. On Debian/Ubuntu GNOME, the runtime libraries for WebKitGTK are typically installed with:
 
 ```sh
-sudo apt install libegl1 libgl1 libxkbcommon0 libxkbcommon-x11-0 \
-  libwayland-client0 libwayland-cursor0 libwayland-egl1 \
-  libx11-6 libx11-xcb1 libxcursor1 libxfixes3 libxrandr2 libxinerama1 libxi6 libxxf86vm1
+sudo apt install libgtk-3-0 libwebkit2gtk-4.1-0
 ```
 
 ### Scripted desktop install
@@ -76,7 +71,7 @@ curl -fsSL https://github.com/phongsathornpt/protonman/releases/latest/download/
   | sh -s -- --desktop
 ```
 
-The desktop install places `protonman-desktop` (launcher), `protonman-desktop-gio`, and the bundled `libexec/protonman` runtime in `~/.local/bin`. The launcher defaults to that bundled runtime and respects an explicit `PROTONMAN_BINARY` override.
+The desktop install places `protonman-desktop` and the bundled `libexec/protonman` runtime in `~/.local/bin`. It discovers that bundled runtime automatically and respects an explicit `PROTONMAN_BINARY` override.
 
 Verify the desktop install:
 
@@ -84,7 +79,7 @@ Verify the desktop install:
 protonman-desktop --version
 ```
 
-Start the app from the command line with `protonman-desktop`. Linux desktop builds require a graphical session with X11 or Wayland, EGL/OpenGL, and the usual X11/XKB/Wayland client libraries; macOS arm64 builds use the system AppKit/Metal frameworks. Use `--bin-dir` with `--desktop` to choose another install directory.
+Start the app from the command line with `protonman-desktop`. Linux desktop builds require a graphical session with GTK 3 and WebKitGTK 4.1; macOS arm64 builds use the system AppKit/WKWebView frameworks. Use `--bin-dir` with `--desktop` to choose another install directory.
 
 ## Install an exact version
 
@@ -147,7 +142,6 @@ For the desktop app, remove its launcher, binary, and bundled runtime:
 
 ```sh
 rm "$HOME/.local/bin/protonman-desktop" \
-  "$HOME/.local/bin/protonman-desktop-gio" \
   "$HOME/.local/bin/libexec/protonman"
 ```
 
@@ -179,7 +173,7 @@ CLI/TUI and desktop archives are published together with a shared `checksums.txt
 
 ## Verification and failure behavior
 
-The installer fails closed when the platform is unsupported, the requested tag is invalid, an asset is missing, no SHA-256 tool is available, the checksum differs, the archive layout is unexpected, or the embedded CLI or desktop version does not match the requested release. Desktop installs verify both `protonman-desktop-gio --version` and the bundled `libexec/protonman --version` before moving files into place.
+The installer fails closed when the platform is unsupported, the requested tag is invalid, an asset is missing, no SHA-256 tool is available, the checksum differs, the archive layout is unexpected, or the embedded CLI or desktop version does not match the requested release. Desktop installs verify both `protonman-desktop --version` and the bundled `libexec/protonman --version` before moving files into place.
 
 It supports `sha256sum`, `shasum -a 256`, or `openssl dgst -sha256`. A downloaded binary is not executed until its archive checksum has passed verification.
 

@@ -1,0 +1,209 @@
+package settings
+
+import (
+	"fmt"
+	"net/url"
+
+	"github.com/phongsathornpt/protonman/internal/adapter/in/desktop/wails/views/model"
+	"github.com/phongsathornpt/protonman/internal/adapter/in/desktop/wails/views/shared"
+)
+
+templ RemoteTab(vm model.ViewModel) {
+	if vm.SettingsDetailKind != "" {
+		@remoteDetailView(vm)
+	} else {
+		<div class="toolbar-row-ref">
+			<div class="summary-meta-ref">
+				<span>{ fmt.Sprintf("%d saved", len(vm.SSHProfiles)) }</span>
+			</div>
+			if len(vm.SSHProfiles) > 0 {
+				<button class="btn-ref primary" type="button" hx-get="/modals/settings/remote/detail?mode=new" hx-swap="none">@shared.Icon("i-plus", "ic ic-xs") New connection</button>
+			}
+		</div>
+		if len(vm.SSHProfiles) == 0 {
+			@shared.EmptyCard(
+				"i-terminal",
+				"No remote connections yet",
+				"Save an SSH host profile to browse files, run terminals, and launch remote Protonman sessions.",
+				"New connection",
+				"/modals/settings/remote/detail?mode=new",
+			)
+		} else {
+			<div class="row-list-ref">
+				for _, s := range vm.SSHProfiles {
+					<article class={ "row-card-ref", templ.KV("active", s.State == "connected"), templ.KV("failed", s.State == "failed") }>
+						<div class="row-top-ref">
+							<div class="row-id-ref">
+								<span class={ "brand-badge", templ.KV("ok", s.State == "connected"), templ.KV("danger", s.State == "failed") }>@shared.Icon("i-terminal", "ic ic-sm")</span>
+								<div class="item-main">
+									<div class="row-title-ref">
+										<span>{ s.Name }</span>
+										<span class={ "chip-ref", templ.KV("ok", s.State == "connected"), templ.KV("danger", s.State == "failed") }>
+											<span class={ "dot", model.SSHDotClass(s.State) }></span>
+											{ s.State }
+										</span>
+									</div>
+									<div class="item-sub mono-sub">{ fmt.Sprintf("%s@%s:%d", s.User, s.Host, s.Port) }</div>
+									<div class="item-sub mono-sub">{ s.RemoteWorkspace + " " + s.Latency }</div>
+								</div>
+							</div>
+							<div class="perm-actions">
+								if s.State == "connected" {
+									<button class="btn-ref sm primary" type="button" hx-post="/actions/ssh/open" hx-vals={ fmt.Sprintf(`{"id":%q}`, s.ID) } hx-swap="none">Open session</button>
+									<button class="btn-ref sm" type="button" hx-get={ "/modals/remote-picker?agent=" + url.QueryEscape("ssh:"+s.ID) + "&path=" + url.QueryEscape(s.RemoteWorkspace) } hx-swap="none">Browse…</button>
+									<button class="btn-ref sm" type="button" hx-post="/actions/ssh/disconnect" hx-vals={ fmt.Sprintf(`{"id":%q}`, s.ID) } hx-swap="none">Disconnect</button>
+								} else {
+									<button class="btn-ref sm primary" type="button" hx-post="/actions/ssh/connect" hx-vals={ fmt.Sprintf(`{"id":%q}`, s.ID) } hx-swap="none">Connect</button>
+								}
+								<button
+									class="btn-ref sm"
+									type="button"
+									hx-get={ "/modals/settings/remote/detail?mode=edit&id=" + url.QueryEscape(s.ID) }
+									hx-swap="none"
+								>
+									Edit
+								</button>
+							</div>
+						</div>
+						if s.Error != "" {
+							<div class="row-err-ref">{ s.Error }</div>
+						}
+					</article>
+				}
+			</div>
+		}
+	}
+}
+
+templ remoteDetailView(vm model.ViewModel) {
+	{{ editing := model.FindSSH(vm.SSHProfiles, vm.SettingsDetailID) }}
+	{{ isEdit := vm.SettingsDetailKind == "edit" && editing != nil }}
+	if isEdit {
+		if editing.State == "connected" {
+			@shared.DetailCrumb("All connections", "/modals/settings/remote/list", editing.Name, editing.State, "ok")
+		} else if editing.State == "failed" {
+			@shared.DetailCrumb("All connections", "/modals/settings/remote/list", editing.Name, editing.State, "danger")
+		} else {
+			@shared.DetailCrumb("All connections", "/modals/settings/remote/list", editing.Name, editing.State, "")
+		}
+	} else {
+		@shared.DetailCrumb("All connections", "/modals/settings/remote/list", "New connection", "Not saved", "")
+	}
+	if isEdit && editing.State == "connected" {
+		<div class="ref-card connected" style="margin-bottom:12px">
+			<div class="card-body-ref">
+				<div class="row-top-ref">
+					<div>
+						<div class="row-title-ref">
+							<span class="chip-ref ok">@shared.Icon("i-check", "ic ic-xs") Connected</span>
+							<span class="mono-sub">{ fmt.Sprintf("%s@%s:%d", editing.User, editing.Host, editing.Port) }</span>
+						</div>
+						<div class="item-sub mono-sub" style="margin-top:4px">{ editing.RemoteWorkspace }</div>
+					</div>
+					<div class="perm-actions">
+						<button class="btn-ref sm" type="button" hx-get={ "/modals/remote-picker?agent=" + url.QueryEscape("ssh:"+editing.ID) + "&path=" + url.QueryEscape(editing.RemoteWorkspace) } hx-swap="none">Browse…</button>
+						<button class="btn-ref sm" type="button" hx-post="/actions/ssh/disconnect" hx-vals={ fmt.Sprintf(`{"id":%q}`, editing.ID) } hx-swap="none">Disconnect</button>
+					</div>
+				</div>
+				<div class="status-grid-ref section-gap">
+					<div class="kpi-cell"><small>Latency</small><strong>{ model.NonEmpty(editing.Latency, "—") }</strong></div>
+					<div class="kpi-cell"><small>Auth</small><strong>{ model.NonEmpty(editing.AuthMethod, "key") }</strong></div>
+				</div>
+			</div>
+		</div>
+	}
+	<form id="remoteDetailForm" class="ref-card" hx-post="/actions/ssh/save" hx-swap="none">
+		if isEdit {
+			<input type="hidden" name="id" value={ editing.ID }/>
+		} else {
+			<input type="hidden" name="id"/>
+		}
+		<div class="card-head-ref">
+			<span>Connection details</span>
+			<span class="item-sub">* Required</span>
+		</div>
+		<div class="card-body-ref">
+			<div class="form-grid">
+				<label class="field">
+					<span>Connection name *</span>
+					if isEdit {
+						<input class="q-input" type="text" name="name" value={ editing.Name } placeholder="dev-box" required/>
+					} else {
+						<input class="q-input" type="text" name="name" placeholder="dev-box" required/>
+					}
+				</label>
+				<label class="field">
+					<span>Host *</span>
+					if isEdit {
+						<input class="q-input" type="text" name="host" value={ editing.Host } placeholder="example.internal" required/>
+					} else {
+						<input class="q-input" type="text" name="host" placeholder="example.internal" required/>
+					}
+				</label>
+				<label class="field">
+					<span>Port *</span>
+					if isEdit && editing.Port > 0 {
+						<input class="q-input mono-sub" type="number" name="port" value={ fmt.Sprintf("%d", editing.Port) } min="1" max="65535"/>
+					} else {
+						<input class="q-input mono-sub" type="number" name="port" value="22" min="1" max="65535"/>
+					}
+				</label>
+				<label class="field">
+					<span>Username *</span>
+					if isEdit {
+						<input class="q-input" type="text" name="user" value={ editing.User } placeholder="ubuntu" required/>
+					} else {
+						<input class="q-input" type="text" name="user" placeholder="ubuntu" required/>
+					}
+				</label>
+				<label class="field">
+					<span>Authentication *</span>
+					<select class="q-input" name="authMethod">
+						<option value="key" selected?={ !isEdit || editing.AuthMethod == "" || editing.AuthMethod == "key" }>key</option>
+						<option value="agent" selected?={ isEdit && editing.AuthMethod == "agent" }>agent</option>
+						<option value="password" selected?={ isEdit && editing.AuthMethod == "password" }>password</option>
+					</select>
+				</label>
+				<label class="field">
+					<span>Private key path</span>
+					if isEdit {
+						<input class="q-input mono-sub" type="text" name="privateKeyPath" value={ editing.PrivateKeyPath } placeholder="~/.ssh/id_ed25519"/>
+					} else {
+						<input class="q-input mono-sub" type="text" name="privateKeyPath" placeholder="~/.ssh/id_ed25519"/>
+					}
+				</label>
+				<label class="field field-wide">
+					<span>Remote workspace folder *</span>
+					if isEdit {
+						<input class="q-input mono-sub" type="text" name="remoteWorkspace" value={ editing.RemoteWorkspace } placeholder="/home/ubuntu/repo" required/>
+					} else {
+						<input class="q-input mono-sub" type="text" name="remoteWorkspace" placeholder="/home/ubuntu/repo" required/>
+					}
+				</label>
+			</div>
+		</div>
+		<div class="kv-row">
+			<div><strong>Keep connection alive</strong><small>Send keepalive packets so long sessions stay attached.</small></div>
+			<input type="checkbox" name="keepAlive" value="true" checked?={ !isEdit || editing.KeepAlive }/>
+		</div>
+		<div class="kv-row">
+			<div><strong>Forward SSH agent</strong><small>Share local agent keys with commands run on the remote host.</small></div>
+			<input type="checkbox" name="forwardAgent" value="true" checked?={ isEdit && editing.ForwardAgent }/>
+		</div>
+		if isEdit {
+			<div class="card-actions-ref">
+				<button class="btn-ref sm" type="button" hx-post="/actions/ssh/test" hx-vals={ fmt.Sprintf(`{"id":%q}`, editing.ID) } hx-swap="none">Test connection</button>
+				<span class="item-sub">Re-run handshake check against this profile.</span>
+			</div>
+		}
+	</form>
+	if isEdit {
+		@shared.DangerZone(
+			"Removing this profile disconnects any active session and closes remote terminals.",
+			"Delete profile",
+			"/actions/ssh/delete",
+			fmt.Sprintf(`{"id":%q}`, editing.ID),
+			fmt.Sprintf("Delete SSH host %q permanently?", editing.Name),
+		)
+	}
+}

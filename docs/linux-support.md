@@ -18,21 +18,15 @@ The published Linux release target is currently amd64. Linux CI should exercise 
 
 ## Desktop app on GNOME
 
-The Linux desktop app is a CGO/GLIBC Gio binary built for amd64. It supports
-GNOME on both Wayland and X11 sessions and requires the standard EGL/OpenGL,
-X11/XKB, and Wayland client libraries at runtime. See
-[`install.md`](install.md) for the Debian/Ubuntu runtime package list.
+The Linux desktop app is a CGO/GLIBC Wails v3.1 binary built for amd64 using
+GTK 3 and WebKitGTK 4.1 (`libgtk-3-dev`, `libwebkit2gtk-4.1-dev` at build time;
+see [`install.md`](install.md) for runtime packages).
 
-Linux desktop builds pass the Gio app ID `dev.protonman.desktop` at link time
-(`-X gioui.org/app.ID=dev.protonman.desktop`) so the Wayland app_id and X11
-WM_CLASS match the installed `dev.protonman.desktop` launcher. Release packages
-include `dev.protonman.desktop` and its scalable SVG icon. `install.sh
---desktop` installs them into `$XDG_DATA_HOME/applications` and
+Release packages include `dev.protonman.desktop` and its scalable SVG icon.
+`install.sh --desktop` installs them into `$XDG_DATA_HOME/applications` and
 `$XDG_DATA_HOME/icons/hicolor/scalable/apps` and refreshes the desktop/icon
 caches when the corresponding tools are available.
 
-System appearance follows GNOME's `org.gnome.desktop.interface color-scheme`
-setting through `gsettings`; explicit Catppuccin themes remain available in
-the app settings. For a local developer install from source, use
-`make install-desktop` (it installs the same launcher, runtime, entry, and icon
-on Linux).
+System appearance follows OS light/dark preference when `System Default` is
+selected; explicit Catppuccin themes remain available in the app settings. For a
+local developer install from source, use `make install-desktop`.

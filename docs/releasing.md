@@ -44,7 +44,7 @@ only pushes an already-created local tag to `origin`.
 
 - validates the version tag
 - runs `make lint`, `make test`, the offline installer integration tests, and `make test-desktop` plus `make test-architecture-desktop` on macOS
-- builds CLI/TUI releases and Gio desktop bundles for Linux amd64 and macOS arm64
+- builds CLI/TUI releases and Wails desktop bundles for Linux amd64 and macOS arm64
 - injects the exact Git tag into every binary
 - smoke-tests CLI and desktop binaries with `--version` before packaging
 - packages `protonman_<version>_<os>_<arch>` CLI/TUI archives and `protonman-desktop_<version>_<os>_<arch>` desktop bundles (Linux bundles include the `dev.protonman.desktop` launcher and SVG icon)
@@ -70,14 +70,15 @@ install.sh
 ```
 
 The CLI/TUI archive contains `protonman`. The desktop tar archive contains
-`protonman-desktop-gio`, `run.sh`, and the bundled `libexec/protonman` runtime;
+`protonman-desktop` and the bundled `libexec/protonman` runtime;
 Linux archives also contain `dev.protonman.desktop` and
 `dev.protonman.desktop.svg` for GNOME/XDG integration.
-`run.sh` uses `PROTONMAN_BINARY` when set and otherwise defaults to that bundled
-runtime, so Desktop and its ACP server always come from the same release tag.
+The desktop executable uses `PROTONMAN_BINARY` when set and otherwise resolves
+the sibling `libexec/protonman` runtime automatically, so Desktop and its ACP
+server always come from the same release tag.
 
 The macOS DMG contains `Protonman.app` (with the desktop executable at
-`Contents/MacOS/protonman-desktop-gio` and the bundled runtime at
+`Contents/MacOS/protonman-desktop` and the bundled runtime at
 `Contents/MacOS/libexec/protonman`) plus an `Applications` symlink. The build
 script ad-hoc signs the nested binaries and bundle, and verifies the signature,
 DMG checksum, mount, app shortcut, and both embedded versions before the asset

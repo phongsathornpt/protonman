@@ -1,0 +1,101 @@
+package workspace
+
+import (
+	"fmt"
+
+	"github.com/phongsathornpt/protonman/internal/adapter/in/desktop/wails/views/model"
+	"github.com/phongsathornpt/protonman/internal/adapter/in/desktop/wails/views/shared"
+)
+
+templ Topbar(vm model.ViewModel) {
+	<div class="tb-left-group">
+		if vm.SidebarCollapsed {
+			<button
+				class="chrome-btn"
+				type="button"
+				title="Show sidebar (⌘B)"
+				aria-label="Show sidebar"
+				hx-post="/actions/sidebar/toggle"
+				hx-swap="none"
+			>
+				@shared.Icon("i-sidebar", "ic ic-sm")
+			</button>
+		}
+		if vm.View == "home" {
+			<div class="tb-title-stack">
+				<div class="tb-title">@shared.Icon("i-home", "ic ic-xs") <b>Home</b></div>
+				<div class="tb-sub">{ vm.Host.Name + " · overview" }</div>
+			</div>
+		} else {
+			<div class="tb-title-stack">
+				<div class="tb-title">
+					if vm.ActiveSession != nil {
+						<b>{ vm.ActiveSession.Title }</b>
+					} else {
+						<b>New Conversation</b>
+					}
+				</div>
+				<div class="tb-sub">
+					<button class="crumb-link" type="button" hx-get="/views/home" hx-swap="none">Home</button>
+					<span>/</span>
+					<span>{ vm.Host.Name }</span>
+					if vm.ActiveProj != nil {
+						<span>/</span>
+						<span>{ vm.ActiveProj.Path }</span>
+					}
+				</div>
+			</div>
+		}
+	</div>
+	<div class="topbar-right">
+		<span class="status-pill">
+			<span class={ "dot", model.DotClass(vm.Host.State) }></span>
+			<span>
+				if vm.Host.State == "online" {
+					Connected
+				} else {
+					{ vm.Host.State }
+				}
+			</span>
+		</span>
+		<button
+			class="chrome-btn"
+			type="button"
+			title="Settings"
+			aria-label="Settings"
+			hx-get="/modals/settings/general"
+			hx-swap="none"
+		>
+			@shared.Icon("i-sliders", "ic ic-sm")
+		</button>
+		<button
+			id="btnRightBarToggle"
+			class={ "chrome-btn", templ.KV("active", vm.RightBarOpen) }
+			type="button"
+			title="Toggle inspector panel"
+			aria-label="Toggle inspector panel"
+			aria-expanded={ shared.BoolStr(vm.RightBarOpen) }
+			hx-post="/actions/rightbar/toggle"
+			hx-swap="none"
+		>
+			@shared.Icon("i-panel-right", "ic ic-sm")
+		</button>
+	</div>
+}
+
+templ GoalStrip(vm model.ViewModel) {
+	if vm.View == "session" && vm.Inspector.Goal != "" {
+		<div class="goal-strip">
+			@shared.Icon("i-spark", "ic ic-xs goal-ic")
+			<span class="goal-text">{ "Goal: " + vm.Inspector.Goal }</span>
+			if vm.Inspector.TodoCount > 0 {
+				<div class="goal-progress">
+					<div class="goal-track">
+						<div class="goal-fill" style={ fmt.Sprintf("width:%d%%;", (vm.Inspector.TodoDone*100)/max(1, vm.Inspector.TodoCount)) }></div>
+					</div>
+					<span class="goal-count">{ fmt.Sprintf("%d/%d", vm.Inspector.TodoDone, vm.Inspector.TodoCount) }</span>
+				</div>
+			}
+		</div>
+	}
+}

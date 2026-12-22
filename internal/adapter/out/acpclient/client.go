@@ -611,6 +611,10 @@ func (c *Client) requestLoop() {
 			return
 		case incoming := <-c.requests:
 			if c.ctx.Err() != nil {
+				if incoming.cancel != nil {
+					incoming.cancel.Cancel()
+					c.unregisterIncomingCancel(incoming.cancel)
+				}
 				return
 			}
 			if incoming.errorCode != 0 {
@@ -775,6 +779,13 @@ func (c *Client) shutdown(cause error) {
 		// generic ErrClosed win the race and mask the child's diagnostics.
 		for _, ch := range pending {
 			ch <- response{err: cause}
+		}
+		c.incomingMu.Lock()
+		incomingCancels := c.incomingCancels
+		c.incomingCancels = nil
+		c.incomingMu.Unlock()
+		for _, token := range incomingCancels {
+			token.Cancel()
 		}
 		if c.closed != nil {
 			close(c.closed)
