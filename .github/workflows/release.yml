@@ -50,6 +50,8 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      - name: Install Templ CLI
+        run: go install github.com/a-h/templ/cmd/templ@v0.3.1070
       - name: Test Desktop
         run: make test-desktop
       - name: Architecture (desktop packages visible)
