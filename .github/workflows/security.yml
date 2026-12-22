@@ -38,6 +38,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             gcc pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev
+      - name: Install Templ CLI
+        run: go install github.com/a-h/templ/cmd/templ@v0.3.1070
+      - name: Generate Templ views
+        run: make templ-generate
       - name: govulncheck (desktop_wails build tag)
         env:
           CGO_ENABLED: "1"

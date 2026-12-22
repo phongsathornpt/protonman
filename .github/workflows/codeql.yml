@@ -39,6 +39,10 @@ jobs:
         with:
           languages: go
           build-mode: manual
+      - name: Install Templ CLI
+        run: go install github.com/a-h/templ/cmd/templ@v0.3.1070
+      - name: Generate Templ views
+        run: make templ-generate
       - name: Build default and desktop targets
         run: |
           go build ./...

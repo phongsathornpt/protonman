@@ -56,6 +56,8 @@ jobs:
         run: make lint
       - name: Install Templ CLI
         run: go install github.com/a-h/templ/cmd/templ@v0.3.1070
+      - name: Generate Templ views
+        run: make templ-generate
       - name: Vet Desktop
         run: go vet -tags desktop_wails ./...
       - name: Test

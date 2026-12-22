@@ -151,6 +151,9 @@ jobs:
       - name: Install Templ CLI
         shell: bash
         run: go install github.com/a-h/templ/cmd/templ@v0.3.1070
+      - name: Generate Templ views
+        shell: bash
+        run: make templ-generate
       - name: Build desktop artifact
         shell: bash
         env:
