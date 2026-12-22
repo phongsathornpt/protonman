@@ -1,0 +1,288 @@
+//go:build desktop_wails
+
+package wailsdesktop
+
+import (
+	"net/http"
+	"strings"
+
+	"github.com/phongsathornpt/protonman/internal/adapter/in/desktop/controller"
+	"github.com/phongsathornpt/protonman/internal/adapter/in/desktop/wails/views"
+	desktopstate "github.com/phongsathornpt/protonman/internal/feature/desktop"
+)
+
+func registerSessionRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiState) {
+	mux.HandleFunc("POST /actions/session/pin", func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		agentID := strings.TrimSpace(r.FormValue("agentId"))
+		sessID := strings.TrimSpace(r.FormValue("sessionId"))
+		if sessID != "" {
+			ctrl.TogglePinSession(sessID, agentID)
+		}
+		ui.mu.Lock()
+		ui.closePopoversLocked()
+		ui.mu.Unlock()
+		renderComponent(w, r, http.StatusOK, views.PartialResponse(ui.buildViewModel(ctrl), false))
+	})
+
+	mux.HandleFunc("POST /actions/session/menu", func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		sessID := strings.TrimSpace(r.FormValue("sessionId"))
+		ui.mu.Lock()
+		if ui.sessionMenuID == sessID {
+			ui.closePopoversLocked()
+		} else {
+			ui.closePopoversLocked()
+			ui.sessionMenuID = sessID
+		}
+		ui.mu.Unlock()
+		renderComponent(w, r, http.StatusOK, views.PartialResponse(ui.buildViewModel(ctrl), false))
+	})
+
+	mux.HandleFunc("POST /actions/session/rename-start", func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		sessID := strings.TrimSpace(r.FormValue("sessionId"))
+		ui.mu.Lock()
+		ui.closePopoversLocked()
+		ui.renamingSessionID = sessID
+		ui.mu.Unlock()
+		renderComponent(w, r, http.StatusOK, views.PartialResponse(ui.buildViewModel(ctrl), false))
+	})
+
+	mux.HandleFunc("POST /actions/session/rename-cancel", func(w http.ResponseWriter, r *http.Request) {
+		ui.mu.Lock()
+		ui.renamingSessionID = ""
+		ui.mu.Unlock()
+		renderComponent(w, r, http.StatusOK, views.PartialResponse(ui.buildViewModel(ctrl), false))
+	})
+
+	mux.HandleFunc("POST /actions/session/rename", func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		agentID := strings.TrimSpace(r.FormValue("agentId"))
+		sessID := strings.TrimSpace(r.FormValue("sessionId"))
+		title := strings.TrimSpace(r.FormValue("title"))
+		if sessID != "" && title != "" {
+			ctrl.RenameSession(sessID, title, agentID)
+		}
+		ui.mu.Lock()
+		ui.renamingSessionID = ""
+		ui.closePopoversLocked()
+		ui.mu.Unlock()
+		renderComponent(w, r, http.StatusOK, views.PartialResponse(ui.buildViewModel(ctrl), false))
+	})
+
+	mux.HandleFunc("POST /actions/session/delete", func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		agentID := strings.TrimSpace(r.FormValue("agentId"))
+		sessID := strings.TrimSpace(r.FormValue("sessionId"))
+		confirmed := r.FormValue("confirm") == "true"
+		if sessID == "" {
+			ui.mu.Lock()
+			ui.closePopoversLocked()
+			ui.mu.Unlock()
+			renderComponent(w, r, http.StatusOK, views.PartialResponse(ui.buildViewModel(ctrl), false))
+			return
+		}
+		if !confirmed {
+			ui.mu.Lock()
+			ui.sessionMenuID = sessID
+			ui.confirmDeleteID = sessID
+			ui.mu.Unlock()
+			renderComponent(w, r, http.StatusOK, views.PartialResponse(ui.buildViewModel(ctrl), false))
+			return
+		}
+		snap := ctrl.Snapshot()
+		deletingActive := snap.State.ActiveSessionID == sessID
+		ctrl.DeleteSessionAsync(sessID, agentID)
+		ui.mu.Lock()
+		ui.closePopoversLocked()
+		if ui.renamingSessionID == sessID {
+			ui.renamingSessionID = ""
+		}
+		if deletingActive {
+			ui.view = "home"
+		}
+		ui.mu.Unlock()
+		renderComponent(w, r, http.StatusOK, views.PartialResponse(ui.buildViewModel(ctrl), deletingActive))
+	})
+
+	mux.HandleFunc("POST /actions/session/select", func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		hostID := strings.TrimSpace(r.FormValue("hostId"))
+		projID := strings.TrimSpace(r.FormValue("projectId"))
+		sessID := strings.TrimSpace(r.FormValue("sessionId"))
+		ui.mu.Lock()
+		if hostID != "" {
+			ui.hostID = hostID
+		}
+		if projID != "" {
+			ui.expandedProjID = projID
+			ui.projectCollapsed = false
+		}
+		ui.view = "session"
+		ui.closePopoversLocked()
+		ui.searchOpen = false
+		ui.query = ""
+		ui.timelineLimit = defaultTimelinePageSize
+		ui.mu.Unlock()
+		ctrl.SelectSessionForAgent(hostID, sessID)
+		renderComponent(w, r, http.StatusOK, views.PartialResponse(ui.buildViewModel(ctrl), true))
+	})
+
+	mux.HandleFunc("POST /actions/session/new", func(w http.ResponseWriter, r *http.Request) {
+		ui.mu.Lock()
+		ui.view = "session"
+		ui.closePopoversLocked()
+		ui.timelineLimit = defaultTimelinePageSize
+		ui.mu.Unlock()
+		ctrl.NewSession()
+		renderComponent(w, r, http.StatusOK, views.PartialResponse(ui.buildViewModel(ctrl), true))
+	})
+
+	mux.HandleFunc("POST /actions/prompt/send", func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		text := strings.TrimSpace(r.FormValue("prompt"))
+		atts := ui.takeDraftAttachments()
+		if text != "" || len(atts) > 0 {
+			paths := make([]string, 0, len(atts))
+			for _, a := range atts {
+				if p := strings.TrimSpace(a.Path); p != "" {
+					paths = append(paths, p)
+				}
+			}
+			ctrl.SendExpandedPrompt(controller.ExpandedPrompt{
+				DisplayText: text,
+				TurnPrompt:  text,
+				ImagePaths:  paths,
+				Attachments: atts,
+			})
+		}
+		renderComponent(w, r, http.StatusOK, views.SyncResponse(ui.buildViewModel(ctrl)))
+	})
+
+	mux.HandleFunc("POST /actions/prompt/cancel", func(w http.ResponseWriter, r *http.Request) {
+		ctrl.CancelPrompt()
+		renderComponent(w, r, http.StatusOK, views.SyncResponse(ui.buildViewModel(ctrl)))
+	})
+
+	mux.HandleFunc("POST /actions/permission", func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		reqID := strings.TrimSpace(r.FormValue("requestId"))
+		optID := strings.TrimSpace(r.FormValue("optionId"))
+		if reqID != "" && optID != "" {
+			ctrl.ResolvePermission(reqID, optID)
+		}
+		renderComponent(w, r, http.StatusOK, views.SyncResponse(ui.buildViewModel(ctrl)))
+	})
+
+	mux.HandleFunc("POST /actions/question", func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		reqID := strings.TrimSpace(r.FormValue("requestId"))
+		status := strings.ToLower(strings.TrimSpace(r.FormValue("status")))
+		nav := strings.ToLower(strings.TrimSpace(r.FormValue("nav")))
+		if reqID != "" {
+			if status == "declined" {
+				ui.mu.Lock()
+				delete(ui.questionDrafts, reqID)
+				ui.mu.Unlock()
+				ctrl.ResolveQuestion(reqID, desktopstate.QuestionResponse{Status: "declined"})
+			} else if nav == "prev" {
+				ui.mu.Lock()
+				if ui.questionDrafts != nil {
+					draft := ui.questionDrafts[reqID]
+					if draft.step > 0 {
+						draft.step--
+						ui.questionDrafts[reqID] = draft
+					}
+				}
+				ui.mu.Unlock()
+			} else if answer := strings.TrimSpace(r.FormValue("answer")); answer != "" {
+				snap := ctrl.Snapshot()
+				var matched *desktopstate.QuestionRequest
+				for i := range snap.State.QuestionInbox {
+					if snap.State.QuestionInbox[i].RequestID == reqID {
+						matched = &snap.State.QuestionInbox[i]
+						break
+					}
+				}
+				if matched == nil || len(matched.Questions) <= 1 {
+					ui.mu.Lock()
+					delete(ui.questionDrafts, reqID)
+					ui.mu.Unlock()
+					ctrl.ResolveQuestion(reqID, desktopstate.QuestionResponse{Status: "answered", Answer: answer})
+				} else {
+					total := len(matched.Questions)
+					ui.mu.Lock()
+					if ui.questionDrafts == nil {
+						ui.questionDrafts = make(map[string]questionDraftState)
+					}
+					draft := ui.questionDrafts[reqID]
+					if len(draft.answers) < total {
+						grown := make([]string, total)
+						copy(grown, draft.answers)
+						draft.answers = grown
+					}
+					step := min(max(0, draft.step), total-1)
+					draft.answers[step] = answer
+					if step+1 < total {
+						draft.step = step + 1
+						ui.questionDrafts[reqID] = draft
+						ui.mu.Unlock()
+					} else {
+						answers := make([]desktopstate.QuestionAnswerItem, total)
+						for i := range total {
+							answers[i] = desktopstate.QuestionAnswerItem{
+								Question: matched.Questions[i].Question,
+								Answer:   draft.answers[i],
+							}
+						}
+						delete(ui.questionDrafts, reqID)
+						ui.mu.Unlock()
+						ctrl.ResolveQuestion(reqID, desktopstate.QuestionResponse{
+							Status:  "answered",
+							Answer:  answers[0].Answer,
+							Answers: answers,
+						})
+					}
+				}
+			}
+		}
+		renderComponent(w, r, http.StatusOK, views.SyncResponse(ui.buildViewModel(ctrl)))
+	})
+
+	mux.HandleFunc("POST /actions/runtime/model", func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		raw := strings.TrimSpace(r.FormValue("model"))
+		if raw != "" {
+			provider, modelName, found := strings.Cut(raw, "|")
+			if !found {
+				provider, modelName = "", raw
+			}
+			ctrl.SetRuntimeModel(strings.TrimSpace(provider), strings.TrimSpace(modelName))
+		}
+		renderComponent(w, r, http.StatusOK, views.SyncResponse(ui.buildViewModel(ctrl)))
+	})
+
+	mux.HandleFunc("POST /actions/runtime/reasoning", func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		if val := strings.TrimSpace(r.FormValue("reasoning")); val != "" {
+			ctrl.SetRuntimeReasoning(val)
+		}
+		renderComponent(w, r, http.StatusOK, views.SyncResponse(ui.buildViewModel(ctrl)))
+	})
+
+	mux.HandleFunc("POST /actions/runtime/permission-mode", func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		if mode := strings.TrimSpace(r.FormValue("mode")); mode != "" {
+			ctrl.SetRuntimePermissionMode(mode)
+		}
+		renderComponent(w, r, http.StatusOK, views.SyncResponse(ui.buildViewModel(ctrl)))
+	})
+
+	mux.HandleFunc("POST /actions/timeline/more", func(w http.ResponseWriter, r *http.Request) {
+		ui.mu.Lock()
+		ui.timelineLimit = min(maxTimelinePageSize, ui.timelineLimit+defaultTimelinePageSize)
+		ui.mu.Unlock()
+		renderComponent(w, r, http.StatusOK, views.SyncResponse(ui.buildViewModel(ctrl)))
+	})
+}

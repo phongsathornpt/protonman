@@ -28,7 +28,7 @@ Usage:
 Options:
   --version VERSION  Install an exact release tag. Defaults to latest stable.
   --bin-dir PATH     Install directory. Defaults to $HOME/.local/bin.
-  --desktop          Install the Gio desktop app with its bundled Protonman runtime
+  --desktop          Install the desktop app with its bundled Protonman runtime
                      (also installs the GNOME/XDG application entry and icon on Linux).
   -h, --help         Show this help.
 
@@ -189,15 +189,13 @@ verify_desktop_archive_layout() {
 	archive=$1
 	entries=$(tar -tzf "$archive") || die "could not inspect desktop archive"
 	has_desktop=0
-	has_launcher=0
 	has_cli=0
 	has_entry=0
 	has_icon=0
 	while IFS= read -r entry; do
 		[ -n "$entry" ] || continue
 		case "$entry" in
-		protonman-desktop-gio) has_desktop=1 ;;
-		run.sh) has_launcher=1 ;;
+		protonman-desktop) has_desktop=1 ;;
 		libexec/protonman) has_cli=1 ;;
 		libexec | libexec/) ;;
 		dev.protonman.desktop) has_entry=1 ;;
@@ -208,10 +206,10 @@ verify_desktop_archive_layout() {
 $entries
 EOF
 	if [ "$INSTALL_OS" = "linux" ]; then
-		[ "$has_desktop$has_launcher$has_cli$has_entry$has_icon" = "11111" ] ||
+		[ "$has_desktop$has_cli$has_entry$has_icon" = "1111" ] ||
 			die "Linux desktop archive is missing its GNOME/XDG desktop entry or icon"
 	else
-		[ "$has_desktop$has_launcher$has_cli" = "111" ] || die "desktop archive layout is incomplete"
+		[ "$has_desktop$has_cli" = "11" ] || die "desktop archive layout is incomplete"
 	fi
 }
 
@@ -255,19 +253,15 @@ install_desktop_bundle() {
 	[ -w "$destination_dir" ] || die "install directory is not writable: $destination_dir (use --bin-dir)"
 	[ -w "$destination_dir/libexec" ] || die "desktop libexec directory is not writable: $destination_dir/libexec"
 
-	INSTALL_TMP="$destination_dir/.protonman-desktop-gio.install.$$"
+	INSTALL_TMP="$destination_dir/.protonman-desktop.install.$$"
 	INSTALL_TMP_CLI="$destination_dir/libexec/.protonman.install.$$"
-	INSTALL_TMP_LAUNCHER="$destination_dir/.protonman-desktop.install.$$"
-	stage_file "$source_dir/protonman-desktop-gio" "$INSTALL_TMP"
+	stage_file "$source_dir/protonman-desktop" "$INSTALL_TMP"
 	stage_file "$source_dir/libexec/protonman" "$INSTALL_TMP_CLI"
-	stage_file "$source_dir/run.sh" "$INSTALL_TMP_LAUNCHER"
 
-	mv -f "$INSTALL_TMP" "$destination_dir/protonman-desktop-gio" || die "could not install protonman-desktop-gio"
+	mv -f "$INSTALL_TMP" "$destination_dir/protonman-desktop" || die "could not install protonman-desktop"
 	INSTALL_TMP=""
 	mv -f "$INSTALL_TMP_CLI" "$destination_dir/libexec/protonman" || die "could not install bundled Protonman runtime"
 	INSTALL_TMP_CLI=""
-	mv -f "$INSTALL_TMP_LAUNCHER" "$destination_dir/protonman-desktop" || die "could not install protonman-desktop launcher"
-	INSTALL_TMP_LAUNCHER=""
 	RELEASE_JSON=""
 }
 
@@ -346,13 +340,11 @@ install_desktop_release() {
 	mkdir -p "$desktop_dir" || die "could not prepare desktop extraction directory"
 	tar -xzf "$archive_path" -C "$desktop_dir" || die "could not extract desktop bundle"
 
-	desktop_binary="$desktop_dir/protonman-desktop-gio"
+	desktop_binary="$desktop_dir/protonman-desktop"
 	bundled_cli="$desktop_dir/libexec/protonman"
-	launcher="$desktop_dir/run.sh"
-	[ -f "$desktop_binary" ] || die "desktop archive did not contain protonman-desktop-gio"
+	[ -f "$desktop_binary" ] || die "desktop archive did not contain protonman-desktop"
 	[ -f "$bundled_cli" ] || die "desktop archive did not contain libexec/protonman"
-	[ -f "$launcher" ] || die "desktop archive did not contain run.sh"
-	chmod 0755 "$desktop_binary" "$bundled_cli" "$launcher" || die "could not make desktop bundle executable"
+	chmod 0755 "$desktop_binary" "$bundled_cli" || die "could not make desktop bundle executable"
 
 	expected_desktop="Protonman Desktop $plain_version"
 	actual_desktop=$("$desktop_binary" --version 2>/dev/null) || die "downloaded desktop binary failed version verification"

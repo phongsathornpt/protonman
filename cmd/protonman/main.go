@@ -58,7 +58,7 @@ func configureACPMCP(ctx context.Context, cwd string, registry tool.Registry, co
 }
 
 func main() {
-	// Soft heap limit (see cmd/protonman-desktop-gio): bounds retained
+	// Soft heap limit (see cmd/protonman-desktop-wails): bounds retained
 	// startup/list churn memory in long-lived TUI and ACP-server modes.
 	// Explicit GOMEMLIMIT/GOGC environment values always win.
 	if os.Getenv("GOMEMLIMIT") == "" {

@@ -500,6 +500,7 @@ func (s *SSHConnections) Close() {
 		return
 	}
 	s.mu.Lock()
+	s.onChange = nil
 	clients := make([]SSHRemoteClient, 0, len(s.clients))
 	for id, client := range s.clients {
 		s.bumpConnectGenLocked(id)

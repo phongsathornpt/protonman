@@ -1,0 +1,35 @@
+# yaml-language-server: $schema=https://v3.wails.io/schemas/wails.v3.json
+version: 3
+project:
+  name: protonman-desktop
+  product_name: Protonman
+  identifier: dev.protonman.desktop
+  binary_name: protonman-desktop
+  package: ./cmd/protonman-desktop-wails
+  kind: gui
+  description: AI coding agent desktop client (Wails v3.1 + Templ + HTMX v4)
+  version_symbol: github.com/phongsathornpt/protonman/internal/base/buildinfo.version
+frontend:
+  disabled: true
+build:
+  output: bin
+  tags: [desktop_wails, production]
+  trim_path: true
+  strip: true
+dev:
+  tags: [desktop_wails]
+  watch:
+    - "cmd/protonman-desktop-wails/**/*.go"
+    - "internal/adapter/in/desktop/wails/**/*.go"
+    - "internal/adapter/in/desktop/wails/**/*.templ"
+    - "internal/adapter/in/desktop/wails/assets/*"
+    - "wails.yaml"
+darwin:
+  minimum_version: "12.0"
+  icon: packaging/macos/AppIcon.icns
+  info_plist: build/assets/Info.plist
+linux:
+  icon: packaging/linux/dev.protonman.desktop.svg
+  desktop_entry: packaging/linux/dev.protonman.desktop
+windows:
+  manifest: build/assets/wails.exe.manifest

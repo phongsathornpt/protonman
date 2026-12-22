@@ -112,7 +112,7 @@ make_desktop_release() {
 	arch=${4:-amd64}
 	package="$release_dir/package"
 	mkdir -p "$package/libexec"
-	cat > "$package/protonman-desktop-gio" <<SCRIPT
+	cat > "$package/protonman-desktop" <<SCRIPT
 #!/bin/sh
 if [ "\${1:-}" = "--version" ]; then
 	printf '%s\n' 'Protonman Desktop $version'
@@ -128,14 +128,7 @@ if [ "\${1:-}" = "--version" ]; then
 fi
 exit 0
 SCRIPT
-	cat > "$package/run.sh" <<'SCRIPT'
-#!/bin/sh
-set -eu
-root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-export PROTONMAN_BINARY="${PROTONMAN_BINARY:-$root/libexec/protonman}"
-exec "$root/protonman-desktop-gio" "$@"
-SCRIPT
-	chmod +x "$package/protonman-desktop-gio" "$package/libexec/protonman" "$package/run.sh"
+	chmod +x "$package/protonman-desktop" "$package/libexec/protonman"
 	archive="protonman-desktop_${version}_${os_name}_${arch}.tar.gz"
 	if [ "$os_name" = "linux" ]; then
 		cat > "$package/dev.protonman.desktop" <<'DESKTOP'
@@ -151,9 +144,9 @@ DESKTOP
 		cat > "$package/dev.protonman.desktop.svg" <<'SVG'
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16" rx="3" fill="#141420"/></svg>
 SVG
-		(cd "$package" && tar -czf "../$archive" protonman-desktop-gio libexec run.sh dev.protonman.desktop dev.protonman.desktop.svg)
+		(cd "$package" && tar -czf "../$archive" protonman-desktop libexec dev.protonman.desktop dev.protonman.desktop.svg)
 	else
-		(cd "$package" && tar -czf "../$archive" protonman-desktop-gio libexec run.sh)
+		(cd "$package" && tar -czf "../$archive" protonman-desktop libexec)
 	fi
 	(cd "$release_dir" && sha256_file "$archive" > checksums.txt)
 }
@@ -185,8 +178,7 @@ make_fake_tools "$case_dir/bin"
 make_desktop_release "$case_dir/release" 1.2.3
 mkdir -p "$case_dir/home"
 run_installer "$case_dir/bin" "$case_dir/release" "$case_dir/home" 	--desktop --version v1.2.3 --bin-dir "$case_dir/install" >/dev/null
-[ -x "$case_dir/install/protonman-desktop" ] || fail 'installed desktop launcher missing'
-[ -x "$case_dir/install/protonman-desktop-gio" ] || fail 'installed desktop binary missing'
+[ -x "$case_dir/install/protonman-desktop" ] || fail 'installed desktop binary missing'
 [ -x "$case_dir/install/libexec/protonman" ] || fail 'installed bundled runtime missing'
 [ "$("$case_dir/install/protonman-desktop" --version)" = 'Protonman Desktop 1.2.3' ] || fail 'installed desktop version mismatch'
 [ "$("$case_dir/install/libexec/protonman" --version)" = 'Protonman 1.2.3' ] || fail 'installed bundled runtime version mismatch'
@@ -218,7 +210,7 @@ mkdir -p "$case_dir"
 make_fake_tools "$case_dir/bin"
 make_desktop_release "$case_dir/release" 1.2.3
 printf 'extra\n' > "$case_dir/release/package/extra.txt"
-(cd "$case_dir/release/package" && tar -czf ../protonman-desktop_1.2.3_linux_amd64.tar.gz protonman-desktop-gio libexec run.sh dev.protonman.desktop dev.protonman.desktop.svg extra.txt)
+(cd "$case_dir/release/package" && tar -czf ../protonman-desktop_1.2.3_linux_amd64.tar.gz protonman-desktop libexec dev.protonman.desktop dev.protonman.desktop.svg extra.txt)
 (cd "$case_dir/release" && sha256_file protonman-desktop_1.2.3_linux_amd64.tar.gz > checksums.txt)
 mkdir -p "$case_dir/home"
 if run_installer "$case_dir/bin" "$case_dir/release" "$case_dir/home" 	--desktop --version v1.2.3 --bin-dir "$case_dir/install" >/dev/null 2>&1; then

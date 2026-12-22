@@ -50,6 +50,8 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      - name: Install Templ CLI
+        run: go install github.com/a-h/templ/cmd/templ@v0.3.1070
       - name: Test Desktop
         run: make test-desktop
       - name: Architecture (desktop packages visible)
@@ -147,13 +149,13 @@ jobs:
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            gcc pkg-config libffi-dev \
-            libegl1-mesa-dev libgl1-mesa-dev libgles2-mesa-dev \
-            libvulkan-dev libwayland-dev \
-            libx11-dev libx11-xcb-dev \
-            libxkbcommon-dev libxkbcommon-x11-dev \
-            libxcursor-dev libxrandr-dev libxinerama-dev libxi-dev libxxf86vm-dev \
-            wayland-protocols xorg-dev
+            gcc pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev
+      - name: Install Templ CLI
+        shell: bash
+        run: go install github.com/a-h/templ/cmd/templ@v0.3.1070
+      - name: Generate Templ views
+        shell: bash
+        run: make templ-generate
       - name: Build desktop artifact
         shell: bash
         env:
@@ -173,36 +175,31 @@ jobs:
             -o "dist/$package/libexec/protonman" \
             ./cmd/protonman
 
+          desktop_tags="desktop_wails,production"
+          if [[ "$GOOS" == "linux" ]]; then
+            desktop_tags="desktop_wails,production,gtk3"
+          fi
           CGO_ENABLED=1 GOOS="$GOOS" GOARCH="$GOARCH" go build \
-            -tags desktop \
+            -tags "$desktop_tags" \
             -trimpath \
-            -ldflags "-s -w -X github.com/phongsathornpt/protonman/internal/base/buildinfo.version=$version -X gioui.org/app.ID=dev.protonman.desktop" \
-            -o "dist/$package/protonman-desktop-gio" \
-            ./cmd/protonman-desktop-gio
-
-          cat > "dist/$package/run.sh" <<'RUNNER'
-          #!/bin/sh
-          set -eu
-          root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-          export PROTONMAN_BINARY="${PROTONMAN_BINARY:-$root/libexec/protonman}"
-          exec "$root/protonman-desktop-gio" "$@"
-          RUNNER
-          chmod +x "dist/$package/run.sh"
+            -ldflags "-s -w -X github.com/phongsathornpt/protonman/internal/base/buildinfo.version=$version" \
+            -o "dist/$package/protonman-desktop" \
+            ./cmd/protonman-desktop-wails
 
           test "$("dist/$package/libexec/protonman" --version)" = "Protonman $plain_version"
-          test "$("dist/$package/protonman-desktop-gio" --version)" = "Protonman Desktop $plain_version"
+          test "$("dist/$package/protonman-desktop" --version)" = "Protonman Desktop $plain_version"
           if [[ "$GOOS" == "linux" ]]; then
             cp packaging/linux/dev.protonman.desktop "dist/$package/"
             cp packaging/linux/dev.protonman.desktop.svg "dist/$package/"
             (cd "dist/$package" && tar -czf "../${package}.tar.gz" \
-              protonman-desktop-gio libexec run.sh \
+              protonman-desktop libexec \
               dev.protonman.desktop dev.protonman.desktop.svg)
           else
-            (cd "dist/$package" && tar -czf "../${package}.tar.gz" protonman-desktop-gio libexec run.sh)
+            (cd "dist/$package" && tar -czf "../${package}.tar.gz" protonman-desktop libexec)
             BUILD_NUMBER="$(git rev-list --count HEAD)" \
               scripts/package_macos_dmg.sh \
               "$plain_version" \
-              "dist/$package/protonman-desktop-gio" \
+              "dist/$package/protonman-desktop" \
               "dist/$package/libexec/protonman" \
               "dist/${package}.dmg"
           fi
@@ -475,6 +472,6 @@ jobs:
           trap 'hdiutil detach "$work/mount" >/dev/null 2>&1 || true' EXIT
           test -d "$work/mount/Protonman.app"
           test -L "$work/mount/Applications"
-          test "$("$work/mount/Protonman.app/Contents/MacOS/protonman-desktop-gio" --version)" = "Protonman Desktop $plain_version"
+          test "$("$work/mount/Protonman.app/Contents/MacOS/protonman-desktop" --version)" = "Protonman Desktop $plain_version"
           test "$("$work/mount/Protonman.app/Contents/MacOS/libexec/protonman" --version)" = "Protonman $plain_version"
           hdiutil detach "$work/mount" >/dev/null

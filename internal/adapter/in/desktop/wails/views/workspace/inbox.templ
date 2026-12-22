@@ -1,0 +1,146 @@
+package workspace
+
+import (
+	"fmt"
+
+	"github.com/phongsathornpt/protonman/internal/adapter/in/desktop/wails/views/model"
+	"github.com/phongsathornpt/protonman/internal/adapter/in/desktop/wails/views/shared"
+)
+
+templ InboxCards(vm model.ViewModel) {
+	if len(vm.Permissions) > 0 || len(vm.Questions) > 0 {
+		<div class="dock-cards">
+			for _, perm := range vm.Permissions {
+				<article class="perm-card-ref" id={ "perm-" + perm.RequestID } role="region" aria-label="Permission request">
+					<div class="perm-ref-head">
+						<span class="perm-badge">@shared.Icon("i-bolt", "ic ic-sm")</span>
+						<div class="perm-ref-titles">
+							<div class="perm-ref-label">Permission required</div>
+							<div class="perm-ref-title">{ perm.Title }</div>
+						</div>
+						if perm.Risk != "" {
+							<span class={ "risk-pill", "risk-" + perm.Risk }>{ perm.Risk }</span>
+						}
+					</div>
+					if perm.Detail != "" {
+						<p class="perm-detail">{ perm.Detail }</p>
+					}
+					if perm.Command != "" {
+						<div class="perm-cmd-box">
+							<pre class="perm-cmd-text">{ perm.Command }</pre>
+							<button class="mini-msg-btn" type="button" data-copy-text={ perm.Command } aria-label="Copy command">
+								@shared.Icon("i-copy", "ic ic-xs")
+							</button>
+						</div>
+					}
+					if perm.RawJSON != "" {
+						<details class="perm-raw">
+							<summary>@shared.Icon("i-chev-right", "ic ic-xs") Show raw parameters (JSON)</summary>
+							<pre class="perm-raw-pre">{ perm.RawJSON }</pre>
+						</details>
+					}
+					if len(perm.Options) > 0 {
+						<div class="perm-ref-actions">
+							for _, opt := range perm.Options {
+								<button
+									class={ "perm-btn", templ.KV("allow-once", opt.Kind == "allow_once"), templ.KV("deny", opt.Kind == "reject_once" || opt.Kind == "reject_always") }
+									type="button"
+									data-perm-action={ func() string { if opt.Kind == "allow_once" { return "allow" }; if opt.Kind == "reject_once" || opt.Kind == "reject_always" { return "deny" }; return "" }() }
+									hx-post="/actions/permission"
+									hx-vals={ fmt.Sprintf(`{"requestId":%q,"optionId":%q}`, perm.RequestID, opt.ID) }
+									hx-swap="none"
+								>
+									<span>{ opt.Name }</span>
+									if opt.Kind == "reject_once" || opt.Kind == "reject_always" {
+										<kbd class="kbd-hint">Esc</kbd>
+									} else if opt.Kind == "allow_once" {
+										<kbd class="kbd-hint primary-kbd">Enter</kbd>
+									}
+								</button>
+							}
+						</div>
+					}
+				</article>
+			}
+			for _, q := range vm.Questions {
+				<article class="q-card-ref" id={ "q-" + q.RequestID } role="region" aria-label="Question request">
+					<div class="q-ref-head">
+						<span class="q-ref-ic">@shared.Icon("i-help", "ic ic-sm")</span>
+						<span class="q-ref-title">{ q.Question }</span>
+						<button
+							class="mini-icon"
+							type="button"
+							aria-label="Skip question"
+							hx-post="/actions/question"
+							hx-vals={ fmt.Sprintf(`{"requestId":%q,"status":"declined"}`, q.RequestID) }
+							hx-swap="none"
+						>
+							@shared.Icon("i-close", "ic ic-xs")
+						</button>
+					</div>
+					<div class="q-ref-list">
+						for idx, opt := range q.Options {
+							<button
+								class={ "q-num-row", templ.KV("recommended", q.IsRecommended(opt, idx)) }
+								type="button"
+								hx-post="/actions/question"
+								hx-vals={ fmt.Sprintf(`{"requestId":%q,"status":"answered","answer":%q}`, q.RequestID, opt) }
+								hx-swap="none"
+							>
+								<span class={ "q-num", templ.KV("primary", q.IsRecommended(opt, idx)) }>{ fmt.Sprintf("%d", idx+1) }</span>
+								<span class="q-opt-text">{ opt }</span>
+							</button>
+						}
+						<form class="q-num-row q-other-row" hx-post="/actions/question" hx-swap="none">
+							<input type="hidden" name="requestId" value={ q.RequestID }/>
+							<input type="hidden" name="status" value="answered"/>
+							<span class="q-num">{ fmt.Sprintf("%d", len(q.Options)+1) }</span>
+							<input class="q-other-input" type="text" name="answer" placeholder="Other (write your answer)" aria-label="Answer"/>
+							<button class="q-submit-pill" type="submit">
+								if q.StepIndex+1 >= q.TotalCount {
+									Submit
+								} else {
+									Next
+								}
+							</button>
+						</form>
+					</div>
+					<div class="q-ref-foot">
+						<div class="q-segs">
+							if q.TotalCount > 1 {
+								for sIdx := range q.TotalCount {
+									<span class={ "q-seg", templ.KV("active", sIdx <= q.StepIndex) }></span>
+								}
+								<span class="q-progress-label">{ fmt.Sprintf("Question %d of %d", q.StepIndex+1, q.TotalCount) }</span>
+							} else {
+								<span class="q-seg active"></span>
+							}
+						</div>
+						<div class="q-foot-actions">
+							if q.StepIndex > 0 {
+								<button
+									class="q-skip-btn"
+									type="button"
+									hx-post="/actions/question"
+									hx-vals={ fmt.Sprintf(`{"requestId":%q,"nav":"prev"}`, q.RequestID) }
+									hx-swap="none"
+								>
+									Back
+								</button>
+							}
+							<button
+								class="q-skip-btn"
+								type="button"
+								hx-post="/actions/question"
+								hx-vals={ fmt.Sprintf(`{"requestId":%q,"status":"declined"}`, q.RequestID) }
+								hx-swap="none"
+							>
+								Skip
+							</button>
+						</div>
+					</div>
+				</article>
+			}
+		</div>
+	}
+}

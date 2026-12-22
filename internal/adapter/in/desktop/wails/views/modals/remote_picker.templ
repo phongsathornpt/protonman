@@ -1,0 +1,81 @@
+package modals
+
+import (
+	"fmt"
+	"net/url"
+
+	"github.com/phongsathornpt/protonman/internal/adapter/in/desktop/wails/views/model"
+	"github.com/phongsathornpt/protonman/internal/adapter/in/desktop/wails/views/shared"
+)
+
+templ RemotePickerModal(picker *model.RemotePickerView) {
+	<div class="modal-scrim" role="dialog" aria-modal="true" aria-label="Remote folder picker">
+		<button id="modalBackdrop" class="modal-backdrop" type="button" aria-label="Close remote folder picker" hx-post="/modals/close" hx-swap="none"></button>
+		<div class="modal-card modal-picker-ref">
+			<header class="modal-head">
+				<h2>Remote Folder Picker</h2>
+				<button id="btnCloseModal" class="mini-icon" type="button" aria-label="Close remote folder picker" hx-post="/modals/close" hx-swap="none">
+					@shared.Icon("i-close", "ic ic-sm")
+				</button>
+			</header>
+			<div class="modal-body">
+				<div class="path-bar-ref">
+					@shared.Icon("i-folder", "ic ic-xs")
+					<span class="picker-path mono-sub">{ picker.Path }</span>
+					if picker.Parent != "" {
+						<button class="btn-ref sm" type="button" hx-get={ "/modals/remote-picker?agent=" + url.QueryEscape(picker.AgentID) + "&path=" + url.QueryEscape(picker.Parent) } hx-swap="none">Up</button>
+					}
+				</div>
+				if picker.Error != "" {
+					<div class="sb-notice err" role="alert">{ picker.Error }</div>
+				}
+				<div class="dir-list-ref">
+					for _, entry := range picker.Entries {
+						<div class="dir-row-ref">
+							<button
+								class="picker-dir-btn"
+								type="button"
+								hx-get={ "/modals/remote-picker?agent=" + url.QueryEscape(picker.AgentID) + "&path=" + url.QueryEscape(entry.Path) }
+								hx-swap="none"
+							>
+								@shared.Icon("i-folder", "ic ic-xs")
+								<span>{ entry.Name }</span>
+								if entry.IsGit {
+									<span class="chip-ref accent">git</span>
+								}
+							</button>
+							<button
+								class="btn-ref sm"
+								type="button"
+								hx-post="/actions/remote-project/add"
+								hx-vals={ fmt.Sprintf(`{"agentId":%q,"path":%q,"name":%q}`, picker.AgentID, entry.Path, entry.Name) }
+								hx-swap="none"
+							>
+								Add
+							</button>
+						</div>
+					}
+					if len(picker.Entries) == 0 && picker.Error == "" {
+						<p class="ref-desc" style="padding:12px">No subdirectories in this folder.</p>
+					}
+				</div>
+				if picker.Truncated {
+					<p class="ref-desc">Listing truncated to stay within memory limits.</p>
+				}
+			</div>
+			<footer class="modal-foot-ref">
+				<span class="hint-ref">{ picker.AgentID }</span>
+				<button class="btn-ref" type="button" hx-post="/modals/close" hx-swap="none">Cancel</button>
+				<button
+					class="btn-ref primary"
+					type="button"
+					hx-post="/actions/remote-project/add"
+					hx-vals={ fmt.Sprintf(`{"agentId":%q,"path":%q}`, picker.AgentID, picker.Path) }
+					hx-swap="none"
+				>
+					Add Project
+				</button>
+			</footer>
+		</div>
+	</div>
+}

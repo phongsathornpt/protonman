@@ -12,7 +12,7 @@ Protonman is a Go 1.27 autonomous coding agent with four inbound modes:
 - Bubble Tea interactive TUI
 - headless CLI for scripts and CI
 - ACP stdio server for editor/IDE integrations
-- Gio desktop GUI, which drives the CLI runtime over ACP (build with `-tags desktop`; see `docs/desktop.md`)
+- Wails v3.1 + Templ + HTMX v4 desktop GUI (`protonman-desktop`), which drives the CLI runtime over ACP (build with `-tags desktop_wails`; see `docs/desktop.md` and `wails.yaml`)
 
 The project prioritizes clean architecture, explicit capability boundaries,
 fail-closed security, bounded concurrency, structured tool contracts, and
@@ -40,14 +40,15 @@ When changing Protonman:
 
 ```text
 cmd/protonman/                     composition root and CLI mode selection
-cmd/protonman-desktop-gio/         Gio desktop composition root (`-tags desktop`)
+cmd/protonman-desktop-wails/       Wails v3.1 desktop composition root (`-tags desktop_wails`)
 internal/adapter/in/            inbound adapters
   acp/                          ACP JSON-RPC/stdin-stdout adapter
   headless/                     non-interactive CLI adapter
   tui/                          Bubble Tea presentation layer
-  desktop/gioui/                Gio desktop frontend (`-tags desktop`; drives the CLI over ACP)
+  desktop/controller/           framework-neutral ACP desktop controller
+  desktop/wails/                Wails v3.1 + Templ + HTMX v4 desktop frontend (`-tags desktop_wails`; drives the CLI over ACP)
 internal/adapter/out/           driven infrastructure adapters
-  acpclient/                    ACP client used by the Gio desktop frontend
+  acpclient/                    ACP client used by the desktop frontend
   config/                       layered JSON configuration loading and persistence
   memoryfs/                     file-backed memory repository
   model/                        provider discovery and SDK adaptation
@@ -66,7 +67,6 @@ internal/engine/                prompt, tool-call, and turn orchestration
 internal/feature/               agent, desktop, imageprep, memory, project, skill, and todo features
 internal/platform/              checkpoint, sandbox, and telemetry infrastructure
 pkg/                              reusable internal/first-party and external/vendored modules
-  gioui/                          vendored/patched Gio v0.10.3 module (see pkg/gioui/PATCHES.md)
   proton-sdk/                     provider-neutral model SDK
   proton-sdk/provider/            OpenAI-compatible and Anthropic protocol implementations
 test/architecture/              dependency and structure guards
@@ -124,7 +124,7 @@ Important application boundaries:
 
 Inbound adapters must not call config persistence, provider discovery, session
 filesystem stores, or coordinator methods directly. This rule covers the
-build-tag gated Gio desktop adapter as well (`test/architecture/desktop_contract_test.go`
+build-tag gated Wails desktop adapter as well (`test/architecture/desktop_wails_contract_test.go`
 enforces it).
 
 ### `pkg/*`
@@ -735,7 +735,7 @@ go test ./...
 # E2E only
 make test-e2e
 
-# Gio desktop frontend tests (build-tag gated)
+# Wails desktop frontend tests (build-tag gated)
 make test-desktop
 
 # Architecture guards with desktop packages visible
@@ -763,7 +763,7 @@ go test -race \
   ./internal/adapter/in/tui
 ```
 
-The Gio desktop implementation lives behind the `desktop` build tag. The
+The Wails desktop implementation lives behind the `desktop_wails` build tag. The
 package keeps a no-tag import stub so tooling can resolve the import, but the
 stub returns a build-tag error when launched. Any change to the desktop
 subsystem requires the tagged verifiers (`make test-desktop`,
@@ -789,54 +789,18 @@ the bug was observable. Examples:
 
 ### Desktop frontend verification
 
-`make test-desktop` and `make test-architecture-desktop` are the gate for the Gio
+`make test-desktop` and `make test-architecture-desktop` are the gate for the Wails
 frontend. Because that subsystem is build-tag gated, `make lint` and `make test`
 (untagged `go vet ./...` and `go test ./...`) do **not** cover it. Always run
-both tagged targets after touching `internal/adapter/in/desktop/**`.
+both tagged targets after touching `internal/adapter/in/desktop/**` (and run
+`make templ-generate` after editing `.templ` files).
 
 For editor-level diagnostics, note that `gopls check` does not accept a `-tags`
 flag; pass build flags through the environment:
 
 ```sh
-GOFLAGS=-tags=desktop gopls check -severity=error $(find internal/adapter/in/desktop -name '*.go')
+GOFLAGS=-tags=desktop_wails gopls check -severity=error $(find internal/adapter/in/desktop -name '*.go')
 ```
-
-Two known false positives, both unrelated to repository code:
-
-- A repo-wide `gopls check -tags desktop` reports
-  `error while importing gioui.org/app: build constraints exclude all Go files in
-  gioui.org/internal/vk [linux,amd64]`. That module is `//go:build linux || freebsd`
-  and gopls cannot resolve it from a macOS host. Scope the check to the desktop
-  subsystem, or rely on `go build`/`go vet`, which handle it correctly.
-- An empty result means nothing was loaded, so confirm coverage with a deliberate
-  injection before trusting a clean run.
-
-### Desktop frontend test-coverage debt
-
-The Gio frontend was split from one package into `gioui/` (composition root),
-`gioui/shell/`, `gioui/controller/`, and `gioui/component/*`. During that split,
-123 desktop tests went missing: 70 were dropped outright because they asserted on
-`shell` struct fields that an earlier in-flight refactor had already deleted
-(`settingsModalOpen`, `modelPopoverVisible`, `reasoningPopoverVisible`,
-`permissionModePopoverVisible`, `agentEditorVisible`, `composer`, `conversationList`,
-`inspectorOverride`, `providerFormVisible`, the MCP form widgets, and others), and
-the rest were relocated. Those fields now live behind component APIs
-(`settingsComponent.IsOpen()`, `runtimeComponent.Widgets()`,
-`settingsComponent.AgentWidgets()`, `conversationUI.Editor()`,
-`conversationUI.Timeline()`).
-
-Most of that coverage was relocated into `controller/`. Roughly twenty were
-restored by porting them to the component APIs (the desktop tree now holds 200
-tests, up from 185 at the start of the effort). The remainder — 60 tests covering
-the runtime popovers, agent editor widgets, inspector visibility, and the MCP and
-provider forms — is still unported. **Do not treat the current desktop test
-count as complete.**
-
-When restoring one of these, take the original from git history
-(`git show HEAD:internal/adapter/in/desktop/gioui/<file>_test.go`), retarget it
-to the component API, and mutation-verify the new assertion: break the
-production code, confirm the test fails, then revert. A relocated test that only
-compiles is not coverage.
 
 ## Change Placement Guide
 
@@ -853,7 +817,7 @@ When implementing a change, place it according to ownership:
 | permission execution pipeline | `internal/engine/toolcall` + `internal/core/permission` |
 | user/project JSON persistence | `internal/adapter/out/config`, exposed via `internal/app` |
 | terminal interaction/rendering | `internal/adapter/in/tui` |
-| desktop frontend/rendering | `internal/adapter/in/desktop/gioui` (`-tags desktop`) |
+| desktop frontend/rendering | `internal/adapter/in/desktop/wails` (`-tags desktop_wails`) |
 | desktop presentation state | `internal/feature/desktop` |
 | ACP client for the desktop frontend | `internal/adapter/out/acpclient` |
 | provider model discovery/adaptation | `internal/adapter/out/model` |
@@ -862,7 +826,7 @@ When implementing a change, place it according to ownership:
 | session persistence | `internal/adapter/out/sessionfs` |
 | memory persistence and use cases | `internal/adapter/out/memoryfs` + `internal/feature/memory`, exposed via `internal/app.Memories` |
 | reusable low-level defaults/helpers | `internal/base/*` only if truly dependency-free |
-| composition/wiring | `cmd/protonman` (desktop: `cmd/protonman-desktop-gio`) |
+| composition/wiring | `cmd/protonman` (desktop: `cmd/protonman-desktop-wails`) |
 
 ### Configuration invariants
 
@@ -962,8 +926,8 @@ Before declaring a task complete, verify the relevant subset of:
 
 For common investigations, begin here:
 
-- startup/wiring: `cmd/protonman/bootstrap.go` (desktop: `cmd/protonman-desktop-gio/main.go`)
-- architecture guardrails: `test/architecture/dependency_test.go` (desktop: `test/architecture/desktop_contract_test.go`)
+- startup/wiring: `cmd/protonman/bootstrap.go` (desktop: `cmd/protonman-desktop-wails/main.go`)
+- architecture guardrails: `test/architecture/dependency_test.go` (desktop: `test/architecture/desktop_wails_contract_test.go`)
 - tool contracts: `internal/core/tool/`
 - default tools: `internal/adapter/out/tool/builtin/registry.go`
 - tool execution: `internal/engine/toolcall/service.go`
@@ -974,7 +938,7 @@ For common investigations, begin here:
 - subagent publication: `internal/adapter/out/tool/agent/capability_registry.go`
 - configuration: `internal/adapter/out/config/`
 - TUI commands/state: `internal/adapter/in/tui/`
-- desktop frontend: `internal/adapter/in/desktop/gioui/`, `internal/feature/desktop/` (`-tags desktop`)
+- desktop frontend: `internal/adapter/in/desktop/wails/`, `internal/adapter/in/desktop/controller/`, `internal/feature/desktop/` (`-tags desktop_wails`)
 - sessions: `internal/core/session/`, `internal/adapter/out/sessionfs/`
 - memory: `internal/core/memory/`, `internal/feature/memory/`, `internal/adapter/out/memoryfs/`
 - tasks: `internal/feature/todo/`, `internal/adapter/out/tool/todo/`

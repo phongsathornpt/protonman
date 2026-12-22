@@ -1,0 +1,42 @@
+package modals
+
+import (
+	"fmt"
+	"net/url"
+
+	"github.com/phongsathornpt/protonman/internal/adapter/in/desktop/wails/views/model"
+	"github.com/phongsathornpt/protonman/internal/adapter/in/desktop/wails/views/shared"
+)
+
+templ ImageViewerModal(img *model.ImageViewerView) {
+	<div class="modal-scrim" role="dialog" aria-modal="true" aria-label="Image viewer">
+		<button id="modalBackdrop" class="modal-backdrop" type="button" aria-label="Close image viewer" hx-post="/modals/close" hx-swap="none"></button>
+		<div class="modal-card modal-image">
+			<header class="modal-head">
+				<h2>{ img.Name }</h2>
+				<div class="perm-actions">
+					<button class="btn-ref sm" type="button" aria-label="Zoom out" hx-post="/actions/image-viewer/transform" hx-vals='{"op":"zoom-out"}' hx-swap="none">-</button>
+					<span class="tl-status">{ fmt.Sprintf("%d%%", img.Zoom) }</span>
+					<button class="btn-ref sm" type="button" aria-label="Zoom in" hx-post="/actions/image-viewer/transform" hx-vals='{"op":"zoom-in"}' hx-swap="none">+</button>
+					<button class="btn-ref sm" type="button" hx-post="/actions/image-viewer/transform" hx-vals='{"op":"rotate"}' hx-swap="none">Rotate</button>
+					<button class="btn-ref sm" type="button" hx-post="/actions/image-viewer/transform" hx-vals='{"op":"reset"}' hx-swap="none">Fit</button>
+					<button id="btnCloseModal" class="mini-icon" type="button" aria-label="Close image viewer" hx-post="/modals/close" hx-swap="none">
+						@shared.Icon("i-close", "ic ic-sm")
+					</button>
+				</div>
+			</header>
+			<div class="image-stage">
+				<img
+					id="lightboxImage"
+					src={ "/assets/attachment?id=" + url.QueryEscape(img.ID) }
+					alt={ img.Name }
+					decoding="async"
+					style={ fmt.Sprintf("transform: scale(%.2f) rotate(%ddeg);", float64(img.Zoom)/100.0, img.Rotate) }
+				/>
+			</div>
+			<div class="image-meta">
+				<span>{ fmt.Sprintf("%dx%d · %s · %s", img.Width, img.Height, model.FormatBytes(img.SizeBytes), img.MIME) }</span>
+			</div>
+		</div>
+	</div>
+}

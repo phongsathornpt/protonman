@@ -1,12 +1,13 @@
 .DEFAULT_GOAL := tui
 
-.PHONY: tui desktop desktop-run desktop-gio desktop-gio-run run dev build size install install-desktop run-bin clean test test-architecture test-architecture-desktop test-desktop test-desktop-gio test-race test-e2e test-install bench bench-cpu bench-mem fmt vet lint deadcode tag tag-push help
+.PHONY: tui desktop desktop-run templ-generate desktop-wails-app run dev build size install install-desktop clean test test-architecture test-architecture-desktop test-desktop test-race test-e2e test-install bench bench-cpu bench-mem fmt vet lint deadcode tag tag-push help
 
 # Binary configuration
 BIN_DIR := bin
 BIN_NAME := protonman
 BINARY := $(BIN_DIR)/$(BIN_NAME)
-DESKTOP_GIO_BINARY := $(BIN_DIR)/protonman-desktop-gio
+DESKTOP_BINARY := $(BIN_DIR)/protonman-desktop
+DESKTOP_BUILD_TAGS ?= desktop_wails,production
 DESKTOP_DATA_HOME ?= $(or $(XDG_DATA_HOME),$(HOME)/.local/share)
 DESKTOP_APP_ID := dev.protonman.desktop
 INSTALL_DIR ?= $(HOME)/.local/bin
@@ -16,7 +17,6 @@ VERSION ?= $(shell git describe --tags --always --dirty --match 'v[0-9]*' 2>/dev
 VERSION_LDFLAGS := -X github.com/phongsathornpt/protonman/internal/base/buildinfo.version=$(VERSION)
 DEFAULT_LDFLAGS ?= -s -w
 BUILD_LDFLAGS := $(strip $(DEFAULT_LDFLAGS) $(LDFLAGS) $(VERSION_LDFLAGS))
-DESKTOP_LDFLAGS := $(strip $(BUILD_LDFLAGS) -X gioui.org/app.ID=$(DESKTOP_APP_ID))
 VERSION_KEY := $(subst /,_,$(VERSION))
 VERSION_STAMP := $(BIN_DIR)/.version-$(VERSION_KEY)
 GO_TMPDIR ?= $(HOME)/.cache/protonman/tmp
@@ -25,18 +25,27 @@ GO_ENV := GOTMPDIR="$(GO_TMPDIR)"
 ## tui: Run Protonman TUI from the cached binary (default)
 tui: run
 
-## desktop: Build the Gio desktop client
-desktop: $(DESKTOP_GIO_BINARY)
+## desktop: Build the Wails v3.1 desktop client (protonman-desktop)
+desktop: templ-generate $(DESKTOP_BINARY)
 
-## desktop-run: Build and run the Gio desktop client against the local CLI
-desktop-run: $(BINARY) $(DESKTOP_GIO_BINARY)
-	PROTONMAN_BINARY="$(abspath $(BINARY))" ./$(DESKTOP_GIO_BINARY)
+## desktop-run: Build and run the Wails v3.1 desktop client against the local CLI
+desktop-run: $(BINARY) desktop
+	PROTONMAN_BINARY="$(abspath $(BINARY))" ./$(DESKTOP_BINARY)
 
-## desktop-gio: Alias for the Gio desktop client
-desktop-gio: desktop
+## templ-generate: Generate Go code for Wails v3.1 Templ views
+templ-generate:
+	templ generate ./internal/adapter/in/desktop/wails/views/...
 
-## desktop-gio-run: Alias for the Gio desktop run target
-desktop-gio-run: desktop-run
+## desktop-wails-app: Package the Wails v3.1 desktop client as a macOS .app bundle
+desktop-wails-app: desktop build
+	@test "$$(uname -s)" = "Darwin" || { echo "desktop-wails-app is supported on macOS only"; exit 1; }
+	@rm -rf "$(BIN_DIR)/Protonman.app"
+	@mkdir -p "$(BIN_DIR)/Protonman.app/Contents/MacOS/libexec" "$(BIN_DIR)/Protonman.app/Contents/Resources"
+	@install -m 0755 "$(DESKTOP_BINARY)" "$(BIN_DIR)/Protonman.app/Contents/MacOS/protonman-desktop"
+	@install -m 0755 "$(BINARY)" "$(BIN_DIR)/Protonman.app/Contents/MacOS/libexec/protonman"
+	@install -m 0644 build/assets/Info.plist "$(BIN_DIR)/Protonman.app/Contents/Info.plist"
+	@install -m 0644 packaging/macos/AppIcon.icns "$(BIN_DIR)/Protonman.app/Contents/Resources/AppIcon.icns"
+	@printf 'packaged %s\n' "$(BIN_DIR)/Protonman.app"
 
 ## run: Build Protonman only when sources changed, then run it
 run: $(BINARY)
@@ -63,9 +72,9 @@ $(BINARY): $(GO_SOURCES) go.mod go.sum Makefile $(VERSION_STAMP)
 	@mkdir -p $(BIN_DIR) "$(GO_TMPDIR)"
 	$(GO_ENV) go build -trimpath -ldflags "$(BUILD_LDFLAGS)" -o $(BINARY) ./cmd/protonman
 
-$(DESKTOP_GIO_BINARY): $(GO_SOURCES) go.mod go.sum Makefile $(VERSION_STAMP)
+$(DESKTOP_BINARY): $(GO_SOURCES) go.mod go.sum Makefile $(VERSION_STAMP)
 	@mkdir -p $(BIN_DIR) "$(GO_TMPDIR)"
-	$(GO_ENV) go build -tags desktop -trimpath -ldflags "$(DESKTOP_LDFLAGS)" -o $(DESKTOP_GIO_BINARY) ./cmd/protonman-desktop-gio
+	$(GO_ENV) go build -tags "$(DESKTOP_BUILD_TAGS)" -trimpath -ldflags "$(BUILD_LDFLAGS)" -o $(DESKTOP_BINARY) ./cmd/protonman-desktop-wails
 
 ## install: Build from the current source tree and install into ~/.local/bin by default
 install: build
@@ -73,13 +82,11 @@ install: build
 	install -m 0755 "$(BINARY)" "$(INSTALL_BINARY)"
 	@printf 'installed %s (%s)\n' "$(INSTALL_BINARY)" "$$($(INSTALL_BINARY) --version)"
 
-## install-desktop: Build and install the Gio desktop app with its bundled runtime and launcher
+## install-desktop: Build and install the Wails v3.1 desktop app with its bundled runtime
 install-desktop: build desktop
 	@mkdir -p "$(INSTALL_DIR)/libexec"
 	install -m 0755 "$(BINARY)" "$(INSTALL_DIR)/libexec/protonman"
-	install -m 0755 "$(DESKTOP_GIO_BINARY)" "$(INSTALL_DIR)/protonman-desktop-gio"
-	@printf '%s\n' '#!/bin/sh' 'set -eu' 'root=$$(CDPATH= cd -- "$$(dirname -- "$$0")" && pwd)' 'export PROTONMAN_BINARY="$${PROTONMAN_BINARY:-$$root/libexec/protonman}"' 'exec "$$root/protonman-desktop-gio" "$$@"' > "$(INSTALL_DIR)/protonman-desktop"
-	@chmod 0755 "$(INSTALL_DIR)/protonman-desktop"
+	install -m 0755 "$(DESKTOP_BINARY)" "$(INSTALL_DIR)/protonman-desktop"
 ifeq ($(shell uname -s),Linux)
 	@mkdir -p "$(DESKTOP_DATA_HOME)/applications" "$(DESKTOP_DATA_HOME)/icons/hicolor/scalable/apps"
 	@exec_path="$(INSTALL_DIR)/protonman-desktop"; \
@@ -95,9 +102,6 @@ ifeq ($(shell uname -s),Linux)
 endif
 	@printf 'installed %s (%s)\n' "$(INSTALL_DIR)/protonman-desktop" "$$($(INSTALL_DIR)/protonman-desktop --version)"
 
-## run-bin: Alias for run
-run-bin: run
-
 ## test: Run the complete repository test suite
 test:
 	go test ./...
@@ -107,16 +111,13 @@ test-architecture:
 	go test ./test/architecture/...
 	go test ./pkg/proton-sdk/...
 
-## test-architecture-desktop: Run architecture guards with the Gio desktop client visible
-test-architecture-desktop:
-	go test -tags desktop ./test/architecture/...
+## test-architecture-desktop: Run architecture guards with the Wails v3.1 desktop client visible
+test-architecture-desktop: templ-generate
+	go test -tags desktop_wails ./test/architecture/...
 
-## test-desktop: Run the Gio desktop frontend tests (build-tag gated)
-test-desktop:
-	go test -tags desktop ./internal/feature/desktop ./internal/adapter/in/desktop/gioui/... ./cmd/protonman-desktop-gio ./test/e2e/...
-
-## test-desktop-gio: Alias for the Gio desktop tests
-test-desktop-gio: test-desktop
+## test-desktop: Run the Wails v3.1 + Templ + HTMX v4 desktop tests
+test-desktop: templ-generate
+	go test -tags desktop_wails ./internal/feature/desktop ./internal/adapter/in/desktop/controller/... ./internal/adapter/in/desktop/wails/... ./cmd/protonman-desktop-wails ./test/e2e/...
 
 ## test-race: Run all tests with race detector
 test-race:
@@ -156,7 +157,7 @@ lint: vet
 
 ## deadcode: Report unreachable functions with pinned x/tools deadcode (advisory)
 deadcode:
-	go run golang.org/x/tools/cmd/deadcode@v0.51.0 -tags=desktop -test ./...
+	go run golang.org/x/tools/cmd/deadcode@v0.51.0 -tags=desktop_wails -test ./...
 
 ## clean: Remove built binaries
 clean:

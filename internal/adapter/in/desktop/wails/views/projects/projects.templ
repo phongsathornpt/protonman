@@ -1,0 +1,156 @@
+package projects
+
+import (
+	"fmt"
+	"net/url"
+
+	"github.com/phongsathornpt/protonman/internal/adapter/in/desktop/wails/views/model"
+	"github.com/phongsathornpt/protonman/internal/adapter/in/desktop/wails/views/shared"
+)
+
+templ ProjectSettingsPane(vm model.ViewModel) {
+	<header class="pane-header-ref">
+		<div>
+			<h1>{ "Project: " + vm.ModalProject.Name }</h1>
+			<p>
+				Manage multi-folder workspace directories and access levels.
+				if vm.ModalProjectHostName != "" {
+					<span class="chip-ref" style="margin-left:6px">{ vm.ModalProjectHostName }</span>
+				}
+			</p>
+		</div>
+		<button id="btnCloseModal" class="mini-icon" type="button" aria-label="Close project settings" hx-post="/modals/close" hx-swap="none">
+			@shared.Icon("i-close", "ic ic-sm")
+		</button>
+	</header>
+	<div class="pane-scroll-ref">
+		if vm.ModalError != "" {
+			@shared.ModalStatusBanners(vm.ModalError, vm.ModalNotice)
+		} else {
+			@shared.ModalStatusBanners(vm.ProjectSettingsErr, vm.ModalNotice)
+		}
+		<form id="projectForm" class="ag-inner-ref" hx-post="/actions/project/save" hx-swap="none">
+			<input type="hidden" name="workspaceKey" value={ vm.ModalProject.WorkspaceKey }/>
+			<div class="ref-card">
+				<div class="kv-row">
+					<label class="field" style="flex:1">
+						<span>Project Name</span>
+						<input class="q-input" type="text" name="name" value={ vm.ModalProject.Name } required/>
+					</label>
+				</div>
+			</div>
+			<div class="toolbar-row-ref section-gap">
+				<div class="section-label-ref" style="margin:0">Folders ({ fmt.Sprintf("%d", len(vm.ModalProject.FolderDetails)) })</div>
+				if vm.ModalProjectHostRemote && vm.ModalProjectHostOnline {
+					<button
+						class="btn-ref sm"
+						type="button"
+						hx-get={ "/modals/remote-picker?agent=" + url.QueryEscape(vm.ModalProjectHostID) + "&path=" + url.QueryEscape(vm.ModalProject.Path) }
+						hx-swap="none"
+					>
+						@shared.Icon("i-plus", "ic ic-xs")
+						<span>Browse remote</span>
+					</button>
+				}
+			</div>
+			<div class="ref-card">
+				for i, f := range vm.ModalProject.FolderDetails {
+					<div class="kv-row" data-folder-row="true">
+						<input type="hidden" name="folderPath" value={ f.Path }/>
+						<span class="mono-sub" style="flex:1;overflow-wrap:anywhere">{ f.Path }</span>
+						<select class="rt-select" name="folderAccess" aria-label="Folder access">
+							<option value="read_write" selected?={ f.Access != "read_only" }>read_write</option>
+							<option value="read_only" selected?={ f.Access == "read_only" }>read_only</option>
+						</select>
+						<label class="check-label">
+							<input type="radio" name="primaryIndex" value={ fmt.Sprintf("%d", i) } checked?={ f.Primary }/>
+							Primary
+						</label>
+						if !f.Available {
+							<span class="chip-ref danger">missing</span>
+						}
+						if f.Primary {
+							<button
+								class="btn-ref sm"
+								type="button"
+								disabled
+								title="Primary folder cannot be removed"
+								aria-label="Primary folder locked"
+							>
+								@shared.Icon("i-lock", "ic ic-xs")
+							</button>
+						} else {
+							<button
+								class="btn-ref sm danger"
+								type="button"
+								data-remove-row="true"
+								disabled?={ len(vm.ModalProject.FolderDetails) <= 1 }
+								aria-label={ "Remove folder " + f.Path }
+							>
+								Remove
+							</button>
+						}
+					</div>
+				}
+				<div class="kv-row">
+					<label class="field" style="flex:1">
+						<span>Add Folder Path (optional)</span>
+						<input class="q-input mono-sub" type="text" name="addFolderPath" placeholder="/absolute/path/to/repo"/>
+					</label>
+				</div>
+			</div>
+		</form>
+	</div>
+	<footer class="bottom-dock-ref">
+		<div class="perm-actions">
+			if vm.ConfirmRemoveProjectKey != "" && (vm.ConfirmRemoveProjectKey == vm.ModalProject.WorkspaceKey || vm.ConfirmRemoveProjectKey == vm.ModalProject.ID) {
+				<span class="footer-status-ref">Remove from list? Files stay on disk.</span>
+				<button
+					class="btn-ref sm danger"
+					type="button"
+					hx-post="/actions/project/remove"
+					hx-vals={ fmt.Sprintf(`{"workspaceKey":%q,"confirm":"true"}`, firstProjectKey(vm.ModalProject)) }
+					hx-swap="none"
+				>
+					@shared.Icon("i-trash", "ic ic-xs")
+					<span>Confirm Remove</span>
+				</button>
+				<button
+					class="btn-ref sm"
+					type="button"
+					hx-post="/actions/project/remove"
+					hx-vals={ fmt.Sprintf(`{"workspaceKey":%q,"cancel":"true"}`, firstProjectKey(vm.ModalProject)) }
+					hx-swap="none"
+				>
+					Cancel
+				</button>
+			} else {
+				<button
+					class="btn-ref sm danger"
+					type="button"
+					hx-post="/actions/project/remove"
+					hx-vals={ fmt.Sprintf(`{"workspaceKey":%q}`, firstProjectKey(vm.ModalProject)) }
+					hx-swap="none"
+				>
+					@shared.Icon("i-trash", "ic ic-xs")
+					<span>Remove Project</span>
+				</button>
+				<span class="footer-status-ref">Changes apply to new sessions.</span>
+			}
+		</div>
+		<div class="perm-actions">
+			<button class="btn-ref" type="button" hx-post="/actions/project/refresh" hx-swap="none">Check Availability</button>
+			<button class="btn-ref primary" type="submit" form="projectForm">Save Project</button>
+		</div>
+	</footer>
+}
+
+func firstProjectKey(p *model.ProjectItem) string {
+	if p == nil {
+		return ""
+	}
+	if p.WorkspaceKey != "" {
+		return p.WorkspaceKey
+	}
+	return p.ID
+}
