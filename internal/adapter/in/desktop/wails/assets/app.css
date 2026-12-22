@@ -13,8 +13,28 @@ html, body {
 button, input, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; }
 
-/* Theme-aware slim scrollbars (zero GPU blur, P0 memory-first) */
-* {
+/* Theme-aware slim scrollbars scoped to real scroll containers (zero GPU blur, P0 memory-first) */
+.modal-body,
+.sb-tree,
+.home-body,
+.table-wrap,
+.code-pre,
+.diff-view,
+.perm-cmd,
+.rb-body,
+.picker-list,
+.image-stage,
+.session-body,
+.perm-cmd-text,
+.perm-raw-pre,
+.composer-ref textarea,
+.modal-nav-ref,
+.ag-nav-ref,
+.pane-scroll-ref,
+.dir-list-ref,
+.subtabs-ref,
+.dock-cards,
+.term-screen-full {
   scrollbar-width: thin;
   scrollbar-color: var(--outline) transparent;
 }
@@ -547,7 +567,7 @@ body.is-resizing * {
   flex: 1;
   min-height: 0;
   width: 100%;
-  padding: 28px 34px;
+  padding: 22px 32px;
   overflow-y: auto;
   display: block;
 }

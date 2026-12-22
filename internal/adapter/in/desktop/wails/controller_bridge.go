@@ -22,6 +22,7 @@ const (
 	defaultTimelinePageSize = 60
 	maxTimelinePageSize     = 150 // hard DOM window cap (memory-first P0)
 	defaultVisibleSessions  = 6   // matches sidebar-remote-ref.html
+	defaultHomeRecentCap    = 4   // keeps initial Home above-the-fold at 1200x720 (avoids extra scroll layer)
 	maxVisibleSessionsCap   = 60  // never dump 1,000+ rows into WebKit DOM
 	maxSearchResults        = 50
 	refreshCoalesceDelay    = 120 * time.Millisecond
@@ -306,7 +307,7 @@ func snapshotToViewModel(snap controller.Snapshot, ui *uiState, now time.Time) m
 			ProjectName: pName,
 			Session:     item,
 		}
-		if len(allRecent) < 6 {
+		if len(allRecent) < defaultHomeRecentCap {
 			allRecent = append(allRecent, entry)
 		}
 		if q != "" && len(matches) < maxSearchResults && (strings.Contains(strings.ToLower(title), q) ||

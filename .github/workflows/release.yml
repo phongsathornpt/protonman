@@ -171,7 +171,7 @@ jobs:
             ./cmd/protonman
 
           CGO_ENABLED=1 GOOS="$GOOS" GOARCH="$GOARCH" go build \
-            -tags desktop_wails \
+            -tags "desktop_wails,production" \
             -trimpath \
             -ldflags "-s -w -X github.com/phongsathornpt/protonman/internal/base/buildinfo.version=$version" \
             -o "dist/$package/protonman-desktop" \

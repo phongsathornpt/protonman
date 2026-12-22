@@ -60,8 +60,8 @@ func Run(ctx context.Context, mcpIntegrations app.MCPIntegrations, preferences *
 	winOpts := application.WebviewWindowOptions{
 		Name:           "main",
 		Title:          "Protonman",
-		Width:          1360,
-		Height:         800,
+		Width:          1200,
+		Height:         720,
 		MinWidth:       760,
 		MinHeight:      600,
 		EnableFileDrop: true,

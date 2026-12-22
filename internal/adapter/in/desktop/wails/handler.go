@@ -52,6 +52,34 @@ type questionDraftState struct {
 	answers []string
 }
 
+type syncDigestSet struct {
+	view              string
+	sessionID         string
+	rightBarOpen      bool
+	rightBarTab       string
+	termID            string
+	sidebar           uint64
+	hasSidebar        bool
+	topbar            uint64
+	hasTopbar         bool
+	goalStrip         uint64
+	hasGoalStrip      bool
+	timeline          uint64
+	hasTimeline       bool
+	inboxDock         uint64
+	hasInboxDock      bool
+	attachments       uint64
+	hasAttachments    bool
+	composerSubmit    uint64
+	hasComposerSubmit bool
+	composerBusyHint  uint64
+	hasComposerBusy   bool
+	rightBar          uint64
+	hasRightBar       bool
+	termScreen        uint64
+	hasTermScreen     bool
+}
+
 type uiState struct {
 	mu                 sync.Mutex
 	theme              string
@@ -87,6 +115,8 @@ type uiState struct {
 	imageRotate        int
 	lastSyncedRevision uint64
 	syncedOnce         bool
+	syncGen            uint64
+	syncDigests        syncDigestSet
 	questionDrafts     map[string]questionDraftState
 	draftAttachments   []desktopstate.AttachmentState
 	draftError         string
@@ -160,6 +190,13 @@ func (u *uiState) closePopoversLocked() {
 	u.termMenuOpen = false
 }
 
+func (u *uiState) resetSyncDigestsLocked() {
+	u.syncGen++
+	u.syncDigests = syncDigestSet{}
+	u.syncedOnce = false
+	u.lastSyncedRevision = 0
+}
+
 func (u *uiState) clearSettingsDetailLocked() {
 	u.settingsDetailKind = ""
 	u.settingsDetailID = ""
@@ -179,7 +216,11 @@ func newHandler(ctrl runtimeController, ui *uiState) http.Handler {
 	if err != nil {
 		panic(err)
 	}
-	mux.Handle("GET /assets/", http.StripPrefix("/assets/", http.FileServer(http.FS(assetSub))))
+	assetHandler := http.StripPrefix("/assets/", http.FileServer(http.FS(assetSub)))
+	mux.Handle("GET /assets/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "public, max-age=3600")
+		assetHandler.ServeHTTP(w, r)
+	}))
 
 	registerShellRoutes(mux, ctrl, ui)
 	registerSessionRoutes(mux, ctrl, ui)

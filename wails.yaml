@@ -13,7 +13,7 @@ frontend:
   disabled: true
 build:
   output: bin
-  tags: [desktop_wails]
+  tags: [desktop_wails, production]
   trim_path: true
   strip: true
 dev:

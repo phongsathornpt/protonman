@@ -3,12 +3,21 @@
 package wailsdesktop
 
 import (
+	"bytes"
 	"encoding/json"
+	"hash/fnv"
+	"html"
 	"net/http"
 	"strings"
 	"time"
 
+	"github.com/a-h/templ"
+
 	"github.com/phongsathornpt/protonman/internal/adapter/in/desktop/wails/views"
+	"github.com/phongsathornpt/protonman/internal/adapter/in/desktop/wails/views/model"
+	"github.com/phongsathornpt/protonman/internal/adapter/in/desktop/wails/views/rightbar"
+	"github.com/phongsathornpt/protonman/internal/adapter/in/desktop/wails/views/sidebar"
+	"github.com/phongsathornpt/protonman/internal/adapter/in/desktop/wails/views/workspace"
 )
 
 func registerShellRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiState) {
@@ -22,6 +31,9 @@ func registerShellRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiState
 			http.NotFound(w, r)
 			return
 		}
+		ui.mu.Lock()
+		ui.resetSyncDigestsLocked()
+		ui.mu.Unlock()
 		renderComponent(w, r, http.StatusOK, views.Page(ui.buildViewModel(ctrl)))
 	})
 
@@ -33,11 +45,11 @@ func registerShellRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiState
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
-		ui.lastSyncedRevision = snap.Revision
-		ui.syncedOnce = true
+		gen := ui.syncGen
+		prev := ui.syncDigests
 		vm := snapshotToViewModel(snap, ui, time.Now())
 		ui.mu.Unlock()
-		renderComponent(w, r, http.StatusOK, views.SyncResponse(vm))
+		renderDeltaSync(w, r, ui, snap.Revision, gen, prev, vm)
 	})
 
 	mux.HandleFunc("GET /views/home", func(w http.ResponseWriter, r *http.Request) {
@@ -166,4 +178,183 @@ func registerShellRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiState
 		w.Header().Set("HX-Trigger", string(trig))
 		renderComponent(w, r, http.StatusOK, views.PartialResponse(ui.buildViewModel(ctrl), false))
 	})
+}
+
+func hashBytes(b []byte) uint64 {
+	h := fnv.New64a()
+	_, _ = h.Write(b)
+	return h.Sum64()
+}
+
+func appendSyncPartial(
+	r *http.Request,
+	outBuf *bytes.Buffer,
+	partBuf *bytes.Buffer,
+	target string,
+	swap string,
+	prevHash uint64,
+	hasPrev bool,
+	renderFn func(*bytes.Buffer) error,
+) (uint64, error) {
+	partBuf.Reset()
+	if err := renderFn(partBuf); err != nil {
+		return 0, err
+	}
+	digest := hashBytes(partBuf.Bytes())
+	if hasPrev && digest == prevHash {
+		return digest, nil
+	}
+	outBuf.WriteString(`<hx-partial hx-target="`)
+	outBuf.WriteString(html.EscapeString(target))
+	outBuf.WriteString(`" hx-swap="`)
+	outBuf.WriteString(html.EscapeString(swap))
+	outBuf.WriteString(`">`)
+	_, _ = outBuf.Write(partBuf.Bytes())
+	outBuf.WriteString(`</hx-partial>`)
+	return digest, nil
+}
+
+func renderDeltaSync(w http.ResponseWriter, r *http.Request, ui *uiState, rev uint64, gen uint64, prev syncDigestSet, vm model.ViewModel) {
+	sessID := ""
+	if vm.ActiveSession != nil {
+		sessID = vm.ActiveSession.ID
+	}
+	termID := ""
+	var activeTerm *model.TerminalView
+	if vm.RightBarOpen && vm.RightBarTab == "terminal" {
+		activeTerm = model.ActiveTerminal(vm)
+		if activeTerm != nil {
+			termID = activeTerm.ID
+		}
+	}
+	if prev.view != vm.View ||
+		prev.sessionID != sessID ||
+		prev.rightBarOpen != vm.RightBarOpen ||
+		prev.rightBarTab != vm.RightBarTab ||
+		prev.termID != termID {
+		prev = syncDigestSet{}
+	}
+	next := prev
+	next.view = vm.View
+	next.sessionID = sessID
+	next.rightBarOpen = vm.RightBarOpen
+	next.rightBarTab = vm.RightBarTab
+	next.termID = termID
+
+	outBuf := acquireBuffer()
+	defer releaseBuffer(outBuf)
+	partBuf := acquireBuffer()
+	defer releaseBuffer(partBuf)
+
+	renderComp := func(c templ.Component) func(*bytes.Buffer) error {
+		return func(buf *bytes.Buffer) error {
+			return c.Render(r.Context(), buf)
+		}
+	}
+
+	var err error
+	next.sidebar, err = appendSyncPartial(r, outBuf, partBuf, "#sidebar", "outerMorph", prev.sidebar, prev.hasSidebar, func(buf *bytes.Buffer) error {
+		if vm.SidebarCollapsed {
+			buf.WriteString(`<aside class="sidebar collapsed" id="sidebar">`)
+		} else {
+			buf.WriteString(`<aside class="sidebar" id="sidebar">`)
+		}
+		if err := sidebar.Sidebar(vm).Render(r.Context(), buf); err != nil {
+			return err
+		}
+		buf.WriteString(`</aside>`)
+		return nil
+	})
+	if err != nil {
+		http.Error(w, "render error", http.StatusInternalServerError)
+		return
+	}
+	next.hasSidebar = true
+
+	next.topbar, err = appendSyncPartial(r, outBuf, partBuf, "#topbar", "innerMorph", prev.topbar, prev.hasTopbar, renderComp(workspace.Topbar(vm)))
+	if err != nil {
+		http.Error(w, "render error", http.StatusInternalServerError)
+		return
+	}
+	next.hasTopbar = true
+
+	if vm.View == "session" {
+		next.goalStrip, err = appendSyncPartial(r, outBuf, partBuf, "#goal-strip", "outerMorph", prev.goalStrip, prev.hasGoalStrip, renderComp(workspace.GoalStrip(vm)))
+		if err != nil {
+			http.Error(w, "render error", http.StatusInternalServerError)
+			return
+		}
+		next.hasGoalStrip = true
+
+		next.timeline, err = appendSyncPartial(r, outBuf, partBuf, "#timeline", "innerMorph", prev.timeline, prev.hasTimeline, renderComp(workspace.TimelineContent(vm)))
+		if err != nil {
+			http.Error(w, "render error", http.StatusInternalServerError)
+			return
+		}
+		next.hasTimeline = true
+
+		next.inboxDock, err = appendSyncPartial(r, outBuf, partBuf, "#inbox-dock", "innerMorph", prev.inboxDock, prev.hasInboxDock, renderComp(workspace.InboxCards(vm)))
+		if err != nil {
+			http.Error(w, "render error", http.StatusInternalServerError)
+			return
+		}
+		next.hasInboxDock = true
+
+		next.attachments, err = appendSyncPartial(r, outBuf, partBuf, "#composer-attachments", "outerMorph", prev.attachments, prev.hasAttachments, renderComp(workspace.DraftAttachmentsRow(vm)))
+		if err != nil {
+			http.Error(w, "render error", http.StatusInternalServerError)
+			return
+		}
+		next.hasAttachments = true
+
+		next.composerSubmit, err = appendSyncPartial(r, outBuf, partBuf, "#composer-submit", "outerMorph", prev.composerSubmit, prev.hasComposerSubmit, renderComp(workspace.ComposerSubmit(vm)))
+		if err != nil {
+			http.Error(w, "render error", http.StatusInternalServerError)
+			return
+		}
+		next.hasComposerSubmit = true
+
+		next.composerBusyHint, err = appendSyncPartial(r, outBuf, partBuf, "#composer-busy-hint", "outerMorph", prev.composerBusyHint, prev.hasComposerBusy, renderComp(workspace.ComposerBusyHint(vm)))
+		if err != nil {
+			http.Error(w, "render error", http.StatusInternalServerError)
+			return
+		}
+		next.hasComposerBusy = true
+	}
+
+	if vm.RightBarOpen {
+		if vm.RightBarTab == "terminal" {
+			if activeTerm != nil {
+				next.termScreen, err = appendSyncPartial(r, outBuf, partBuf, "#term-screen-"+activeTerm.ID, "innerHTML", prev.termScreen, prev.hasTermScreen, renderComp(templ.Raw(activeTerm.SafeHTML)))
+				if err != nil {
+					http.Error(w, "render error", http.StatusInternalServerError)
+					return
+				}
+				next.hasTermScreen = true
+			}
+		} else {
+			next.rightBar, err = appendSyncPartial(r, outBuf, partBuf, "#rightbar", "outerMorph", prev.rightBar, prev.hasRightBar, renderComp(rightbar.RightBar(vm)))
+			if err != nil {
+				http.Error(w, "render error", http.StatusInternalServerError)
+				return
+			}
+			next.hasRightBar = true
+		}
+	}
+
+	ui.mu.Lock()
+	if ui.syncGen == gen {
+		ui.syncDigests = next
+		ui.lastSyncedRevision = rev
+		ui.syncedOnce = true
+	}
+	ui.mu.Unlock()
+
+	if outBuf.Len() == 0 {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(outBuf.Bytes())
 }

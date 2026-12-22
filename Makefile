@@ -7,6 +7,7 @@ BIN_DIR := bin
 BIN_NAME := protonman
 BINARY := $(BIN_DIR)/$(BIN_NAME)
 DESKTOP_BINARY := $(BIN_DIR)/protonman-desktop
+DESKTOP_BUILD_TAGS ?= desktop_wails,production
 DESKTOP_DATA_HOME ?= $(or $(XDG_DATA_HOME),$(HOME)/.local/share)
 DESKTOP_APP_ID := dev.protonman.desktop
 INSTALL_DIR ?= $(HOME)/.local/bin
@@ -79,7 +80,7 @@ $(BINARY): $(GO_SOURCES) go.mod go.sum Makefile $(VERSION_STAMP)
 
 $(DESKTOP_BINARY): $(GO_SOURCES) go.mod go.sum Makefile $(VERSION_STAMP)
 	@mkdir -p $(BIN_DIR) "$(GO_TMPDIR)"
-	$(GO_ENV) go build -tags desktop_wails -trimpath -ldflags "$(BUILD_LDFLAGS)" -o $(DESKTOP_BINARY) ./cmd/protonman-desktop-wails
+	$(GO_ENV) go build -tags "$(DESKTOP_BUILD_TAGS)" -trimpath -ldflags "$(BUILD_LDFLAGS)" -o $(DESKTOP_BINARY) ./cmd/protonman-desktop-wails
 
 ## install: Build from the current source tree and install into ~/.local/bin by default
 install: build

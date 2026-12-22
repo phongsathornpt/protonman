@@ -173,3 +173,94 @@ func BenchmarkSnapshotToViewModel1000(b *testing.B) {
 	}
 	_ = vm
 }
+
+func TestSyncDeltaDigestsAndAssetCaching(t *testing.T) {
+	ctrl := newFakeController()
+	// Ensure > defaultHomeRecentCap sessions exist to verify Home cap.
+	for i := range 6 {
+		ctrl.snap.State.Sessions = append(ctrl.snap.State.Sessions, desktopstate.SessionState{
+			ID:             fmt.Sprintf("extra-sess-%d", i),
+			ProjectID:      ctrl.snap.State.Projects[0].ID,
+			Title:          fmt.Sprintf("Extra %d", i),
+			LastActivityAt: time.Now().Add(-time.Duration(i) * time.Minute),
+		})
+	}
+	ui := newUIState("mocha")
+	ui.view = "session"
+	h := newHandler(ctrl, ui)
+
+	// Static assets carry public cache header; draft-attachment stays no-store.
+	cssRec := httptest.NewRecorder()
+	h.ServeHTTP(cssRec, httptest.NewRequest(http.MethodGet, "/assets/app.css", nil))
+	if got := cssRec.Header().Get("Cache-Control"); got != "public, max-age=3600" {
+		t.Fatalf("/assets/app.css Cache-Control = %q, want public, max-age=3600", got)
+	}
+	attRec := httptest.NewRecorder()
+	h.ServeHTTP(attRec, httptest.NewRequest(http.MethodGet, "/assets/draft-attachment?id=missing", nil))
+	if got := attRec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("/assets/draft-attachment Cache-Control = %q, want no-store", got)
+	}
+
+	// Home recent cap keeps idle startup compact.
+	vmHome := snapshotToViewModel(ctrl.snap, ui, time.Now())
+	if len(vmHome.Recent) != defaultHomeRecentCap {
+		t.Fatalf("len(vm.Recent) = %d, want %d", len(vmHome.Recent), defaultHomeRecentCap)
+	}
+
+	// First sync after GET / emits full session targets.
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
+	rec1 := httptest.NewRecorder()
+	h.ServeHTTP(rec1, httptest.NewRequest(http.MethodGet, "/partials/sync", nil))
+	if rec1.Code != http.StatusOK {
+		t.Fatalf("first sync status = %d, want 200", rec1.Code)
+	}
+	if !strings.Contains(rec1.Body.String(), `hx-target="#sidebar"`) || !strings.Contains(rec1.Body.String(), `hx-target="#timeline"`) {
+		t.Fatalf("first sync missing expected partials: %.200s", rec1.Body.String())
+	}
+
+	// Unrelated revision bump yields 204 No Content (zero DOM morph churn).
+	ctrl.snap.Revision++
+	rec2 := httptest.NewRecorder()
+	h.ServeHTTP(rec2, httptest.NewRequest(http.MethodGet, "/partials/sync", nil))
+	if rec2.Code != http.StatusNoContent {
+		t.Fatalf("unchanged revision sync status = %d, want 204 (body=%q)", rec2.Code, rec2.Body.String())
+	}
+
+	// Timeline-only mutation emits only #timeline (skips sidebar, topbar, composer, goal-strip, inbox).
+	ctrl.snap.Revision++
+	ctrl.snap.State.Sessions[0].Timeline = append(ctrl.snap.State.Sessions[0].Timeline, desktopstate.TimelineItem{
+		ID:   "delta-item-1",
+		Kind: desktopstate.TimelineAssistant,
+		Text: "delta message",
+	})
+	rec3 := httptest.NewRecorder()
+	h.ServeHTTP(rec3, httptest.NewRequest(http.MethodGet, "/partials/sync", nil))
+	if rec3.Code != http.StatusOK {
+		t.Fatalf("timeline-delta sync status = %d, want 200", rec3.Code)
+	}
+	body3 := rec3.Body.String()
+	if !strings.Contains(body3, `hx-target="#timeline"`) || !strings.Contains(body3, "delta message") {
+		t.Fatalf("timeline-delta sync missing #timeline update: %.200s", body3)
+	}
+	for _, skipped := range []string{
+		`hx-target="#sidebar"`,
+		`hx-target="#topbar"`,
+		`hx-target="#goal-strip"`,
+		`hx-target="#inbox-dock"`,
+		`hx-target="#composer-attachments"`,
+		`hx-target="#composer-submit"`,
+		`hx-target="#composer-busy-hint"`,
+	} {
+		if strings.Contains(body3, skipped) {
+			t.Fatalf("timeline-delta sync unexpectedly emitted unchanged %s", skipped)
+		}
+	}
+
+	// Full GET / resets sync digests so next sync emits all targets again.
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
+	rec4 := httptest.NewRecorder()
+	h.ServeHTTP(rec4, httptest.NewRequest(http.MethodGet, "/partials/sync", nil))
+	if rec4.Code != http.StatusOK || !strings.Contains(rec4.Body.String(), `hx-target="#sidebar"`) {
+		t.Fatalf("sync after GET / reset failed: code=%d body=%.200s", rec4.Code, rec4.Body.String())
+	}
+}

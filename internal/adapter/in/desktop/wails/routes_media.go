@@ -153,6 +153,7 @@ func serveImageFile(w http.ResponseWriter, r *http.Request, path, mime string) {
 
 func registerMediaRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiState) {
 	serveAttachment := func(w http.ResponseWriter, r *http.Request, id string) {
+		w.Header().Set("Cache-Control", "no-store")
 		id = strings.TrimSpace(id)
 		snap := ctrl.Snapshot()
 		att, ok := findAttachmentInSnapshot(snap, id)
@@ -173,6 +174,7 @@ func registerMediaRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiState
 		serveAttachment(w, r, r.PathValue("id"))
 	})
 	mux.HandleFunc("GET /assets/draft-attachment", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
 		id := strings.TrimSpace(r.URL.Query().Get("id"))
 		att, ok := ui.findDraftAttachment(id)
 		if !ok || strings.TrimSpace(att.Path) == "" {
