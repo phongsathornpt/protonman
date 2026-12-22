@@ -28,6 +28,10 @@ jobs:
           cache: true
       - name: Lint
         run: make lint
+      - name: Install Templ CLI
+        run: go install github.com/a-h/templ/cmd/templ@v0.3.1070
+      - name: Generate Templ views
+        run: make templ-generate
       - name: Architecture (default graph)
         run: make test-architecture
       - name: Test
@@ -79,4 +83,8 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      - name: Install Templ CLI
+        run: go install github.com/a-h/templ/cmd/templ@v0.3.1070
+      - name: Generate Templ views
+        run: make templ-generate
       - run: make test-race

@@ -33,9 +33,9 @@ templ AboutTab(vm model.ViewModel) {
 	</div>
 	<div class="section-label-ref section-gap">Local Runtime Paths</div>
 	<div class="ref-card">
-		@shared.KvCopyRow("Configuration", "~/.protonman/config.json")
-		@shared.KvCopyRow("Sessions", "~/.protonman/sessions/")
-		@shared.KvCopyRow("Checkpoints", "~/.protonman/checkpoints/")
-		@shared.KvCopyRow("Logs", "~/.protonman/logs/")
+		@shared.KvCopyRow("Configuration", vm.ConfigPathDisplay)
+		@shared.KvCopyRow("Sessions", vm.SessionsPathDisplay)
+		@shared.KvCopyRow("Checkpoints", vm.CheckpointsPathDisplay)
+		@shared.KvCopyRow("Logs", vm.LogsPathDisplay)
 	</div>
 }

@@ -373,6 +373,10 @@ type ViewModel struct {
 	ImageViewer             *ImageViewerView
 	Version                 string
 	GoHeapNote              string
+	ConfigPathDisplay       string
+	SessionsPathDisplay     string
+	CheckpointsPathDisplay  string
+	LogsPathDisplay         string
 	IntegrationCount        int
 	ProviderCount           int
 	SSHCount                int

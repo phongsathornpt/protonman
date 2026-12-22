@@ -175,8 +175,12 @@ jobs:
             -o "dist/$package/libexec/protonman" \
             ./cmd/protonman
 
+          desktop_tags="desktop_wails,production"
+          if [[ "$GOOS" == "linux" ]]; then
+            desktop_tags="desktop_wails,production,gtk3"
+          fi
           CGO_ENABLED=1 GOOS="$GOOS" GOARCH="$GOARCH" go build \
-            -tags "desktop_wails,production" \
+            -tags "$desktop_tags" \
             -trimpath \
             -ldflags "-s -w -X github.com/phongsathornpt/protonman/internal/base/buildinfo.version=$version" \
             -o "dist/$package/protonman-desktop" \

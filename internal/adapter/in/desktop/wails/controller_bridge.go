@@ -16,6 +16,7 @@ import (
 	"github.com/phongsathornpt/protonman/internal/base/buildinfo"
 	"github.com/phongsathornpt/protonman/internal/core/sshconnection"
 	desktopstate "github.com/phongsathornpt/protonman/internal/feature/desktop"
+	"github.com/phongsathornpt/protonman/internal/platform/appdirs"
 )
 
 const (
@@ -881,6 +882,9 @@ func snapshotToViewModel(snap controller.Snapshot, ui *uiState, now time.Time) m
 		}
 	}
 
+	configPathDisplay := appdirs.UserConfigDisplay()
+	rootDisplay := filepath.ToSlash(filepath.Dir(configPathDisplay))
+	sep := "/"
 	return model.ViewModel{
 		Theme:                   theme,
 		View:                    ui.view,
@@ -942,6 +946,10 @@ func snapshotToViewModel(snap controller.Snapshot, ui *uiState, now time.Time) m
 		ImageViewer:             imageVM,
 		Version:                 buildinfo.Version(),
 		GoHeapNote:              fmt.Sprintf("Revision #%d · %d projects · %d sessions", snap.Revision, len(snap.State.Projects), len(snap.State.Sessions)),
+		ConfigPathDisplay:       configPathDisplay,
+		SessionsPathDisplay:     rootDisplay + sep + appdirs.SessionsDir + sep,
+		CheckpointsPathDisplay:  rootDisplay + sep + appdirs.CheckpointsDir + sep,
+		LogsPathDisplay:         rootDisplay + sep + appdirs.LogsDir + sep,
 		IntegrationCount:        len(snap.State.Integrations),
 		ProviderCount:           len(snap.Providers),
 		SSHCount:                len(snap.SSHConnections),
