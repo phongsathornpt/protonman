@@ -168,6 +168,60 @@ func TestSaveProjectSettingsRejectsInvalidAndReportsError(t *testing.T) {
 	}
 }
 
+func TestRemoveProjectDeletesConfigAndKeepsSessions(t *testing.T) {
+	primary := t.TempDir()
+	secondary := t.TempDir()
+	repo := &fakeProjectSettingsRepository{
+		state: map[string]app.ProjectWorkspaceSettings{
+			"project-1": {
+				WorkspaceKey: "project-1",
+				Name:         "P1",
+				Folders:      []app.ProjectFolderSettings{{Path: primary, Primary: true}},
+			},
+			"project-2": {
+				WorkspaceKey: "project-2",
+				Name:         "P2",
+				Folders:      []app.ProjectFolderSettings{{Path: secondary, Primary: true}},
+			},
+		},
+	}
+	ctrl := &controller{
+		ctx: context.Background(),
+		state: desktopstate.State{
+			ActiveProjectID: "project-1",
+			ActiveSessionID: "session-1",
+			Projects: []desktopstate.ProjectState{
+				{ID: "project-1", WorkspaceKey: "project-1", Name: "P1"},
+				{ID: "project-2", WorkspaceKey: "project-2", Name: "P2"},
+			},
+			Sessions: []desktopstate.SessionState{
+				{ID: "session-1", ProjectID: "project-1", Workspace: primary},
+			},
+		},
+	}
+	ctrl.SetProjectSettings(app.NewProjectSettings(repo))
+	if err := ctrl.RemoveProject("project-1"); err != nil {
+		t.Fatalf("RemoveProject: %v", err)
+	}
+	if _, stillSaved := repo.saved["project-1"]; stillSaved {
+		t.Fatalf("project-1 was not removed from saved config: %#v", repo.saved)
+	}
+	if _, kept := repo.saved["project-2"]; !kept {
+		t.Fatalf("project-2 was unexpectedly removed: %#v", repo.saved)
+	}
+	ctrl.mu.RLock()
+	defer ctrl.mu.RUnlock()
+	if len(ctrl.state.Projects) != 1 || ctrl.state.Projects[0].ID != "project-2" {
+		t.Fatalf("remaining projects = %#v, want [project-2]", ctrl.state.Projects)
+	}
+	if ctrl.state.ActiveProjectID != "project-2" || ctrl.state.ActiveSessionID != "" {
+		t.Fatalf("active state = (%q, %q), want (project-2, \"\")", ctrl.state.ActiveProjectID, ctrl.state.ActiveSessionID)
+	}
+	if len(ctrl.state.Sessions) != 1 {
+		t.Fatalf("existing session history should stay preserved: %#v", ctrl.state.Sessions)
+	}
+}
+
 func TestStrictPrimaryFolderResolution(t *testing.T) {
 	primary := t.TempDir()
 	secondary := t.TempDir()

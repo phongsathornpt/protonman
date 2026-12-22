@@ -21,6 +21,9 @@ templ UnifiedSettingsModal(vm model.ViewModel) {
 					<button
 						class={ "modal-nav-item-ref", templ.KV("active", vm.Modal == "settings" && vm.SettingsTab == tab) }
 						type="button"
+						if vm.Modal == "settings" && vm.SettingsTab == tab {
+							aria-current="page"
+						}
 						hx-get={ "/modals/settings/" + tab }
 						hx-swap="none"
 					>
@@ -34,6 +37,9 @@ templ UnifiedSettingsModal(vm model.ViewModel) {
 							<button
 								class={ "modal-nav-item-ref", templ.KV("active", vm.Modal == "project" && vm.ModalProject != nil && p.ID == vm.ModalProject.ID) }
 								type="button"
+								if vm.Modal == "project" && vm.ModalProject != nil && p.ID == vm.ModalProject.ID {
+									aria-current="page"
+								}
 								hx-get={ "/modals/project?id=" + url.QueryEscape(p.ID) }
 								hx-swap="none"
 							>
@@ -48,6 +54,9 @@ templ UnifiedSettingsModal(vm model.ViewModel) {
 				<button
 					class={ "modal-nav-item-ref", templ.KV("active", vm.Modal == "settings" && vm.SettingsTab == "about") }
 					type="button"
+					if vm.Modal == "settings" && vm.SettingsTab == "about" {
+						aria-current="page"
+					}
 					hx-get="/modals/settings/about"
 					hx-swap="none"
 				>

@@ -11,10 +11,12 @@ templ Topbar(vm model.ViewModel) {
 	<div class="tb-left-group">
 		if vm.SidebarCollapsed {
 			<button
+				id="btnSidebarExpand"
 				class="chrome-btn"
 				type="button"
 				title="Show sidebar (⌘B)"
 				aria-label="Show sidebar"
+				aria-expanded="false"
 				hx-post="/actions/sidebar/toggle"
 				hx-swap="none"
 			>
@@ -71,7 +73,7 @@ templ Topbar(vm model.ViewModel) {
 			hx-get="/modals/settings/general"
 			hx-swap="none"
 		>
-			@shared.Icon("i-sliders", "ic ic-sm")
+			@shared.Icon("i-settings", "ic ic-sm")
 		</button>
 		<button
 			id="btnRightBarToggle"

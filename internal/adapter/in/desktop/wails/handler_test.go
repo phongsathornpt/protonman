@@ -46,9 +46,12 @@ type fakeController struct {
 	mcpReconnects   int
 	savedPerms      *controller.PermissionSettingsSnapshot
 	savedProject    *app.ProjectWorkspaceSettings
+	removedProjects []string
 	projRefreshes   int
 	sshProfiles     []sshconnection.Profile
 	sshActions      []string
+	renamedSessions []string
+	deletedSessions []string
 	remoteAdded     []string
 	remoteListing   controller.RemoteDirList
 }
@@ -139,8 +142,16 @@ func (f *fakeController) TogglePinSession(sessionID string, agentIDs ...string) 
 	f.snap.PinnedSessions = append(f.snap.PinnedSessions, key)
 }
 
-func (f *fakeController) DeleteSessionAsync(string, ...string)    {}
-func (f *fakeController) RenameSession(string, string, ...string) {}
+func (f *fakeController) DeleteSessionAsync(sessionID string, agentIDs ...string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.deletedSessions = append(f.deletedSessions, sessionID)
+}
+func (f *fakeController) RenameSession(sessionID, newTitle string, agentIDs ...string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.renamedSessions = append(f.renamedSessions, sessionID+":"+newTitle)
+}
 
 func (f *fakeController) RefreshSessionsAsync() {}
 
@@ -308,6 +319,20 @@ func (f *fakeController) SaveProjectSettings(settings app.ProjectWorkspaceSettin
 	defer f.mu.Unlock()
 	cp := settings
 	f.savedProject = &cp
+	return nil
+}
+
+func (f *fakeController) RemoveProject(workspaceKey string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.removedProjects = append(f.removedProjects, workspaceKey)
+	kept := make([]desktopstate.ProjectState, 0, len(f.snap.State.Projects))
+	for _, p := range f.snap.State.Projects {
+		if p.ID != workspaceKey && p.WorkspaceKey != workspaceKey {
+			kept = append(kept, p)
+		}
+	}
+	f.snap.State.Projects = kept
 	return nil
 }
 
@@ -503,6 +528,208 @@ func TestBufferPoolDropsOversizedBuffers(t *testing.T) {
 	}
 }
 
+func TestUXUIProMaxFixes(t *testing.T) {
+	ctrl := newFakeController()
+	ctrl.snap.State.Sessions[0].Timeline[74] = desktopstate.TimelineItem{
+		ID:   "att-msg",
+		Kind: desktopstate.TimelineUser,
+		Text: "see image",
+		Attachments: []desktopstate.AttachmentState{
+			{ID: "img name.png", Name: "img name.png", MIME: "image/png", Width: 100, Height: 80, SizeBytes: 1234},
+		},
+	}
+	ui := newUIState("mocha")
+	h := newHandler(ctrl, ui)
+
+	// Home uses h1, clean copy, and topbar gear icon.
+	homeRec := httptest.NewRecorder()
+	h.ServeHTTP(homeRec, httptest.NewRequest(http.MethodGet, "/", nil))
+	homeBody := homeRec.Body.String()
+	for _, want := range []string{`<h1>Home Overview</h1>`, `href="#i-settings"`} {
+		if !strings.Contains(homeBody, want) {
+			t.Fatalf("home missing %q", want)
+		}
+	}
+
+	// Image viewer escapes attachment ID query param, uses h2, and labels zoom buttons.
+	imgRec := httptest.NewRecorder()
+	h.ServeHTTP(imgRec, httptest.NewRequest(http.MethodGet, "/modals/image-viewer?id=img+name.png", nil))
+	imgBody := imgRec.Body.String()
+	for _, want := range []string{
+		`/assets/attachment?id=img+name.png`,
+		`<h2>img name.png</h2>`,
+		`aria-label="Zoom out"`,
+		`aria-label="Zoom in"`,
+	} {
+		if !strings.Contains(imgBody, want) {
+			t.Fatalf("image viewer missing %q: %.400s", want, imgBody)
+		}
+	}
+
+	// Permissions uses sr-only radios, labeled checkboxes, and aria-current on active nav.
+	permRec := httptest.NewRecorder()
+	h.ServeHTTP(permRec, httptest.NewRequest(http.MethodGet, "/modals/settings/permissions?sub=safety", nil))
+	permBody := permRec.Body.String()
+	for _, want := range []string{`class="sr-only" type="radio"`, `<label class="kv-row check-row">`, `aria-current="page"`} {
+		if !strings.Contains(permBody, want) {
+			t.Fatalf("permissions modal missing %q", want)
+		}
+	}
+
+	// CSS ships prefers-reduced-motion, focus-visible ring, and tabular-nums.
+	cssRec := httptest.NewRecorder()
+	h.ServeHTTP(cssRec, httptest.NewRequest(http.MethodGet, "/assets/app.css", nil))
+	cssBody := cssRec.Body.String()
+	for _, want := range []string{`prefers-reduced-motion: reduce`, `:focus-visible {`, `font-variant-numeric: tabular-nums;`} {
+		if !strings.Contains(cssBody, want) {
+			t.Fatalf("app.css missing %q", want)
+		}
+	}
+}
+
+func TestRemoveProjectTwoStepFlow(t *testing.T) {
+	ctrl := newFakeController()
+	ctrl.snap.State.Projects[0].WorkspaceKey = "wk-p1"
+	ui := newUIState("mocha")
+	ui.view = "session"
+	h := newHandler(ctrl, ui)
+
+	// Open project modal -> shows Remove Project button.
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/modals/project?id=p1", nil))
+	if !strings.Contains(rec.Body.String(), "Remove Project") {
+		t.Fatalf("project modal missing Remove Project button: %.400s", rec.Body.String())
+	}
+
+	// Step 1 (unconfirmed) -> asks confirmation, does not remove yet.
+	step1 := postForm(h, "/actions/project/remove", "workspaceKey=wk-p1")
+	if !strings.Contains(step1.Body.String(), "Confirm Remove") || len(ctrl.removedProjects) != 0 {
+		t.Fatalf("unconfirmed remove should show Confirm Remove without removing: %.400s", step1.Body.String())
+	}
+
+	// Cancel -> restores default button without removing.
+	cancelRec := postForm(h, "/actions/project/remove", "workspaceKey=wk-p1&cancel=true")
+	if strings.Contains(cancelRec.Body.String(), "Confirm Remove") || len(ctrl.removedProjects) != 0 {
+		t.Fatal("cancel should clear confirmation without removing")
+	}
+
+	// Step 2 (confirmed) -> calls RemoveProject, closes modal, returns to Home.
+	_ = postForm(h, "/actions/project/remove", "workspaceKey=wk-p1")
+	step2 := postForm(h, "/actions/project/remove", "workspaceKey=wk-p1&confirm=true")
+	if len(ctrl.removedProjects) != 1 || ctrl.removedProjects[0] != "wk-p1" {
+		t.Fatalf("removedProjects = %v, want [wk-p1]", ctrl.removedProjects)
+	}
+	if strings.Contains(step2.Body.String(), `id="modalBackdrop"`) || ui.buildViewModel(ctrl).View != "home" {
+		t.Fatal("confirmed remove should close project modal and return to home")
+	}
+}
+
+func TestSidebarSessionRenameDeleteAndMenu(t *testing.T) {
+	ctrl := newFakeController()
+	ui := newUIState("mocha")
+	ui.view = "session"
+	h := newHandler(ctrl, ui)
+
+	// Open session actions menu -> shows overlay backdrop, Rename, Delete.
+	menuRec := postForm(h, "/actions/session/menu", "sessionId=s1")
+	menuBody := menuRec.Body.String()
+	for _, want := range []string{`id="popoverBackdrop"`, `role="menu"`, `Rename`, `Delete`, `aria-expanded="true"`} {
+		if !strings.Contains(menuBody, want) {
+			t.Fatalf("session menu missing %q: %.400s", want, menuBody)
+		}
+	}
+
+	// Start rename -> shows inline input & cancel button.
+	startRec := postForm(h, "/actions/session/rename-start", "sessionId=s1")
+	if !strings.Contains(startRec.Body.String(), `id="sessRenameInput"`) || !strings.Contains(startRec.Body.String(), `id="btnCancelRename"`) {
+		t.Fatalf("rename-start missing inline input: %.400s", startRec.Body.String())
+	}
+
+	// Cancel rename -> leaves controller untouched.
+	cancelRec := postForm(h, "/actions/session/rename-cancel", "")
+	if strings.Contains(cancelRec.Body.String(), `id="sessRenameInput"`) || len(ctrl.renamedSessions) != 0 {
+		t.Fatal("rename-cancel should exit rename mode without renaming")
+	}
+
+	// Submit rename -> trims title and forwards to controller.
+	_ = postForm(h, "/actions/session/rename-start", "sessionId=s1")
+	renRec := postForm(h, "/actions/session/rename", "agentId=protonman&sessionId=s1&title=++Renamed+Title++")
+	if strings.Contains(renRec.Body.String(), `id="sessRenameInput"`) {
+		t.Fatal("rename should exit rename mode")
+	}
+	if len(ctrl.renamedSessions) != 1 || ctrl.renamedSessions[0] != "s1:Renamed Title" {
+		t.Fatalf("renamedSessions = %v, want [s1:Renamed Title]", ctrl.renamedSessions)
+	}
+
+	// Delete step 1 (unconfirmed) -> asks confirmation, does not delete yet.
+	del1 := postForm(h, "/actions/session/delete", "agentId=protonman&sessionId=s1")
+	if !strings.Contains(del1.Body.String(), "Confirm delete") || len(ctrl.deletedSessions) != 0 {
+		t.Fatalf("unconfirmed delete should ask Confirm delete without deleting: %.400s", del1.Body.String())
+	}
+
+	// Delete step 2 (confirmed) -> deletes active session and switches safely to home.
+	del2 := postForm(h, "/actions/session/delete", "agentId=protonman&sessionId=s1&confirm=true")
+	if len(ctrl.deletedSessions) != 1 || ctrl.deletedSessions[0] != "s1" {
+		t.Fatalf("deletedSessions = %v, want [s1]", ctrl.deletedSessions)
+	}
+	if ui.buildViewModel(ctrl).View != "home" || strings.Contains(del2.Body.String(), `id="popoverBackdrop"`) {
+		t.Fatal("confirmed delete of active session should close menu and return to home")
+	}
+}
+
+func TestSidebarSmellFixes(t *testing.T) {
+	ctrl := newFakeController()
+	ui := newUIState("mocha")
+	h := newHandler(ctrl, ui)
+
+	// Collapsing the active/first project stays collapsed without disabling New Conversation.
+	projID := ctrl.snap.State.Projects[0].ID
+	rec := postForm(h, "/actions/project/toggle", "projectId="+projID)
+	body := rec.Body.String()
+	if strings.Contains(body, `class="proj-sessions"`) {
+		t.Fatalf("active project should stay collapsed after toggle, got: %.400s", body)
+	}
+	vmCollapsed := ui.buildViewModel(ctrl)
+	if vmCollapsed.ExpandedProjID != "" || vmCollapsed.ActiveProj == nil {
+		t.Fatalf("expected ExpandedProjID=\"\" and non-nil ActiveProj, got expanded=%q active=%v", vmCollapsed.ExpandedProjID, vmCollapsed.ActiveProj)
+	}
+
+	// Expanding a project from the sidebar (without open=true) must not hijack Home view.
+	_ = postForm(h, "/actions/project/toggle", "projectId="+projID)
+	if ui.buildViewModel(ctrl).View != "home" {
+		t.Fatalf("sidebar project expand hijacked view: got %q, want home", ui.buildViewModel(ctrl).View)
+	}
+
+	// Sidebar filter=pinned must NOT hide Home Recent or cross-host Search results.
+	_ = postForm(h, "/actions/filter", "mode=pinned")
+	vmFiltered := ui.buildViewModel(ctrl)
+	if len(vmFiltered.Recent) == 0 {
+		t.Fatal("sidebar pinned filter unexpectedly emptied Home Recent list")
+	}
+	_ = postForm(h, "/actions/search/toggle", "")
+	srchRec := httptest.NewRecorder()
+	h.ServeHTTP(srchRec, httptest.NewRequest(http.MethodGet, "/partials/search?q=Phase", nil))
+	if !strings.Contains(srchRec.Body.String(), "Phase 1 live controller") {
+		t.Fatalf("global search was unexpectedly blocked by sidebar pinned filter: %.300s", srchRec.Body.String())
+	}
+
+	// Search input must be wrapped with hx-morph-skip-children to preserve in-flight typing.
+	pageRec := httptest.NewRecorder()
+	h.ServeHTTP(pageRec, httptest.NewRequest(http.MethodGet, "/", nil))
+	if !strings.Contains(pageRec.Body.String(), `class="sb-search-input-wrap" hx-morph-skip-children`) {
+		t.Fatal("sbSearchInput missing hx-morph-skip-children wrapper")
+	}
+
+	// Global showAllSessions must not display Show Less on a small project (<= 6 sessions).
+	_ = postForm(h, "/actions/sessions/show-all", "")
+	_ = postForm(h, "/actions/search/toggle", "")
+	_ = postForm(h, "/actions/filter", "mode=all")
+	recAll := postForm(h, "/actions/popover/close", "")
+	if strings.Contains(recAll.Body.String(), "Show Less") {
+		t.Fatal("small project (<= 6 sessions) should not render Show Less when showAllSessions is true")
+	}
+}
+
 func TestPhase2SidebarCollapseFilterAndModals(t *testing.T) {
 	ctrl := newFakeController()
 	ui := newUIState("mocha")
@@ -511,10 +738,36 @@ func TestPhase2SidebarCollapseFilterAndModals(t *testing.T) {
 	// Sidebar collapse/expand.
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/actions/sidebar/toggle", nil))
-	if !strings.Contains(rec.Body.String(), `class="sidebar collapsed"`) {
-		t.Fatal("sidebar toggle did not collapse sidebar")
+	collapsedBody := rec.Body.String()
+	if !strings.Contains(collapsedBody, `class="sidebar collapsed"`) ||
+		!strings.Contains(collapsedBody, `class="sidebar-resizer hidden"`) ||
+		!strings.Contains(collapsedBody, `id="btnSidebarExpand"`) ||
+		!strings.Contains(collapsedBody, `aria-expanded="false"`) {
+		t.Fatalf("sidebar toggle did not collapse cleanly: %.400s", collapsedBody)
 	}
-	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/actions/sidebar/toggle", nil))
+
+	// Sync while collapsed skips redundant #sidebar morphs even after sidebar data changes.
+	ctrl.snap.Revision++
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/partials/sync", nil))
+	ctrl.snap.Revision++
+	origTitle := ctrl.snap.State.Sessions[0].Title
+	ctrl.snap.State.Sessions[0].Title = "Hidden sidebar mutation"
+	syncCollapsed := httptest.NewRecorder()
+	h.ServeHTTP(syncCollapsed, httptest.NewRequest(http.MethodGet, "/partials/sync", nil))
+	if strings.Contains(syncCollapsed.Body.String(), `hx-target="#sidebar"`) {
+		t.Fatalf("collapsed sidebar should skip #sidebar sync morph, got: %.300s", syncCollapsed.Body.String())
+	}
+	ctrl.snap.State.Sessions[0].Title = origTitle
+
+	// Opening search while sidebar is collapsed auto-expands the sidebar.
+	searchRec := httptest.NewRecorder()
+	h.ServeHTTP(searchRec, httptest.NewRequest(http.MethodPost, "/actions/search/toggle", nil))
+	searchBody := searchRec.Body.String()
+	if strings.Contains(searchBody, `class="sidebar collapsed"`) || !strings.Contains(searchBody, `id="sbSearchInput"`) {
+		t.Fatalf("search toggle should auto-expand collapsed sidebar: %.400s", searchBody)
+	}
+	// Close search to restore default state for remaining assertions.
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/actions/search/toggle", nil))
 
 	// Filter pinned shows empty notice until pinned.
 	req := httptest.NewRequest(http.MethodPost, "/actions/filter", strings.NewReader("mode=pinned"))
@@ -641,7 +894,7 @@ func TestPhase3MarkdownPermissionsRuntimeAndRightBar(t *testing.T) {
 
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/partials/rightbar/terminal", nil))
-	if !strings.Contains(rec.Body.String(), "pure-Go shell pane") {
+	if !strings.Contains(rec.Body.String(), "start a shell session") {
 		t.Fatal("empty terminal tab missing prompt")
 	}
 

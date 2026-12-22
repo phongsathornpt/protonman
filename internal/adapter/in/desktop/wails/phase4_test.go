@@ -220,7 +220,7 @@ func TestAuditFixesModalsEditConfirmAboutAndFolders(t *testing.T) {
 	}
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/modals/settings/providers/detail?mode=edit&id=openai", nil))
-	for _, want := range []string{`id="btnDetailBack"`, `data-toggle-secret="providerApiKey"`, "hx-confirm=", "Save &amp; Activate", "https://api.openai.com/v1"} {
+	for _, want := range []string{`id="btnDetailBack"`, `data-toggle-secret="providerApiKey"`, "data-confirm-inline=", "Save &amp; Activate", "https://api.openai.com/v1"} {
 		if !strings.Contains(rec.Body.String(), want) {
 			t.Fatalf("provider detail view missing %q", want)
 		}
@@ -249,8 +249,8 @@ func TestAuditFixesModalsEditConfirmAboutAndFolders(t *testing.T) {
 	}
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/modals/settings/mcp/detail?mode=edit&id=filesystem", nil))
-	if !strings.Contains(rec.Body.String(), `id="btnDetailBack"`) || !strings.Contains(rec.Body.String(), "hx-confirm=") {
-		t.Fatal("mcp edit detail missing back button or Remove hx-confirm")
+	if !strings.Contains(rec.Body.String(), `id="btnDetailBack"`) || !strings.Contains(rec.Body.String(), "data-confirm-inline=") {
+		t.Fatal("mcp edit detail missing back button or Remove data-confirm-inline")
 	}
 
 	// Permissions tab: 3 sub-tabs (Policy, Rules, Safety) + always-approve warning.
@@ -274,8 +274,8 @@ func TestAuditFixesModalsEditConfirmAboutAndFolders(t *testing.T) {
 	}
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/modals/settings/remote/detail?mode=edit&id=dev-1", nil))
-	if !strings.Contains(rec.Body.String(), `name="id" value="dev-1"`) || !strings.Contains(rec.Body.String(), `id="btnDetailBack"`) || !strings.Contains(rec.Body.String(), "hx-confirm=") {
-		t.Fatal("remote detail missing hidden id, back button, or Delete hx-confirm")
+	if !strings.Contains(rec.Body.String(), `name="id" value="dev-1"`) || !strings.Contains(rec.Body.String(), `id="btnDetailBack"`) || !strings.Contains(rec.Body.String(), "data-confirm-inline=") {
+		t.Fatal("remote detail missing hidden id, back button, or Delete data-confirm-inline")
 	}
 
 	// About tab: Checkpoints and Logs have distinct Copy targets.

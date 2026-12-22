@@ -87,7 +87,7 @@ templ RightBarTerminalHeader(vm model.ViewModel) {
 						<button class="pop-item" type="button" role="menuitem" hx-post="/actions/terminal/clear" hx-vals={ fmt.Sprintf(`{"id":%q}`, active.ID) } hx-swap="none">Clear</button>
 						<button class="pop-item" type="button" role="menuitem" hx-post="/actions/terminal/kill" hx-vals={ fmt.Sprintf(`{"id":%q}`, active.ID) } hx-swap="none">Kill</button>
 						<div class="pop-div"></div>
-						<button class="pop-item danger-item" type="button" role="menuitem" hx-post="/actions/terminal/close" hx-vals={ fmt.Sprintf(`{"id":%q}`, active.ID) } hx-swap="none">Close</button>
+						<button class="pop-item danger" type="button" role="menuitem" hx-post="/actions/terminal/close" hx-vals={ fmt.Sprintf(`{"id":%q}`, active.ID) } hx-swap="none">Close</button>
 					</div>
 				}
 			}
@@ -103,12 +103,14 @@ templ RightBarTerminalHeader(vm model.ViewModel) {
 
 templ RightBarOverview(vm model.ViewModel) {
 	<div class="rb-quick-list">
-		<div class="rb-link-row static-row">
+		<div class="rb-link-row static-row rb-stat-row" role="status">
 			@shared.Icon("i-check", "ic ic-xs")
-			<span class="rb-link-label">Review</span>
+			<span class="rb-link-label">Changes</span>
 			if vm.Inspector.DiffAdd > 0 || vm.Inspector.DiffDel > 0 {
 				<span class="diff-stat-add">{ fmt.Sprintf("+%d", vm.Inspector.DiffAdd) }</span>
 				<span class="diff-stat-del">{ fmt.Sprintf("-%d", vm.Inspector.DiffDel) }</span>
+			} else {
+				<span class="tl-status">No diffs</span>
 			}
 		</div>
 		<button class="rb-link-row clickable" type="button" hx-get="/modals/settings/mcp" hx-swap="none">
@@ -224,14 +226,14 @@ templ RightBarTerminal(vm model.ViewModel) {
 	}
 	if active := model.ActiveTerminal(vm); active == nil {
 		<div class="term-empty-canvas">
-			<p class="rb-muted">No active terminal. Click <strong>+</strong> to start a pure-Go shell pane.</p>
+			<p class="rb-muted">No active terminal. Click <strong>+</strong> to start a shell session.</p>
 		</div>
 	} else {
 		<pre class="term-screen-full" id={ "term-screen-" + active.ID }>@templ.Raw(active.SafeHTML)</pre>
 		<form class="term-prompt-dock term-input-form" hx-post="/actions/terminal/input" hx-swap="none">
 			<input type="hidden" name="id" value={ active.ID }/>
 			<span class="term-prompt-sigil" aria-hidden="true">$</span>
-			<input class="term-prompt-input term-input" type="text" name="input" placeholder="" aria-label="Terminal command input" autocomplete="off" spellcheck="false"/>
+			<input class="term-prompt-input term-input" type="text" name="input" placeholder="Enter to send · Ctrl+C to interrupt" aria-label="Terminal command input" autocomplete="off" spellcheck="false"/>
 		</form>
 	}
 }

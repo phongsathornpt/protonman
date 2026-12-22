@@ -57,6 +57,7 @@ type syncDigestSet struct {
 	sessionID         string
 	rightBarOpen      bool
 	rightBarTab       string
+	sidebarCollapsed  bool
 	termID            string
 	sidebar           uint64
 	hasSidebar        bool
@@ -81,46 +82,51 @@ type syncDigestSet struct {
 }
 
 type uiState struct {
-	mu                 sync.Mutex
-	theme              string
-	view               string
-	hostID             string
-	expandedProjID     string
-	sidebarCollapsed   bool
-	projectsCollapsed  bool
-	rightBarOpen       bool
-	rightBarTab        string
-	rightBarExpanded   bool
-	termMenuOpen       bool
-	activeTerminalID   string
-	switcherOpen       bool
-	filterMode         string
-	filterOpen         bool
-	searchOpen         bool
-	showAllSessions    bool
-	query              string
-	timelineLimit      int
-	modal              string
-	settingsTab        string
-	settingsDetailKind string // "" | "new" | "edit"
-	settingsDetailID   string
-	settingsPreset     string
-	permSubTab         string // "policy" | "rules" | "safety"
-	modalProjectID     string
-	modalNotice        string
-	modalError         string
-	remotePicker       *model.RemotePickerView
-	imageID            string
-	imageZoom          int
-	imageRotate        int
-	lastSyncedRevision uint64
-	syncedOnce         bool
-	syncGen            uint64
-	syncDigests        syncDigestSet
-	questionDrafts     map[string]questionDraftState
-	draftAttachments   []desktopstate.AttachmentState
-	draftError         string
-	pickImages         func() ([]string, error)
+	mu                      sync.Mutex
+	theme                   string
+	view                    string
+	hostID                  string
+	expandedProjID          string
+	projectCollapsed        bool
+	sidebarCollapsed        bool
+	projectsCollapsed       bool
+	rightBarOpen            bool
+	rightBarTab             string
+	rightBarExpanded        bool
+	termMenuOpen            bool
+	activeTerminalID        string
+	switcherOpen            bool
+	sessionMenuID           string
+	confirmDeleteID         string
+	renamingSessionID       string
+	filterMode              string
+	filterOpen              bool
+	searchOpen              bool
+	showAllSessions         bool
+	query                   string
+	timelineLimit           int
+	modal                   string
+	settingsTab             string
+	settingsDetailKind      string // "" | "new" | "edit"
+	settingsDetailID        string
+	settingsPreset          string
+	permSubTab              string // "policy" | "rules" | "safety"
+	modalProjectID          string
+	confirmRemoveProjectKey string
+	modalNotice             string
+	modalError              string
+	remotePicker            *model.RemotePickerView
+	imageID                 string
+	imageZoom               int
+	imageRotate             int
+	lastSyncedRevision      uint64
+	syncedOnce              bool
+	syncGen                 uint64
+	syncDigests             syncDigestSet
+	questionDrafts          map[string]questionDraftState
+	draftAttachments        []desktopstate.AttachmentState
+	draftError              string
+	pickImages              func() ([]string, error)
 }
 
 const maxDraftAttachments = 8
@@ -188,6 +194,8 @@ func (u *uiState) closePopoversLocked() {
 	u.switcherOpen = false
 	u.filterOpen = false
 	u.termMenuOpen = false
+	u.sessionMenuID = ""
+	u.confirmDeleteID = ""
 }
 
 func (u *uiState) resetSyncDigestsLocked() {

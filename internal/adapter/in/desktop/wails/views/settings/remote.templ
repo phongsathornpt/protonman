@@ -182,14 +182,14 @@ templ remoteDetailView(vm model.ViewModel) {
 				</label>
 			</div>
 		</div>
-		<div class="kv-row">
+		<label class="kv-row check-row">
 			<div><strong>Keep connection alive</strong><small>Send keepalive packets so long sessions stay attached.</small></div>
 			<input type="checkbox" name="keepAlive" value="true" checked?={ !isEdit || editing.KeepAlive }/>
-		</div>
-		<div class="kv-row">
+		</label>
+		<label class="kv-row check-row">
 			<div><strong>Forward SSH agent</strong><small>Share local agent keys with commands run on the remote host.</small></div>
 			<input type="checkbox" name="forwardAgent" value="true" checked?={ isEdit && editing.ForwardAgent }/>
-		</div>
+		</label>
 		if isEdit {
 			<div class="card-actions-ref">
 				<button class="btn-ref sm" type="button" hx-post="/actions/ssh/test" hx-vals={ fmt.Sprintf(`{"id":%q}`, editing.ID) } hx-swap="none">Test connection</button>

@@ -121,6 +121,7 @@ func registerShellRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiState
 		ui.mu.Lock()
 		ui.searchOpen = !ui.searchOpen
 		if ui.searchOpen {
+			ui.sidebarCollapsed = false
 			ui.closePopoversLocked()
 		} else {
 			ui.query = ""
@@ -155,6 +156,7 @@ func registerShellRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiState
 		ui.mu.Lock()
 		ui.hostID = hostID
 		ui.expandedProjID = ""
+		ui.projectCollapsed = false
 		ui.closePopoversLocked()
 		ui.mu.Unlock()
 		renderComponent(w, r, http.StatusOK, views.PartialResponse(ui.buildViewModel(ctrl), true))
@@ -234,11 +236,15 @@ func renderDeltaSync(w http.ResponseWriter, r *http.Request, ui *uiState, rev ui
 		prev.termID != termID {
 		prev = syncDigestSet{}
 	}
+	if prev.hasSidebar && prev.sidebarCollapsed != vm.SidebarCollapsed {
+		prev.hasSidebar = false
+	}
 	next := prev
 	next.view = vm.View
 	next.sessionID = sessID
 	next.rightBarOpen = vm.RightBarOpen
 	next.rightBarTab = vm.RightBarTab
+	next.sidebarCollapsed = vm.SidebarCollapsed
 	next.termID = termID
 
 	outBuf := acquireBuffer()
@@ -253,23 +259,25 @@ func renderDeltaSync(w http.ResponseWriter, r *http.Request, ui *uiState, rev ui
 	}
 
 	var err error
-	next.sidebar, err = appendSyncPartial(r, outBuf, partBuf, "#sidebar", "outerMorph", prev.sidebar, prev.hasSidebar, func(buf *bytes.Buffer) error {
-		if vm.SidebarCollapsed {
-			buf.WriteString(`<aside class="sidebar collapsed" id="sidebar">`)
-		} else {
-			buf.WriteString(`<aside class="sidebar" id="sidebar">`)
+	if !(vm.SidebarCollapsed && prev.hasSidebar && prev.sidebarCollapsed) {
+		next.sidebar, err = appendSyncPartial(r, outBuf, partBuf, "#sidebar", "outerMorph", prev.sidebar, prev.hasSidebar, func(buf *bytes.Buffer) error {
+			if vm.SidebarCollapsed {
+				buf.WriteString(`<aside class="sidebar collapsed" id="sidebar">`)
+			} else {
+				buf.WriteString(`<aside class="sidebar" id="sidebar">`)
+			}
+			if err := sidebar.Sidebar(vm).Render(r.Context(), buf); err != nil {
+				return err
+			}
+			buf.WriteString(`</aside>`)
+			return nil
+		})
+		if err != nil {
+			http.Error(w, "render error", http.StatusInternalServerError)
+			return
 		}
-		if err := sidebar.Sidebar(vm).Render(r.Context(), buf); err != nil {
-			return err
-		}
-		buf.WriteString(`</aside>`)
-		return nil
-	})
-	if err != nil {
-		http.Error(w, "render error", http.StatusInternalServerError)
-		return
+		next.hasSidebar = true
 	}
-	next.hasSidebar = true
 
 	next.topbar, err = appendSyncPartial(r, outBuf, partBuf, "#topbar", "innerMorph", prev.topbar, prev.hasTopbar, renderComp(workspace.Topbar(vm)))
 	if err != nil {

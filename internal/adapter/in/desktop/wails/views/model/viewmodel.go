@@ -313,65 +313,69 @@ type ImageViewerView struct {
 }
 
 type ViewModel struct {
-	Theme                  string
-	View                   string // "home" | "session"
-	Host                   HostItem
-	Hosts                  []HostItem
-	ExpandedProjID         string
-	ActiveProj             *ProjectItem
-	ActiveSession          *SessionItem
-	SidebarCollapsed       bool
-	ProjectsCollapsed      bool
-	RightBarOpen           bool
-	RightBarTab            string // "overview" | "terminal"
-	RightBarExpanded       bool
-	TermMenuOpen           bool
-	SwitcherOpen           bool
-	FilterMode             string // "all" | "pinned" | "running"
-	FilterOpen             bool
-	SearchOpen             bool
-	ShowAllSessions        bool
-	Query                  string
-	Recent                 []RecentEntry
-	SearchMatches          []RecentEntry
-	Timeline               []TimelineEntry
-	TotalTimelineItems     int
-	Subagents              []SubagentView
-	SessionBusy            bool
-	Runtime                RuntimeView
-	DraftAttachments       []AttachmentView
-	Permissions            []PermissionCard
-	Questions              []QuestionCard
-	Inspector              InspectorView
-	Terminals              []TerminalView
-	ActiveTerminalID       string
-	TerminalError          string
-	Modal                  string // "" | "settings" | "project" | "remote-picker" | "image"
-	SettingsTab            string // "general" | "auth" | "providers" | "mcp" | "permissions" | "remote" | "about" | "project"
-	SettingsDetailKind     string // "" | "new" | "edit"
-	SettingsDetailID       string
-	SettingsPreset         string
-	PermSubTab             string // "policy" | "rules" | "safety"
-	ModalProject           *ProjectItem
-	ModalProjectHostID     string
-	ModalProjectHostName   string
-	ModalProjectHostRemote bool
-	ModalProjectHostOnline bool
-	ModalNotice            string
-	ModalError             string
-	Auth                   AuthView
-	Providers              ProvidersView
-	MCP                    MCPView
-	PermissionSettings     PermissionSettingsView
-	ProjectSettingsErr     string
-	SSHProfiles            []SSHProfileView
-	RemotePicker           *RemotePickerView
-	ImageViewer            *ImageViewerView
-	Version                string
-	GoHeapNote             string
-	IntegrationCount       int
-	ProviderCount          int
-	SSHCount               int
+	Theme                   string
+	View                    string // "home" | "session"
+	Host                    HostItem
+	Hosts                   []HostItem
+	ExpandedProjID          string
+	ActiveProj              *ProjectItem
+	ActiveSession           *SessionItem
+	SidebarCollapsed        bool
+	ProjectsCollapsed       bool
+	RightBarOpen            bool
+	RightBarTab             string // "overview" | "terminal"
+	RightBarExpanded        bool
+	TermMenuOpen            bool
+	SwitcherOpen            bool
+	SessionMenuID           string
+	ConfirmDeleteID         string
+	RenamingSessionID       string
+	FilterMode              string // "all" | "pinned" | "running"
+	FilterOpen              bool
+	SearchOpen              bool
+	ShowAllSessions         bool
+	Query                   string
+	Recent                  []RecentEntry
+	SearchMatches           []RecentEntry
+	Timeline                []TimelineEntry
+	TotalTimelineItems      int
+	Subagents               []SubagentView
+	SessionBusy             bool
+	Runtime                 RuntimeView
+	DraftAttachments        []AttachmentView
+	Permissions             []PermissionCard
+	Questions               []QuestionCard
+	Inspector               InspectorView
+	Terminals               []TerminalView
+	ActiveTerminalID        string
+	TerminalError           string
+	Modal                   string // "" | "settings" | "project" | "remote-picker" | "image"
+	SettingsTab             string // "general" | "auth" | "providers" | "mcp" | "permissions" | "remote" | "about" | "project"
+	SettingsDetailKind      string // "" | "new" | "edit"
+	SettingsDetailID        string
+	SettingsPreset          string
+	PermSubTab              string // "policy" | "rules" | "safety"
+	ModalProject            *ProjectItem
+	ModalProjectHostID      string
+	ModalProjectHostName    string
+	ModalProjectHostRemote  bool
+	ModalProjectHostOnline  bool
+	ConfirmRemoveProjectKey string
+	ModalNotice             string
+	ModalError              string
+	Auth                    AuthView
+	Providers               ProvidersView
+	MCP                     MCPView
+	PermissionSettings      PermissionSettingsView
+	ProjectSettingsErr      string
+	SSHProfiles             []SSHProfileView
+	RemotePicker            *RemotePickerView
+	ImageViewer             *ImageViewerView
+	Version                 string
+	GoHeapNote              string
+	IntegrationCount        int
+	ProviderCount           int
+	SSHCount                int
 }
 
 func DotClass(state string) string {

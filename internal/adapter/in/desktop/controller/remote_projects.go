@@ -16,9 +16,10 @@ import (
 )
 
 const (
-	methodRemoteProjectList = "_protonman/project/list"
-	methodRemoteProjectSave = "_protonman/project/save"
-	methodRemoteFSListDirs  = "_protonman/fs/list_dirs"
+	methodRemoteProjectList   = "_protonman/project/list"
+	methodRemoteProjectSave   = "_protonman/project/save"
+	methodRemoteProjectRemove = "_protonman/project/remove"
+	methodRemoteFSListDirs    = "_protonman/fs/list_dirs"
 )
 
 // RemoteDirEntry is one directory returned by a remote ACP host.
@@ -244,6 +245,22 @@ func (c *controller) saveRemoteProjectSettings(agentID string, settings app.Proj
 	defer cancel()
 	var saved app.ProjectWorkspaceSettings
 	if err := client.Call(ctx, methodRemoteProjectSave, settings, &saved); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (c *controller) removeRemoteProjectSettings(agentID, workspaceKey string) error {
+	c.mu.RLock()
+	client := c.clientForAgentLocked(agentID)
+	c.mu.RUnlock()
+	if client == nil {
+		return errors.New("remote host is not connected")
+	}
+	ctx, cancel := context.WithTimeout(c.context(), projectSettingsTimeout)
+	defer cancel()
+	var result struct{}
+	if err := client.Call(ctx, methodRemoteProjectRemove, map[string]any{"workspaceKey": workspaceKey}, &result); err != nil {
 		return err
 	}
 	return nil

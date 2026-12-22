@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := tui
 
-.PHONY: tui desktop desktop-run templ-generate desktop-wails desktop-wails-run desktop-wails-app run dev build size install install-desktop run-bin clean test test-architecture test-architecture-desktop test-architecture-desktop-wails test-desktop test-desktop-wails test-race test-e2e test-install bench bench-cpu bench-mem fmt vet lint deadcode tag tag-push help
+.PHONY: tui desktop desktop-run templ-generate desktop-wails-app run dev build size install install-desktop clean test test-architecture test-architecture-desktop test-desktop test-race test-e2e test-install bench bench-cpu bench-mem fmt vet lint deadcode tag tag-push help
 
 # Binary configuration
 BIN_DIR := bin
@@ -35,12 +35,6 @@ desktop-run: $(BINARY) desktop
 ## templ-generate: Generate Go code for Wails v3.1 Templ views
 templ-generate:
 	templ generate ./internal/adapter/in/desktop/wails/views/...
-
-## desktop-wails: Alias for the Wails v3.1 desktop client
-desktop-wails: desktop
-
-## desktop-wails-run: Alias for running the Wails v3.1 desktop client
-desktop-wails-run: desktop-run
 
 ## desktop-wails-app: Package the Wails v3.1 desktop client as a macOS .app bundle
 desktop-wails-app: desktop build
@@ -108,9 +102,6 @@ ifeq ($(shell uname -s),Linux)
 endif
 	@printf 'installed %s (%s)\n' "$(INSTALL_DIR)/protonman-desktop" "$$($(INSTALL_DIR)/protonman-desktop --version)"
 
-## run-bin: Alias for run
-run-bin: run
-
 ## test: Run the complete repository test suite
 test:
 	go test ./...
@@ -121,17 +112,11 @@ test-architecture:
 	go test ./pkg/proton-sdk/...
 
 ## test-architecture-desktop: Run architecture guards with the Wails v3.1 desktop client visible
-test-architecture-desktop: test-architecture-desktop-wails
-
-## test-architecture-desktop-wails: Run architecture guards with the Wails v3.1 desktop client visible
-test-architecture-desktop-wails: templ-generate
+test-architecture-desktop: templ-generate
 	go test -tags desktop_wails ./test/architecture/...
 
-## test-desktop: Run the Wails v3.1 desktop frontend tests (build-tag gated)
-test-desktop: test-desktop-wails
-
-## test-desktop-wails: Run the Wails v3.1 + Templ + HTMX v4 desktop tests
-test-desktop-wails: templ-generate
+## test-desktop: Run the Wails v3.1 + Templ + HTMX v4 desktop tests
+test-desktop: templ-generate
 	go test -tags desktop_wails ./internal/feature/desktop ./internal/adapter/in/desktop/controller/... ./internal/adapter/in/desktop/wails/... ./cmd/protonman-desktop-wails ./test/e2e/...
 
 ## test-race: Run all tests with race detector

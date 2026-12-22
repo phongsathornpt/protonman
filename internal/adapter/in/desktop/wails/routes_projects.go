@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/phongsathornpt/protonman/internal/adapter/in/desktop/wails/views"
 	"github.com/phongsathornpt/protonman/internal/app"
@@ -17,6 +18,7 @@ func registerProjectRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSta
 		ui.modal = "project"
 		ui.settingsTab = "project"
 		ui.modalProjectID = strings.TrimSpace(projID)
+		ui.confirmRemoveProjectKey = ""
 		ui.clearSettingsDetailLocked()
 		ui.modalNotice = ""
 		ui.modalError = ""
@@ -37,19 +39,30 @@ func registerProjectRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSta
 		_ = r.ParseForm()
 		projID := strings.TrimSpace(r.FormValue("projectId"))
 		openView := r.FormValue("open") == "true"
+		snap := ctrl.Snapshot()
 		ui.mu.Lock()
-		wasExpanded := ui.expandedProjID == projID
+		currentExpanded := ui.expandedProjID
+		if currentExpanded == "" && !ui.projectCollapsed {
+			currentExpanded = snapshotToViewModel(snap, ui, time.Now()).ExpandedProjID
+		}
+		wasExpanded := !ui.projectCollapsed && currentExpanded == projID
 		if openView || !wasExpanded {
 			ui.expandedProjID = projID
-			ui.view = "session"
-			ui.timelineLimit = defaultTimelinePageSize
+			ui.projectCollapsed = false
+			if openView {
+				ui.view = "session"
+				ui.timelineLimit = defaultTimelinePageSize
+			}
 			ui.mu.Unlock()
-			ctrl.SelectProject(projID)
+			if openView {
+				ctrl.SelectProject(projID)
+			}
 		} else {
 			ui.expandedProjID = ""
+			ui.projectCollapsed = true
 			ui.mu.Unlock()
 		}
-		renderComponent(w, r, http.StatusOK, views.PartialResponse(ui.buildViewModel(ctrl), openView || !wasExpanded))
+		renderComponent(w, r, http.StatusOK, views.PartialResponse(ui.buildViewModel(ctrl), openView))
 	})
 
 	mux.HandleFunc("POST /actions/project/save", func(w http.ResponseWriter, r *http.Request) {
@@ -92,6 +105,51 @@ func registerProjectRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSta
 			ui.setModalStatus("Project settings saved.", "")
 		}
 		renderComponent(w, r, http.StatusOK, views.PartialResponse(ui.buildViewModel(ctrl), false))
+	})
+
+	mux.HandleFunc("POST /actions/project/remove", func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		key := strings.TrimSpace(r.FormValue("workspaceKey"))
+		if key == "" {
+			key = strings.TrimSpace(r.FormValue("projectId"))
+		}
+		if r.FormValue("cancel") == "true" || key == "" {
+			ui.mu.Lock()
+			ui.confirmRemoveProjectKey = ""
+			ui.mu.Unlock()
+			renderComponent(w, r, http.StatusOK, views.PartialResponse(ui.buildViewModel(ctrl), false))
+			return
+		}
+		if r.FormValue("confirm") != "true" {
+			ui.mu.Lock()
+			ui.confirmRemoveProjectKey = key
+			ui.modalError = ""
+			ui.modalNotice = ""
+			ui.mu.Unlock()
+			renderComponent(w, r, http.StatusOK, views.PartialResponse(ui.buildViewModel(ctrl), false))
+			return
+		}
+		if err := ctrl.RemoveProject(key); err != nil {
+			ui.mu.Lock()
+			ui.confirmRemoveProjectKey = ""
+			ui.modalError = err.Error()
+			ui.modalNotice = ""
+			ui.mu.Unlock()
+			renderComponent(w, r, http.StatusOK, views.PartialResponse(ui.buildViewModel(ctrl), false))
+			return
+		}
+		ui.mu.Lock()
+		ui.confirmRemoveProjectKey = ""
+		ui.modal = ""
+		ui.modalProjectID = ""
+		ui.modalNotice = ""
+		ui.modalError = ""
+		if ui.expandedProjID == key {
+			ui.expandedProjID = ""
+		}
+		ui.view = "home"
+		ui.mu.Unlock()
+		renderComponent(w, r, http.StatusOK, views.PartialResponse(ui.buildViewModel(ctrl), true))
 	})
 
 	mux.HandleFunc("POST /actions/project/refresh", func(w http.ResponseWriter, r *http.Request) {

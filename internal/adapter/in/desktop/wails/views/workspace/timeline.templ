@@ -25,11 +25,11 @@ templ TimelineContent(vm model.ViewModel) {
 		if len(vm.Timeline) == 0 && len(vm.Permissions) == 0 && len(vm.Questions) == 0 {
 			<div class="tl-empty">
 				if vm.ActiveSession != nil {
-					<h2>{ vm.ActiveSession.Title }</h2>
+					<h1>{ vm.ActiveSession.Title }</h1>
 					<p>No messages loaded yet.</p>
 				} else {
-					<h2>New Conversation</h2>
-					<p>Ask anything below to start a session via the live ACP controller.</p>
+					<h1>New Conversation</h1>
+					<p>Ask anything below to start a new conversation.</p>
 				}
 			</div>
 		} else {
@@ -267,7 +267,7 @@ templ TimelineContent(vm model.ViewModel) {
 templ ThinkingBlock(id, text string, active bool, duration string) {
 	<details class="thinking-wrap" data-tool-id={ id } open?={ active }>
 		<summary class="thinking-trigger">
-			<span class="think-spark" aria-hidden="true">✦</span>
+			@shared.Icon("i-spark", "ic ic-xs think-spark")
 			if active {
 				<span class="shimmer">Thinking…</span>
 			} else if duration != "" {

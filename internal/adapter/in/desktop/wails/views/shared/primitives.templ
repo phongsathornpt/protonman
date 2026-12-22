@@ -58,17 +58,19 @@ templ DangerZone(desc string, btnLabel string, postURL string, hxVals string, co
 				<strong class="danger-title-ref">Danger zone</strong>
 				<div class="item-sub">{ desc }</div>
 			</div>
-			<button
-				class="btn-ref sm danger"
-				type="button"
-				hx-post={ postURL }
-				hx-vals={ hxVals }
-				hx-confirm={ confirmMsg }
-				hx-swap="none"
-			>
-				@Icon("i-trash", "ic ic-xs")
-				<span>{ btnLabel }</span>
-			</button>
+			<div class="confirm-inline-wrap">
+				<button
+					class="btn-ref sm danger"
+					type="button"
+					data-confirm-inline={ confirmMsg }
+					data-confirm-url={ postURL }
+					data-confirm-vals={ hxVals }
+					data-confirm-label={ btnLabel }
+				>
+					@Icon("i-trash", "ic ic-xs")
+					<span data-confirm-text>{ btnLabel }</span>
+				</button>
+			</div>
 		</div>
 	</div>
 }

@@ -79,7 +79,7 @@ templ PermissionsTab(vm model.ViewModel) {
 					{"always-approve", "Always Approve", "High trust", "Auto-approve normal workspace calls (deny rules still block)."},
 				} {
 					<label class={ "mode-card-ref", templ.KV("selected", vm.PermissionSettings.Mode == m.id || (vm.PermissionSettings.Mode == "" && m.id == "ask")), templ.KV("risk", m.id == "always-approve") }>
-						<input type="radio" name="mode" value={ m.id } checked?={ vm.PermissionSettings.Mode == m.id || (vm.PermissionSettings.Mode == "" && m.id == "ask") } hidden/>
+						<input class="sr-only" type="radio" name="mode" value={ m.id } checked?={ vm.PermissionSettings.Mode == m.id || (vm.PermissionSettings.Mode == "" && m.id == "ask") }/>
 						<span class="mode-head-ref">
 							<span class="mode-head-left">
 								<span class="mode-radio" aria-hidden="true"></span>
@@ -169,27 +169,27 @@ templ PermissionsTab(vm model.ViewModel) {
 					<span>Approval behavior</span>
 					<span class="item-sub">Applies to local runtime calls</span>
 				</div>
-				<div class="kv-row">
+				<label class="kv-row check-row">
 					<div>
 						<strong>Outside workspace writes</strong>
 						<small>Prompt before creating or editing files outside authorized project folders.</small>
 					</div>
 					<input type="checkbox" name="outsideWorkspaceWrites" value="true" checked?={ vm.PermissionSettings.OutsideWorkspaceWrites }/>
-				</div>
-				<div class="kv-row">
+				</label>
+				<label class="kv-row check-row">
 					<div>
 						<strong>Interactive review</strong>
 						<small>Show permission requests inline inside the conversation and approval dock.</small>
 					</div>
 					<input type="checkbox" name="interactiveReview" value="true" checked?={ vm.PermissionSettings.InteractiveReview }/>
-				</div>
-				<div class="kv-row">
+				</label>
+				<label class="kv-row check-row">
 					<div>
 						<strong>Narrow read-only session grants</strong>
 						<small>Reuse normal-risk, read-only approvals with matching normalized arguments.</small>
 					</div>
 					<input type="checkbox" name="sessionGrants" value="true" checked?={ vm.PermissionSettings.SessionGrants }/>
-				</div>
+				</label>
 			</div>
 		</div>
 	</form>

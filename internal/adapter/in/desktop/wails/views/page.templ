@@ -56,7 +56,7 @@ templ Page(vm model.ViewModel) {
 				</main>
 				@rightbar.RightBar(vm)
 				<div id="overlay-host">
-					@shared.OverlayBackdrop(vm.SwitcherOpen || vm.FilterOpen || vm.TermMenuOpen)
+					@shared.OverlayBackdrop(vm.SwitcherOpen || vm.FilterOpen || vm.TermMenuOpen || vm.SessionMenuID != "")
 				</div>
 				<div id="modal-root">
 					@ModalRoot(vm)
@@ -87,7 +87,7 @@ templ PartialResponse(vm model.ViewModel, includeWorkspace bool) {
 		@rightbar.RightBar(vm)
 	</hx-partial>
 	<hx-partial hx-target="#overlay-host" hx-swap="innerHTML">
-		@shared.OverlayBackdrop(vm.SwitcherOpen || vm.FilterOpen || vm.TermMenuOpen)
+		@shared.OverlayBackdrop(vm.SwitcherOpen || vm.FilterOpen || vm.TermMenuOpen || vm.SessionMenuID != "")
 	</hx-partial>
 	<hx-partial hx-target="#modal-root" hx-swap="innerMorph">
 		@ModalRoot(vm)

@@ -3,6 +3,11 @@
   "use strict";
 
   var lastPopoverTrigger = null;
+  var lastModalTrigger = null;
+  var modalWasOpen = false;
+  var pendingSidebarFocus = false;
+  var pendingSearchToggleFocus = false;
+  var pendingMenuFocus = false;
   var lastSessionID = "";
   var openToolIDs = new Set();
   var loadEarlierState = null;
@@ -52,17 +57,71 @@
     }
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
       e.preventDefault();
-      var searchBtn = document.getElementById("btnSearchToggle");
-      if (searchBtn) searchBtn.click();
+      if (window.htmx && typeof window.htmx.ajax === "function") {
+        window.htmx.ajax("POST", "/actions/search/toggle", { swap: "none" });
+      } else {
+        var searchBtn = document.getElementById("btnSearchToggle");
+        if (searchBtn) searchBtn.click();
+      }
       return;
     }
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "b") {
       e.preventDefault();
-      var sbToggle = document.getElementById("btnSidebarToggle") || document.querySelector("[aria-label='Show sidebar']");
-      if (sbToggle) sbToggle.click();
+      var sbToggle = document.getElementById("btnSidebarExpand") || document.getElementById("btnSidebarToggle");
+      if (sbToggle) {
+        pendingSidebarFocus = true;
+        sbToggle.click();
+      }
       return;
     }
+    // Keep keyboard Tab trapped inside an open modal dialog.
+    if (e.key === "Tab") {
+      var modalCard = document.querySelector(".modal-scrim .modal-card");
+      if (modalCard) {
+        var focusables = Array.prototype.slice.call(modalCard.querySelectorAll(
+          "a[href], button:not([disabled]), input:not([disabled]):not([type='hidden']), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])"
+        )).filter(function (el) {
+          return el.offsetParent !== null || el.classList.contains("sr-only");
+        });
+        if (focusables.length > 0) {
+          var first = focusables[0];
+          var last = focusables[focusables.length - 1];
+          if (e.shiftKey && (document.activeElement === first || !modalCard.contains(document.activeElement))) {
+            e.preventDefault();
+            last.focus();
+          } else if (!e.shiftKey && (document.activeElement === last || !modalCard.contains(document.activeElement))) {
+            e.preventDefault();
+            first.focus();
+          }
+        }
+      }
+      return;
+    }
+    // Arrow-key navigation inside open popover menus (Host switcher, Filter, Session actions).
+    var activeMenu = document.querySelector("[role='menu']");
+    if (activeMenu && (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Home" || e.key === "End")) {
+      var items = Array.prototype.slice.call(activeMenu.querySelectorAll("[role='menuitem'], [role='menuitemradio']"));
+      if (items.length > 0) {
+        e.preventDefault();
+        var curIdx = items.indexOf(document.activeElement);
+        var nextIdx = 0;
+        if (e.key === "ArrowDown") {
+          nextIdx = curIdx >= 0 ? (curIdx + 1) % items.length : 0;
+        } else if (e.key === "ArrowUp") {
+          nextIdx = curIdx > 0 ? curIdx - 1 : items.length - 1;
+        } else if (e.key === "End") {
+          nextIdx = items.length - 1;
+        }
+        items[nextIdx].focus();
+        return;
+      }
+    }
     if (e.key === "Escape") {
+      var cancelRename = document.getElementById("btnCancelRename");
+      if (cancelRename) {
+        cancelRename.click();
+        return;
+      }
       var imgEl = document.getElementById("lightboxImage");
       if (imgEl) imgEl.removeAttribute("src");
       var detailBack = document.getElementById("btnDetailBack");
@@ -264,10 +323,58 @@
         return;
       }
     }
+    var inlineConfirmCancel = e.target && e.target.closest ? e.target.closest("[data-confirm-cancel]") : null;
+    if (inlineConfirmCancel) {
+      var wrap = inlineConfirmCancel.closest(".confirm-inline-wrap");
+      var armBtn = wrap && wrap.querySelector("[data-confirm-inline]");
+      if (armBtn) {
+        armBtn.dataset.confirmArmed = "";
+        var txt = armBtn.querySelector("[data-confirm-text]");
+        if (txt) txt.textContent = armBtn.getAttribute("data-confirm-label") || "Delete";
+      }
+      inlineConfirmCancel.remove();
+      return;
+    }
+    var inlineConfirmBtn = e.target && e.target.closest ? e.target.closest("[data-confirm-inline]") : null;
+    if (inlineConfirmBtn) {
+      if (inlineConfirmBtn.dataset.confirmArmed !== "true") {
+        inlineConfirmBtn.dataset.confirmArmed = "true";
+        var labelSpan = inlineConfirmBtn.querySelector("[data-confirm-text]");
+        if (labelSpan) labelSpan.textContent = "Confirm";
+        var cWrap = inlineConfirmBtn.closest(".confirm-inline-wrap");
+        if (cWrap && !cWrap.querySelector("[data-confirm-cancel]")) {
+          var cancelBtn = document.createElement("button");
+          cancelBtn.type = "button";
+          cancelBtn.className = "btn-ref sm";
+          cancelBtn.setAttribute("data-confirm-cancel", "true");
+          cancelBtn.textContent = "Cancel";
+          cWrap.appendChild(cancelBtn);
+        }
+        return;
+      }
+      var postURL = inlineConfirmBtn.getAttribute("data-confirm-url") || "";
+      var rawVals = inlineConfirmBtn.getAttribute("data-confirm-vals") || "{}";
+      var parsedVals = {};
+      try { parsedVals = JSON.parse(rawVals); } catch (_) {}
+      inlineConfirmBtn.dataset.confirmArmed = "";
+      if (postURL && window.htmx && typeof window.htmx.ajax === "function") {
+        window.htmx.ajax("POST", postURL, { values: parsedVals, swap: "none" });
+      }
+      return;
+    }
+    var sbBtn = e.target && e.target.closest ? e.target.closest("#btnSidebarToggle, #btnSidebarExpand") : null;
+    if (sbBtn) {
+      pendingSidebarFocus = true;
+    }
+    var closeSearchBtn = e.target && e.target.closest ? e.target.closest("#btnCloseSearch") : null;
+    if (closeSearchBtn) {
+      pendingSearchToggleFocus = true;
+    }
     // Remember which trigger opened the active popover so Escape returns focus accurately.
-    var popTrigger = e.target && e.target.closest ? e.target.closest("#btnHostTrigger, #btnFilterTrigger, [aria-label='Terminal actions']") : null;
+    var popTrigger = e.target && e.target.closest ? e.target.closest("#btnHostTrigger, #btnFilterTrigger, .sess-more, [aria-label='Terminal actions']") : null;
     if (popTrigger) {
       lastPopoverTrigger = popTrigger;
+      pendingMenuFocus = popTrigger.getAttribute("aria-expanded") !== "true";
     }
     // Release decoded bitmap immediately when closing the image viewer lightbox (memory-first P0).
     if (e.target && e.target.closest && e.target.closest("#btnCloseModal, #modalBackdrop")) {
@@ -381,6 +488,22 @@
     if (lastPopoverTrigger && !document.contains(lastPopoverTrigger)) {
       lastPopoverTrigger = null;
     }
+    var modalNowOpen = !!document.querySelector(".modal-scrim");
+    if (modalNowOpen && !modalWasOpen) {
+      modalWasOpen = true;
+      var activeEl = document.activeElement;
+      if (activeEl && !activeEl.closest(".modal-scrim")) {
+        lastModalTrigger = activeEl;
+      }
+      var closeBtn = document.getElementById("btnCloseModal");
+      if (closeBtn) closeBtn.focus();
+    } else if (!modalNowOpen && modalWasOpen) {
+      modalWasOpen = false;
+      if (lastModalTrigger && document.contains(lastModalTrigger)) {
+        lastModalTrigger.focus();
+      }
+      lastModalTrigger = null;
+    }
     var tl = document.getElementById("timeline");
     if (tl) {
       var inner = tl.querySelector(".tl-inner");
@@ -403,10 +526,40 @@
       }
       updateTimelineFade();
     }
+    if (pendingSidebarFocus) {
+      var sbEl = document.getElementById("sidebar");
+      var isCollapsed = sbEl && sbEl.classList.contains("collapsed");
+      var nextSbBtn = document.getElementById(isCollapsed ? "btnSidebarExpand" : "btnSidebarToggle");
+      if (nextSbBtn && nextSbBtn.offsetParent !== null) {
+        pendingSidebarFocus = false;
+        nextSbBtn.focus();
+      }
+    }
+    if (pendingSearchToggleFocus) {
+      var srchToggle = document.getElementById("btnSearchToggle");
+      if (srchToggle && !document.getElementById("sbSearchInput")) {
+        pendingSearchToggleFocus = false;
+        srchToggle.focus();
+      }
+    }
+    if (pendingMenuFocus) {
+      var menu = document.querySelector("[role='menu']");
+      if (menu) {
+        pendingMenuFocus = false;
+        var initialItem = menu.querySelector(".selected, [role='menuitem'], [role='menuitemradio']");
+        if (initialItem) initialItem.focus();
+      }
+    }
     var inp = document.getElementById("sbSearchInput");
     if (inp && inp.dataset.autofocus === "true") {
       inp.focus();
       inp.dataset.autofocus = "";
+    }
+    var renameInp = document.getElementById("sessRenameInput");
+    if (renameInp && renameInp.dataset.autofocus === "true") {
+      renameInp.focus();
+      renameInp.select();
+      renameInp.dataset.autofocus = "";
     }
     // Keep terminal pinned to bottom when user is near the end.
     var term = document.querySelector(".term-screen-full");

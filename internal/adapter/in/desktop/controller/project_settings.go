@@ -208,6 +208,96 @@ func (c *controller) SaveProjectSettings(settings app.ProjectWorkspaceSettings) 
 	return nil
 }
 
+// RemoveProject removes a project's persisted configuration and drops it from
+// the desktop sidebar list without deleting files or session history on disk.
+func (c *controller) RemoveProject(workspaceKey string) error {
+	if c == nil {
+		return errors.New("desktop controller is unavailable")
+	}
+	key := strings.TrimSpace(workspaceKey)
+	if key == "" {
+		return errors.New("project key is required")
+	}
+	c.projectSettingsSaveMu.Lock()
+	defer c.projectSettingsSaveMu.Unlock()
+
+	c.mu.RLock()
+	service := c.projectSettings
+	project, hasProject := projectByID(c.state, key)
+	if !hasProject {
+		for _, p := range c.state.Projects {
+			if strings.TrimSpace(p.WorkspaceKey) == key {
+				project = p
+				hasProject = true
+				break
+			}
+		}
+	}
+	targetID := key
+	if hasProject && strings.TrimSpace(project.ID) != "" {
+		targetID = project.ID
+	}
+	existing := app.CloneProjectSettings(c.projectSettingsValues)
+	c.mu.RUnlock()
+
+	if hasProject {
+		if agentID, remote := projectIsRemote(project); remote {
+			if err := c.removeRemoteProjectSettings(agentID, targetID); err != nil {
+				c.setProjectSettingsError(err)
+				return err
+			}
+			c.mu.Lock()
+			c.removeProjectFromStateLocked(targetID, key)
+			c.projectSettingsError = ""
+			c.revision++
+			c.snapshotCache = SnapshotCache{}
+			c.mu.Unlock()
+			c.notify()
+			return nil
+		}
+	}
+	if !service.Available() {
+		err := errors.New("project settings are unavailable")
+		c.setProjectSettingsError(err)
+		return err
+	}
+	delete(existing, targetID)
+	delete(existing, key)
+	ctx, cancel := context.WithTimeout(c.context(), projectSettingsTimeout)
+	defer cancel()
+	if err := service.Save(ctx, existing); err != nil {
+		c.setProjectSettingsError(err)
+		return err
+	}
+	c.mu.Lock()
+	c.projectSettingsValues = existing
+	c.removeProjectFromStateLocked(targetID, key)
+	c.projectSettingsError = ""
+	c.revision++
+	c.snapshotCache = SnapshotCache{}
+	c.mu.Unlock()
+	c.notify()
+	return nil
+}
+
+func (c *controller) removeProjectFromStateLocked(targetID, workspaceKey string) {
+	kept := make([]desktopstate.ProjectState, 0, len(c.state.Projects))
+	for _, p := range c.state.Projects {
+		if p.ID == targetID || p.ID == workspaceKey || (workspaceKey != "" && p.WorkspaceKey == workspaceKey) {
+			continue
+		}
+		kept = append(kept, p)
+	}
+	c.state.Projects = kept
+	if c.state.ActiveProjectID == targetID || c.state.ActiveProjectID == workspaceKey {
+		c.state.ActiveProjectID = ""
+		c.state.ActiveSessionID = ""
+		if len(kept) > 0 {
+			c.state.ActiveProjectID = kept[0].ID
+		}
+	}
+}
+
 func (c *controller) setProjectSettingsError(err error) {
 	c.mu.Lock()
 	c.projectSettingsError = compactError(err)

@@ -66,6 +66,7 @@ type runtimeController interface {
 	RefreshPermissionSettingsAsync()
 	SavePermissionSettingsAsync(settings controller.PermissionSettingsSnapshot, onDone func(error))
 	SaveProjectSettings(settings app.ProjectWorkspaceSettings) error
+	RemoveProject(workspaceKey string) error
 	RefreshProjectAvailability()
 	SaveSSHConnection(profile sshconnection.Profile) (sshconnection.Profile, error)
 	DeleteSSHConnection(id string) error
@@ -260,12 +261,6 @@ func snapshotToViewModel(snap controller.Snapshot, ui *uiState, now time.Time) m
 			_, pinned = pinnedSet[sess.ID]
 		}
 		isRunning := controller.SessionBusy(sess.Status)
-		if filterMode == "pinned" && !pinned {
-			continue
-		}
-		if filterMode == "running" && !isRunning {
-			continue
-		}
 		title := strings.TrimSpace(sess.Title)
 		if title == "" {
 			if sess.Workspace != "" {
@@ -291,7 +286,6 @@ func snapshotToViewModel(snap controller.Snapshot, ui *uiState, now time.Time) m
 			Running: isRunning,
 			Pinned:  pinned,
 		}
-		sessionsByProj[sess.ProjectID] = append(sessionsByProj[sess.ProjectID], item)
 		hName := hostNames[agentID]
 		if hName == "" {
 			hName = agentID
@@ -307,6 +301,7 @@ func snapshotToViewModel(snap controller.Snapshot, ui *uiState, now time.Time) m
 			ProjectName: pName,
 			Session:     item,
 		}
+		// Keep Home Recent and cross-host Search unfiltered by the sidebar tree filter.
 		if len(allRecent) < defaultHomeRecentCap {
 			allRecent = append(allRecent, entry)
 		}
@@ -315,6 +310,13 @@ func snapshotToViewModel(snap controller.Snapshot, ui *uiState, now time.Time) m
 			strings.Contains(strings.ToLower(hName), q)) {
 			matches = append(matches, entry)
 		}
+		if filterMode == "pinned" && !pinned {
+			continue
+		}
+		if filterMode == "running" && !isRunning {
+			continue
+		}
+		sessionsByProj[sess.ProjectID] = append(sessionsByProj[sess.ProjectID], item)
 	}
 
 	for i := range hosts {
@@ -376,30 +378,38 @@ func snapshotToViewModel(snap controller.Snapshot, ui *uiState, now time.Time) m
 			break
 		}
 	}
-	if !foundHost && ui.switcherOpen {
-		ui.switcherOpen = false
+	switcherOpen := ui.switcherOpen
+	if !foundHost && switcherOpen {
+		switcherOpen = false
 	}
 
 	expandedID := strings.TrimSpace(ui.expandedProjID)
+	if ui.projectCollapsed {
+		expandedID = ""
+	}
 	var activeProj *model.ProjectItem
-	for i := range activeHost.Projects {
-		if activeHost.Projects[i].ID == expandedID {
-			activeProj = &activeHost.Projects[i]
-			break
+	if expandedID != "" {
+		for i := range activeHost.Projects {
+			if activeHost.Projects[i].ID == expandedID {
+				activeProj = &activeHost.Projects[i]
+				break
+			}
 		}
 	}
 	if activeProj == nil && len(activeHost.Projects) > 0 {
 		for i := range activeHost.Projects {
 			if activeHost.Projects[i].ID == snap.State.ActiveProjectID {
 				activeProj = &activeHost.Projects[i]
-				expandedID = activeProj.ID
+				if !ui.projectCollapsed {
+					expandedID = activeProj.ID
+				}
 				break
 			}
 		}
 	}
 	if activeProj == nil && len(activeHost.Projects) > 0 {
 		activeProj = &activeHost.Projects[0]
-		if expandedID == "" {
+		if !ui.projectCollapsed && expandedID == "" {
 			expandedID = activeProj.ID
 		}
 	}
@@ -872,65 +882,69 @@ func snapshotToViewModel(snap controller.Snapshot, ui *uiState, now time.Time) m
 	}
 
 	return model.ViewModel{
-		Theme:                  theme,
-		View:                   ui.view,
-		Host:                   activeHost,
-		Hosts:                  hosts,
-		ExpandedProjID:         expandedID,
-		ActiveProj:             activeProj,
-		ActiveSession:          activeSess,
-		SidebarCollapsed:       ui.sidebarCollapsed,
-		ProjectsCollapsed:      ui.projectsCollapsed,
-		RightBarOpen:           ui.rightBarOpen,
-		RightBarTab:            ui.rightBarTab,
-		RightBarExpanded:       ui.rightBarExpanded,
-		TermMenuOpen:           ui.termMenuOpen,
-		SwitcherOpen:           ui.switcherOpen,
-		FilterMode:             filterMode,
-		FilterOpen:             ui.filterOpen,
-		SearchOpen:             ui.searchOpen,
-		ShowAllSessions:        ui.showAllSessions,
-		Query:                  ui.query,
-		Recent:                 allRecent,
-		SearchMatches:          matches,
-		Timeline:               timelineItems,
-		TotalTimelineItems:     totalTimeline,
-		Subagents:              subViews,
-		SessionBusy:            busy,
-		Runtime:                runtimeVM,
-		DraftAttachments:       draftAttViews,
-		Permissions:            perms,
-		Questions:              questions,
-		Inspector:              inspector,
-		Terminals:              terminals,
-		ActiveTerminalID:       activeTermID,
-		TerminalError:          snap.TerminalError,
-		Modal:                  ui.modal,
-		SettingsTab:            ui.settingsTab,
-		SettingsDetailKind:     ui.settingsDetailKind,
-		SettingsDetailID:       ui.settingsDetailID,
-		SettingsPreset:         ui.settingsPreset,
-		PermSubTab:             normalizePermSubTab(ui.permSubTab),
-		ModalProject:           modalProject,
-		ModalProjectHostID:     modalProjectHostID,
-		ModalProjectHostName:   modalProjectHostName,
-		ModalProjectHostRemote: modalProjectHostRemote,
-		ModalProjectHostOnline: modalProjectHostOnline,
-		ModalNotice:            ui.modalNotice,
-		ModalError:             ui.modalError,
-		Auth:                   authVM,
-		Providers:              providersVM,
-		MCP:                    mcpVM,
-		PermissionSettings:     permSettingsVM,
-		ProjectSettingsErr:     snap.ProjectSettingsError,
-		SSHProfiles:            sshProfiles,
-		RemotePicker:           ui.remotePicker,
-		ImageViewer:            imageVM,
-		Version:                buildinfo.Version(),
-		GoHeapNote:             fmt.Sprintf("Revision #%d · %d projects · %d sessions", snap.Revision, len(snap.State.Projects), len(snap.State.Sessions)),
-		IntegrationCount:       len(snap.State.Integrations),
-		ProviderCount:          len(snap.Providers),
-		SSHCount:               len(snap.SSHConnections),
+		Theme:                   theme,
+		View:                    ui.view,
+		Host:                    activeHost,
+		Hosts:                   hosts,
+		ExpandedProjID:          expandedID,
+		ActiveProj:              activeProj,
+		ActiveSession:           activeSess,
+		SidebarCollapsed:        ui.sidebarCollapsed,
+		ProjectsCollapsed:       ui.projectsCollapsed,
+		RightBarOpen:            ui.rightBarOpen,
+		RightBarTab:             ui.rightBarTab,
+		RightBarExpanded:        ui.rightBarExpanded,
+		TermMenuOpen:            ui.termMenuOpen,
+		SwitcherOpen:            switcherOpen,
+		SessionMenuID:           ui.sessionMenuID,
+		ConfirmDeleteID:         ui.confirmDeleteID,
+		RenamingSessionID:       ui.renamingSessionID,
+		FilterMode:              filterMode,
+		FilterOpen:              ui.filterOpen,
+		SearchOpen:              ui.searchOpen,
+		ShowAllSessions:         ui.showAllSessions,
+		Query:                   ui.query,
+		Recent:                  allRecent,
+		SearchMatches:           matches,
+		Timeline:                timelineItems,
+		TotalTimelineItems:      totalTimeline,
+		Subagents:               subViews,
+		SessionBusy:             busy,
+		Runtime:                 runtimeVM,
+		DraftAttachments:        draftAttViews,
+		Permissions:             perms,
+		Questions:               questions,
+		Inspector:               inspector,
+		Terminals:               terminals,
+		ActiveTerminalID:        activeTermID,
+		TerminalError:           snap.TerminalError,
+		Modal:                   ui.modal,
+		SettingsTab:             ui.settingsTab,
+		SettingsDetailKind:      ui.settingsDetailKind,
+		SettingsDetailID:        ui.settingsDetailID,
+		SettingsPreset:          ui.settingsPreset,
+		PermSubTab:              normalizePermSubTab(ui.permSubTab),
+		ModalProject:            modalProject,
+		ModalProjectHostID:      modalProjectHostID,
+		ModalProjectHostName:    modalProjectHostName,
+		ModalProjectHostRemote:  modalProjectHostRemote,
+		ModalProjectHostOnline:  modalProjectHostOnline,
+		ConfirmRemoveProjectKey: ui.confirmRemoveProjectKey,
+		ModalNotice:             ui.modalNotice,
+		ModalError:              ui.modalError,
+		Auth:                    authVM,
+		Providers:               providersVM,
+		MCP:                     mcpVM,
+		PermissionSettings:      permSettingsVM,
+		ProjectSettingsErr:      snap.ProjectSettingsError,
+		SSHProfiles:             sshProfiles,
+		RemotePicker:            ui.remotePicker,
+		ImageViewer:             imageVM,
+		Version:                 buildinfo.Version(),
+		GoHeapNote:              fmt.Sprintf("Revision #%d · %d projects · %d sessions", snap.Revision, len(snap.State.Projects), len(snap.State.Sessions)),
+		IntegrationCount:        len(snap.State.Integrations),
+		ProviderCount:           len(snap.Providers),
+		SSHCount:                len(snap.SSHConnections),
 	}
 }
 

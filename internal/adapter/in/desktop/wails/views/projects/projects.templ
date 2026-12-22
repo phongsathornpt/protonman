@@ -102,10 +102,55 @@ templ ProjectSettingsPane(vm model.ViewModel) {
 		</form>
 	</div>
 	<footer class="bottom-dock-ref">
-		<span class="footer-status-ref">Changes apply to new sessions.</span>
+		<div class="perm-actions">
+			if vm.ConfirmRemoveProjectKey != "" && (vm.ConfirmRemoveProjectKey == vm.ModalProject.WorkspaceKey || vm.ConfirmRemoveProjectKey == vm.ModalProject.ID) {
+				<span class="footer-status-ref">Remove from list? Files stay on disk.</span>
+				<button
+					class="btn-ref sm danger"
+					type="button"
+					hx-post="/actions/project/remove"
+					hx-vals={ fmt.Sprintf(`{"workspaceKey":%q,"confirm":"true"}`, firstProjectKey(vm.ModalProject)) }
+					hx-swap="none"
+				>
+					@shared.Icon("i-trash", "ic ic-xs")
+					<span>Confirm Remove</span>
+				</button>
+				<button
+					class="btn-ref sm"
+					type="button"
+					hx-post="/actions/project/remove"
+					hx-vals={ fmt.Sprintf(`{"workspaceKey":%q,"cancel":"true"}`, firstProjectKey(vm.ModalProject)) }
+					hx-swap="none"
+				>
+					Cancel
+				</button>
+			} else {
+				<button
+					class="btn-ref sm danger"
+					type="button"
+					hx-post="/actions/project/remove"
+					hx-vals={ fmt.Sprintf(`{"workspaceKey":%q}`, firstProjectKey(vm.ModalProject)) }
+					hx-swap="none"
+				>
+					@shared.Icon("i-trash", "ic ic-xs")
+					<span>Remove Project</span>
+				</button>
+				<span class="footer-status-ref">Changes apply to new sessions.</span>
+			}
+		</div>
 		<div class="perm-actions">
 			<button class="btn-ref" type="button" hx-post="/actions/project/refresh" hx-swap="none">Check Availability</button>
 			<button class="btn-ref primary" type="submit" form="projectForm">Save Project</button>
 		</div>
 	</footer>
+}
+
+func firstProjectKey(p *model.ProjectItem) string {
+	if p == nil {
+		return ""
+	}
+	if p.WorkspaceKey != "" {
+		return p.WorkspaceKey
+	}
+	return p.ID
 }

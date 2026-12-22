@@ -19,7 +19,91 @@ func registerSessionRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSta
 		if sessID != "" {
 			ctrl.TogglePinSession(sessID, agentID)
 		}
+		ui.mu.Lock()
+		ui.closePopoversLocked()
+		ui.mu.Unlock()
 		renderComponent(w, r, http.StatusOK, views.PartialResponse(ui.buildViewModel(ctrl), false))
+	})
+
+	mux.HandleFunc("POST /actions/session/menu", func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		sessID := strings.TrimSpace(r.FormValue("sessionId"))
+		ui.mu.Lock()
+		if ui.sessionMenuID == sessID {
+			ui.closePopoversLocked()
+		} else {
+			ui.closePopoversLocked()
+			ui.sessionMenuID = sessID
+		}
+		ui.mu.Unlock()
+		renderComponent(w, r, http.StatusOK, views.PartialResponse(ui.buildViewModel(ctrl), false))
+	})
+
+	mux.HandleFunc("POST /actions/session/rename-start", func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		sessID := strings.TrimSpace(r.FormValue("sessionId"))
+		ui.mu.Lock()
+		ui.closePopoversLocked()
+		ui.renamingSessionID = sessID
+		ui.mu.Unlock()
+		renderComponent(w, r, http.StatusOK, views.PartialResponse(ui.buildViewModel(ctrl), false))
+	})
+
+	mux.HandleFunc("POST /actions/session/rename-cancel", func(w http.ResponseWriter, r *http.Request) {
+		ui.mu.Lock()
+		ui.renamingSessionID = ""
+		ui.mu.Unlock()
+		renderComponent(w, r, http.StatusOK, views.PartialResponse(ui.buildViewModel(ctrl), false))
+	})
+
+	mux.HandleFunc("POST /actions/session/rename", func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		agentID := strings.TrimSpace(r.FormValue("agentId"))
+		sessID := strings.TrimSpace(r.FormValue("sessionId"))
+		title := strings.TrimSpace(r.FormValue("title"))
+		if sessID != "" && title != "" {
+			ctrl.RenameSession(sessID, title, agentID)
+		}
+		ui.mu.Lock()
+		ui.renamingSessionID = ""
+		ui.closePopoversLocked()
+		ui.mu.Unlock()
+		renderComponent(w, r, http.StatusOK, views.PartialResponse(ui.buildViewModel(ctrl), false))
+	})
+
+	mux.HandleFunc("POST /actions/session/delete", func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		agentID := strings.TrimSpace(r.FormValue("agentId"))
+		sessID := strings.TrimSpace(r.FormValue("sessionId"))
+		confirmed := r.FormValue("confirm") == "true"
+		if sessID == "" {
+			ui.mu.Lock()
+			ui.closePopoversLocked()
+			ui.mu.Unlock()
+			renderComponent(w, r, http.StatusOK, views.PartialResponse(ui.buildViewModel(ctrl), false))
+			return
+		}
+		if !confirmed {
+			ui.mu.Lock()
+			ui.sessionMenuID = sessID
+			ui.confirmDeleteID = sessID
+			ui.mu.Unlock()
+			renderComponent(w, r, http.StatusOK, views.PartialResponse(ui.buildViewModel(ctrl), false))
+			return
+		}
+		snap := ctrl.Snapshot()
+		deletingActive := snap.State.ActiveSessionID == sessID
+		ctrl.DeleteSessionAsync(sessID, agentID)
+		ui.mu.Lock()
+		ui.closePopoversLocked()
+		if ui.renamingSessionID == sessID {
+			ui.renamingSessionID = ""
+		}
+		if deletingActive {
+			ui.view = "home"
+		}
+		ui.mu.Unlock()
+		renderComponent(w, r, http.StatusOK, views.PartialResponse(ui.buildViewModel(ctrl), deletingActive))
 	})
 
 	mux.HandleFunc("POST /actions/session/select", func(w http.ResponseWriter, r *http.Request) {
@@ -33,6 +117,7 @@ func registerSessionRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSta
 		}
 		if projID != "" {
 			ui.expandedProjID = projID
+			ui.projectCollapsed = false
 		}
 		ui.view = "session"
 		ui.closePopoversLocked()

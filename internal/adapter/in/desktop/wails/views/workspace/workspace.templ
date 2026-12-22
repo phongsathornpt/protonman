@@ -14,8 +14,8 @@ templ Workspace(vm model.ViewModel) {
 			<div class="home-inner">
 				<div class="home-hero">
 					<div>
-						<h2>Home Overview</h2>
-						<p>{ fmt.Sprintf("Wails v3.1.0 + Templ + HTMX v4.0.2 (%s). %s", vm.Version, vm.GoHeapNote) }</p>
+						<h1>Home Overview</h1>
+						<p>Manage hosts, projects, and recent conversations.</p>
 					</div>
 					<div class="home-actions">
 						<button
@@ -131,7 +131,7 @@ templ Workspace(vm model.ViewModel) {
 					</div>
 					@DraftAttachmentsRow(vm)
 					<div class="composer-input-wrap" hx-morph-skip-children>
-						<textarea id="composerInput" name="prompt" placeholder="Ask anything, @ to mention, / for actions" aria-label="Prompt composer"></textarea>
+						<textarea id="composerInput" name="prompt" placeholder="Ask anything about your workspace…" aria-label="Prompt composer"></textarea>
 					</div>
 					<div class="composer-ref-bar">
 						<div class="composer-ref-controls">
