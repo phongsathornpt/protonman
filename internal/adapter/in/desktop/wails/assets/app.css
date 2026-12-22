@@ -1038,19 +1038,6 @@ body.is-resizing * {
 }
 .rt-select:hover, .rt-select:focus { color: var(--fg); border-color: var(--outline); outline: 0; }
 
-/* Right bar layout rules consolidated at bottom of stylesheet (zero dead/duplicate rules). */
-.rb-body {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-.rb-section { display: flex; flex-direction: column; gap: 6px; }
-.rb-muted { margin: 0; font-size: 12px; color: var(--faint); line-height: 1.45; }
-
 /* Phase 4: Settings forms, lists, Remote Picker, Attachment thumbs, Image Lightbox */
 .modal-wide { width: min(640px, 100%); }
 .modal-image { width: min(920px, 100%); max-height: 90vh; flex-direction: column; }
@@ -1819,10 +1806,9 @@ details[open] .tool-chev { transform: rotate(90deg); }
 .rb-divider { height: 1px; background: var(--outline-var); }
 .rb-sec-head { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--fg); }
 .rb-count { font-family: var(--mono); font-size: 11px; color: var(--faint); padding: 1px 6px; border-radius: 999px; background: var(--surface-container); }
-.rb-add-term { margin-left: auto; width: 22px; height: 22px; }
+.rb-add-term { margin-left: auto; width: 28px; height: 28px; }
 .rb-sec-list, .rb-inspector-rows { display: flex; flex-direction: column; gap: 6px; }
 .rb-tool-item { display: flex; align-items: flex-start; gap: 8px; padding: 6px 8px; border-radius: 6px; }
-.rb-tool-item.clickable:hover { background: var(--surface-container); }
 .rb-tool-ic { color: var(--muted); margin-top: 2px; }
 .rb-tool-meta { flex: 1; min-width: 0; }
 .rb-tool-title { font-size: 12px; font-weight: 500; color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -2182,7 +2168,6 @@ details[open] .tool-chev { transform: rotate(90deg); }
   flex: 0 0 auto;
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
@@ -2214,6 +2199,17 @@ details[open] .tool-chev { transform: rotate(90deg); }
   max-width: min(520px, 50vw);
   flex: 0 1 520px;
 }
+.rb-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.rb-section { display: flex; flex-direction: column; gap: 6px; }
+.rb-muted { margin: 0; font-size: 12px; color: var(--faint); line-height: 1.45; }
 .rb-head {
   height: 44px;
   flex: 0 0 44px;
@@ -2293,6 +2289,7 @@ details[open] .tool-chev { transform: rotate(90deg); }
   text-overflow: ellipsis;
   cursor: pointer;
 }
+.term-pill-wrap:has(select:focus-visible) { outline: 2px solid var(--primary); outline-offset: 2px; }
 .term-pill-select:focus { outline: 0; }
 .rb-new-term-btn {
   display: inline-flex;
@@ -2314,7 +2311,7 @@ details[open] .tool-chev { transform: rotate(90deg); }
   position: absolute;
   top: calc(100% + 4px);
   right: 0;
-  min-width: 128px;
+  min-width: 156px;
   background: var(--surface-container);
   border: 1px solid var(--outline-var);
   border-radius: 9px;
@@ -2334,11 +2331,15 @@ details[open] .tool-chev { transform: rotate(90deg); }
   overflow: hidden;
 }
 .term-err-bar { margin: 8px 10px 0; }
+.term-confirm-row { width: 100%; }
+.term-confirm-row .pop-item { flex: 1; }
 .term-empty-canvas {
   flex: 1;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
+  gap: 10px;
   padding: 20px;
   text-align: center;
 }
@@ -2367,6 +2368,8 @@ details[open] .tool-chev { transform: rotate(90deg); }
   border-top: 1px solid var(--outline-var);
   background: var(--surface-lowest);
 }
+.term-prompt-dock.is-exited { opacity: 0.6; }
+.term-prompt-input:disabled { cursor: not-allowed; }
 .term-prompt-sigil {
   font-family: var(--mono);
   font-size: 11px;

@@ -59,6 +59,7 @@ type syncDigestSet struct {
 	rightBarTab       string
 	sidebarCollapsed  bool
 	termID            string
+	termRunning       bool
 	sidebar           uint64
 	hasSidebar        bool
 	topbar            uint64
@@ -77,6 +78,10 @@ type syncDigestSet struct {
 	hasComposerBusy   bool
 	rightBar          uint64
 	hasRightBar       bool
+	termHead          uint64
+	hasTermHead       bool
+	termErr           uint64
+	hasTermErr        bool
 	termScreen        uint64
 	hasTermScreen     bool
 }

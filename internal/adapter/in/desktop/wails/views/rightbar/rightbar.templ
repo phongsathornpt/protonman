@@ -19,10 +19,23 @@ templ RightBar(vm model.ViewModel) {
 				<div class="rb-head">
 					<span class="rb-title">Overview</span>
 					<div class="rb-head-actions">
-						<button class="mini-icon" type="button" title="Expand panel" aria-label="Expand panel" hx-post="/actions/rightbar/expand" hx-swap="none">
+						<button
+							class="mini-icon"
+							type="button"
+							if vm.RightBarExpanded {
+								title="Collapse panel"
+								aria-label="Collapse panel"
+							} else {
+								title="Expand panel"
+								aria-label="Expand panel"
+							}
+							aria-pressed={ shared.BoolStr(vm.RightBarExpanded) }
+							hx-post="/actions/rightbar/expand"
+							hx-swap="none"
+						>
 							@shared.Icon("i-expand", "ic ic-xs")
 						</button>
-						<button class="mini-icon" type="button" aria-label="Close inspector" hx-post="/actions/rightbar/toggle" hx-swap="none">
+						<button class="mini-icon" type="button" title="Close inspector" aria-label="Close inspector" hx-post="/actions/rightbar/toggle" hx-swap="none">
 							@shared.Icon("i-close", "ic ic-xs")
 						</button>
 					</div>
@@ -35,8 +48,16 @@ templ RightBar(vm model.ViewModel) {
 	</aside>
 }
 
+templ RightBarTerminalError(vm model.ViewModel) {
+	if vm.TerminalError != "" {
+		<div class="sb-notice err term-err-bar" id="term-err-bar" role="alert">{ vm.TerminalError }</div>
+	} else {
+		<div id="term-err-bar" hidden></div>
+	}
+}
+
 templ RightBarTerminalHeader(vm model.ViewModel) {
-	<div class="rb-head rb-term-head">
+	<div class="rb-head rb-term-head" id="rb-term-head">
 		<button class="rb-back-btn" type="button" aria-label="Back to overview" hx-get="/partials/rightbar/overview" hx-swap="none">
 			@shared.Icon("i-chev-left", "ic ic-xs")
 			<span>Overview</span>
@@ -76,6 +97,7 @@ templ RightBarTerminalHeader(vm model.ViewModel) {
 					type="button"
 					title="Terminal actions"
 					aria-label="Terminal actions"
+					aria-haspopup="menu"
 					aria-expanded={ shared.BoolStr(vm.TermMenuOpen) }
 					hx-post="/actions/terminal/menu/toggle"
 					hx-swap="none"
@@ -85,16 +107,53 @@ templ RightBarTerminalHeader(vm model.ViewModel) {
 				if vm.TermMenuOpen {
 					<div class="term-menu" role="menu" aria-label="Terminal actions">
 						<button class="pop-item" type="button" role="menuitem" hx-post="/actions/terminal/clear" hx-vals={ fmt.Sprintf(`{"id":%q}`, active.ID) } hx-swap="none">Clear</button>
-						<button class="pop-item" type="button" role="menuitem" hx-post="/actions/terminal/kill" hx-vals={ fmt.Sprintf(`{"id":%q}`, active.ID) } hx-swap="none">Kill</button>
+						<div class="confirm-inline-wrap term-confirm-row">
+							<button
+								class="pop-item danger"
+								type="button"
+								role="menuitem"
+								data-confirm-inline="Kill terminal?"
+								data-confirm-url="/actions/terminal/kill"
+								data-confirm-vals={ fmt.Sprintf(`{"id":%q}`, active.ID) }
+								data-confirm-label="Kill"
+							>
+								<span data-confirm-text>Kill</span>
+							</button>
+						</div>
 						<div class="pop-div"></div>
-						<button class="pop-item danger" type="button" role="menuitem" hx-post="/actions/terminal/close" hx-vals={ fmt.Sprintf(`{"id":%q}`, active.ID) } hx-swap="none">Close</button>
+						<div class="confirm-inline-wrap term-confirm-row">
+							<button
+								class="pop-item danger"
+								type="button"
+								role="menuitem"
+								data-confirm-inline="Close terminal?"
+								data-confirm-url="/actions/terminal/close"
+								data-confirm-vals={ fmt.Sprintf(`{"id":%q}`, active.ID) }
+								data-confirm-label="Close"
+							>
+								<span data-confirm-text>Close</span>
+							</button>
+						</div>
 					</div>
 				}
 			}
-			<button class="mini-icon" type="button" title="Expand panel" aria-label="Expand panel" hx-post="/actions/rightbar/expand" hx-swap="none">
+			<button
+				class="mini-icon"
+				type="button"
+				if vm.RightBarExpanded {
+					title="Collapse panel"
+					aria-label="Collapse panel"
+				} else {
+					title="Expand panel"
+					aria-label="Expand panel"
+				}
+				aria-pressed={ shared.BoolStr(vm.RightBarExpanded) }
+				hx-post="/actions/rightbar/expand"
+				hx-swap="none"
+			>
 				@shared.Icon("i-expand", "ic ic-xs")
 			</button>
-			<button class="mini-icon" type="button" aria-label="Close inspector" hx-post="/actions/rightbar/toggle" hx-swap="none">
+			<button class="mini-icon" type="button" title="Close inspector" aria-label="Close inspector" hx-post="/actions/rightbar/toggle" hx-swap="none">
 				@shared.Icon("i-close", "ic ic-xs")
 			</button>
 		</div>
@@ -121,6 +180,10 @@ templ RightBarOverview(vm model.ViewModel) {
 	</div>
 	<div class="rb-divider"></div>
 	<div class="rb-section">
+		<div class="rb-sec-head">
+			<span>Recent tools</span>
+			<span class="rb-count">{ fmt.Sprintf("%d", len(vm.Inspector.RecentTools)) }</span>
+		</div>
 		<div class="rb-sec-list">
 			if len(vm.Inspector.RecentTools) == 0 {
 				<p class="rb-muted">No tool calls in current window.</p>
@@ -221,19 +284,25 @@ templ RightBarOverview(vm model.ViewModel) {
 }
 
 templ RightBarTerminal(vm model.ViewModel) {
-	if vm.TerminalError != "" {
-		<div class="sb-notice err term-err-bar" role="alert">{ vm.TerminalError }</div>
-	}
+	@RightBarTerminalError(vm)
 	if active := model.ActiveTerminal(vm); active == nil {
 		<div class="term-empty-canvas">
-			<p class="rb-muted">No active terminal. Click <strong>+</strong> to start a shell session.</p>
+			<p class="rb-muted">No active terminal yet.</p>
+			<button class="btn-ref primary" type="button" hx-post="/actions/terminal/start" hx-swap="none">
+				@shared.Icon("i-plus", "ic ic-xs")
+				<span>Start terminal</span>
+			</button>
 		</div>
 	} else {
 		<pre class="term-screen-full" id={ "term-screen-" + active.ID }>@templ.Raw(active.SafeHTML)</pre>
-		<form class="term-prompt-dock term-input-form" hx-post="/actions/terminal/input" hx-swap="none">
+		<form class={ "term-prompt-dock", "term-input-form", templ.KV("is-exited", !active.Running) } hx-post="/actions/terminal/input" hx-swap="none">
 			<input type="hidden" name="id" value={ active.ID }/>
 			<span class="term-prompt-sigil" aria-hidden="true">$</span>
-			<input class="term-prompt-input term-input" type="text" name="input" placeholder="Enter to send · Ctrl+C to interrupt" aria-label="Terminal command input" autocomplete="off" spellcheck="false"/>
+			if active.Running {
+				<input class="term-prompt-input term-input" type="text" name="input" placeholder="Enter to send · Ctrl+C to interrupt" aria-label="Terminal command input" autocomplete="off" spellcheck="false"/>
+			} else {
+				<input class="term-prompt-input term-input" type="text" name="input" placeholder="Session exited" aria-label="Terminal session exited" disabled/>
+			}
 		</form>
 	}
 }

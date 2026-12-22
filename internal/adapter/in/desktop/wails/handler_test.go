@@ -240,8 +240,19 @@ func (f *fakeController) CloseTerminal(id string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.termClosed = append(f.termClosed, id)
-	f.snap.Terminals = nil
-	f.snap.TerminalActiveID = ""
+	kept := make([]app.TerminalSnapshot, 0, len(f.snap.Terminals))
+	for _, t := range f.snap.Terminals {
+		if t.ID != id {
+			kept = append(kept, t)
+		}
+	}
+	f.snap.Terminals = kept
+	if f.snap.TerminalActiveID == id {
+		f.snap.TerminalActiveID = ""
+		if len(kept) > 0 {
+			f.snap.TerminalActiveID = kept[0].ID
+		}
+	}
 }
 
 func (f *fakeController) RefreshAuthStatus() {
@@ -888,14 +899,14 @@ func TestPhase3MarkdownPermissionsRuntimeAndRightBar(t *testing.T) {
 
 	// Right bar overview -> terminal -> start -> input -> clear -> kill -> close.
 	rec = postForm("/actions/rightbar/toggle", "")
-	if !strings.Contains(rec.Body.String(), "Ship Phase 3") {
-		t.Fatal("rightbar overview missing active goal")
+	if !strings.Contains(rec.Body.String(), "Ship Phase 3") || !strings.Contains(rec.Body.String(), "<span>Recent tools</span>") {
+		t.Fatal("rightbar overview missing active goal or Recent tools header")
 	}
 
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/partials/rightbar/terminal", nil))
-	if !strings.Contains(rec.Body.String(), "start a shell session") {
-		t.Fatal("empty terminal tab missing prompt")
+	if !strings.Contains(rec.Body.String(), "No active terminal yet.") || !strings.Contains(rec.Body.String(), "Start terminal") {
+		t.Fatal("empty terminal tab missing CTA")
 	}
 
 	rec = postForm("/actions/terminal/start", "")
@@ -905,36 +916,72 @@ func TestPhase3MarkdownPermissionsRuntimeAndRightBar(t *testing.T) {
 	if !strings.Contains(rec.Body.String(), "term-screen-full") || !strings.Contains(rec.Body.String(), "rb-term-head") {
 		t.Fatal("terminal did not render full-bleed single-row header design")
 	}
-	// Overflow menu toggle exposes Clear/Kill/Close + backdrop dismiss.
+	// Overflow menu toggle exposes Clear/Kill/Close + backdrop dismiss + aria-haspopup.
 	rec = postForm("/actions/terminal/menu/toggle", "")
-	if !strings.Contains(rec.Body.String(), `class="term-menu"`) || !strings.Contains(rec.Body.String(), `id="popoverBackdrop"`) {
-		t.Fatal("terminal overflow menu did not open with dismiss backdrop")
+	if !strings.Contains(rec.Body.String(), `class="term-menu"`) ||
+		!strings.Contains(rec.Body.String(), `id="popoverBackdrop"`) ||
+		!strings.Contains(rec.Body.String(), `aria-haspopup="menu"`) ||
+		!strings.Contains(rec.Body.String(), `data-confirm-inline="Kill terminal?"`) {
+		t.Fatal("terminal overflow menu did not open with expected a11y/confirm attributes")
 	}
 	rec = postForm("/actions/popover/close", "")
 	if strings.Contains(rec.Body.String(), `class="term-menu"`) {
 		t.Fatal("popover close did not dismiss terminal overflow menu")
 	}
-	// Expand toggle expands right bar.
+	// Expand toggle expands right bar and flips aria-pressed / label.
 	rec = postForm("/actions/rightbar/expand", "")
-	if !strings.Contains(rec.Body.String(), `class="rightbar expanded"`) {
-		t.Fatal("rightbar expand toggle failed")
+	if !strings.Contains(rec.Body.String(), `class="rightbar expanded"`) ||
+		!strings.Contains(rec.Body.String(), `aria-label="Collapse panel"`) ||
+		!strings.Contains(rec.Body.String(), `aria-pressed="true"`) {
+		t.Fatal("rightbar expand toggle missing expanded state or aria attributes")
 	}
-	// Sync on terminal tab patches #term-screen-term-1 directly (preserves prompt input focus).
+	// Sync on terminal tab patches screen/header/error directly (preserves prompt input focus).
+	ctrl.snap.TerminalError = "shell warning"
+	ctrl.snap.Revision++
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/partials/sync", nil))
-	if !strings.Contains(rec.Body.String(), `hx-target="#term-screen-term-1"`) || strings.Contains(rec.Body.String(), `class="term-prompt-dock`) {
-		t.Fatalf("terminal sync should only update screen node, got: %.240s", rec.Body.String())
+	syncTermBody := rec.Body.String()
+	if !strings.Contains(syncTermBody, `hx-target="#term-screen-term-1"`) ||
+		!strings.Contains(syncTermBody, `hx-target="#rb-term-head"`) ||
+		!strings.Contains(syncTermBody, `hx-target="#term-err-bar"`) ||
+		!strings.Contains(syncTermBody, "shell warning") ||
+		strings.Contains(syncTermBody, `class="term-prompt-dock`) {
+		t.Fatalf("terminal sync unexpected partials: %.320s", syncTermBody)
 	}
-	postForm("/actions/terminal/input", "id=term-1&input=pwd")
+	inRec := postForm("/actions/terminal/input", "id=term-1&input=pwd")
+	if !strings.Contains(inRec.Body.String(), `hx-target="#term-screen-term-1"`) ||
+		strings.Contains(inRec.Body.String(), `hx-target="#rightbar"`) ||
+		strings.Contains(inRec.Body.String(), `class="term-prompt-dock`) {
+		t.Fatalf("terminal input should only patch screen node, got: %.240s", inRec.Body.String())
+	}
 	postForm("/actions/terminal/input", "id=term-1&input=")
 	postForm("/actions/terminal/input", "id=term-1&signal=sigint")
 	if len(ctrl.termWrites) != 3 || ctrl.termWrites[0] != "term-1:pwd\n" || ctrl.termWrites[1] != "term-1:\n" || ctrl.termWrites[2] != "term-1:\x03" {
 		t.Fatalf("termWrites = %#v", ctrl.termWrites)
 	}
+	// Closing a non-active terminal preserves the currently selected activeTerminalID.
+	ui.mu.Lock()
+	ui.activeTerminalID = "term-1"
+	ui.mu.Unlock()
+	postForm("/actions/terminal/close", "id=other-term")
+	ui.mu.Lock()
+	keptActive := ui.activeTerminalID
+	ui.mu.Unlock()
+	if keptActive != "term-1" {
+		t.Fatalf("closing non-active terminal cleared activeTerminalID: got %q, want term-1", keptActive)
+	}
+	// Exited terminal disables prompt input on sync transition.
+	ctrl.snap.Terminals[0].Running = false
+	ctrl.snap.Revision++
+	exitedRec := httptest.NewRecorder()
+	h.ServeHTTP(exitedRec, httptest.NewRequest(http.MethodGet, "/partials/sync", nil))
+	if !strings.Contains(exitedRec.Body.String(), `Session exited`) || !strings.Contains(exitedRec.Body.String(), `disabled`) {
+		t.Fatalf("exited terminal sync should disable prompt input: %.320s", exitedRec.Body.String())
+	}
 	postForm("/actions/terminal/clear", "id=term-1")
 	postForm("/actions/terminal/kill", "id=term-1")
 	rec = postForm("/actions/terminal/close", "id=term-1")
-	if len(ctrl.termCleared) != 1 || len(ctrl.termKilled) != 1 || len(ctrl.termClosed) != 1 {
+	if len(ctrl.termCleared) != 1 || len(ctrl.termKilled) != 1 || len(ctrl.termClosed) != 2 {
 		t.Fatalf("terminal lifecycle counts unexpected: clear=%d kill=%d close=%d", len(ctrl.termCleared), len(ctrl.termKilled), len(ctrl.termClosed))
 	}
 	if strings.Contains(rec.Body.String(), `id="term-screen-term-1"`) {

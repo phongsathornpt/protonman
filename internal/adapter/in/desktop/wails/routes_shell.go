@@ -222,11 +222,13 @@ func renderDeltaSync(w http.ResponseWriter, r *http.Request, ui *uiState, rev ui
 		sessID = vm.ActiveSession.ID
 	}
 	termID := ""
+	termRunning := false
 	var activeTerm *model.TerminalView
 	if vm.RightBarOpen && vm.RightBarTab == "terminal" {
 		activeTerm = model.ActiveTerminal(vm)
 		if activeTerm != nil {
 			termID = activeTerm.ID
+			termRunning = activeTerm.Running
 		}
 	}
 	if prev.view != vm.View ||
@@ -239,6 +241,7 @@ func renderDeltaSync(w http.ResponseWriter, r *http.Request, ui *uiState, rev ui
 	if prev.hasSidebar && prev.sidebarCollapsed != vm.SidebarCollapsed {
 		prev.hasSidebar = false
 	}
+	termRunningFlipped := prev.hasTermScreen && prev.termRunning != termRunning
 	next := prev
 	next.view = vm.View
 	next.sessionID = sessID
@@ -246,6 +249,7 @@ func renderDeltaSync(w http.ResponseWriter, r *http.Request, ui *uiState, rev ui
 	next.rightBarTab = vm.RightBarTab
 	next.sidebarCollapsed = vm.SidebarCollapsed
 	next.termID = termID
+	next.termRunning = termRunning
 
 	outBuf := acquireBuffer()
 	defer releaseBuffer(outBuf)
@@ -331,7 +335,21 @@ func renderDeltaSync(w http.ResponseWriter, r *http.Request, ui *uiState, rev ui
 	}
 
 	if vm.RightBarOpen {
-		if vm.RightBarTab == "terminal" {
+		if vm.RightBarTab == "terminal" && !termRunningFlipped {
+			next.termHead, err = appendSyncPartial(r, outBuf, partBuf, "#rb-term-head", "outerMorph", prev.termHead, prev.hasTermHead, renderComp(rightbar.RightBarTerminalHeader(vm)))
+			if err != nil {
+				http.Error(w, "render error", http.StatusInternalServerError)
+				return
+			}
+			next.hasTermHead = true
+
+			next.termErr, err = appendSyncPartial(r, outBuf, partBuf, "#term-err-bar", "outerMorph", prev.termErr, prev.hasTermErr, renderComp(rightbar.RightBarTerminalError(vm)))
+			if err != nil {
+				http.Error(w, "render error", http.StatusInternalServerError)
+				return
+			}
+			next.hasTermErr = true
+
 			if activeTerm != nil {
 				next.termScreen, err = appendSyncPartial(r, outBuf, partBuf, "#term-screen-"+activeTerm.ID, "innerHTML", prev.termScreen, prev.hasTermScreen, renderComp(templ.Raw(activeTerm.SafeHTML)))
 				if err != nil {
@@ -347,6 +365,9 @@ func renderDeltaSync(w http.ResponseWriter, r *http.Request, ui *uiState, rev ui
 				return
 			}
 			next.hasRightBar = true
+			next.hasTermHead = false
+			next.hasTermErr = false
+			next.hasTermScreen = activeTerm != nil
 		}
 	}
 

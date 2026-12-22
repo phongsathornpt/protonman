@@ -9,6 +9,7 @@
   var pendingSearchToggleFocus = false;
   var pendingMenuFocus = false;
   var lastSessionID = "";
+  var lastTermID = "";
   var openToolIDs = new Set();
   var loadEarlierState = null;
   var systemSchemeQuery = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
@@ -561,10 +562,17 @@
       renameInp.select();
       renameInp.dataset.autofocus = "";
     }
-    // Keep terminal pinned to bottom when user is near the end.
+    // Keep terminal pinned to bottom only when newly opened/switched or already near the end.
     var term = document.querySelector(".term-screen-full");
-    if (term && (term.scrollHeight - term.scrollTop - term.clientHeight < 64 || term.scrollTop === 0)) {
-      term.scrollTop = term.scrollHeight;
+    if (term) {
+      if (term.id !== lastTermID) {
+        lastTermID = term.id;
+        term.scrollTop = term.scrollHeight;
+      } else if (term.scrollHeight - term.scrollTop - term.clientHeight < 64) {
+        term.scrollTop = term.scrollHeight;
+      }
+    } else {
+      lastTermID = "";
     }
   });
 

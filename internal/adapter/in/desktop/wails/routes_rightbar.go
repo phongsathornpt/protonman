@@ -3,6 +3,7 @@
 package wailsdesktop
 
 import (
+	"html"
 	"net/http"
 	"strings"
 
@@ -83,7 +84,18 @@ func registerRightBarRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSt
 				ctrl.WriteTerminal(id, []byte(r.FormValue("input")+"\n"))
 			}
 		}
-		renderComponent(w, r, http.StatusOK, views.PartialResponse(ui.buildViewModel(ctrl), false))
+		// Patch only the terminal screen node so prompt input focus and caret survive Enter / Ctrl+C.
+		vm := ui.buildViewModel(ctrl)
+		for i := range vm.Terminals {
+			if vm.Terminals[i].ID == id || (id == "" && vm.Terminals[i].ID == vm.ActiveTerminalID) {
+				term := vm.Terminals[i]
+				w.Header().Set("Content-Type", "text/html; charset=utf-8")
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte(`<hx-partial hx-target="#term-screen-` + html.EscapeString(term.ID) + `" hx-swap="innerHTML">` + term.SafeHTML + `</hx-partial>`))
+				return
+			}
+		}
+		w.WriteHeader(http.StatusNoContent)
 	})
 
 	mux.HandleFunc("POST /actions/terminal/clear", func(w http.ResponseWriter, r *http.Request) {
@@ -110,11 +122,14 @@ func registerRightBarRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSt
 
 	mux.HandleFunc("POST /actions/terminal/close", func(w http.ResponseWriter, r *http.Request) {
 		_ = r.ParseForm()
+		id := strings.TrimSpace(r.FormValue("id"))
 		ui.mu.Lock()
 		ui.termMenuOpen = false
-		ui.activeTerminalID = ""
+		if id != "" && ui.activeTerminalID == id {
+			ui.activeTerminalID = ""
+		}
 		ui.mu.Unlock()
-		if id := strings.TrimSpace(r.FormValue("id")); id != "" {
+		if id != "" {
 			ctrl.CloseTerminal(id)
 		}
 		renderComponent(w, r, http.StatusOK, views.PartialResponse(ui.buildViewModel(ctrl), false))

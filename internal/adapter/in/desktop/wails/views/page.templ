@@ -125,6 +125,12 @@ templ SyncResponse(vm model.ViewModel) {
 	}
 	if vm.RightBarOpen {
 		if vm.RightBarTab == "terminal" {
+			<hx-partial hx-target="#rb-term-head" hx-swap="outerMorph">
+				@rightbar.RightBarTerminalHeader(vm)
+			</hx-partial>
+			<hx-partial hx-target="#term-err-bar" hx-swap="outerMorph">
+				@rightbar.RightBarTerminalError(vm)
+			</hx-partial>
 			if active := model.ActiveTerminal(vm); active != nil {
 				<hx-partial hx-target={ "#term-screen-" + active.ID } hx-swap="innerHTML">
 					@templ.Raw(active.SafeHTML)
