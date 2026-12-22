@@ -250,33 +250,64 @@ func registerSessionRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSta
 		renderComponent(w, r, http.StatusOK, views.SyncResponse(ui.buildViewModel(ctrl)))
 	})
 
+	mux.HandleFunc("POST /actions/composer/menu", func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		name := strings.TrimSpace(r.FormValue("name"))
+		switch name {
+		case "model", "reasoning", "permission":
+		default:
+			name = ""
+		}
+		ui.mu.Lock()
+		if name == "" || ui.composerMenu == name {
+			ui.closePopoversLocked()
+		} else {
+			ui.closePopoversLocked()
+			ui.composerMenu = name
+		}
+		ui.mu.Unlock()
+		renderComponent(w, r, http.StatusOK, views.ComposerMenuResponse(ui.buildViewModelNoTimeline(ctrl)))
+	})
+
 	mux.HandleFunc("POST /actions/runtime/model", func(w http.ResponseWriter, r *http.Request) {
 		_ = r.ParseForm()
-		raw := strings.TrimSpace(r.FormValue("model"))
-		if raw != "" {
-			provider, modelName, found := strings.Cut(raw, "|")
-			if !found {
-				provider, modelName = "", raw
+		provider := strings.TrimSpace(r.FormValue("provider"))
+		modelName := strings.TrimSpace(r.FormValue("model"))
+		if provider == "" && modelName != "" {
+			if parsedProvider, parsedModel, found := strings.Cut(modelName, "|"); found {
+				provider = strings.TrimSpace(parsedProvider)
+				modelName = strings.TrimSpace(parsedModel)
 			}
-			ctrl.SetRuntimeModel(strings.TrimSpace(provider), strings.TrimSpace(modelName))
 		}
-		renderComponent(w, r, http.StatusOK, views.SyncResponse(ui.buildViewModel(ctrl)))
+		ui.mu.Lock()
+		ui.composerMenu = ""
+		ui.mu.Unlock()
+		if modelName != "" {
+			ctrl.SetRuntimeModel(provider, modelName)
+		}
+		renderComponent(w, r, http.StatusOK, views.RuntimeActionResponse(ui.buildViewModel(ctrl)))
 	})
 
 	mux.HandleFunc("POST /actions/runtime/reasoning", func(w http.ResponseWriter, r *http.Request) {
 		_ = r.ParseForm()
+		ui.mu.Lock()
+		ui.composerMenu = ""
+		ui.mu.Unlock()
 		if val := strings.TrimSpace(r.FormValue("reasoning")); val != "" {
 			ctrl.SetRuntimeReasoning(val)
 		}
-		renderComponent(w, r, http.StatusOK, views.SyncResponse(ui.buildViewModel(ctrl)))
+		renderComponent(w, r, http.StatusOK, views.RuntimeActionResponse(ui.buildViewModel(ctrl)))
 	})
 
 	mux.HandleFunc("POST /actions/runtime/permission-mode", func(w http.ResponseWriter, r *http.Request) {
 		_ = r.ParseForm()
+		ui.mu.Lock()
+		ui.composerMenu = ""
+		ui.mu.Unlock()
 		if mode := strings.TrimSpace(r.FormValue("mode")); mode != "" {
 			ctrl.SetRuntimePermissionMode(mode)
 		}
-		renderComponent(w, r, http.StatusOK, views.SyncResponse(ui.buildViewModel(ctrl)))
+		renderComponent(w, r, http.StatusOK, views.RuntimeActionResponse(ui.buildViewModel(ctrl)))
 	})
 
 	mux.HandleFunc("POST /actions/timeline/more", func(w http.ResponseWriter, r *http.Request) {

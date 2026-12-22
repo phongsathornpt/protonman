@@ -57,7 +57,7 @@ templ Page(vm model.ViewModel) {
 				<div class={ "rightbar-resizer", templ.KV("hidden", !vm.RightBarOpen) } id="rightbarResizer" role="separator" aria-orientation="vertical" aria-label="Resize right panel"></div>
 				@rightbar.RightBar(vm)
 				<div id="overlay-host">
-					@shared.OverlayBackdrop(vm.SwitcherOpen || vm.FilterOpen || vm.TermMenuOpen || vm.SessionMenuID != "")
+					@shared.OverlayBackdrop(vm.SwitcherOpen || vm.FilterOpen || vm.TermMenuOpen || vm.SessionMenuID != "" || vm.ComposerMenu != "")
 				</div>
 				<div id="modal-root">
 					@ModalRoot(vm)
@@ -83,6 +83,10 @@ templ PartialResponse(vm model.ViewModel, includeWorkspace bool) {
 		<hx-partial hx-target="#workspace" hx-swap="innerMorph">
 			@workspace.Workspace(vm)
 		</hx-partial>
+	} else if vm.View == "session" {
+		<hx-partial hx-target="#composer-controls" hx-swap="outerMorph">
+			@workspace.ComposerControls(vm)
+		</hx-partial>
 	}
 	<hx-partial hx-target="#rightbarResizer" hx-swap="outerHTML">
 		<div class={ "rightbar-resizer", templ.KV("hidden", !vm.RightBarOpen) } id="rightbarResizer" role="separator" aria-orientation="vertical" aria-label="Resize right panel"></div>
@@ -91,7 +95,7 @@ templ PartialResponse(vm model.ViewModel, includeWorkspace bool) {
 		@rightbar.RightBar(vm)
 	</hx-partial>
 	<hx-partial hx-target="#overlay-host" hx-swap="innerHTML">
-		@shared.OverlayBackdrop(vm.SwitcherOpen || vm.FilterOpen || vm.TermMenuOpen || vm.SessionMenuID != "")
+		@shared.OverlayBackdrop(vm.SwitcherOpen || vm.FilterOpen || vm.TermMenuOpen || vm.SessionMenuID != "" || vm.ComposerMenu != "")
 	</hx-partial>
 	<hx-partial hx-target="#modal-root" hx-swap="innerMorph">
 		@ModalRoot(vm)
@@ -119,6 +123,9 @@ templ SyncResponse(vm model.ViewModel) {
 		</hx-partial>
 		<hx-partial hx-target="#composer-attachments" hx-swap="outerMorph">
 			@workspace.DraftAttachmentsRow(vm)
+		</hx-partial>
+		<hx-partial hx-target="#composer-controls" hx-swap="outerMorph">
+			@workspace.ComposerControls(vm)
 		</hx-partial>
 		<hx-partial hx-target="#composer-submit" hx-swap="outerMorph">
 			@workspace.ComposerSubmit(vm)
@@ -150,6 +157,22 @@ templ SyncResponse(vm model.ViewModel) {
 			</hx-partial>
 		}
 	}
+}
+
+templ ComposerMenuResponse(vm model.ViewModel) {
+	<hx-partial hx-target="#composer-controls" hx-swap="outerMorph">
+		@workspace.ComposerControls(vm)
+	</hx-partial>
+	<hx-partial hx-target="#overlay-host" hx-swap="innerHTML">
+		@shared.OverlayBackdrop(vm.SwitcherOpen || vm.FilterOpen || vm.TermMenuOpen || vm.SessionMenuID != "" || vm.ComposerMenu != "")
+	</hx-partial>
+}
+
+templ RuntimeActionResponse(vm model.ViewModel) {
+	<hx-partial hx-target="#overlay-host" hx-swap="innerHTML">
+		@shared.OverlayBackdrop(vm.SwitcherOpen || vm.FilterOpen || vm.TermMenuOpen || vm.SessionMenuID != "" || vm.ComposerMenu != "")
+	</hx-partial>
+	@SyncResponse(vm)
 }
 
 func Sidebar(vm model.ViewModel) templ.Component {

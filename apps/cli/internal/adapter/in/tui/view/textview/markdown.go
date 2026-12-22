@@ -10,21 +10,32 @@ import (
 )
 
 var (
-	markdownH1Style         = tuistyle.MarkdownHeadingStyle
-	markdownH2Style         = tuistyle.MarkdownH2Style
-	markdownH3Style         = tuistyle.MarkdownH3Style
-	markdownItalicStyle     = tuistyle.MarkdownItalicStyle
-	markdownCodeStyle       = tuistyle.MarkdownCodeStyle
-	markdownCodeGutterStyle = tuistyle.MarkdownCodeGutterStyle
-	markdownCodeHeaderStyle = tuistyle.MarkdownCodeHeaderStyle
-	markdownQuoteStyle      = tuistyle.MarkdownQuoteStyle
-	markdownBulletStyle     = tuistyle.MarkdownBulletStyle
-	markdownBoldStyle       = tuistyle.MarkdownBoldStyle
-	markdownCodeInline      SimpleANSIStyle
-	markdownBoldInline      SimpleANSIStyle
-	markdownLinkInline      SimpleANSIStyle
-	markdownEmInline        SimpleANSIStyle
+	markdownH1Style          = tuistyle.MarkdownHeadingStyle
+	markdownH2Style          = tuistyle.MarkdownH2Style
+	markdownH3Style          = tuistyle.MarkdownH3Style
+	markdownItalicStyle      = tuistyle.MarkdownItalicStyle
+	markdownCodeStyle        = tuistyle.MarkdownCodeStyle
+	markdownCodeGutterStyle  = tuistyle.MarkdownCodeGutterStyle
+	markdownCodeHeaderStyle  = tuistyle.MarkdownCodeHeaderStyle
+	markdownQuoteStyle       = tuistyle.MarkdownQuoteStyle
+	markdownBulletStyle      = tuistyle.MarkdownBulletStyle
+	markdownBoldStyle        = tuistyle.MarkdownBoldStyle
+	markdownCodeInline       SimpleANSIStyle
+	markdownBoldInline       SimpleANSIStyle
+	markdownLinkInline       SimpleANSIStyle
+	markdownEmInline         SimpleANSIStyle
+	markdownCodeGutterInline SimpleANSIStyle
+	markdownQuoteInline      SimpleANSIStyle
+	markdownCodeGutterOnce   sync.Once
+	markdownCodeGutterText   string
 )
+
+func cachedCodeGutter() string {
+	markdownCodeGutterOnce.Do(func() {
+		markdownCodeGutterText = markdownCodeGutterStyle.Render("  │ ")
+	})
+	return markdownCodeGutterText
+}
 
 // proseWidth caps prose measure so long model output stays readable on wide
 // terminals. Fenced code deliberately keeps the full available width because
@@ -138,7 +149,7 @@ func RenderMarkdownLine(raw string, width int, state *MarkdownState) []string {
 		highlighted := HighlightCodeLine(line, state.fenceLang, state)
 		wrapped := WrapLines(highlighted, max(1, width-4))
 		out := make([]string, 0, len(wrapped))
-		gutter := markdownCodeGutterStyle.Render("  │ ")
+		gutter := cachedCodeGutter()
 		for _, part := range wrapped {
 			out = append(out, gutter+part)
 		}
@@ -153,8 +164,12 @@ func RenderMarkdownLine(raw string, width int, state *MarkdownState) []string {
 	if quote, ok := markdownQuote(trimmed); ok {
 		wrapped := WrapLines(NormalizeThai(quote), max(1, proseWidth(width)-4))
 		out := make([]string, 0, len(wrapped))
+		var b strings.Builder
 		for _, part := range wrapped {
-			out = append(out, markdownQuoteStyle.Render("  │ "+part))
+			b.Reset()
+			b.Grow(len(part) + 16)
+			markdownQuoteInline.WriteTo(&b, markdownQuoteStyle, "  │ "+part)
+			out = append(out, b.String())
 		}
 		return out
 	}
@@ -237,6 +252,10 @@ type inlineSpan struct {
 
 func parseInlineSpans(text string) []inlineSpan {
 	var spans []inlineSpan
+	noBacktick := false
+	noDoubleStar := false
+	noSingleStar := false
+	noLinkClose := false
 	for index := 0; index < len(text); {
 		plainStart := index
 		for index < len(text) && text[index] != '`' && text[index] != '*' && text[index] != '[' {
@@ -251,34 +270,50 @@ func parseInlineSpans(text string) []inlineSpan {
 
 		switch {
 		case text[index] == '`':
-			if end := strings.IndexByte(text[index+1:], '`'); end >= 0 {
-				end += index + 1
-				spans = append(spans, inlineSpan{kind: spanCode, text: text[index+1 : end]})
-				index = end + 1
-				continue
+			if !noBacktick {
+				if end := strings.IndexByte(text[index+1:], '`'); end >= 0 {
+					end += index + 1
+					spans = append(spans, inlineSpan{kind: spanCode, text: text[index+1 : end]})
+					index = end + 1
+					continue
+				}
+				noBacktick = true
 			}
 		case strings.HasPrefix(text[index:], "**"):
-			if end := strings.Index(text[index+2:], "**"); end >= 0 {
-				end += index + 2
-				spans = append(spans, inlineSpan{kind: spanBold, text: text[index+2 : end]})
-				index = end + 2
-				continue
+			if !noDoubleStar {
+				if end := strings.Index(text[index+2:], "**"); end >= 0 {
+					end += index + 2
+					spans = append(spans, inlineSpan{kind: spanBold, text: text[index+2 : end]})
+					index = end + 2
+					continue
+				}
+				noDoubleStar = true
 			}
 		case text[index] == '*':
-			if end := emphasisEnd(text, index); end > index+1 {
-				spans = append(spans, inlineSpan{kind: spanItalic, text: text[index+1 : end]})
-				index = end + 1
-				continue
+			if !noSingleStar {
+				end, missingClose := emphasisEndStatus(text, index)
+				if end > index+1 {
+					spans = append(spans, inlineSpan{kind: spanItalic, text: text[index+1 : end]})
+					index = end + 1
+					continue
+				}
+				if missingClose {
+					noSingleStar = true
+				}
 			}
 		case text[index] == '[':
-			if close := strings.IndexByte(text[index+1:], ']'); close >= 0 {
-				close += index + 1
-				if close+1 < len(text) && text[close+1] == '(' {
-					if end := strings.IndexByte(text[close+2:], ')'); end >= 0 {
-						spans = append(spans, inlineSpan{kind: spanLink, text: text[index+1 : close]})
-						index = close + 2 + end + 1
-						continue
+			if !noLinkClose {
+				if close := strings.IndexByte(text[index+1:], ']'); close >= 0 {
+					close += index + 1
+					if close+1 < len(text) && text[close+1] == '(' {
+						if end := strings.IndexByte(text[close+2:], ')'); end >= 0 {
+							spans = append(spans, inlineSpan{kind: spanLink, text: text[index+1 : close]})
+							index = close + 2 + end + 1
+							continue
+						}
 					}
+				} else {
+					noLinkClose = true
 				}
 			}
 		}
@@ -341,6 +376,7 @@ func wrapStyledMarkdown(text string, width int, baseStyle lipgloss.Style) []stri
 	wrapped := WrapLines(plain, width)
 	out := make([]string, 0, len(wrapped))
 	cursor := 0
+	rangeIdx := 0
 	for _, line := range wrapped {
 		lineStart := cursor
 		if line != "" {
@@ -351,12 +387,13 @@ func wrapStyledMarkdown(text string, width int, baseStyle lipgloss.Style) []stri
 		lineEnd := lineStart + len(line)
 		cursor = lineEnd
 
+		for rangeIdx < len(ranges) && ranges[rangeIdx].end <= lineStart {
+			rangeIdx++
+		}
 		var styled strings.Builder
 		styled.Grow(len(line))
-		for _, r := range ranges {
-			if r.end <= lineStart {
-				continue
-			}
+		for i := rangeIdx; i < len(ranges); i++ {
+			r := ranges[i]
 			if r.start >= lineEnd {
 				break
 			}
@@ -375,21 +412,26 @@ func wrapStyledMarkdown(text string, width int, baseStyle lipgloss.Style) []stri
 // emphasis span, or -1 when the asterisk is not a valid opener. Code spans win
 // over emphasis, and space-padded asterisks stay literal.
 func emphasisEnd(text string, open int) int {
+	end, _ := emphasisEndStatus(text, open)
+	return end
+}
+
+func emphasisEndStatus(text string, open int) (int, bool) {
 	if open+1 >= len(text) || text[open+1] == ' ' || text[open+1] == '*' {
-		return -1
+		return -1, false
 	}
 	for index := open + 1; index < len(text); index++ {
 		switch text[index] {
 		case '`':
-			return -1
+			return -1, false
 		case '*':
 			if text[index-1] == ' ' {
-				return -1
+				return -1, false
 			}
-			return index
+			return index, false
 		}
 	}
-	return -1
+	return -1, true
 }
 
 func TrimTrailingBlankLines(lines []string) []string {

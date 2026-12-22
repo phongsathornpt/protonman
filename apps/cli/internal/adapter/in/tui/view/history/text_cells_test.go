@@ -64,6 +64,23 @@ func TestCommitActiveSealsAssistantStreamingBuffer(t *testing.T) {
 	}
 }
 
+func TestRenderTailContentLinesMatchesJoined(t *testing.T) {
+	state := NewHistoryState(1000)
+	state.SetWidth(60)
+	for i := 0; i < 40; i++ {
+		state.Append(&UserCell{Text: "line content for tail comparison"})
+	}
+	state.AppendAssistantDelta("streaming line 1\nstreaming line 2\npartial")
+	joined, omittedStr := state.RenderTailContent(12)
+	lines, omittedLines := state.RenderTailContentLines(12)
+	if omittedLines != omittedStr {
+		t.Fatalf("omitted mismatch: lines=%v string=%v", omittedLines, omittedStr)
+	}
+	if strings.Join(lines, "\n") != joined {
+		t.Fatalf("tail lines mismatch:\nlines=%q\njoined=%q", strings.Join(lines, "\n"), joined)
+	}
+}
+
 func TestAssistantIncrementalMarkdownPreservesTrailingNewlineSemantics(t *testing.T) {
 	for _, text := range []string{
 		"line",

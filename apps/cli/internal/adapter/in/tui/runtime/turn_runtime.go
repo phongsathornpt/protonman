@@ -240,9 +240,10 @@ func (m *bubbleModel) startTurnMessage(userMessage domain.Message) tea.Cmd {
 }
 
 func (m *bubbleModel) withSpinner(command tea.Cmd) tea.Cmd {
-	if command == nil || !m.busy {
+	if command == nil || !m.busy || m.reducedMotion || m.spinnerActive {
 		return command
 	}
+	m.spinnerActive = true
 	return tea.Batch(m.spinner.Tick, command)
 }
 
@@ -387,6 +388,7 @@ func (m *bubbleModel) updateTurnDone(message turnmsg.Done) tea.Cmd {
 
 func (s *turnModelState) beginTurn(owner string, started time.Time) {
 	s.lastStreamRefresh = time.Time{}
+	s.spinnerActive = false
 	s.turnProgress = turnProgress{}
 	s.activeTurnOwner = owner
 	s.busy = true
@@ -401,6 +403,7 @@ func (s *turnModelState) bindTurn(cancel context.CancelFunc, events <-chan tea.M
 
 func (s *turnModelState) finishTurn() {
 	s.busy = false
+	s.spinnerActive = false
 	s.busyStarted = time.Time{}
 	s.activity = runtimeui.ActivityReady
 	s.turnCancel = nil

@@ -591,7 +591,7 @@
       pendingSearchToggleFocus = true;
     }
     // Remember which trigger opened the active popover so Escape returns focus accurately.
-    var popTrigger = e.target && e.target.closest ? e.target.closest("#btnHostTrigger, #btnFilterTrigger, .sess-more, [aria-label='Terminal actions']") : null;
+    var popTrigger = e.target && e.target.closest ? e.target.closest("#btnHostTrigger, #btnFilterTrigger, .sess-more, [aria-label='Terminal actions'], #btnModelTrigger, #btnReasoningTrigger, #btnPermissionTrigger") : null;
     if (popTrigger) {
       lastPopoverTrigger = popTrigger;
       pendingMenuFocus = popTrigger.getAttribute("aria-expanded") !== "true";

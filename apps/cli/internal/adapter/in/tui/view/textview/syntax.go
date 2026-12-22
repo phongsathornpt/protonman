@@ -3,10 +3,71 @@ package textview
 import (
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	tuistyle "github.com/phongsathornpt/protonman/apps/cli/internal/adapter/in/tui/view/style"
 	"github.com/phongsathornpt/protonman/apps/cli/internal/base/diffutil"
 )
+
+func runesHasPrefix(runes []rune, start int, prefix string) bool {
+	if prefix == "" {
+		return true
+	}
+	i := start
+	for j := 0; j < len(prefix); {
+		if i >= len(runes) {
+			return false
+		}
+		if prefix[j] < utf8.RuneSelf {
+			if runes[i] != rune(prefix[j]) {
+				return false
+			}
+			j++
+			i++
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(prefix[j:])
+		if runes[i] != r {
+			return false
+		}
+		j += size
+		i++
+	}
+	return true
+}
+
+func runesIndexASCII(runes []rune, start int, needle string) int {
+	nlen := len(needle)
+	if nlen == 0 {
+		return 0
+	}
+	limit := len(runes) - nlen
+	for i := start; i <= limit; i++ {
+		if runes[i] != rune(needle[0]) {
+			continue
+		}
+		matched := true
+		for j := 1; j < nlen; j++ {
+			if runes[i+j] != rune(needle[j]) {
+				matched = false
+				break
+			}
+		}
+		if matched {
+			return i - start
+		}
+	}
+	return -1
+}
+
+func runesIndexRune(runes []rune, start int, target rune) int {
+	for i := start; i < len(runes); i++ {
+		if runes[i] == target {
+			return i - start
+		}
+	}
+	return -1
+}
 
 var (
 	syntaxKeywordStyle  = tuistyle.SyntaxKeywordStyle
@@ -376,14 +437,15 @@ func highlightHTML(line string, state *MarkdownState) string {
 			renderToken(&b, tokComment, line)
 			return b.String()
 		}
-		renderToken(&b, tokComment, line[:closeIdx+3])
+		endByte := closeIdx + 3
+		renderToken(&b, tokComment, line[:endByte])
 		state.inBlockComment = false
-		idx = closeIdx + 3
+		idx = utf8.RuneCountInString(line[:endByte])
 	}
 
 	for idx < n {
-		if idx+4 <= n && string(runes[idx:idx+4]) == "<!--" {
-			closeIdx := strings.Index(string(runes[idx:]), "-->")
+		if runesHasPrefix(runes, idx, "<!--") {
+			closeIdx := runesIndexASCII(runes, idx, "-->")
 			if closeIdx == -1 {
 				renderToken(&b, tokComment, string(runes[idx:]))
 				if state != nil {
@@ -477,14 +539,15 @@ func highlightCSS(line string, state *MarkdownState) string {
 			renderToken(&b, tokComment, line)
 			return b.String()
 		}
-		renderToken(&b, tokComment, line[:closeIdx+2])
+		endByte := closeIdx + 2
+		renderToken(&b, tokComment, line[:endByte])
 		state.inBlockComment = false
-		idx = closeIdx + 2
+		idx = utf8.RuneCountInString(line[:endByte])
 	}
 
 	for idx < n {
-		if idx+2 <= n && string(runes[idx:idx+2]) == "/*" {
-			closeIdx := strings.Index(string(runes[idx:]), "*/")
+		if runesHasPrefix(runes, idx, "/*") {
+			closeIdx := runesIndexASCII(runes, idx, "*/")
 			if closeIdx == -1 {
 				renderToken(&b, tokComment, string(runes[idx:]))
 				if state != nil {
@@ -591,9 +654,10 @@ func highlightGenericConfig(line string, cfg langConfig, state *MarkdownState) s
 			renderToken(&b, tokComment, line)
 			return b.String()
 		}
-		renderToken(&b, tokComment, line[:closeIdx+2])
+		endByte := closeIdx + 2
+		renderToken(&b, tokComment, line[:endByte])
 		state.inBlockComment = false
-		idx = closeIdx + 2
+		idx = utf8.RuneCountInString(line[:endByte])
 	}
 
 	// 2. Check if continuation of multiline string
@@ -615,9 +679,10 @@ func highlightGenericConfig(line string, cfg langConfig, state *MarkdownState) s
 			renderToken(&b, tokString, line)
 			return b.String()
 		}
-		renderToken(&b, tokString, line[:closeIdx+delimLen])
+		endByte := closeIdx + delimLen
+		renderToken(&b, tokString, line[:endByte])
 		state.inMultilineStr = 0
-		idx = closeIdx + delimLen
+		idx = utf8.RuneCountInString(line[:endByte])
 	}
 
 	for idx < n {
@@ -632,15 +697,15 @@ func highlightGenericConfig(line string, cfg langConfig, state *MarkdownState) s
 
 		// Single line comment
 		for _, prefix := range cfg.lineComments {
-			if strings.HasPrefix(string(runes[idx:]), prefix) {
+			if runesHasPrefix(runes, idx, prefix) {
 				renderToken(&b, tokComment, string(runes[idx:]))
 				return b.String()
 			}
 		}
 
 		// Block comment
-		if cfg.hasBlockComment && strings.HasPrefix(string(runes[idx:]), "/*") {
-			closeIdx := strings.Index(string(runes[idx+2:]), "*/")
+		if cfg.hasBlockComment && runesHasPrefix(runes, idx, "/*") {
+			closeIdx := runesIndexASCII(runes, idx+2, "*/")
 			if closeIdx == -1 {
 				renderToken(&b, tokComment, string(runes[idx:]))
 				if state != nil {
@@ -656,8 +721,8 @@ func highlightGenericConfig(line string, cfg langConfig, state *MarkdownState) s
 
 		// Python triple quotes
 		if cfg.hasTripleQuotes {
-			if strings.HasPrefix(string(runes[idx:]), `"""`) {
-				closeIdx := strings.Index(string(runes[idx+3:]), `"""`)
+			if runesHasPrefix(runes, idx, `"""`) {
+				closeIdx := runesIndexASCII(runes, idx+3, `"""`)
 				if closeIdx == -1 {
 					renderToken(&b, tokString, string(runes[idx:]))
 					if state != nil {
@@ -670,8 +735,8 @@ func highlightGenericConfig(line string, cfg langConfig, state *MarkdownState) s
 				idx = end
 				continue
 			}
-			if strings.HasPrefix(string(runes[idx:]), `'''`) {
-				closeIdx := strings.Index(string(runes[idx+3:]), `'''`)
+			if runesHasPrefix(runes, idx, `'''`) {
+				closeIdx := runesIndexASCII(runes, idx+3, `'''`)
 				if closeIdx == -1 {
 					renderToken(&b, tokString, string(runes[idx:]))
 					if state != nil {
@@ -688,7 +753,7 @@ func highlightGenericConfig(line string, cfg langConfig, state *MarkdownState) s
 
 		// Backtick string
 		if cfg.hasBackticks && r == '`' {
-			closeIdx := strings.IndexRune(string(runes[idx+1:]), '`')
+			closeIdx := runesIndexRune(runes, idx+1, '`')
 			if closeIdx == -1 {
 				renderToken(&b, tokString, string(runes[idx:]))
 				if state != nil {

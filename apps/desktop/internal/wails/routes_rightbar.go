@@ -46,6 +46,7 @@ func registerRightBarRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSt
 		if ui.termMenuOpen {
 			ui.switcherOpen = false
 			ui.filterOpen = false
+			ui.composerMenu = ""
 		}
 		ui.mu.Unlock()
 		renderComponent(w, r, http.StatusOK, views.PartialResponse(ui.buildViewModelNoTimeline(ctrl), false))

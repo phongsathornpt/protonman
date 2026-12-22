@@ -96,6 +96,7 @@ func registerShellRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiState
 		if ui.filterOpen {
 			ui.switcherOpen = false
 			ui.termMenuOpen = false
+			ui.composerMenu = ""
 		}
 		ui.mu.Unlock()
 		renderComponent(w, r, http.StatusOK, views.PartialResponse(ui.buildViewModelNoTimeline(ctrl), false))
@@ -139,6 +140,7 @@ func registerShellRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiState
 			ui.searchOpen = false
 			ui.filterOpen = false
 			ui.termMenuOpen = false
+			ui.composerMenu = ""
 			ui.query = ""
 		}
 		ui.mu.Unlock()
@@ -320,6 +322,13 @@ func renderDeltaSync(w http.ResponseWriter, r *http.Request, ui *uiState, rev ui
 			return
 		}
 		next.hasAttachments = true
+
+		next.composerControls, err = appendSyncPartial(r, outBuf, partBuf, "#composer-controls", "outerMorph", prev.composerControls, prev.hasComposerControls, renderComp(workspace.ComposerControls(vm)))
+		if err != nil {
+			http.Error(w, "render error", http.StatusInternalServerError)
+			return
+		}
+		next.hasComposerControls = true
 
 		next.composerSubmit, err = appendSyncPartial(r, outBuf, partBuf, "#composer-submit", "outerMorph", prev.composerSubmit, prev.hasComposerSubmit, renderComp(workspace.ComposerSubmit(vm)))
 		if err != nil {

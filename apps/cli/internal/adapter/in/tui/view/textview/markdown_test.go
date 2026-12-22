@@ -108,3 +108,43 @@ func TestUnorderedListRendersBulletGlyph(t *testing.T) {
 		t.Fatalf("continuation indent = %q, want two spaces", got)
 	}
 }
+
+func TestHighlightCodeLineHandlesUTF8MultilineTermination(t *testing.T) {
+	// Block comment closing after multi-byte Thai text must resume at the
+	// exact rune boundary rather than skipping bytes as runes.
+	state := MarkdownState{inBlockComment: true}
+	out := ansi.Strip(HighlightCodeLine("สวัสดี */ return 42", "go", &state))
+	if state.inBlockComment {
+		t.Fatal("expected block comment state to close")
+	}
+	if out != "สวัสดี */ return 42" {
+		t.Fatalf("highlighted output = %q, want %q", out, "สวัสดี */ return 42")
+	}
+
+	htmlState := MarkdownState{inBlockComment: true}
+	htmlOut := ansi.Strip(HighlightCodeLine("ไทย --> <b>ok</b>", "html", &htmlState))
+	if htmlState.inBlockComment || htmlOut != "ไทย --> <b>ok</b>" {
+		t.Fatalf("html highlight = (%q, inComment=%v), want closed and intact", htmlOut, htmlState.inBlockComment)
+	}
+
+	cssState := MarkdownState{inBlockComment: true}
+	cssOut := ansi.Strip(HighlightCodeLine("ไทย */ color: red;", "css", &cssState))
+	if cssState.inBlockComment || cssOut != "ไทย */ color: red;" {
+		t.Fatalf("css highlight = (%q, inComment=%v), want closed and intact", cssOut, cssState.inBlockComment)
+	}
+}
+
+func TestParseInlineSpansHandlesManyUnmatchedDelimiters(t *testing.T) {
+	input := strings.Repeat("[x", 2000) + strings.Repeat(" * ", 2000) + "`unterminated"
+	spans := parseInlineSpans(input)
+	if len(spans) == 0 {
+		t.Fatal("expected literal spans")
+	}
+	var rebuilt strings.Builder
+	for _, sp := range spans {
+		rebuilt.WriteString(sp.text)
+	}
+	if rebuilt.String() != input {
+		t.Fatalf("rebuilt length = %d, want %d", rebuilt.Len(), len(input))
+	}
+}

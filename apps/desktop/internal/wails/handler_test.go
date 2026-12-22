@@ -920,7 +920,7 @@ func TestPhase3MarkdownPermissionsRuntimeAndRightBar(t *testing.T) {
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
 	body := rec.Body.String()
-	for _, want := range []string{"<strong>bold</strong>", `class="code-card"`, `class="t-k">func</span>`, `class="diff-add">+new`, `id="perm-perm-1"`, `id="q-q-1"`, `aria-label="Model"`, `aria-label="Reasoning effort"`, `aria-label="Permission mode"`} {
+	for _, want := range []string{"<strong>bold</strong>", `class="code-card"`, `class="t-k">func</span>`, `class="diff-add">+new`, `id="perm-perm-1"`, `id="q-q-1"`, `aria-label="Model: `, `aria-label="Reasoning level: `, `aria-label="Permission mode: `} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("Phase 3 page missing %q", want)
 		}
@@ -953,6 +953,80 @@ func TestPhase3MarkdownPermissionsRuntimeAndRightBar(t *testing.T) {
 	postForm("/actions/runtime/permission-mode", "mode=plan")
 	if ctrl.runtimeModel != "anthropic|claude-sonnet" || ctrl.runtimeReason != "high" || ctrl.runtimePermMode != "plan" {
 		t.Fatalf("runtime = (%q, %q, %q)", ctrl.runtimeModel, ctrl.runtimeReason, ctrl.runtimePermMode)
+	}
+
+	// Explicit provider/model form fields preserve pipe characters in model IDs.
+	postForm("/actions/runtime/model", "provider=openrouter&model=vendor%2Fmodel%7Cbeta")
+	if ctrl.runtimeModel != "openrouter|vendor/model|beta" {
+		t.Fatalf("runtimeModel with pipe = %q, want openrouter|vendor/model|beta", ctrl.runtimeModel)
+	}
+
+	// Composer hides Skills button and drives model, reasoning level, and permission popovers.
+	pageRec := httptest.NewRecorder()
+	h.ServeHTTP(pageRec, httptest.NewRequest(http.MethodGet, "/", nil))
+	pageBody := pageRec.Body.String()
+	for _, want := range []string{
+		`id="composer-controls"`,
+		`id="btnModelTrigger"`,
+		`id="btnReasoningTrigger"`,
+		`id="btnPermissionTrigger"`,
+	} {
+		if !strings.Contains(pageBody, want) {
+			t.Fatalf("composer missing %q", want)
+		}
+	}
+	if strings.Contains(pageBody, `comp-skills-btn`) || strings.Contains(pageBody, `<select class="comp-select"`) {
+		t.Fatal("composer must hide Skills button and replace raw selects with popover triggers")
+	}
+
+	ctrl.snap.State.Sessions[0].Runtime.Provider = "openai"
+	ctrl.snap.State.Sessions[0].Runtime.Model = "gpt-5"
+	ctrl.snap.State.Sessions[0].AvailableModels = []string{"gpt-5", "gpt-5|fast"}
+	rec = postForm("/actions/composer/menu", "name=model")
+	modelMenuBody := rec.Body.String()
+	for _, want := range []string{
+		`role="menu" aria-label="Select model"`,
+		`class="comp-popover-badge">openai<`,
+		`id="popoverBackdrop"`,
+		`role="menuitemradio"`,
+		`gpt-5|fast`,
+	} {
+		if !strings.Contains(modelMenuBody, want) {
+			t.Fatalf("model menu missing %q: %.400s", want, modelMenuBody)
+		}
+	}
+
+	rec = postForm("/actions/composer/menu", "name=reasoning")
+	reasonMenuBody := rec.Body.String()
+	for _, want := range []string{
+		`role="menu" aria-label="Select reasoning level"`,
+		`>Auto<`,
+		`>XHigh<`,
+		`>Max<`,
+	} {
+		if !strings.Contains(reasonMenuBody, want) {
+			t.Fatalf("reasoning menu missing %q: %.400s", want, reasonMenuBody)
+		}
+	}
+
+	rec = postForm("/actions/composer/menu", "name=permission")
+	permMenuBody := rec.Body.String()
+	for _, want := range []string{
+		`role="menu" aria-label="Select permission mode"`,
+		`>Ask<`,
+		`>Plan<`,
+		`>Auto-approve<`,
+		`warn-tone`,
+	} {
+		if !strings.Contains(permMenuBody, want) {
+			t.Fatalf("permission menu missing %q: %.400s", want, permMenuBody)
+		}
+	}
+
+	// Dismissing via popover close clears composerMenu and updates #composer-controls.
+	rec = postForm("/actions/popover/close", "")
+	if strings.Contains(rec.Body.String(), `id="popoverBackdrop"`) || strings.Contains(rec.Body.String(), `role="menu"`) {
+		t.Fatalf("popover close did not close composer menu: %.400s", rec.Body.String())
 	}
 
 	// Right bar overview -> terminal -> start -> input -> clear -> kill -> close.

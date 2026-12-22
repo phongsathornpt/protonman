@@ -101,6 +101,7 @@ type turnModelState struct {
 	pendingActivity    string
 	busyStarted        time.Time
 	lastStreamRefresh  time.Time
+	spinnerActive      bool
 	turnCancel         context.CancelFunc
 	turnEvents         <-chan tea.Msg
 }

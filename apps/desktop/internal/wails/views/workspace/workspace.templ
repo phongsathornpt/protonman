@@ -180,58 +180,7 @@ templ Workspace(vm model.ViewModel) {
 						<textarea id="composerInput" name="prompt" placeholder="Ask anything about your workspace…" aria-label="Prompt composer"></textarea>
 					</div>
 					<div class="composer-ref-bar">
-						<div class="composer-ref-controls">
-							<button class="comp-plus" type="button" title="Attach images" aria-label="Attachments" hx-post="/actions/composer/attach-pick" hx-swap="none">@shared.Icon("i-plus", "ic ic-xs")</button>
-							<label class="comp-chip-wrap">
-								@shared.Icon("i-spark", "ic ic-xs comp-spark")
-								<select
-									class="comp-select"
-									name="model"
-									aria-label="Model"
-									hx-post="/actions/runtime/model"
-									hx-trigger="change"
-									hx-swap="none"
-								>
-									if vm.Runtime.Model != "" {
-										<option value={ vm.Runtime.Provider + "|" + vm.Runtime.Model } selected>{ vm.Runtime.Model }</option>
-									} else {
-										<option value="" selected>default</option>
-									}
-									for _, m := range vm.Runtime.AvailableModels {
-										if m != vm.Runtime.Model {
-											<option value={ vm.Runtime.Provider + "|" + m }>{ m }</option>
-										}
-									}
-								</select>
-							</label>
-							<select
-								class="comp-select"
-								name="reasoning"
-								aria-label="Reasoning effort"
-								hx-post="/actions/runtime/reasoning"
-								hx-trigger="change"
-								hx-swap="none"
-							>
-								for _, level := range []string{"auto", "low", "medium", "high"} {
-									<option value={ level } selected?={ vm.Runtime.Reasoning == level || (vm.Runtime.Reasoning == "" && level == "auto") }>{ level }</option>
-								}
-							</select>
-							<select
-								class="comp-select"
-								name="mode"
-								aria-label="Permission mode"
-								hx-post="/actions/runtime/permission-mode"
-								hx-trigger="change"
-								hx-swap="none"
-							>
-								for _, mode := range []string{"ask", "plan", "always-approve"} {
-									<option value={ mode } selected?={ vm.Runtime.PermissionMode == mode || (vm.Runtime.PermissionMode == "" && mode == "ask") }>{ mode }</option>
-								}
-							</select>
-							<button class="comp-skills-btn" type="button" hx-post="/actions/rightbar/toggle" hx-swap="none">
-								{ fmt.Sprintf("Skills %d", vm.Inspector.SkillsCount) }
-							</button>
-						</div>
+						@ComposerControls(vm)
 						@ComposerSubmit(vm)
 					</div>
 				</form>
@@ -265,6 +214,182 @@ templ DraftAttachmentsRow(vm model.ViewModel) {
 	} else {
 		<div id="composer-attachments" hidden></div>
 	}
+}
+
+templ ComposerControls(vm model.ViewModel) {
+	{{ curReasoning := model.NormalizeReasoningValue(vm.Runtime.Reasoning) }}
+	{{ curPerm := model.PermissionModeMeta(vm.Runtime.PermissionMode) }}
+	{{ modelOpts := model.ComposerModelOptions(vm.Runtime.Model, vm.Runtime.AvailableModels) }}
+	{{ modelTitle := model.ComposerModelTooltip(vm.Runtime.Provider, vm.Runtime.Model) }}
+	{{ reasoningLabel := model.ReasoningLabel(curReasoning) }}
+	<div class="composer-ref-controls" id="composer-controls">
+		<button class="comp-plus" type="button" title="Attach images" aria-label="Attachments" hx-post="/actions/composer/attach-pick" hx-swap="none">
+			@shared.Icon("i-plus", "ic ic-xs")
+		</button>
+		<span class="comp-sep" aria-hidden="true"></span>
+		<div class={ "comp-menu-wrap", templ.KV("open", vm.ComposerMenu == "model") }>
+			<button
+				id="btnModelTrigger"
+				class={ "comp-chip comp-chip-model", templ.KV("open", vm.ComposerMenu == "model") }
+				type="button"
+				disabled?={ vm.SessionBusy }
+				if vm.SessionBusy {
+					title="Wait for the active turn to finish to switch model"
+				} else {
+					title={ modelTitle }
+				}
+				aria-label={ "Model: " + model.ComposerModelLabel(vm.Runtime.Model) }
+				aria-haspopup="menu"
+				aria-expanded={ shared.BoolStr(vm.ComposerMenu == "model") }
+				hx-post="/actions/composer/menu"
+				hx-vals='{"name":"model"}'
+				hx-swap="none"
+			>
+				@shared.Icon("i-spark", "ic ic-xs comp-spark")
+				<span class="comp-chip-label">{ model.ComposerModelLabel(vm.Runtime.Model) }</span>
+				@shared.Icon("i-chev-down", "ic ic-xs comp-caret")
+			</button>
+			if vm.ComposerMenu == "model" {
+				<div class="comp-popover comp-popover-model" role="menu" aria-label="Select model">
+					<div class="comp-popover-head">
+						<span class="comp-popover-eyebrow">Model</span>
+						if vm.Runtime.Provider != "" {
+							<span class="comp-popover-badge">{ vm.Runtime.Provider }</span>
+						}
+					</div>
+					if len(modelOpts) == 0 {
+						<div class="comp-pop-empty">No models available for this provider.</div>
+					} else {
+						<div class="comp-popover-list">
+							for _, m := range modelOpts {
+								<button
+									class={ "comp-pop-item", templ.KV("selected", m == vm.Runtime.Model) }
+									type="button"
+									role="menuitemradio"
+									aria-checked={ shared.BoolStr(m == vm.Runtime.Model) }
+									title={ m }
+									hx-post="/actions/runtime/model"
+									hx-vals={ fmt.Sprintf(`{"provider":%q,"model":%q}`, vm.Runtime.Provider, m) }
+									hx-swap="none"
+								>
+									<span class="comp-pop-check" aria-hidden="true">
+										if m == vm.Runtime.Model {
+											@shared.Icon("i-check", "ic ic-xs")
+										}
+									</span>
+									<span class="comp-pop-text">
+										<span class="comp-pop-name mono">{ m }</span>
+									</span>
+								</button>
+							}
+						</div>
+					}
+				</div>
+			}
+		</div>
+		<div class={ "comp-menu-wrap", templ.KV("open", vm.ComposerMenu == "reasoning") }>
+			<button
+				id="btnReasoningTrigger"
+				class={ "comp-chip comp-chip-level", templ.KV("open", vm.ComposerMenu == "reasoning") }
+				type="button"
+				disabled?={ vm.SessionBusy }
+				if vm.SessionBusy {
+					title="Wait for the active turn to finish to change reasoning level"
+				} else {
+					title={ "Reasoning level: " + reasoningLabel }
+				}
+				aria-label={ "Reasoning level: " + reasoningLabel }
+				aria-haspopup="menu"
+				aria-expanded={ shared.BoolStr(vm.ComposerMenu == "reasoning") }
+				hx-post="/actions/composer/menu"
+				hx-vals='{"name":"reasoning"}'
+				hx-swap="none"
+			>
+				@shared.Icon("i-sliders", "ic ic-xs comp-ic-muted")
+				<span class="comp-chip-label">{ reasoningLabel }</span>
+				@shared.Icon("i-chev-down", "ic ic-xs comp-caret")
+			</button>
+			if vm.ComposerMenu == "reasoning" {
+				<div class="comp-popover" role="menu" aria-label="Select reasoning level">
+					<div class="comp-popover-head">
+						<span class="comp-popover-eyebrow">Reasoning level</span>
+					</div>
+					<div class="comp-popover-list">
+						for _, opt := range model.ReasoningOptions(curReasoning) {
+							<button
+								class={ "comp-pop-item", templ.KV("selected", curReasoning == opt.Value) }
+								type="button"
+								role="menuitemradio"
+								aria-checked={ shared.BoolStr(curReasoning == opt.Value) }
+								hx-post="/actions/runtime/reasoning"
+								hx-vals={ fmt.Sprintf(`{"reasoning":%q}`, opt.Value) }
+								hx-swap="none"
+							>
+								<span class="comp-pop-check" aria-hidden="true">
+									if curReasoning == opt.Value {
+										@shared.Icon("i-check", "ic ic-xs")
+									}
+								</span>
+								<span class="comp-pop-text">
+									<span class="comp-pop-name">{ opt.Label }</span>
+									<span class="comp-pop-sub">{ opt.Desc }</span>
+								</span>
+							</button>
+						}
+					</div>
+				</div>
+			}
+		</div>
+		<div class={ "comp-menu-wrap", templ.KV("open", vm.ComposerMenu == "permission") }>
+			<button
+				id="btnPermissionTrigger"
+				class={ "comp-chip comp-chip-perm", curPerm.Tone, templ.KV("open", vm.ComposerMenu == "permission") }
+				type="button"
+				title={ "Permissions: " + curPerm.Label + " — " + curPerm.Desc }
+				aria-label={ "Permission mode: " + curPerm.Label }
+				aria-haspopup="menu"
+				aria-expanded={ shared.BoolStr(vm.ComposerMenu == "permission") }
+				hx-post="/actions/composer/menu"
+				hx-vals='{"name":"permission"}'
+				hx-swap="none"
+			>
+				@shared.Icon(curPerm.Icon, "ic ic-xs comp-perm-ic")
+				<span class="comp-chip-label">{ curPerm.Label }</span>
+				@shared.Icon("i-chev-down", "ic ic-xs comp-caret")
+			</button>
+			if vm.ComposerMenu == "permission" {
+				<div class="comp-popover" role="menu" aria-label="Select permission mode">
+					<div class="comp-popover-head">
+						<span class="comp-popover-eyebrow">Permissions</span>
+					</div>
+					<div class="comp-popover-list">
+						for _, opt := range model.PermissionModeOptions() {
+							<button
+								class={ "comp-pop-item", templ.KV("selected", curPerm.Value == opt.Value), templ.KV("warn-tone", opt.Value == "always-approve") }
+								type="button"
+								role="menuitemradio"
+								aria-checked={ shared.BoolStr(curPerm.Value == opt.Value) }
+								hx-post="/actions/runtime/permission-mode"
+								hx-vals={ fmt.Sprintf(`{"mode":%q}`, opt.Value) }
+								hx-swap="none"
+							>
+								@shared.Icon(opt.Icon, "ic ic-xs comp-pop-lead-ic")
+								<span class="comp-pop-text">
+									<span class="comp-pop-name">{ opt.Label }</span>
+									<span class="comp-pop-sub">{ opt.Desc }</span>
+								</span>
+								<span class="comp-pop-check end" aria-hidden="true">
+									if curPerm.Value == opt.Value {
+										@shared.Icon("i-check", "ic ic-xs")
+									}
+								</span>
+							</button>
+						}
+					</div>
+				</div>
+			}
+		</div>
+	</div>
 }
 
 templ ComposerSubmit(vm model.ViewModel) {

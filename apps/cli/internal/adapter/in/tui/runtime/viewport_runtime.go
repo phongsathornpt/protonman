@@ -54,17 +54,18 @@ func (m *bubbleModel) refreshViewportWithScroll(scroll viewportScrollSnapshot) {
 		}
 	}
 
-	content := ""
 	tailOnly := false
 	if scroll.follow && m.busy && m.historyState.Active() != nil {
-		content, tailOnly = m.historyState.RenderTailContent(max(1, m.viewport.Height()))
+		var lines []string
+		lines, tailOnly = m.historyState.RenderTailContentLines(max(1, m.viewport.Height()))
+		if tailOnly {
+			m.setViewportContentLines(lines, false)
+		}
 	}
 	if !tailOnly {
 		// Full renders go through SetContentLines with the cached line
 		// slice, avoiding a join-to-string + viewport split round trip.
 		m.setViewportContentLines(m.historyState.RenderContentLines(), true)
-	} else {
-		m.setViewportContent(content, false)
 	}
 	m.conversationViewport.tailOnly = tailOnly
 	m.restoreViewportScroll(scroll)

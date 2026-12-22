@@ -2,7 +2,6 @@ package runtime
 
 import (
 	"os"
-	"strings"
 
 	"charm.land/bubbles/v2/cursor"
 	"charm.land/bubbles/v2/key"
@@ -255,34 +254,32 @@ func (m *bubbleModel) composerMouseRegion() (int, int, bool) {
 		return 0, 0, false
 	}
 	composerHeight := lipgloss.Height(m.layout.frame.composer)
-	parts := make([]string, 0, 6)
-	parts = appendNonEmptyFramePart(parts, m.layout.frame.header)
-	parts = appendNonEmptyFramePart(parts, strings.Repeat(" ", m.viewport.Height()))
-	parts = appendNonEmptyFramePart(parts, m.layout.frame.divider)
-	parts = appendNonEmptyFramePart(parts, m.layout.frame.status)
-	if top := m.panes.bottom.top(); top == nil || top.PresentationMode() != paneBelowComposer {
-		parts = appendNonEmptyFramePart(parts, m.layout.frame.top)
+	if composerHeight <= 0 {
+		return 0, 0, false
 	}
-	top := framePartsHeight(parts)
-	return top, top + composerHeight, composerHeight > 0
-}
-
-func appendNonEmptyFramePart(parts []string, part string) []string {
-	if part == "" {
-		return parts
-	}
-	return append(parts, part)
-}
-
-func framePartsHeight(parts []string) int {
-	height := 0
-	for _, part := range parts {
-		if height > 0 {
-			height++
+	top := 0
+	addPart := func(part string) {
+		if part == "" {
+			return
 		}
-		height += lipgloss.Height(part)
+		if top > 0 {
+			top++
+		}
+		top += lipgloss.Height(part)
 	}
-	return height
+	addPart(m.layout.frame.header)
+	if vpHeight := m.viewport.Height(); vpHeight > 0 {
+		if top > 0 {
+			top++
+		}
+		top += vpHeight
+	}
+	addPart(m.layout.frame.divider)
+	addPart(m.layout.frame.status)
+	if topPane := m.panes.bottom.top(); topPane == nil || topPane.PresentationMode() != paneBelowComposer {
+		addPart(m.layout.frame.top)
+	}
+	return top, top + composerHeight, true
 }
 
 func (m *bubbleModel) updateAnimationEvent(msg tea.Msg) (tea.Cmd, bool) {
@@ -290,9 +287,11 @@ func (m *bubbleModel) updateAnimationEvent(msg tea.Msg) (tea.Cmd, bool) {
 	case spinner.TickMsg:
 		var command tea.Cmd
 		m.spinner, command = m.spinner.Update(message)
-		if !m.busy {
+		if !m.busy || m.reducedMotion {
+			m.spinnerActive = false
 			return nil, true
 		}
+		m.spinnerActive = true
 		if m.historyState != nil {
 			m.historyState.UpdateActiveSpinner(m.spinnerIndicator())
 		}
@@ -343,11 +342,16 @@ func (m *bubbleModel) updatePaneEvent(msg tea.Msg) (tea.Cmd, bool) {
 	} else if m.panes.bottom.composerVisible() {
 		if prompt := m.panes.bottom.prompt(); prompt != nil {
 			oldVal := prompt.Value()
+			oldTop := m.panes.bottom.top()
 			updated, cmd := prompt.Update(msg)
 			*prompt = updated
 			if prompt.Value() != oldVal || cmd != nil {
 				m.syncSlashView()
-				m.requestRelayout()
+				if m.panes.bottom.top() != oldTop || m.panes.bottom.top() != nil {
+					m.requestRelayout()
+				} else {
+					m.refreshComposerFrame()
+				}
 				return cmd, true
 			}
 		}

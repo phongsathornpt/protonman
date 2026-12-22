@@ -386,8 +386,8 @@ func buildViewModelFromSnapshot(snap controller.Snapshot, ui uiViewSnapshot, now
 			runtimeVM = model.RuntimeView{
 				Provider:        s.Runtime.Provider,
 				Model:           s.Runtime.Model,
-				Reasoning:       s.Runtime.Reasoning,
-				PermissionMode:  s.Runtime.PermissionMode,
+				Reasoning:       model.NormalizeReasoningValue(s.Runtime.Reasoning),
+				PermissionMode:  model.NormalizePermissionModeValue(s.Runtime.PermissionMode),
 				AvailableModels: s.AvailableModels,
 			}
 			if runtimeVM.Model == "" {
@@ -396,6 +396,10 @@ func buildViewModelFromSnapshot(snap controller.Snapshot, ui uiViewSnapshot, now
 			if runtimeVM.Provider == "" {
 				runtimeVM.Provider = snap.ActiveProvider
 			}
+			if len(runtimeVM.AvailableModels) == 0 && snap.AgentAvailableModels != nil {
+				runtimeVM.AvailableModels = snap.AgentAvailableModels[agentID]
+			}
+			runtimeVM.AvailableModels = model.ComposerModelOptions(runtimeVM.Model, runtimeVM.AvailableModels)
 			todoDone := 0
 			for _, td := range s.Context.Todo.Items {
 				if strings.EqualFold(td.Status, "completed") || strings.EqualFold(td.Status, "done") {
@@ -852,6 +856,10 @@ func buildViewModelFromSnapshot(snap controller.Snapshot, ui uiViewSnapshot, now
 	configPathDisplay := appdirs.UserConfigDisplay()
 	rootDisplay := filepath.ToSlash(filepath.Dir(configPathDisplay))
 	sep := "/"
+	composerMenu := ""
+	if ui.view == "session" {
+		composerMenu = ui.composerMenu
+	}
 	return model.ViewModel{
 		Theme:                   theme,
 		View:                    ui.view,
@@ -866,6 +874,7 @@ func buildViewModelFromSnapshot(snap controller.Snapshot, ui uiViewSnapshot, now
 		RightBarTab:             ui.rightBarTab,
 		RightBarExpanded:        ui.rightBarExpanded,
 		TermMenuOpen:            ui.termMenuOpen,
+		ComposerMenu:            composerMenu,
 		SwitcherOpen:            switcherOpen,
 		SessionMenuID:           ui.sessionMenuID,
 		ConfirmDeleteID:         ui.confirmDeleteID,

@@ -273,6 +273,48 @@ func (s *HistoryState) RenderTailContent(maxLines int) (string, bool) {
 	return s.RenderTailContentAt(s.renderWidth, maxLines)
 }
 
+// RenderTailContentLines renders only the newest rich transcript lines without
+// joining them into a single string (avoiding a join/split round trip in
+// callers that feed bubbles/viewport directly). The returned slice is owned by
+// the caller.
+func (s *HistoryState) RenderTailContentLines(maxLines int) ([]string, bool) {
+	if s == nil {
+		return nil, false
+	}
+	return s.RenderTailContentLinesAt(s.renderWidth, maxLines)
+}
+
+// RenderTailContentLinesAt renders only the newest lines at width without
+// joining them into a single string.
+func (s *HistoryState) RenderTailContentLinesAt(width, maxLines int) ([]string, bool) {
+	if s == nil {
+		return nil, false
+	}
+	if width <= 0 {
+		width = s.renderWidth
+	}
+	if maxLines <= 0 {
+		if width == s.renderWidth {
+			return s.RenderContentLines(), false
+		}
+		return s.RenderLinesAt(width), false
+	}
+	committed, separator, active, omitted := s.renderTailSlices(width, maxLines)
+	size := len(committed) + len(active)
+	if separator {
+		size++
+	}
+	if size == 0 {
+		return nil, omitted
+	}
+	out := make([]string, 0, size)
+	out = append(out, committed...)
+	if separator {
+		out = append(out, "")
+	}
+	return append(out, active...), omitted
+}
+
 // RenderTailContentAt renders only the newest lines at width. It keeps the
 // committed prefix cached independently for alternate-width transcript views.
 func (s *HistoryState) RenderTailContentAt(width, maxLines int) (string, bool) {
@@ -288,6 +330,11 @@ func (s *HistoryState) RenderTailContentAt(width, maxLines int) (string, bool) {
 		}
 		return strings.Join(s.RenderLinesAt(width), "\n"), false
 	}
+	committed, separator, active, omitted := s.renderTailSlices(width, maxLines)
+	return joinRenderedTail(committed, separator, active), omitted
+}
+
+func (s *HistoryState) renderTailSlices(width, maxLines int) ([]string, bool, []string, bool) {
 	var committed []string
 	committedOmitted := false
 	if width == s.renderWidth {
@@ -315,7 +362,7 @@ func (s *HistoryState) RenderTailContentAt(width, maxLines int) (string, bool) {
 		totalLines++
 	}
 	if !committedOmitted && totalLines <= maxLines {
-		return joinRenderedTail(committed, separator, activeLines), false
+		return committed, separator, activeLines, false
 	}
 
 	remaining := maxLines
@@ -335,7 +382,7 @@ func (s *HistoryState) RenderTailContentAt(width, maxLines int) (string, bool) {
 		take := min(remaining, len(committed))
 		committedStart -= take
 	}
-	return joinRenderedTail(committed[committedStart:], includeSeparator, activeLines[activeStart:]), true
+	return committed[committedStart:], includeSeparator, activeLines[activeStart:], true
 }
 
 // committedTailLines returns the newest up to maxLines rendered committed

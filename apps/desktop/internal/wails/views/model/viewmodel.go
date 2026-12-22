@@ -327,6 +327,7 @@ type ViewModel struct {
 	RightBarTab             string // "overview" | "terminal"
 	RightBarExpanded        bool
 	TermMenuOpen            bool
+	ComposerMenu            string // "" | "model" | "reasoning" | "permission"
 	SwitcherOpen            bool
 	SessionMenuID           string
 	ConfirmDeleteID         string
@@ -602,4 +603,131 @@ func HostMeta(h HostItem) string {
 		status = h.Latency
 	}
 	return fmt.Sprintf("%s · %s", Plural(len(h.Projects), "project", "projects"), status)
+}
+
+type ComposerOptionMeta struct {
+	Value string
+	Label string
+	Desc  string
+	Icon  string
+	Tone  string
+}
+
+func ReasoningOptions(current string) []ComposerOptionMeta {
+	opts := []ComposerOptionMeta{
+		{Value: "auto", Label: "Auto", Desc: "Use model default effort"},
+		{Value: "low", Label: "Low", Desc: "Fast, lightweight reasoning"},
+		{Value: "medium", Label: "Medium", Desc: "Balanced speed and depth"},
+		{Value: "high", Label: "High", Desc: "Deeper multi-step reasoning"},
+		{Value: "xhigh", Label: "XHigh", Desc: "Extended reasoning budget"},
+		{Value: "max", Label: "Max", Desc: "Maximum reasoning effort"},
+	}
+	cur := strings.ToLower(strings.TrimSpace(current))
+	switch cur {
+	case "none":
+		return append([]ComposerOptionMeta{{Value: "none", Label: "None", Desc: "Disable reasoning output"}}, opts...)
+	case "minimal":
+		return append([]ComposerOptionMeta{{Value: "minimal", Label: "Minimal", Desc: "Minimal thinking tokens"}}, opts...)
+	default:
+		return opts
+	}
+}
+
+func ReasoningLabel(value string) string {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "", "auto", "default":
+		return "Auto"
+	case "none":
+		return "None"
+	case "minimal":
+		return "Minimal"
+	case "low":
+		return "Low"
+	case "medium":
+		return "Medium"
+	case "high":
+		return "High"
+	case "xhigh":
+		return "XHigh"
+	case "max":
+		return "Max"
+	default:
+		return strings.TrimSpace(value)
+	}
+}
+
+func PermissionModeOptions() []ComposerOptionMeta {
+	return []ComposerOptionMeta{
+		{Value: "ask", Label: "Ask", Desc: "Confirm before running tools", Icon: "i-shield", Tone: ""},
+		{Value: "plan", Label: "Plan", Desc: "Read-only inspection mode", Icon: "i-eye", Tone: "plan"},
+		{Value: "always-approve", Label: "Auto-approve", Desc: "Run tools without prompting", Icon: "i-warn", Tone: "always-approve"},
+	}
+}
+
+func PermissionModeMeta(value string) ComposerOptionMeta {
+	cur := strings.ToLower(strings.TrimSpace(value))
+	for _, opt := range PermissionModeOptions() {
+		if opt.Value == cur {
+			return opt
+		}
+	}
+	return PermissionModeOptions()[0]
+}
+
+func ComposerModelLabel(m string) string {
+	m = strings.TrimSpace(m)
+	if m == "" {
+		return "Select model"
+	}
+	return m
+}
+
+func ComposerModelTooltip(provider, m string) string {
+	provider = strings.TrimSpace(provider)
+	m = strings.TrimSpace(m)
+	switch {
+	case provider != "" && m != "":
+		return provider + " · " + m
+	case m != "":
+		return m
+	default:
+		return "Select model"
+	}
+}
+
+func ComposerModelOptions(active string, available []string) []string {
+	out := make([]string, 0, len(available)+1)
+	seen := make(map[string]struct{}, len(available)+1)
+	add := func(raw string) {
+		val := strings.TrimSpace(raw)
+		if val == "" {
+			return
+		}
+		if _, ok := seen[val]; ok {
+			return
+		}
+		seen[val] = struct{}{}
+		out = append(out, val)
+	}
+	add(active)
+	for _, item := range available {
+		add(item)
+	}
+	return out
+}
+
+func NormalizeReasoningValue(value string) string {
+	v := strings.ToLower(strings.TrimSpace(value))
+	if v == "" || v == "default" {
+		return "auto"
+	}
+	return v
+}
+
+func NormalizePermissionModeValue(value string) string {
+	v := strings.ToLower(strings.TrimSpace(value))
+	if v == "" {
+		return "ask"
+	}
+	return v
 }

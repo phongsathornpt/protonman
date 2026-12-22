@@ -54,39 +54,41 @@ type questionDraftState struct {
 }
 
 type syncDigestSet struct {
-	view              string
-	sessionID         string
-	rightBarOpen      bool
-	rightBarTab       string
-	sidebarCollapsed  bool
-	termID            string
-	termRunning       bool
-	sidebar           uint64
-	hasSidebar        bool
-	topbar            uint64
-	hasTopbar         bool
-	home              uint64
-	hasHome           bool
-	goalStrip         uint64
-	hasGoalStrip      bool
-	timeline          uint64
-	hasTimeline       bool
-	inboxDock         uint64
-	hasInboxDock      bool
-	attachments       uint64
-	hasAttachments    bool
-	composerSubmit    uint64
-	hasComposerSubmit bool
-	composerBusyHint  uint64
-	hasComposerBusy   bool
-	rightBar          uint64
-	hasRightBar       bool
-	termHead          uint64
-	hasTermHead       bool
-	termErr           uint64
-	hasTermErr        bool
-	termScreen        uint64
-	hasTermScreen     bool
+	view                string
+	sessionID           string
+	rightBarOpen        bool
+	rightBarTab         string
+	sidebarCollapsed    bool
+	termID              string
+	termRunning         bool
+	sidebar             uint64
+	hasSidebar          bool
+	topbar              uint64
+	hasTopbar           bool
+	home                uint64
+	hasHome             bool
+	goalStrip           uint64
+	hasGoalStrip        bool
+	timeline            uint64
+	hasTimeline         bool
+	inboxDock           uint64
+	hasInboxDock        bool
+	attachments         uint64
+	hasAttachments      bool
+	composerControls    uint64
+	hasComposerControls bool
+	composerSubmit      uint64
+	hasComposerSubmit   bool
+	composerBusyHint    uint64
+	hasComposerBusy     bool
+	rightBar            uint64
+	hasRightBar         bool
+	termHead            uint64
+	hasTermHead         bool
+	termErr             uint64
+	hasTermErr          bool
+	termScreen          uint64
+	hasTermScreen       bool
 }
 
 type uiState struct {
@@ -108,6 +110,7 @@ type uiState struct {
 	nativeTermTheme         string
 	nativeTermActiveID      string
 	nativeTermIDs           map[string]struct{}
+	composerMenu            string // "" | "model" | "reasoning" | "permission"
 	switcherOpen            bool
 	sessionMenuID           string
 	confirmDeleteID         string
@@ -207,6 +210,7 @@ func (u *uiState) closePopoversLocked() {
 	u.switcherOpen = false
 	u.filterOpen = false
 	u.termMenuOpen = false
+	u.composerMenu = ""
 	u.sessionMenuID = ""
 	u.confirmDeleteID = ""
 }
@@ -238,6 +242,7 @@ type uiViewSnapshot struct {
 	termMenuOpen            bool
 	activeTerminalID        string
 	nativeTermEnabled       bool
+	composerMenu            string
 	switcherOpen            bool
 	sessionMenuID           string
 	confirmDeleteID         string
@@ -304,6 +309,7 @@ func (u *uiState) viewSnapshotLocked(snap controller.Snapshot) uiViewSnapshot {
 		termMenuOpen:            u.termMenuOpen,
 		activeTerminalID:        u.activeTerminalID,
 		nativeTermEnabled:       u.nativeTerm != nil && u.nativeTerm.Supported(),
+		composerMenu:            u.composerMenu,
 		switcherOpen:            u.switcherOpen,
 		sessionMenuID:           u.sessionMenuID,
 		confirmDeleteID:         u.confirmDeleteID,
