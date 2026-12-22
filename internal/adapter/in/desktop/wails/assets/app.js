@@ -433,4 +433,5 @@
     window.addEventListener("wails:runtime:ready", bindWailsEvents, { once: true });
     document.addEventListener("DOMContentLoaded", bindWailsEvents, { once: true });
   }
+  document.addEventListener("DOMContentLoaded", updateTimelineFade, { once: true });
 })();

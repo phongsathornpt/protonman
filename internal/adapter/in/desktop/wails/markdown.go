@@ -271,6 +271,9 @@ func renderDiffHTML(source string) string {
 	omitted := 0
 	for {
 		line, next, ok := strings.Cut(rest, "\n")
+		if !ok && line == "" {
+			break
+		}
 		cls := "diff-ctx"
 		switch {
 		case strings.HasPrefix(line, "diff --git "), strings.HasPrefix(line, "index "), strings.HasPrefix(line, "--- "), strings.HasPrefix(line, "+++ "):

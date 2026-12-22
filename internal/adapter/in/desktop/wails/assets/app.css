@@ -1593,6 +1593,7 @@ details[open] .tool-chev { transform: rotate(90deg); }
   padding: 3px 4px;
   border-radius: 6px;
   cursor: pointer;
+  field-sizing: content;
 }
 .comp-select:hover, .comp-select:focus { background: var(--surface-high); color: var(--fg); outline: 0; }
 .comp-skills-btn {
