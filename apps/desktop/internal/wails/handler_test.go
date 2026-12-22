@@ -33,6 +33,7 @@ type fakeController struct {
 	runtimeModel    string
 	runtimeReason   string
 	runtimePermMode string
+	toggledSkills   []string
 	resolvedPerms   []string
 	resolvedQs      []desktopstate.QuestionResponse
 	termStarted     int
@@ -189,6 +190,12 @@ func (f *fakeController) SetRuntimePermissionMode(value string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.runtimePermMode = value
+}
+
+func (f *fakeController) ToggleSkill(sessionID, skillName string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.toggledSkills = append(f.toggledSkills, sessionID+":"+skillName)
 }
 
 func (f *fakeController) ResolvePermission(requestID, optionID string) {
@@ -2200,5 +2207,111 @@ func TestMultiTurnInterleavedThinkingActivityGroup(t *testing.T) {
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
 	if !strings.Contains(rec.Body.String(), `class="ag-err-pill">1 failed<`) {
 		t.Fatal("expected failed count badge on collapsed activity-group header")
+	}
+}
+
+func TestFeatureToolsUXPolish(t *testing.T) {
+	ctrl := newFakeController()
+	ctrl.snap.State.Sessions[0].Timeline = []desktopstate.TimelineItem{
+		{ID: "ft-1", Kind: desktopstate.TimelineTool, Title: "Search web: golang generics", Text: "result", Status: "completed"},
+		{ID: "ft-2", Kind: desktopstate.TimelineTool, Title: "Fetch https://go.dev", Text: "ok", Status: "completed"},
+		{ID: "ft-3", Kind: desktopstate.TimelineTool, Title: "Activate skill caveman", Text: "activated", Status: "completed"},
+		{ID: "ft-4", Kind: desktopstate.TimelineTool, Title: "Update tasks (2 changes)", Text: "done", Status: "completed"},
+		{ID: "ft-5", Kind: desktopstate.TimelineTool, Title: "Check task list", Text: "[]", Status: "completed"},
+		{ID: "ft-6", Kind: desktopstate.TimelineTool, Title: "mcp.github.list_issues", Text: "[]", Status: "completed"},
+		{ID: "ft-7", Kind: desktopstate.TimelineTool, Title: "Delegate [agility]: Trace bug", Text: "ok", Status: "completed"},
+		{ID: "ft-8", Kind: desktopstate.TimelineTool, Title: "Ask: Which target?", Text: "macOS", Status: "completed"},
+	}
+	ctrl.snap.State.Sessions[0].Subagents = []desktopstate.SubagentState{
+		{ID: "sa-run", Profile: "agility", Task: "Scan repo", Status: "running"},
+	}
+	ctrl.snap.State.PermissionInbox = []desktopstate.PermissionRequest{
+		{RequestID: "p-mcp", Title: "Call GitHub", ToolName: "mcp.github.create_issue", Risk: "medium"},
+	}
+	ctrl.snap.State.QuestionInbox = []desktopstate.QuestionRequest{
+		{RequestID: "q-ux", Questions: []desktopstate.QuestionItemState{{Question: "Pick?", Options: []string{"A", "B"}}}},
+	}
+
+	ui := newUIState("mocha")
+	ui.view = "session"
+	h := newHandler(ctrl, ui)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	body := rec.Body.String()
+
+	for _, want := range []string{
+		`2 web lookups, activated 1 skill, updated tasks, 1 MCP call, 1 subagent, 1 step`,
+		`<b>Web</b>`,
+		`golang generics`,
+		`<b>Skill</b>`,
+		`caveman`,
+		`<b>Tasks</b>`,
+		`<b>MCP</b>`,
+		`github.list_issues`,
+		`<b>Subagent</b>`,
+		`<b>Asked</b>`,
+		`class="tool-badge mcp">MCP<`,
+		`class="tool-badge">skill<`,
+		`class="tool-badge">web<`,
+		`class="step-spin ag-spin"`,
+		`class="q-submit-pill" type="submit" disabled`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("feature tools UX missing %q", want)
+		}
+	}
+	if strings.Contains(body, `aria-label="Skip question"`) {
+		t.Fatal("duplicate top-right Skip question button should be removed")
+	}
+
+	cssRec := httptest.NewRecorder()
+	h.ServeHTTP(cssRec, httptest.NewRequest(http.MethodGet, "/assets/app.css", nil))
+	if !strings.Contains(cssRec.Body.String(), ".q-submit-pill:disabled") {
+		t.Fatal("app.css missing .q-submit-pill:disabled styling")
+	}
+}
+
+func TestDesktopSkillsAutocompleteAndRightBarToggle(t *testing.T) {
+	ctrl := newFakeController()
+	ctrl.snap.State.Sessions[0].Skills = []desktopstate.SkillState{
+		{Name: "caveman", Description: "Concise replies", Scope: "user", Active: true},
+		{Name: "ui-ux-pro-max", Description: "UI design guidance", Scope: "project", Active: false},
+	}
+	ui := newUIState("mocha")
+	ui.view = "session"
+	ui.rightBarOpen = true
+	ui.rightBarTab = "overview"
+	h := newHandler(ctrl, ui)
+
+	// /skill <query> autocompletes discovered skills from session state.
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/partials/composer/suggest?trigger=slash&q="+url.QueryEscape("skill ca"), nil))
+	suggestBody := rec.Body.String()
+	for _, want := range []string{`data-suggest-insert="/skill caveman "`, `Concise replies`, `>active<`} {
+		if !strings.Contains(suggestBody, want) {
+			t.Fatalf("skill suggest missing %q: %.400s", want, suggestBody)
+		}
+	}
+	if strings.Contains(suggestBody, "ui-ux-pro-max") {
+		t.Fatal("skill suggest did not filter out ui-ux-pro-max")
+	}
+
+	// Right bar renders interactive Skills section.
+	pageRec := httptest.NewRecorder()
+	h.ServeHTTP(pageRec, httptest.NewRequest(http.MethodGet, "/", nil))
+	pageBody := pageRec.Body.String()
+	for _, want := range []string{`class="rb-skill-list"`, `hx-post="/actions/skills/toggle"`, `caveman`, `ui-ux-pro-max`, `>project<`, `>active<`} {
+		if !strings.Contains(pageBody, want) {
+			t.Fatalf("rightbar skills missing %q", want)
+		}
+	}
+
+	// Toggling calls ctrl.ToggleSkill.
+	req := httptest.NewRequest(http.MethodPost, "/actions/skills/toggle", strings.NewReader("name=ui-ux-pro-max"))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	toggleRec := httptest.NewRecorder()
+	h.ServeHTTP(toggleRec, req)
+	if toggleRec.Code != http.StatusOK || len(ctrl.toggledSkills) != 1 || ctrl.toggledSkills[0] != "s1:ui-ux-pro-max" {
+		t.Fatalf("toggledSkills = %#v (status=%d)", ctrl.toggledSkills, toggleRec.Code)
 	}
 }

@@ -147,15 +147,24 @@ func registerSessionRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSta
 		trigger := strings.TrimSpace(r.URL.Query().Get("trigger"))
 		query := r.URL.Query().Get("q")
 		snap := ctrl.Snapshot()
-		workDir, _, isLocal, commands := activeSessionContext(snap)
+		workDir, _, isLocal, commands, skills := activeSessionContext(snap)
 		var items []model.ComposerSuggestItem
 		heading := ""
 		emptyMsg := ""
 		switch trigger {
 		case "slash":
-			heading = "Commands"
-			emptyMsg = "No matching commands"
-			items = buildSlashSuggestions(commands, query)
+			trimmedQ := strings.TrimLeft(query, " \t")
+			lowerQ := strings.ToLower(trimmedQ)
+			if strings.HasPrefix(lowerQ, "skill ") || strings.HasPrefix(lowerQ, "skills ") {
+				_, rest, _ := strings.Cut(trimmedQ, " ")
+				heading = "Skills"
+				emptyMsg = "No matching skills"
+				items = buildSkillSuggestions(skills, rest)
+			} else {
+				heading = "Commands"
+				emptyMsg = "No matching commands"
+				items = buildSlashSuggestions(commands, query)
+			}
 		case "mention":
 			heading = "Mention agent or file"
 			emptyMsg = "No matching agents or files"
@@ -187,7 +196,7 @@ func registerSessionRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSta
 				Attachments: atts,
 			}
 			if strings.Contains(text, "@") {
-				workDir, _, isLocal, _ := activeSessionContext(ctrl.Snapshot())
+				workDir, _, isLocal, _, _ := activeSessionContext(ctrl.Snapshot())
 				if isLocal {
 					exp, err := controller.ExpandPrompt(text, workDir, paths)
 					if err != nil {
@@ -215,6 +224,16 @@ func registerSessionRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSta
 
 	mux.HandleFunc("POST /actions/prompt/cancel", func(w http.ResponseWriter, r *http.Request) {
 		ctrl.CancelPrompt()
+		renderComponent(w, r, http.StatusOK, views.SyncResponse(ui.buildViewModel(ctrl)))
+	})
+
+	mux.HandleFunc("POST /actions/skills/toggle", func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		skillName := strings.TrimSpace(r.FormValue("name"))
+		sessID := strings.TrimSpace(ctrl.Snapshot().State.ActiveSessionID)
+		if sessID != "" && skillName != "" {
+			ctrl.ToggleSkill(sessID, skillName)
+		}
 		renderComponent(w, r, http.StatusOK, views.SyncResponse(ui.buildViewModel(ctrl)))
 	})
 

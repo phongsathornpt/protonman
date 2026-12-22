@@ -20,10 +20,15 @@ import (
 )
 
 const (
-	maxMarkdownRenderBytes  = 16 << 10
+	maxMarkdownRenderBytes  = 64 << 10
+	maxRawFallbackBytes     = 64 << 10
 	maxSyntaxHighlightBytes = 8 << 10
 	maxSyntaxTokens         = 600
 	maxDiffDisplayLines     = 200
+	maxToolOutputLines      = 250
+	maxToolOutputBytes      = 16 << 10
+	maxThinkingDisplayLines = 400
+	maxThinkingDisplayBytes = 32 << 10
 	maxTerminalDisplayLines = 200
 )
 
@@ -103,7 +108,18 @@ func renderAssistantHTML(source string) string {
 		return ""
 	}
 	if len(source) > maxMarkdownRenderBytes {
-		return `<div class="md-trunc-note" role="note">Formatted preview disabled for large message (&gt;16 KB). Showing raw text.</div><pre class="md-plain">` + html.EscapeString(source) + `</pre>`
+		shown := source
+		omitted := 0
+		if len(shown) > maxRawFallbackBytes {
+			shown = truncateUTF8Bytes(source, maxRawFallbackBytes)
+			omitted = len(source) - len(shown)
+		}
+		note := `<div class="md-trunc-note" role="note">Formatted preview disabled for large message (&gt;64 KB). Showing raw text.`
+		if omitted > 0 {
+			note += ` (` + itoa(omitted) + ` bytes omitted)`
+		}
+		note += `</div>`
+		return note + `<pre class="md-plain" tabindex="0" role="region" aria-label="Raw message">` + html.EscapeString(shown) + `</pre>`
 	}
 	buf := acquireBuffer()
 	defer releaseBuffer(buf)
@@ -367,6 +383,57 @@ func renderDiffHTML(source string) string {
 	}
 	buf.WriteString(`</pre>`)
 	return buf.String()
+}
+
+func truncateUTF8Bytes(s string, maxBytes int) string {
+	if maxBytes <= 0 || len(s) <= maxBytes {
+		return s
+	}
+	cut := maxBytes
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut]
+}
+
+func truncateDisplayText(s string, maxLines, maxBytes int) string {
+	if s == "" {
+		return ""
+	}
+	origLen := len(s)
+	truncatedLines := 0
+	out := s
+	if maxLines > 0 {
+		seen := 0
+		idx := 0
+		for idx < len(out) {
+			nl := strings.IndexByte(out[idx:], '\n')
+			if nl < 0 {
+				break
+			}
+			seen++
+			idx += nl + 1
+			if seen >= maxLines {
+				if rem := strings.TrimSuffix(out[idx:], "\n"); rem != "" {
+					truncatedLines = 1 + strings.Count(rem, "\n")
+					out = out[:idx]
+				}
+				break
+			}
+		}
+	}
+	byteCut := false
+	if maxBytes > 0 && len(out) > maxBytes {
+		out = truncateUTF8Bytes(out, maxBytes)
+		byteCut = true
+	}
+	if len(out) == origLen {
+		return s
+	}
+	if truncatedLines > 0 && !byteCut {
+		return strings.TrimRight(out, "\n") + "\n... (" + itoa(truncatedLines) + " more lines omitted)"
+	}
+	return out + "\n... (" + itoa(origLen-len(out)) + " bytes omitted)"
 }
 
 func itoa(n int) string {

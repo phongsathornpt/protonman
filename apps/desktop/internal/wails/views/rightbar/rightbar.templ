@@ -282,6 +282,35 @@ templ RightBarOverview(vm model.ViewModel) {
 			</div>
 		</div>
 	</div>
+	if len(vm.Inspector.Skills) > 0 {
+		<div class="rb-section">
+			<div class="rb-sec-head">
+				<span>Skills</span>
+				<span class="rb-count">{ fmt.Sprintf("%d", len(vm.Inspector.Skills)) }</span>
+			</div>
+			<div class="rb-skill-list">
+				for _, sk := range vm.Inspector.Skills {
+					<button
+						class={ "rb-skill-row", templ.KV("active", sk.Active) }
+						type="button"
+						aria-pressed={ shared.BoolStr(sk.Active) }
+						title={ sk.Description }
+						hx-post="/actions/skills/toggle"
+						hx-vals={ fmt.Sprintf(`{"name":%q}`, sk.Name) }
+						hx-swap="none"
+					>
+						<span class={ "dot", templ.KV("dot-ok", sk.Active), templ.KV("dot-off", !sk.Active) }></span>
+						<span class="rb-skill-name">{ sk.Name }</span>
+						if sk.Active {
+							<span class="rb-skill-pill active">active</span>
+						} else if sk.Scope != "" {
+							<span class="rb-skill-pill">{ sk.Scope }</span>
+						}
+					</button>
+				}
+			</div>
+		</div>
+	}
 }
 
 templ RightBarTerminal(vm model.ViewModel) {

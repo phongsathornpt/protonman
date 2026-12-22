@@ -202,8 +202,56 @@ func formatDurationSpan(start, end time.Time) string {
 
 func classifyToolVerb(title string) (verb, target string) {
 	trimmed := strings.TrimSpace(title)
+	lowerFull := strings.ToLower(trimmed)
+	// Match multi-word runtime titles emitted by apps/cli/internal/core/tool/metadata.go first.
+	switch {
+	case strings.HasPrefix(lowerFull, "search web:"):
+		return "Web", strings.TrimSpace(trimmed[len("search web:"):])
+	case lowerFull == "search web":
+		return "Web", "search"
+	case strings.HasPrefix(lowerFull, "activate skill "):
+		return "Skill", strings.TrimSpace(trimmed[len("activate skill "):])
+	case lowerFull == "activate skill":
+		return "Skill", ""
+	case strings.HasPrefix(lowerFull, "update tasks"):
+		return "Tasks", strings.TrimSpace(trimmed[len("update tasks"):])
+	case lowerFull == "check task list":
+		return "Tasks", "check list"
+	case strings.HasPrefix(lowerFull, "delegate "):
+		return "Subagent", strings.TrimSpace(trimmed[len("delegate "):])
+	case strings.HasPrefix(lowerFull, "delegate:"):
+		return "Subagent", strings.TrimSpace(trimmed[len("delegate:"):])
+	case lowerFull == "wait for agent activity" || lowerFull == "wait for background work":
+		return "Waited", strings.TrimSpace(trimmed[len("wait for "):])
+	case strings.HasPrefix(lowerFull, "get agent status"):
+		return "Subagent", strings.TrimSpace(trimmed[len("get "):])
+	case lowerFull == "list subagents":
+		return "Subagent", "list"
+	case strings.HasPrefix(lowerFull, "cancel agent"):
+		return "Cancelled", strings.TrimSpace(trimmed[len("cancel "):])
+	case lowerFull == "cancel background work":
+		return "Cancelled", "background work"
+	case strings.HasPrefix(lowerFull, "resume agent"):
+		return "Subagent", trimmed
+	case strings.HasPrefix(lowerFull, "message agent"):
+		return "Subagent", trimmed
+	case strings.HasPrefix(lowerFull, "ask:"):
+		return "Asked", strings.TrimSpace(trimmed[len("ask:"):])
+	case lowerFull == "ask user question":
+		return "Asked", "question"
+	}
 	head, tail, _ := strings.Cut(trimmed, " ")
 	lower := strings.ToLower(head)
+	if model.IsMCPToolName(lower) {
+		name := head
+		for _, pfx := range []string{"mcp.", "mcp__", "mcp:"} {
+			if strings.HasPrefix(lower, pfx) {
+				name = head[len(pfx):]
+				break
+			}
+		}
+		return "MCP", strings.TrimSpace(strings.TrimSpace(name) + " " + strings.TrimSpace(tail))
+	}
 	switch lower {
 	case "read", "ls", "cat":
 		return "Read", strings.TrimSpace(tail)
@@ -213,6 +261,18 @@ func classifyToolVerb(title string) (verb, target string) {
 		return "Ran", strings.TrimSpace(tail)
 	case "grep", "find", "search", "searched":
 		return "Searched", strings.TrimSpace(tail)
+	case "web", "fetch", "webfetch", "web_search":
+		return "Web", strings.TrimSpace(tail)
+	case "skill", "skills":
+		return "Skill", strings.TrimSpace(tail)
+	case "todo", "todos":
+		return "Tasks", strings.TrimSpace(tail)
+	case "subagent":
+		return "Subagent", strings.TrimSpace(tail)
+	case "wait":
+		return "Waited", strings.TrimSpace(tail)
+	case "cancel":
+		return "Cancelled", strings.TrimSpace(tail)
 	default:
 		return head, strings.TrimSpace(tail)
 	}
@@ -222,6 +282,14 @@ func buildToolStepView(it desktopstate.TimelineItem, idx int, collectInspector b
 	verb, target := classifyToolVerb(it.Title)
 	if target == "" {
 		target = it.Title
+	}
+	badge := ""
+	if verb == "MCP" {
+		badge = "MCP"
+	} else if verb == "Skill" {
+		badge = "skill"
+	} else if verb == "Web" {
+		badge = "web"
 	}
 	id := it.ID
 	if id == "" {
@@ -234,6 +302,7 @@ func buildToolStepView(it desktopstate.TimelineItem, idx int, collectInspector b
 		Target:   target,
 		Status:   it.Status,
 		Duration: formatDurationSpan(it.StartedAt, it.FinishedAt),
+		Badge:    badge,
 		Text:     it.Text,
 	}
 	if isUnifiedDiff(it.Text) {
@@ -245,6 +314,8 @@ func buildToolStepView(it desktopstate.TimelineItem, idx int, collectInspector b
 			inspector.DiffAdd += add
 			inspector.DiffDel += del
 		}
+	} else if it.Text != "" {
+		step.Text = truncateDisplayText(it.Text, maxToolOutputLines, maxToolOutputBytes)
 	}
 	if collectInspector {
 		*recentTools = append(*recentTools, model.ToolSummary{
@@ -256,8 +327,8 @@ func buildToolStepView(it desktopstate.TimelineItem, idx int, collectInspector b
 	return step
 }
 
-func formatToolGroupSummary(readCnt, editCnt, runCnt, searchCnt, otherCnt int) string {
-	parts := make([]string, 0, 4)
+func formatToolGroupSummary(readCnt, editCnt, runCnt, searchCnt, webCnt, skillCnt, todoCnt, mcpCnt, subagentCnt, otherCnt int) string {
+	parts := make([]string, 0, 8)
 	explored := readCnt + searchCnt
 	if explored == 1 {
 		parts = append(parts, "Explored 1 item")
@@ -273,6 +344,29 @@ func formatToolGroupSummary(readCnt, editCnt, runCnt, searchCnt, otherCnt int) s
 		parts = append(parts, "edited 1 file")
 	} else if editCnt > 1 {
 		parts = append(parts, fmt.Sprintf("edited %d files", editCnt))
+	}
+	if webCnt == 1 {
+		parts = append(parts, "1 web lookup")
+	} else if webCnt > 1 {
+		parts = append(parts, fmt.Sprintf("%d web lookups", webCnt))
+	}
+	if skillCnt == 1 {
+		parts = append(parts, "activated 1 skill")
+	} else if skillCnt > 1 {
+		parts = append(parts, fmt.Sprintf("activated %d skills", skillCnt))
+	}
+	if todoCnt > 0 {
+		parts = append(parts, "updated tasks")
+	}
+	if mcpCnt == 1 {
+		parts = append(parts, "1 MCP call")
+	} else if mcpCnt > 1 {
+		parts = append(parts, fmt.Sprintf("%d MCP calls", mcpCnt))
+	}
+	if subagentCnt == 1 {
+		parts = append(parts, "1 subagent")
+	} else if subagentCnt > 1 {
+		parts = append(parts, fmt.Sprintf("%d subagents", subagentCnt))
 	}
 	if otherCnt == 1 {
 		parts = append(parts, "1 step")
@@ -290,17 +384,22 @@ func formatToolGroupSummary(readCnt, editCnt, runCnt, searchCnt, otherCnt int) s
 }
 
 type activityMeta struct {
-	minStart   time.Time
-	maxEnd     time.Time
-	readCnt    int
-	editCnt    int
-	runCnt     int
-	searchCnt  int
-	otherCnt   int
-	failedCnt  int
-	thoughtCnt int
-	active     bool
-	liveLabel  string
+	minStart    time.Time
+	maxEnd      time.Time
+	readCnt     int
+	editCnt     int
+	runCnt      int
+	searchCnt   int
+	webCnt      int
+	skillCnt    int
+	todoCnt     int
+	mcpCnt      int
+	subagentCnt int
+	otherCnt    int
+	failedCnt   int
+	thoughtCnt  int
+	active      bool
+	liveLabel   string
 }
 
 func isActivityCoalesceable(e model.TimelineEntry) bool {
@@ -325,6 +424,11 @@ func mergeActivityMeta(dst *activityMeta, src activityMeta) {
 	dst.editCnt += src.editCnt
 	dst.runCnt += src.runCnt
 	dst.searchCnt += src.searchCnt
+	dst.webCnt += src.webCnt
+	dst.skillCnt += src.skillCnt
+	dst.todoCnt += src.todoCnt
+	dst.mcpCnt += src.mcpCnt
+	dst.subagentCnt += src.subagentCnt
 	dst.otherCnt += src.otherCnt
 	dst.failedCnt += src.failedCnt
 	dst.thoughtCnt += src.thoughtCnt
@@ -371,11 +475,11 @@ func coalesceActivityGroups(entries []model.TimelineEntry, metas []activityMeta,
 		if groupID == "" {
 			groupID = fmt.Sprintf("idx-%d", first.AbsIndex)
 		}
-		hasTools := total.readCnt+total.editCnt+total.runCnt+total.searchCnt+total.otherCnt > 0
+		hasTools := total.readCnt+total.editCnt+total.runCnt+total.searchCnt+total.webCnt+total.skillCnt+total.todoCnt+total.mcpCnt+total.subagentCnt+total.otherCnt > 0
 		summary := ""
 		metaText := ""
 		if hasTools {
-			summary = formatToolGroupSummary(total.readCnt, total.editCnt, total.runCnt, total.searchCnt, total.otherCnt)
+			summary = formatToolGroupSummary(total.readCnt, total.editCnt, total.runCnt, total.searchCnt, total.webCnt, total.skillCnt, total.todoCnt, total.mcpCnt, total.subagentCnt, total.otherCnt)
 			if total.thoughtCnt == 1 {
 				metaText = "1 thought"
 			} else if total.thoughtCnt > 1 {

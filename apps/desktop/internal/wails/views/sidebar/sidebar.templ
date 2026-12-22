@@ -181,7 +181,7 @@ templ Sidebar(vm model.ViewModel) {
 						hx-vals={ fmt.Sprintf(`{"mode":%q}`, mode) }
 						hx-swap="none"
 					>
-						<span class="pop-item-text"><span class="pop-item-name">{ mode }</span></span>
+						<span class="pop-item-text"><span class="pop-item-name capitalize">{ mode }</span></span>
 						if vm.FilterMode == mode {
 							@shared.Icon("i-check", "ic ic-xs")
 						}
@@ -213,7 +213,13 @@ templ Sidebar(vm model.ViewModel) {
 		</button>
 		<button class="foot-status" type="button" hx-get="/modals/settings/remote" hx-swap="none" aria-label="Open Remote SSH settings">
 			<span class={ "dot", model.DotClass(vm.Host.State) }></span>
-			<span>{ vm.Host.Name }</span>
+			<span>
+				if vm.Host.Remote {
+					SSH host
+				} else {
+					Local runtime
+				}
+			</span>
 			<span class="f-right">{ vm.Host.Latency }</span>
 		</button>
 	</div>
@@ -318,7 +324,9 @@ templ SidebarTree(vm model.ViewModel) {
 										hx-swap="none"
 									>
 										if s.Running {
-											<span class="dot dot-ok" aria-label="Running"></span>
+											<span class="step-spin sb-run-spin" aria-label="Running"></span>
+										} else if s.Pinned {
+											<span class="sess-pin-mark" aria-hidden="true">@shared.Icon("i-star", "ic ic-xs")</span>
 										}
 										<span class="sess-title">{ s.Title }</span>
 										<span class="sess-time">{ s.Time }</span>

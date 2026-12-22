@@ -406,12 +406,25 @@ func buildViewModelFromSnapshot(snap controller.Snapshot, ui uiViewSnapshot, now
 					todoDone++
 				}
 			}
+			skillViews := make([]model.SkillItemView, 0, len(s.Skills))
+			for _, sk := range s.Skills {
+				if strings.TrimSpace(sk.Name) == "" {
+					continue
+				}
+				skillViews = append(skillViews, model.SkillItemView{
+					Name:        sk.Name,
+					Description: sk.Description,
+					Scope:       sk.Scope,
+					Active:      sk.Active,
+				})
+			}
 			inspector = model.InspectorView{
 				Goal:         s.Context.Goal,
 				TodoDone:     todoDone,
 				TodoCount:    len(s.Context.Todo.Items),
 				MemoryCount:  len(s.Context.Memory.Workspace) + len(s.Context.Memory.Global),
-				SkillsCount:  len(s.Skills),
+				SkillsCount:  len(skillViews),
+				Skills:       skillViews,
 				ContextUsed:  s.Usage.Used,
 				ContextLimit: s.Usage.Size,
 			}
@@ -485,6 +498,16 @@ func buildViewModelFromSnapshot(snap controller.Snapshot, ui uiViewSnapshot, now
 								meta.runCnt++
 							case "Searched":
 								meta.searchCnt++
+							case "Web":
+								meta.webCnt++
+							case "Skill":
+								meta.skillCnt++
+							case "Tasks":
+								meta.todoCnt++
+							case "MCP":
+								meta.mcpCnt++
+							case "Subagent":
+								meta.subagentCnt++
 							default:
 								meta.otherCnt++
 							}
@@ -505,7 +528,7 @@ func buildViewModelFromSnapshot(snap controller.Snapshot, ui uiViewSnapshot, now
 								GroupTools:   steps,
 								GroupActive:  meta.active,
 								GroupFailed:  meta.failedCnt,
-								GroupSummary: formatToolGroupSummary(meta.readCnt, meta.editCnt, meta.runCnt, meta.searchCnt, meta.otherCnt),
+								GroupSummary: formatToolGroupSummary(meta.readCnt, meta.editCnt, meta.runCnt, meta.searchCnt, meta.webCnt, meta.skillCnt, meta.todoCnt, meta.mcpCnt, meta.subagentCnt, meta.otherCnt),
 								Duration:     formatDurationSpan(meta.minStart, meta.maxEnd),
 								Streaming:    meta.active,
 							})
@@ -553,7 +576,7 @@ func buildViewModelFromSnapshot(snap controller.Snapshot, ui uiViewSnapshot, now
 					switch it.Kind {
 					case desktopstate.TimelineAssistant:
 						thinking, prose, thinkActive := extractThinking(it.Text, it.Streaming)
-						entry.Thinking = thinking
+						entry.Thinking = truncateDisplayText(thinking, maxThinkingDisplayLines, maxThinkingDisplayBytes)
 						entry.ThinkActive = thinkActive
 						if thinkActive && entry.Duration == "" {
 							entry.Duration = formatDurationSpan(it.StartedAt, now)
@@ -573,7 +596,7 @@ func buildViewModelFromSnapshot(snap controller.Snapshot, ui uiViewSnapshot, now
 					case desktopstate.TimelineStatus:
 						if strings.EqualFold(it.Status, "thought") {
 							entry.Kind = "thinking"
-							entry.Thinking = it.Text
+							entry.Thinking = truncateDisplayText(it.Text, maxThinkingDisplayLines, maxThinkingDisplayBytes)
 							entry.ThinkActive = it.Streaming
 							if it.Streaming && entry.Duration == "" {
 								entry.Duration = formatDurationSpan(it.StartedAt, now)
@@ -586,6 +609,12 @@ func buildViewModelFromSnapshot(snap controller.Snapshot, ui uiViewSnapshot, now
 									meta.maxEnd = now
 								}
 							}
+						} else if it.Text != "" {
+							entry.Text = truncateDisplayText(it.Text, maxToolOutputLines, maxToolOutputBytes)
+						}
+					case desktopstate.TimelineSubagent:
+						if it.Text != "" {
+							entry.Text = truncateDisplayText(it.Text, maxToolOutputLines, maxToolOutputBytes)
 						}
 					}
 					timelineItems = append(timelineItems, entry)
@@ -616,7 +645,7 @@ func buildViewModelFromSnapshot(snap controller.Snapshot, ui uiViewSnapshot, now
 						ID:      sa.ID,
 						Profile: sa.Profile,
 						Task:    sa.Task,
-						Summary: sa.Summary,
+						Summary: truncateDisplayText(sa.Summary, maxToolOutputLines, maxToolOutputBytes),
 						Status:  sa.Status,
 						Steps:   steps,
 					})

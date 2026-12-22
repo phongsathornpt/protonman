@@ -268,7 +268,7 @@ templ TimelineContent(vm model.ViewModel) {
 								}
 							</div>
 							if item.Text != "" {
-								<pre class="tl-text sub-summary">{ item.Text }</pre>
+								<p class="sub-summary">{ item.Text }</p>
 							}
 						</article>
 					case "tool":
@@ -348,7 +348,11 @@ templ TimelineContent(vm model.ViewModel) {
 					<div class="subagent-node" id={ "sa-" + sa.ID }>
 						<details data-tool-id={ "sa-" + sa.ID } open?={ sa.Status == "running" || sa.Status == "in_progress" }>
 							<summary class="subagent-line">
-								<span class={ "sub-dot", templ.KV("done", sa.Status == "completed" || sa.Status == "done"), templ.KV("err", sa.Status == "failed" || sa.Status == "error") }></span>
+								if sa.Status == "running" || sa.Status == "in_progress" {
+									<span class="step-spin ag-spin" aria-hidden="true"></span>
+								} else {
+									<span class={ "sub-dot", templ.KV("done", sa.Status == "completed" || sa.Status == "done"), templ.KV("err", sa.Status == "failed" || sa.Status == "error") }></span>
+								}
 								<span class="sub-name" title={ model.NonEmpty(sa.Task, sa.ID) }>{ model.NonEmpty(sa.Task, sa.ID) }</span>
 								if sa.Profile != "" {
 									<span class="sub-kind">{ sa.Profile }</span>
@@ -451,6 +455,7 @@ templ ToolStepRow(domID string, step model.ToolStepView) {
 		if step.SafeHTML != "" || step.Text != "" {
 			<details data-tool-id={ domID }>
 				<summary class="step-row">
+					@shared.Icon("i-chev-right", "ic ic-xs tool-chev")
 					if step.Status == "running" || step.Status == "in_progress" || step.Status == "pending" {
 						<span class="step-spin" aria-hidden="true"></span>
 					} else {
@@ -462,6 +467,9 @@ templ ToolStepRow(domID string, step model.ToolStepView) {
 							<span>{ " " + step.Target }</span>
 						}
 					</span>
+					if step.Badge != "" {
+						<span class={ "tool-badge", templ.KV("mcp", step.Badge == "MCP") }>{ step.Badge }</span>
+					}
 					if step.DiffAdd > 0 || step.DiffDel > 0 {
 						<span class="step-stat">
 							<span class="diff-stat-add">{ fmt.Sprintf("+%d", step.DiffAdd) }</span>{ " " }<span class="diff-stat-del">{ fmt.Sprintf("−%d", step.DiffDel) }</span>
@@ -473,7 +481,6 @@ templ ToolStepRow(domID string, step model.ToolStepView) {
 					if step.Duration != "" {
 						<span class="step-time">{ step.Duration }</span>
 					}
-					@shared.Icon("i-chev-right", "ic ic-xs tool-chev")
 				</summary>
 				if step.SafeHTML != "" {
 					<div class="step-diff-wrap">
@@ -485,6 +492,7 @@ templ ToolStepRow(domID string, step model.ToolStepView) {
 			</details>
 		} else {
 			<div class="step-row">
+				<span class="step-chev-spacer" aria-hidden="true"></span>
 				if step.Status == "running" || step.Status == "in_progress" || step.Status == "pending" {
 					<span class="step-spin" aria-hidden="true"></span>
 				} else {
@@ -496,6 +504,9 @@ templ ToolStepRow(domID string, step model.ToolStepView) {
 						<span>{ " " + step.Target }</span>
 					}
 				</span>
+				if step.Badge != "" {
+					<span class={ "tool-badge", templ.KV("mcp", step.Badge == "MCP") }>{ step.Badge }</span>
+				}
 				if step.Status != "" && step.Status != "completed" && step.Status != "done" {
 					<span class={ "step-time", templ.KV("err", step.Status == "failed" || step.Status == "error") }>{ step.Status }</span>
 				}

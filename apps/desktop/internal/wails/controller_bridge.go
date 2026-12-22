@@ -39,6 +39,7 @@ type runtimeController interface {
 	SetRuntimeModel(provider, model string)
 	SetRuntimeReasoning(value string)
 	SetRuntimePermissionMode(value string)
+	ToggleSkill(sessionID string, skillName string)
 	ResolvePermission(requestID, optionID string)
 	ResolveQuestion(requestID string, response desktopstate.QuestionResponse)
 	StartTerminal()

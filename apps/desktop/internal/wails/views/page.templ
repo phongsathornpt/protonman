@@ -40,7 +40,7 @@ templ Page(vm model.ViewModel) {
 		</head>
 		<body>
 			@shared.Icons()
-			<div id="sync-hook" hidden hx-get="/partials/sync" hx-trigger="proton:refresh from:body" hx-swap="none"></div>
+			<div id="sync-hook" hidden hx-get="/partials/sync" hx-trigger="proton:refresh from:body" hx-sync="this:queue last" hx-swap="none"></div>
 			<div class="app-shell">
 				<aside class={ "sidebar", templ.KV("collapsed", vm.SidebarCollapsed) } id="sidebar">
 					@sidebar.Sidebar(vm)

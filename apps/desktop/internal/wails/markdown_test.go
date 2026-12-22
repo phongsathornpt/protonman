@@ -42,8 +42,25 @@ func TestRenderAssistantHTMLGFMAndXSSNeutralization(t *testing.T) {
 func TestRenderAssistantHTMLCapsProseAndHighlighting(t *testing.T) {
 	big := strings.Repeat("a", maxMarkdownRenderBytes+128) + "<script>"
 	out := renderAssistantHTML(big)
-	if !strings.Contains(out, `class="md-trunc-note"`) || !strings.Contains(out, `<pre class="md-plain">`) || strings.Contains(out, "<script>") {
-		t.Fatalf("oversized markdown should show truncation note and escaped plain pre, got prefix %.120s", out)
+	if !strings.Contains(out, `class="md-trunc-note"`) || !strings.Contains(out, `<pre class="md-plain"`) || !strings.Contains(out, "bytes omitted") || strings.Contains(out, "<script>") {
+		t.Fatalf("oversized markdown should show truncation note, omitted count, and escaped plain pre, got prefix %.160s", out)
+	}
+
+	// Verify UTF-8 boundary truncation never splits multi-byte runes.
+	thai := strings.Repeat("ก", 100)
+	got := truncateUTF8Bytes(thai, 10)
+	if len(got) != 9 || got != "กกก" {
+		t.Fatalf("truncateUTF8Bytes split UTF-8 rune: len=%d got=%q", len(got), got)
+	}
+
+	// Verify line cap and byte cap on tool/thinking display output.
+	manyLines := strings.Repeat("line\n", maxToolOutputLines+5)
+	if trunc := truncateDisplayText(manyLines, maxToolOutputLines, maxToolOutputBytes); !strings.Contains(trunc, "5 more lines omitted") {
+		t.Fatalf("expected line truncation marker, got tail %q", trunc[max(0, len(trunc)-60):])
+	}
+	hugeLine := strings.Repeat("x", maxToolOutputBytes+100)
+	if trunc := truncateDisplayText(hugeLine, maxToolOutputLines, maxToolOutputBytes); !strings.Contains(trunc, "100 bytes omitted") {
+		t.Fatalf("expected byte truncation marker, got tail %q", trunc[max(0, len(trunc)-60):])
 	}
 
 	// Oversized code block skips syntax tokenization.

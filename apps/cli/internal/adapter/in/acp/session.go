@@ -626,6 +626,87 @@ func (s *Session) handleSlashCommand(
 		emitModeSwitch("always-approve", "Switched to **always-approve** mode.")
 		return true, SessionPromptResult{StopReason: StopReasonEndTurn}, nil
 
+	case "/skills":
+		if len(parts) == 1 {
+			if s.skillRegistry == nil {
+				_ = notifier(agentMessageNotification(s.id, "No skill registry configured."))
+				return true, SessionPromptResult{StopReason: StopReasonEndTurn}, nil
+			}
+			skills := s.skillRegistry.List()
+			if len(skills) == 0 {
+				_ = notifier(agentMessageNotification(s.id, "No agent skills discovered."))
+				return true, SessionPromptResult{StopReason: StopReasonEndTurn}, nil
+			}
+			var b strings.Builder
+			b.WriteString("Available skills:\n")
+			for _, sk := range skills {
+				marker := "[ ]"
+				if s.skillRegistry.IsActivated(sk.Name) {
+					marker = "[active]"
+				}
+				fmt.Fprintf(&b, "- %s **%s**", marker, sk.Name)
+				if sk.Scope != "" {
+					fmt.Fprintf(&b, " (%s)", sk.Scope)
+				}
+				if desc := strings.TrimSpace(sk.Description); desc != "" {
+					fmt.Fprintf(&b, " — %s", desc)
+				}
+				b.WriteByte('\n')
+			}
+			_ = notifier(agentMessageNotification(s.id, strings.TrimRight(b.String(), "\n")))
+			return true, SessionPromptResult{StopReason: StopReasonEndTurn}, nil
+		}
+		if s.skillRegistry == nil {
+			return true, SessionPromptResult{}, fmt.Errorf("skill registry is unavailable")
+		}
+		action := strings.ToLower(parts[1])
+		target := parts[1]
+		toggleMode := false
+		if action == "toggle" && len(parts) > 2 {
+			target = parts[2]
+			toggleMode = true
+		}
+		if toggleMode {
+			active, err := s.skillRegistry.Toggle(target)
+			if err != nil {
+				return true, SessionPromptResult{}, err
+			}
+			_ = s.saveStateDetached(ctx)
+			state := "deactivated"
+			if active {
+				state = "activated"
+			}
+			_ = notifier(agentMessageNotification(s.id, fmt.Sprintf("Skill **%s** %s.", target, state)))
+			return true, SessionPromptResult{StopReason: StopReasonEndTurn}, nil
+		}
+		if _, ok := s.skillRegistry.Lookup(target); !ok {
+			return true, SessionPromptResult{}, fmt.Errorf("skill %q not found", target)
+		}
+		if err := s.skillRegistry.Activate(target); err != nil {
+			return true, SessionPromptResult{}, err
+		}
+		_ = s.saveStateDetached(ctx)
+		_ = notifier(agentMessageNotification(s.id, fmt.Sprintf("Activated skill **%s**.", target)))
+		return true, SessionPromptResult{StopReason: StopReasonEndTurn}, nil
+
+	case "/skill":
+		if len(parts) < 2 || strings.TrimSpace(parts[1]) == "" {
+			return true, SessionPromptResult{}, fmt.Errorf("usage: /skill <name>")
+		}
+		if s.skillRegistry == nil {
+			return true, SessionPromptResult{}, fmt.Errorf("skill registry is unavailable")
+		}
+		target := strings.TrimSpace(parts[1])
+		if _, ok := s.skillRegistry.Lookup(target); !ok {
+			return true, SessionPromptResult{}, fmt.Errorf("skill %q not found", target)
+		}
+		if err := s.skillRegistry.Activate(target); err != nil {
+			return true, SessionPromptResult{}, err
+		}
+		_ = s.saveStateDetached(ctx)
+		_ = notifier(agentMessageNotification(s.id, fmt.Sprintf("Activated skill **%s**.", target)))
+		return true, SessionPromptResult{StopReason: StopReasonEndTurn}, nil
+
 	case "/reasoning", "/thinking":
 		if len(parts) == 1 {
 			label := "auto"

@@ -2,11 +2,13 @@ package acp
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/phongsathornpt/protonman/apps/cli/internal/core/permission"
 	"github.com/phongsathornpt/protonman/apps/cli/internal/engine/toolcall"
 	"github.com/phongsathornpt/protonman/apps/cli/internal/feature/skill"
+	"github.com/phongsathornpt/protonman/packages/proton-sdk/domain"
 )
 
 func TestSessionSkillsAndToggle(t *testing.T) {
@@ -123,5 +125,69 @@ func TestSessionSkillsAndToggle(t *testing.T) {
 	}
 	if len(savedSkills) != 0 {
 		t.Fatalf("savedSkills = %v, want empty", savedSkills)
+	}
+}
+
+func TestSessionSkillsSlashCommands(t *testing.T) {
+	ctx := context.Background()
+	skillReg := skill.NewRegistry(
+		skill.Skill{Name: "caveman", Description: "Concise replies", Scope: skill.ScopeUser},
+		skill.Skill{Name: "ui-ux-pro-max", Description: "Design guide", Scope: skill.ScopeProject},
+	)
+	registry := newTestRegistrar()
+	policy, err := permission.NewPolicy(permission.Config{Default: permission.ActionAllow})
+	if err != nil {
+		t.Fatalf("NewPolicy: %v", err)
+	}
+	service, err := toolcall.NewService(registry, policy)
+	if err != nil {
+		t.Fatalf("NewService: %v", err)
+	}
+	server, err := New(service, registry, nil, WithSkills(skillReg, nil))
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	sess, err := server.newSession(ctx, "s-slash-skills", "/tmp/work", nil)
+	if err != nil {
+		t.Fatalf("newSession: %v", err)
+	}
+
+	var notes []string
+	notify := func(n RPCNotification) error {
+		params, _ := n.Params.(map[string]any)
+		upd, _ := params["update"].(map[string]any)
+		content, _ := upd["content"].(map[string]any)
+		if text, ok := content["text"].(string); ok {
+			notes = append(notes, text)
+		}
+		return nil
+	}
+
+	handled, _, err := sess.handleSlashCommand(ctx, domain.Message{}, "/skills", notify)
+	if !handled || err != nil {
+		t.Fatalf("/skills handled=%v err=%v", handled, err)
+	}
+	if len(notes) == 0 || !strings.Contains(notes[0], "caveman") || !strings.Contains(notes[0], "ui-ux-pro-max") {
+		t.Fatalf("/skills output unexpected: %#v", notes)
+	}
+
+	handled, _, err = sess.handleSlashCommand(ctx, domain.Message{}, "/skill caveman", notify)
+	if !handled || err != nil {
+		t.Fatalf("/skill caveman handled=%v err=%v", handled, err)
+	}
+	if !skillReg.IsActivated("caveman") {
+		t.Fatal("expected caveman to be activated by /skill caveman")
+	}
+
+	handled, _, err = sess.handleSlashCommand(ctx, domain.Message{}, "/skills toggle caveman", notify)
+	if !handled || err != nil {
+		t.Fatalf("/skills toggle handled=%v err=%v", handled, err)
+	}
+	if skillReg.IsActivated("caveman") {
+		t.Fatal("expected caveman to be deactivated by /skills toggle caveman")
+	}
+
+	if handled, _, err := sess.handleSlashCommand(ctx, domain.Message{}, "/skill missing", notify); !handled || err == nil {
+		t.Fatalf("expected error for missing skill, handled=%v err=%v", handled, err)
 	}
 }

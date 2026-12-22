@@ -39,18 +39,18 @@ templ Topbar(vm model.ViewModel) {
 				</div>
 				<div class="tb-sub">
 					<button class="crumb-link" type="button" hx-get="/views/home" hx-swap="none">Home</button>
-					<span>/</span>
+					<span class="crumb-sep" aria-hidden="true">·</span>
 					<span>{ vm.Host.Name }</span>
 					if vm.ActiveProj != nil {
-						<span>/</span>
-						<span>{ vm.ActiveProj.Path }</span>
+						<span class="crumb-sep" aria-hidden="true">·</span>
+						<span class="crumb-proj" title={ vm.ActiveProj.Path }>{ vm.ActiveProj.Name }</span>
 					}
 				</div>
 			</div>
 		}
 	</div>
 	<div class="topbar-right">
-		<span class="status-pill">
+		<span class={ "status-pill", templ.KV("is-working", vm.SessionBusy && vm.View == "session") } title={ vm.Host.Target }>
 			if vm.SessionBusy && vm.View == "session" {
 				<span class="tb-spinner" aria-hidden="true"></span>
 				<span>Working</span>

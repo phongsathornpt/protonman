@@ -18,6 +18,9 @@ templ InboxCards(vm model.ViewModel) {
 							<div class="perm-ref-label">Permission required</div>
 							<div class="perm-ref-title">{ perm.Title }</div>
 						</div>
+						if model.IsMCPToolName(perm.ToolName) {
+							<span class="tool-badge mcp">MCP</span>
+						}
 						if perm.Risk != "" {
 							<span class={ "risk-pill", "risk-" + perm.Risk }>{ perm.Risk }</span>
 						}
@@ -67,16 +70,6 @@ templ InboxCards(vm model.ViewModel) {
 					<div class="q-ref-head">
 						<span class="q-ref-ic">@shared.Icon("i-help", "ic ic-sm")</span>
 						<span class="q-ref-title">{ q.Question }</span>
-						<button
-							class="mini-icon"
-							type="button"
-							aria-label="Skip question"
-							hx-post="/actions/question"
-							hx-vals={ fmt.Sprintf(`{"requestId":%q,"status":"declined"}`, q.RequestID) }
-							hx-swap="none"
-						>
-							@shared.Icon("i-close", "ic ic-xs")
-						</button>
 					</div>
 					<div class="q-ref-list">
 						for idx, opt := range q.Options {
@@ -96,7 +89,7 @@ templ InboxCards(vm model.ViewModel) {
 							<input type="hidden" name="status" value="answered"/>
 							<span class="q-num">{ fmt.Sprintf("%d", len(q.Options)+1) }</span>
 							<input class="q-other-input" type="text" name="answer" placeholder="Other (write your answer)" aria-label="Answer"/>
-							<button class="q-submit-pill" type="submit">
+							<button class="q-submit-pill" type="submit" disabled>
 								if q.StepIndex+1 >= q.TotalCount {
 									Submit
 								} else {

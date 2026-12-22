@@ -5,6 +5,12 @@ import (
 	"strings"
 )
 
+// IsMCPToolName reports whether a tool name or title uses an MCP namespace prefix.
+func IsMCPToolName(name string) bool {
+	lower := strings.ToLower(strings.TrimSpace(name))
+	return strings.HasPrefix(lower, "mcp.") || strings.HasPrefix(lower, "mcp__") || strings.HasPrefix(lower, "mcp:")
+}
+
 type SessionItem struct {
 	ID      string
 	AgentID string
@@ -70,6 +76,7 @@ type ToolStepView struct {
 	Duration string
 	DiffAdd  int
 	DiffDel  int
+	Badge    string
 	Text     string
 	SafeHTML string
 }
@@ -117,12 +124,20 @@ type ToolSummary struct {
 	Status   string
 }
 
+type SkillItemView struct {
+	Name        string
+	Description string
+	Scope       string
+	Active      bool
+}
+
 type InspectorView struct {
 	Goal         string
 	TodoDone     int
 	TodoCount    int
 	MemoryCount  int
 	SkillsCount  int
+	Skills       []SkillItemView
 	DiffAdd      int
 	DiffDel      int
 	ContextUsed  uint64

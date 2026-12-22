@@ -37,7 +37,7 @@ var suggestSkippedDirs = map[string]bool{
 	"bin":          true,
 }
 
-func activeSessionContext(snap controller.Snapshot) (workspace string, agentID string, isLocal bool, commands []desktopstate.AvailableCommandState) {
+func activeSessionContext(snap controller.Snapshot) (workspace string, agentID string, isLocal bool, commands []desktopstate.AvailableCommandState, skills []desktopstate.SkillState) {
 	agentID = strings.TrimSpace(snap.State.ActiveAgentID)
 	sessionID := strings.TrimSpace(snap.State.ActiveSessionID)
 	for i := range snap.State.Sessions {
@@ -50,6 +50,7 @@ func activeSessionContext(snap controller.Snapshot) (workspace string, agentID s
 			agentID = strings.TrimSpace(s.AgentID)
 		}
 		commands = s.AvailableCommands
+		skills = s.Skills
 		break
 	}
 	isLocal = agentID == "" || agentID == controller.ProtonmanAgentID
@@ -77,7 +78,42 @@ func activeSessionContext(snap controller.Snapshot) (workspace string, agentID s
 			break
 		}
 	}
-	return workspace, agentID, isLocal, commands
+	return workspace, agentID, isLocal, commands, skills
+}
+
+func buildSkillSuggestions(skills []desktopstate.SkillState, query string) []model.ComposerSuggestItem {
+	q := strings.ToLower(strings.TrimSpace(query))
+	prefix := make([]model.ComposerSuggestItem, 0, len(skills))
+	contains := make([]model.ComposerSuggestItem, 0)
+	for _, sk := range skills {
+		name := strings.TrimSpace(sk.Name)
+		if name == "" {
+			continue
+		}
+		lower := strings.ToLower(name)
+		badge := strings.TrimSpace(sk.Scope)
+		if sk.Active {
+			badge = "active"
+		}
+		item := model.ComposerSuggestItem{
+			Kind:        "command",
+			Label:       "/skill " + name,
+			InsertValue: "/skill " + name + " ",
+			Description: strings.TrimSpace(sk.Description),
+			Badge:       badge,
+			Icon:        "i-spark",
+		}
+		if q == "" || strings.HasPrefix(lower, q) {
+			prefix = append(prefix, item)
+		} else if strings.Contains(lower, q) || strings.Contains(strings.ToLower(item.Description), q) {
+			contains = append(contains, item)
+		}
+	}
+	items := append(prefix, contains...)
+	if len(items) > maxSuggestResults {
+		items = items[:maxSuggestResults]
+	}
+	return items
 }
 
 func buildSlashSuggestions(commands []desktopstate.AvailableCommandState, query string) []model.ComposerSuggestItem {
@@ -102,6 +138,9 @@ func buildSlashSuggestions(commands []desktopstate.AvailableCommandState, query 
 			Description: strings.TrimSpace(cmd.Description),
 			Hint:        strings.TrimSpace(cmd.InputHint),
 			Icon:        "i-terminal",
+		}
+		if name == "skill" || name == "skills" {
+			item.Icon = "i-spark"
 		}
 		if q == "" || strings.HasPrefix(lower, q) {
 			prefix = append(prefix, item)
