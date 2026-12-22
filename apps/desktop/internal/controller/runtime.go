@@ -29,16 +29,21 @@ func (c *controller) SetRuntimeModel(provider, model string) {
 	if ok && strings.TrimSpace(session.AgentID) != "" {
 		agentID = strings.TrimSpace(session.AgentID)
 	}
-	if c.agentDefaultModels == nil {
-		c.agentDefaultModels = make(map[string]string)
-	}
-	c.agentDefaultModels[agentID] = model
-	if c.preferences != nil {
-		c.persistPreference(func(ctx context.Context) error {
-			return c.preferences.SetAgentDefaultModel(ctx, agentID, model)
-		})
-	}
 	if ok && session.AgentID != "" && session.AgentID != ProtonmanAgentID {
+		client := c.clientForAgentLocked(agentID)
+		connected := c.agentConnectedLocked(agentID, client)
+		if SessionBusy(session.Status) || client == nil || !connected || c.runtimeMutation != "" {
+			reason := runtimeBlockedReason(ok, client, c.connection, session)
+			if !connected {
+				reason = "remote connection is unavailable"
+			}
+			c.status = "Runtime not updated \u00b7 " + reason
+			c.revision++
+			c.mu.Unlock()
+			c.notify()
+			return
+		}
+		previous := session.Runtime
 		desktopstate.Apply(&c.state, desktopstate.Event{
 			Kind:      desktopstate.EventSessionRuntimeUpdated,
 			AgentID:   session.AgentID,
@@ -51,46 +56,62 @@ func (c *controller) SetRuntimeModel(provider, model string) {
 				PermissionMode: session.Runtime.PermissionMode,
 			},
 		})
+		mutationKey := SessionRefStorageKey(desktopstate.SessionRef{AgentID: agentID, SessionID: sessionID})
+		c.runtimeMutation = mutationKey
+		c.status = "Updating runtime\u2026"
 		c.revision++
-		client := c.clientForAgentLocked(agentID)
 		c.mu.Unlock()
 		c.notify()
-		if client != nil {
-			c.spawn(func() {
-				callCtx, cancel := context.WithTimeout(c.context(), reconnectRequestTimeout)
-				defer cancel()
-				var result struct {
-					ConfigOptions []acpConfigOption `json:"configOptions,omitempty"`
-					Models        *acpModelsResult  `json:"models,omitempty"`
-				}
-				err := client.Call(callCtx, "session/set_config_option", map[string]any{
+		c.spawn(func() {
+			defer c.finishRuntimeMutationKey(mutationKey)
+			callCtx, cancel := context.WithTimeout(c.context(), reconnectRequestTimeout)
+			defer cancel()
+			var result struct {
+				ConfigOptions []acpConfigOption `json:"configOptions,omitempty"`
+				Models        *acpModelsResult  `json:"models,omitempty"`
+			}
+			err := client.Call(callCtx, "session/set_config_option", map[string]any{
+				"sessionId": sessionID,
+				"configId":  "model",
+				"value":     model,
+			}, &result)
+			if isACPMethodNotFound(err) {
+				err = client.Call(callCtx, "session/set_model", map[string]any{
 					"sessionId": sessionID,
-					"configId":  "model",
-					"value":     model,
+					"modelId":   model,
 				}, &result)
-				if isACPMethodNotFound(err) {
-					err = client.Call(callCtx, "session/set_model", map[string]any{
-						"sessionId": sessionID,
-						"modelId":   model,
-					}, &result)
+			}
+			if err != nil {
+				c.mu.Lock()
+				if sess := desktopstateSessionPointer(&c.state, sessionID, agentID); sess != nil {
+					sess.Runtime = previous
+					c.revision++
 				}
-				if err == nil {
-					if models, currentModel := extractModelsFromACP(result.ConfigOptions, result.Models); len(models) > 0 {
-						c.mu.Lock()
-						c.setAgentAvailableModelsLocked(agentID, models)
-						if sess := desktopstateSessionPointer(&c.state, sessionID, agentID); sess != nil {
-							sess.AvailableModels = models
-							if currentModel != "" {
-								sess.Runtime.Model = currentModel
-							}
-							c.revision++
-						}
-						c.mu.Unlock()
-						c.notify()
+				c.mu.Unlock()
+				c.notify()
+				if c.context().Err() == nil {
+					c.setRuntimeStatus(client, sessionID, "Runtime update failed \u00b7 "+compactError(err))
+				}
+				return
+			}
+			confirmedModel := model
+			if models, currentModel := extractModelsFromACP(result.ConfigOptions, result.Models); len(models) > 0 {
+				c.mu.Lock()
+				c.setAgentAvailableModelsLocked(agentID, models)
+				if sess := desktopstateSessionPointer(&c.state, sessionID, agentID); sess != nil {
+					sess.AvailableModels = models
+					if currentModel != "" {
+						sess.Runtime.Model = currentModel
+						confirmedModel = currentModel
 					}
+					c.revision++
 				}
-			})
-		}
+				c.mu.Unlock()
+				c.notify()
+			}
+			c.persistAgentDefaultModel(agentID, confirmedModel)
+			c.setRuntimeStatus(client, sessionID, "Runtime updated")
+		})
 		return
 	}
 	if provider == "" && ok {
@@ -114,6 +135,26 @@ func (c *controller) SetRuntimeModel(provider, model string) {
 		params["provider"] = provider
 	}
 	c.startRuntimeMutation("_protonman/session/set_model", params)
+}
+
+func (c *controller) persistAgentDefaultModel(agentID, model string) {
+	agentID = strings.TrimSpace(agentID)
+	model = strings.TrimSpace(model)
+	if agentID == "" || model == "" {
+		return
+	}
+	c.mu.Lock()
+	if c.agentDefaultModels == nil {
+		c.agentDefaultModels = make(map[string]string)
+	}
+	c.agentDefaultModels[agentID] = model
+	prefs := c.preferences
+	c.mu.Unlock()
+	if prefs != nil {
+		c.persistPreference(func(ctx context.Context) error {
+			return prefs.SetAgentDefaultModel(ctx, agentID, model)
+		})
+	}
 }
 
 func equalProviderID(a, b string) bool {
@@ -143,14 +184,10 @@ func (c *controller) setRuntimeModelWithProvider(provider, model string) {
 		if agentID != ProtonmanAgentID && !connected {
 			reason = "remote connection is unavailable"
 		}
-		if !ok || client == nil || !connected {
-			c.status = "Runtime not updated \u00b7 " + reason
-			c.revision++
-		}
+		c.status = "Runtime not updated \u00b7 " + reason
+		c.revision++
 		c.mu.Unlock()
-		if ok && client != nil && !connected {
-			c.notify()
-		}
+		c.notify()
 		return
 	}
 	previous := session.Runtime
@@ -168,7 +205,7 @@ func (c *controller) setRuntimeModelWithProvider(provider, model string) {
 	c.notify()
 
 	c.spawn(func() {
-		defer c.finishRuntimeMutation(client, sessionID)
+		defer c.finishRuntimeMutationKey(mutationKey)
 		var result sessionRuntimeResult
 		if err := c.callInspector(client, "_protonman/session/set_model", params, &result); err != nil {
 			c.mu.Lock()
@@ -188,6 +225,11 @@ func (c *controller) setRuntimeModelWithProvider(provider, model string) {
 			c.setRuntimeStatus(client, sessionID, "Runtime update returned an invalid session result")
 			return
 		}
+		confirmedModel := strings.TrimSpace(result.Model)
+		if confirmedModel == "" {
+			confirmedModel = model
+		}
+		c.persistAgentDefaultModel(agentID, confirmedModel)
 		c.setRuntimeStatus(client, sessionID, "Runtime updated")
 	})
 }
@@ -286,7 +328,7 @@ func (c *controller) startRuntimeMutation(method string, values map[string]any) 
 	c.notify()
 
 	c.spawn(func() {
-		defer c.finishRuntimeMutation(client, sessionID)
+		defer c.finishRuntimeMutationKey(mutationKey)
 
 		var configID string
 		var configVal string
@@ -317,7 +359,26 @@ func (c *controller) startRuntimeMutation(method string, values map[string]any) 
 				"value":     configVal,
 			}, &setOptionResult)
 			if err == nil {
-				c.refreshSessionRuntime(sessionID, false, agentID)
+				confirmedModel := configVal
+				if len(setOptionResult.ConfigOptions) > 0 {
+					c.mu.Lock()
+					if c.isCurrentClient(client) {
+						if sess := desktopstateSessionPointer(&c.state, sessionID, agentID); sess != nil {
+							applyConfigOptionsLocked(c, sess, setOptionResult.ConfigOptions)
+							if configID == "model" && strings.TrimSpace(sess.Runtime.Model) != "" {
+								confirmedModel = strings.TrimSpace(sess.Runtime.Model)
+							}
+							c.revision++
+						}
+					}
+					c.mu.Unlock()
+					c.notify()
+				} else {
+					c.refreshSessionRuntime(sessionID, false, agentID)
+				}
+				if configID == "model" {
+					c.persistAgentDefaultModel(agentID, confirmedModel)
+				}
 				c.setRuntimeStatus(client, sessionID, "Runtime updated")
 				return
 			}
@@ -342,8 +403,25 @@ func (c *controller) startRuntimeMutation(method string, values map[string]any) 
 			c.setRuntimeStatus(client, sessionID, "Runtime update returned an invalid session result")
 			return
 		}
+		if configID == "model" {
+			confirmedModel := strings.TrimSpace(result.Model)
+			if confirmedModel == "" {
+				confirmedModel = configVal
+			}
+			c.persistAgentDefaultModel(agentID, confirmedModel)
+		}
 		c.setRuntimeStatus(client, sessionID, "Runtime updated")
 	})
+}
+
+func (c *controller) finishRuntimeMutationKey(mutationKey string) {
+	c.mu.Lock()
+	if c.runtimeMutation == mutationKey {
+		c.runtimeMutation = ""
+		c.revision++
+	}
+	c.mu.Unlock()
+	c.notify()
 }
 
 func (c *controller) finishRuntimeMutation(client *acpclient.Client, sessionID string) {

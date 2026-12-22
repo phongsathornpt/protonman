@@ -303,7 +303,8 @@ func (s *Server) applySessionRuntime(ctx context.Context, sess *Session, mutate 
 		sess.mu.Unlock()
 		return fmt.Errorf("session %q has an active prompt", sess.id)
 	}
-	next := sessionRuntimeForLocked(sess)
+	snapshot := sessionRuntimeForLocked(sess)
+	next := snapshot
 	if mutate != nil {
 		mutate(&next)
 	}
@@ -316,18 +317,30 @@ func (s *Server) applySessionRuntime(ctx context.Context, sess *Session, mutate 
 		sess.mu.Unlock()
 		return err
 	}
+	sessionID := sess.id
+	cwd := sess.cwd
+	service := sess.service
+	agents := sess.agents
+	sess.mu.Unlock()
 
-	runner, err := control.build(ctx, sess.id, sess.cwd, sess.service, sess.agents, next)
+	runner, err := control.build(ctx, sessionID, cwd, service, agents, next)
 	if err != nil {
-		sess.mu.Unlock()
 		return err
 	}
 	if runner == nil {
-		sess.mu.Unlock()
 		return fmt.Errorf("runtime builder returned no conversation")
 	}
 
 	effort, _ := domain.ParseReasoningEffort(next.Reasoning)
+	sess.mu.Lock()
+	if sess.active {
+		sess.mu.Unlock()
+		return fmt.Errorf("session %q has an active prompt", sess.id)
+	}
+	if current := sessionRuntimeForLocked(sess); current != snapshot {
+		sess.mu.Unlock()
+		return fmt.Errorf("session %q runtime changed concurrently", sess.id)
+	}
 	sess.runner = runner
 	sess.reasoningEffort = effort
 	storeSessionRuntime(sess, next)

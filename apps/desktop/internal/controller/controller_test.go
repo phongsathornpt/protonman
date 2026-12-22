@@ -560,7 +560,9 @@ func TestSetModelDoesNotDeadlockWithPreferences(t *testing.T) {
 	controller := newTestController()
 	controller.preferences = preferences.NewDesktopPreferences(&inMemoryPrefRepo{})
 
-	controller.SetRuntimeModel("provider-1", "model-test")
+	// SetRuntimeModel now persists defaults only after an active session RPC
+	// confirms the selection; exercise preference persistence directly here.
+	controller.persistAgentDefaultModel(ProtonmanAgentID, "model-test")
 	controller.Close()
 
 	snap := controller.Snapshot()

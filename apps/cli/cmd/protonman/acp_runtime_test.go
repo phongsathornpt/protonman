@@ -263,3 +263,53 @@ func TestConfigureACPMCPClosesManagerOnBindError(t *testing.T) {
 		t.Fatalf("configureACPMCP() = (%v, %v), want (nil, %v)", resource, err, sentinel)
 	}
 }
+
+func TestACPSessionModelOptionsProviderInvalidatesOnConfigChange(t *testing.T) {
+	var stage atomic.Int32
+	discovery := &stubModelDiscovery{
+		fn: func(context.Context, modelcatalog.DiscoveryRequest) ([]modelcatalog.RemoteModel, error) {
+			if stage.Load() == 0 {
+				return []modelcatalog.RemoteModel{{ID: "model-v1", Name: "Model v1"}}, nil
+			}
+			return []modelcatalog.RemoteModel{{ID: "model-v2", Name: "Model v2"}}, nil
+		},
+	}
+	rt := &appRuntime{}
+	rt.config.Model.Provider = "openai"
+	rt.config.Providers = map[string]modelconfig.Provider{
+		"openai": {Name: "openai", Type: "openai", BaseURL: "https://one.invalid", APIKey: "k1"},
+	}
+	rt.application.Models = app.NewModels(discovery)
+	provider := acpSessionModelOptionsProvider(rt)
+
+	opts, err := provider(context.Background(), acp.SessionRuntimeSettings{Provider: "openai"})
+	if err != nil || len(opts) != 1 || opts[0].Value != "model-v1" {
+		t.Fatalf("initial discovery = (%#v, %v), want [model-v1]", opts, err)
+	}
+
+	// Changing BaseURL/APIKey must bypass cache and rediscover.
+	stage.Store(1)
+	rt.configMu.Lock()
+	rt.config.Providers["openai"] = modelconfig.Provider{Name: "openai", Type: "openai", BaseURL: "https://two.invalid", APIKey: "k2"}
+	rt.configMu.Unlock()
+
+	opts, err = provider(context.Background(), acp.SessionRuntimeSettings{Provider: "openai"})
+	if err != nil || len(opts) != 1 || opts[0].Value != "model-v2" {
+		t.Fatalf("updated provider discovery = (%#v, %v), want [model-v2]", opts, err)
+	}
+	if discovery.calls.Load() != 2 {
+		t.Fatalf("discovery calls = %d, want 2", discovery.calls.Load())
+	}
+
+	// Deleting provider must not return stale cached entries.
+	rt.configMu.Lock()
+	delete(rt.config.Providers, "openai")
+	rt.configMu.Unlock()
+
+	opts, _ = provider(context.Background(), acp.SessionRuntimeSettings{Provider: "openai"})
+	for _, opt := range opts {
+		if opt.Value == "model-v2" {
+			t.Fatalf("deleted provider returned stale cached model %q", opt.Value)
+		}
+	}
+}

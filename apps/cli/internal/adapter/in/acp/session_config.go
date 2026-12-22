@@ -158,6 +158,7 @@ func (s *Server) dispatchSessionConfig(ctx context.Context, request RPCRequest) 
 	if err != nil {
 		return nil, nil, true, err
 	}
+	var options []SessionConfigOption
 	if strings.EqualFold(strings.TrimSpace(params.Type), "boolean") {
 		if !s.supportsBooleanConfigOptions() {
 			return nil, nil, true, invalidParamsf("boolean session config options require clientCapabilities.session.configOptions.boolean")
@@ -175,7 +176,13 @@ func (s *Server) dispatchSessionConfig(ctx context.Context, request RPCRequest) 
 			return nil, nil, true, invalidParams(err)
 		}
 		switch strings.TrimSpace(params.ConfigID) {
-		case configIDModel, configIDReasoning, configIDLowConcurrency, configIDPermissionMode:
+		case configIDModel:
+			var modelErr error
+			options, modelErr = s.setSessionConfigModelValue(ctx, sess, value)
+			if modelErr != nil {
+				return nil, nil, true, modelErr
+			}
+		case configIDReasoning, configIDLowConcurrency, configIDPermissionMode:
 			if err := s.setSessionConfigValue(ctx, sess, params.ConfigID, value); err != nil {
 				return nil, nil, true, err
 			}
@@ -184,7 +191,9 @@ func (s *Server) dispatchSessionConfig(ctx context.Context, request RPCRequest) 
 		}
 	}
 
-	options := s.sessionConfigOptions(ctx, sess)
+	if options == nil {
+		options = s.sessionConfigOptions(ctx, sess)
+	}
 	notify := &RPCNotification{
 		JSONRPC: "2.0",
 		Method:  "session/update",
@@ -284,17 +293,32 @@ func (s *Server) sessionOptions(ctx context.Context, params SessionOptionsParams
 	return result, nil
 }
 
+func (s *Server) setSessionConfigModelValue(ctx context.Context, sess *Session, value string) ([]SessionConfigOption, error) {
+	options := s.sessionConfigOptions(ctx, sess)
+	modelOption, ok := findSessionConfigOption(options, configIDModel)
+	if !ok || !selectOptionContains(modelOption, value) {
+		return nil, invalidParamsf("model %q is not an advertised session config value", value)
+	}
+	if err := s.updateSessionRuntime(ctx, sess, func(next *SessionRuntimeSettings) {
+		next.Model = value
+	}); err != nil {
+		return nil, err
+	}
+	for i := range options {
+		if options[i].ID == configIDModel {
+			options[i].CurrentValue = value
+			options[i].Options = ensureCurrentConfigValue(options[i].Options, value)
+			break
+		}
+	}
+	return options, nil
+}
+
 func (s *Server) setSessionConfigValue(ctx context.Context, sess *Session, configID, value string) error {
 	switch strings.TrimSpace(configID) {
 	case configIDModel:
-		options := s.sessionConfigOptions(ctx, sess)
-		modelOption, ok := findSessionConfigOption(options, configIDModel)
-		if !ok || !selectOptionContains(modelOption, value) {
-			return invalidParamsf("model %q is not an advertised session config value", value)
-		}
-		return s.updateSessionRuntime(ctx, sess, func(next *SessionRuntimeSettings) {
-			next.Model = value
-		})
+		_, err := s.setSessionConfigModelValue(ctx, sess, value)
+		return err
 	case configIDReasoning:
 		effort, err := domain.ParseReasoningEffort(value)
 		if err != nil {

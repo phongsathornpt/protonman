@@ -754,12 +754,19 @@ func (v *modelSetupPaneView) HandlePaneKey(_ paneRenderContext, message tea.KeyP
 		v.syncReasoningForSelection(v.reasoningPreference)
 		return paneKeyResult{handled: true, cmd: cmd}
 	case message.Text >= "1" && message.Text <= "9":
+		items := v.picker.VisibleItems()
 		pageOffset := v.picker.Paginator.Page * v.picker.Paginator.PerPage
 		targetIdx := int(message.Text[0]-'1') + pageOffset
-		if targetIdx >= 0 && targetIdx < len(v.models) {
-			selected := v.models[targetIdx]
-			reasoning := modelsetup.CompatibleReasoning(v.activeProviderName(), selected, v.reasoningPreference)
-			return paneKeyResult{handled: true, action: paneAction{kind: paneActionApplyModelSetup, providerName: v.activeProviderName(), modelID: selected.ID, reasoning: reasoning}}
+		if targetIdx >= 0 && targetIdx < len(items) {
+			item, ok := items[targetIdx].(modelListItem)
+			if !ok {
+				return paneKeyResult{handled: true}
+			}
+			reasoning := modelsetup.CompatibleReasoning(v.activeProviderName(), item.model, v.reasoningPreference)
+			if targetIdx == v.picker.Index() {
+				reasoning = v.selectedReasoning()
+			}
+			return paneKeyResult{handled: true, action: paneAction{kind: paneActionApplyModelSetup, providerName: v.activeProviderName(), modelID: item.model.ID, reasoning: reasoning}}
 		}
 		return paneKeyResult{handled: true}
 	case key.Matches(message, paneutil.Keys.Confirm):

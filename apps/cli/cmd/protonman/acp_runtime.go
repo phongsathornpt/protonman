@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"strings"
 	"sync"
@@ -45,8 +47,6 @@ func acpSessionRuntimeOption(runtimeState *appRuntime) acp.Option {
 			providerName = "protonman"
 		}
 		provider, ok := runtimeState.config.Providers[providerName]
-		defaultProvider := strings.ToLower(strings.TrimSpace(runtimeState.config.Model.Provider))
-		fallbackProvider, fallbackOK := runtimeState.config.Providers[defaultProvider]
 		agentCfg := runtimeState.config.Agent
 		runtimeCfg := runtimeState.config.Runtime
 		runtimeState.configMu.RUnlock()
@@ -61,20 +61,12 @@ func acpSessionRuntimeOption(runtimeState *appRuntime) acp.Option {
 			}
 		}
 		if !ok {
-			if defaultProvider != "" && defaultProvider != providerName && fallbackOK {
-				provider = fallbackProvider
-				providerName = defaultProvider
-				ok = true
-			}
-			if !ok {
-				return nil, fmt.Errorf("provider %q is not configured", settings.Provider)
-			}
+			return nil, fmt.Errorf("provider %q is not configured", settings.Provider)
 		}
 		modelID := strings.TrimSpace(settings.Model)
 		if modelID == "" {
 			return nil, fmt.Errorf("model is required")
 		}
-		_ = runtimeState.application.Providers.Activate(providerName, modelID)
 		effort, err := domain.ParseReasoningEffort(settings.Reasoning)
 		if err != nil {
 			return nil, err
@@ -121,11 +113,21 @@ func acpSessionRuntimeOption(runtimeState *appRuntime) acp.Option {
 	})
 }
 
+func modelCacheFingerprint(provider modelconfig.Provider) string {
+	sum := sha256.Sum256([]byte(
+		strings.TrimSpace(provider.Type) + "\x00" +
+			strings.TrimSpace(provider.BaseURL) + "\x00" +
+			strings.TrimSpace(provider.APIKey),
+	))
+	return hex.EncodeToString(sum[:8])
+}
+
 func acpSessionModelOptionsProvider(runtimeState *appRuntime) acp.SessionModelOptionsProvider {
 	var mu sync.Mutex
 	type cachedModels struct {
-		options   []acp.SessionConfigSelectOption
-		fetchedAt time.Time
+		fingerprint string
+		options     []acp.SessionConfigSelectOption
+		fetchedAt   time.Time
 	}
 	cache := make(map[string]cachedModels)
 	const cacheTTL = 5 * time.Minute
@@ -142,13 +144,21 @@ func acpSessionModelOptionsProvider(runtimeState *appRuntime) acp.SessionModelOp
 		provider, hasProvider := runtimeState.config.Providers[providerName]
 		runtimeState.configMu.RUnlock()
 
-		mu.Lock()
-		if entry, ok := cache[providerName]; ok && time.Since(entry.fetchedAt) < cacheTTL {
-			cached := append([]acp.SessionConfigSelectOption(nil), entry.options...)
+		fingerprint := ""
+		if hasProvider {
+			fingerprint = modelCacheFingerprint(provider)
+			mu.Lock()
+			if entry, ok := cache[providerName]; ok && entry.fingerprint == fingerprint && time.Since(entry.fetchedAt) < cacheTTL {
+				cached := append([]acp.SessionConfigSelectOption(nil), entry.options...)
+				mu.Unlock()
+				return prependCurrentModelOption(cached, strings.TrimSpace(settings.Model)), nil
+			}
 			mu.Unlock()
-			return prependCurrentModelOption(cached, strings.TrimSpace(settings.Model)), nil
+		} else {
+			mu.Lock()
+			delete(cache, providerName)
+			mu.Unlock()
 		}
-		mu.Unlock()
 
 		var remoteModels []modelcatalog.RemoteModel
 		var discoverErr error
@@ -186,8 +196,9 @@ func acpSessionModelOptionsProvider(runtimeState *appRuntime) acp.SessionModelOp
 		if hasProvider && discoverErr == nil && len(options) > 0 {
 			mu.Lock()
 			cache[providerName] = cachedModels{
-				options:   append([]acp.SessionConfigSelectOption(nil), options...),
-				fetchedAt: time.Now(),
+				fingerprint: fingerprint,
+				options:     append([]acp.SessionConfigSelectOption(nil), options...),
+				fetchedAt:   time.Now(),
 			}
 			mu.Unlock()
 		}
