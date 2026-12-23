@@ -11,6 +11,7 @@ import (
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/controller"
 	desktopstate "github.com/phongsathornpt/protonman/apps/desktop/internal/state"
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/wails/views/model"
+	"github.com/phongsathornpt/protonman/packages/shared/appdirs"
 )
 
 const (
@@ -28,13 +29,13 @@ var delegatableAgentSuggestions = []struct {
 }
 
 var suggestSkippedDirs = map[string]bool{
-	".git":         true,
-	".protonman":   true,
-	".build":       true,
-	"node_modules": true,
-	"vendor":       true,
-	"dist":         true,
-	"bin":          true,
+	".git":              true,
+	appdirs.RootDirName: true,
+	".build":            true,
+	"node_modules":      true,
+	"vendor":            true,
+	"dist":              true,
+	"bin":               true,
 }
 
 func activeSessionContext(snap controller.Snapshot) (workspace string, agentID string, isLocal bool, commands []desktopstate.AvailableCommandState, skills []desktopstate.SkillState) {

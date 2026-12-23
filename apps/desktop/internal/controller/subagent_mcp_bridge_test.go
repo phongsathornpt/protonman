@@ -52,8 +52,8 @@ func TestSubagentMCPBridgeAuthInjectionAndGuards(t *testing.T) {
 				state:     "idle",
 			},
 		},
-		agentClients:  make(map[string]*acpclient.Client),
-		clientAgents:  make(map[*acpclient.Client]string),
+		agentClients: make(map[string]*acpclient.Client),
+		clientAgents: make(map[*acpclient.Client]string),
 		agentFeatures: map[string]acpAgentFeatures{
 			AntigravityAgentID: {SupportsMCPHTTP: true},
 			ClaudeAgentID:      {SupportsMCPHTTP: false},

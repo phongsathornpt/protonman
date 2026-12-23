@@ -47,11 +47,11 @@ type subagentMCPBridge struct {
 	listener   net.Listener
 	endpoint   string
 
-	mu            sync.Mutex
-	bindings      map[string]*bridgeSessionBinding
-	tokenBySess   map[string]string
-	callSeq       atomic.Uint64
-	executableFn  func() (string, error)
+	mu           sync.Mutex
+	bindings     map[string]*bridgeSessionBinding
+	tokenBySess  map[string]string
+	callSeq      atomic.Uint64
+	executableFn func() (string, error)
 }
 
 func newSubagentMCPBridge(c *controller) (*subagentMCPBridge, error) {
