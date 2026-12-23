@@ -46,7 +46,11 @@ type acpAgentFeatures struct {
 }
 
 type initializeACPResponse struct {
-	ProtocolVersion   int `json:"protocolVersion"`
+	ProtocolVersion int `json:"protocolVersion"`
+	AgentInfo       struct {
+		Name    string `json:"name"`
+		Version string `json:"version"`
+	} `json:"agentInfo"`
 	AgentCapabilities struct {
 		LoadSession        bool `json:"loadSession"`
 		PromptCapabilities struct {
@@ -184,7 +188,14 @@ func acpConfigStringValue(value any) string {
 	return strings.TrimSpace(result)
 }
 
-func preferredACPAuthMethod(_ ACPAgentProfile, methods []ACPAuthMethod) (ACPAuthMethod, bool) {
+func preferredACPAuthMethod(profile ACPAgentProfile, methods []ACPAuthMethod) (ACPAuthMethod, bool) {
+	if preferred := strings.TrimSpace(profile.PreferredAuthMethod); preferred != "" {
+		for _, method := range methods {
+			if strings.TrimSpace(method.ID) == preferred && method.normalizedType() == "agent" {
+				return method, true
+			}
+		}
+	}
 	if len(methods) == 1 && strings.TrimSpace(methods[0].ID) != "" && methods[0].normalizedType() == "agent" {
 		return methods[0], true
 	}

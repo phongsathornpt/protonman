@@ -85,11 +85,33 @@ func decodeACPNotificationParams(params json.RawMessage, result any) error {
 func (c *controller) applyAuthStatus(status acpAuthStatus) {
 	status.State = normalizeAuthState(status.State)
 	c.mu.Lock()
+	c.authSeq++
 	c.authState = status.State
 	c.authAccounts = append([]ACPAuthAccount(nil), status.Accounts...)
 	c.revision++
 	c.mu.Unlock()
 	c.notify()
+}
+
+func (c *controller) applyCLIAgentAuthStatusLocked(agentID string, status acpAuthStatus) bool {
+	rt := c.cliAgents[agentID]
+	if rt == nil {
+		return false
+	}
+	status.State = normalizeAuthState(status.State)
+	rt.authSeq++
+	rt.authState = status.State
+	rt.authAccounts = append([]ACPAuthAccount(nil), status.Accounts...)
+	if status.State == "authenticated" || status.State == "not_required" {
+		rt.pendingAuth = false
+		if rt.state == "auth_required" {
+			rt.state = "connected"
+			rt.status = "Connected"
+		}
+	}
+	c.revision++
+	c.snapshotCache = SnapshotCache{}
+	return true
 }
 
 func (c *controller) currentClientIs(client *acpclient.Client) bool {
@@ -103,9 +125,6 @@ func (c *controller) currentClientIs(client *acpclient.Client) bool {
 }
 
 func (c *controller) handleAuthStatusNotificationFrom(source *acpclient.Client, params json.RawMessage) {
-	if source != nil && !c.currentClientIs(source) {
-		return
-	}
 	var status acpAuthStatus
 	if decodeACPNotificationParams(params, &status) != nil {
 		return
@@ -113,7 +132,35 @@ func (c *controller) handleAuthStatusNotificationFrom(source *acpclient.Client, 
 	if strings.TrimSpace(status.State) == "" {
 		return
 	}
-	c.applyAuthStatus(status)
+	if source == nil {
+		c.applyAuthStatus(status)
+		return
+	}
+	c.mu.Lock()
+	agentID := c.agentIDForClientLocked(source)
+	if agentID == "" {
+		c.mu.Unlock()
+		return
+	}
+	if agentID == ProtonmanAgentID {
+		status.State = normalizeAuthState(status.State)
+		c.authSeq++
+		c.authState = status.State
+		c.authAccounts = append([]ACPAuthAccount(nil), status.Accounts...)
+		c.revision++
+		c.mu.Unlock()
+		c.notify()
+		return
+	}
+	if !isCLIAgent(agentID) {
+		c.mu.Unlock()
+		return
+	}
+	updated := c.applyCLIAgentAuthStatusLocked(agentID, status)
+	c.mu.Unlock()
+	if updated {
+		c.notify()
+	}
 }
 
 func (c *controller) fetchAuthStatus(client *acpclient.Client) (acpAuthStatus, error) {
@@ -130,15 +177,67 @@ func (c *controller) queryAuthStatus(client *acpclient.Client) error {
 	if client == nil || !c.supportsAuthStatus() {
 		return nil
 	}
+	c.mu.Lock()
+	if c.client != client {
+		c.mu.Unlock()
+		return nil
+	}
+	c.authSeq++
+	seq := c.authSeq
+	c.mu.Unlock()
+
 	status, err := c.fetchAuthStatus(client)
 	if err != nil {
 		return err
 	}
-	if !c.currentClientIs(client) {
+	status.State = normalizeAuthState(status.State)
+	c.mu.Lock()
+	if c.client != client || c.authSeq != seq {
+		c.mu.Unlock()
 		return nil
 	}
-	c.applyAuthStatus(status)
+	c.authState = status.State
+	c.authAccounts = append([]ACPAuthAccount(nil), status.Accounts...)
+	c.revision++
+	c.mu.Unlock()
+	c.notify()
 	return nil
+}
+
+func (c *controller) refreshAuthStatusAfterReauth(agentID string, client *acpclient.Client) {
+	if client == nil {
+		return
+	}
+	id := normalizeAgentID(agentID)
+	if id == "" || id == ProtonmanAgentID {
+		c.spawn(func() {
+			if err := c.queryAuthStatus(client); err != nil && c.context().Err() == nil && c.currentClientIs(client) {
+				c.mu.Lock()
+				if c.client == client {
+					c.authError = "Signed in, but could not refresh authentication status · " + compactError(err)
+					c.revision++
+				}
+				c.mu.Unlock()
+				c.notify()
+			}
+		})
+		return
+	}
+	if !isCLIAgent(id) {
+		return
+	}
+	c.spawn(func() {
+		if err := c.queryAgentAuthStatus(id, client); err != nil && c.context().Err() == nil {
+			c.mu.Lock()
+			if cur := c.cliAgents[id]; cur != nil && c.clientForAgentLocked(id) == client {
+				cur.authError = "Signed in, but could not refresh authentication status · " + compactError(err)
+				c.revision++
+				c.snapshotCache = SnapshotCache{}
+			}
+			c.mu.Unlock()
+			c.notify()
+		}
+	})
 }
 
 // RefreshAuthStatus queries the agent's authentication status when supported.
@@ -268,24 +367,34 @@ func (c *controller) runTerminalAuthentication(client *acpclient.Client, method 
 }
 
 func (c *controller) finishAuthSuccess(client *acpclient.Client, status string) {
-	if !c.currentClientIs(client) {
-		return
-	}
-	queryErr := c.queryAuthStatus(client)
 	c.mu.Lock()
 	if c.client != client {
 		c.mu.Unlock()
 		return
 	}
+	c.authSeq++
 	c.authBusy = false
 	c.authProgress = ""
-	if queryErr != nil && c.context().Err() == nil {
-		c.authError = status + ", but could not refresh authentication status · " + compactError(queryErr)
-	}
 	c.status = status
+	refreshAuth := c.features.SupportsAuthStatus
 	c.revision++
 	c.mu.Unlock()
 	c.notify()
+
+	if !refreshAuth {
+		return
+	}
+	c.spawn(func() {
+		if queryErr := c.queryAuthStatus(client); queryErr != nil && c.context().Err() == nil {
+			c.mu.Lock()
+			if c.client == client {
+				c.authError = status + ", but could not refresh authentication status · " + compactError(queryErr)
+				c.revision++
+			}
+			c.mu.Unlock()
+			c.notify()
+		}
+	})
 }
 
 func (c *controller) finishAuthFailure(client *acpclient.Client, message string) {

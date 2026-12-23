@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"fmt"
+	"net/url"
 
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/wails/views/model"
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/wails/views/shared"
@@ -39,8 +40,13 @@ templ Topbar(vm model.ViewModel) {
 				</div>
 				<div class="tb-sub">
 					<button class="crumb-link" type="button" hx-get="/views/home" hx-swap="none">Home</button>
-					<span class="crumb-sep" aria-hidden="true">·</span>
-					<span>{ vm.Host.Name }</span>
+					if vm.ActiveAgent != nil {
+						<span class="crumb-sep" aria-hidden="true">·</span>
+						@shared.AgentChip(vm.ActiveAgent.ID, vm.ActiveAgent.DisplayName)
+					} else {
+						<span class="crumb-sep" aria-hidden="true">·</span>
+						<span>{ vm.Host.Name }</span>
+					}
 					if vm.ActiveProj != nil {
 						<span class="crumb-sep" aria-hidden="true">·</span>
 						<span class="crumb-proj" title={ vm.ActiveProj.Path }>{ vm.ActiveProj.Name }</span>
@@ -50,21 +56,49 @@ templ Topbar(vm model.ViewModel) {
 		}
 	</div>
 	<div class="topbar-right">
-		<span class={ "status-pill", templ.KV("is-working", vm.SessionBusy && vm.View == "session") } title={ vm.Host.Target }>
-			if vm.SessionBusy && vm.View == "session" {
-				<span class="tb-spinner" aria-hidden="true"></span>
-				<span>Working</span>
+		if vm.View == "session" && vm.ActiveAgent != nil && !vm.ActiveAgent.IsProtonman {
+			if vm.ActiveAgent.State == "auth_required" || vm.ActiveAgent.State == "failed" {
+				<button
+					class={ "status-pill clickable", templ.KV("is-warn", vm.ActiveAgent.State == "auth_required"), templ.KV("is-err", vm.ActiveAgent.State == "failed") }
+					type="button"
+					title={ vm.ActiveAgent.DisplayName + " · " + model.NonEmpty(vm.ActiveAgent.Error, vm.ActiveAgent.StateLabel) }
+					hx-get={ "/modals/settings/agents/detail?mode=edit&id=" + url.QueryEscape(vm.ActiveAgent.ID) }
+					hx-swap="none"
+				>
+					<span class={ "dot", model.AgentDotClass(vm.ActiveAgent.State) }></span>
+					<span>{ vm.ActiveAgent.StateLabel }</span>
+				</button>
 			} else {
-				<span class={ "dot", model.DotClass(vm.Host.State) }></span>
-				<span>
-					if vm.Host.State == "online" {
-						Connected
+				<span class={ "status-pill", templ.KV("is-working", vm.SessionBusy) } title={ vm.ActiveAgent.DisplayName + " · " + model.NonEmpty(vm.ActiveAgent.Version, "ACP v1") }>
+					if vm.SessionBusy {
+						<span class="tb-spinner" aria-hidden="true"></span>
+						<span>Working</span>
+					} else if vm.ActiveAgent.State == "starting" {
+						<span class="tb-spinner" aria-hidden="true"></span>
+						<span>Starting…</span>
 					} else {
-						{ vm.Host.State }
+						<span class={ "dot", model.AgentDotClass(vm.ActiveAgent.State) }></span>
+						<span>{ vm.ActiveAgent.StateLabel }</span>
 					}
 				</span>
 			}
-		</span>
+		} else {
+			<span class={ "status-pill", templ.KV("is-working", vm.SessionBusy && vm.View == "session") } title={ vm.Host.Target }>
+				if vm.SessionBusy && vm.View == "session" {
+					<span class="tb-spinner" aria-hidden="true"></span>
+					<span>Working</span>
+				} else {
+					<span class={ "dot", model.DotClass(vm.Host.State) }></span>
+					<span>
+						if vm.Host.State == "online" {
+							Connected
+						} else {
+							{ vm.Host.State }
+						}
+					</span>
+				}
+			</span>
+		}
 		<button
 			class="chrome-btn"
 			type="button"

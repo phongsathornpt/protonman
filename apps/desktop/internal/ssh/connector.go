@@ -1,15 +1,18 @@
 // Package ssh implements the outbound SSH connection boundary using the Go
-// SSH client. It owns authentication, known-host verification, keepalives,
+// SSH client. It owns authentication, OpenSSH config profile resolution,
+// ProxyJump/ProxyCommand tunneling, known-host verification, keepalives,
 // remote ACP exec streams, and remote PTY sessions.
 package ssh
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -32,12 +35,21 @@ import (
 const (
 	defaultDialTimeout    = runtimepolicy.SSHDialTimeout
 	defaultKeepAliveEvery = runtimepolicy.SSHKeepAliveInterval
+	defaultACPCommand     = "protonman --acp"
+	defaultACPLaunchCmd   = `PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH" exec protonman --acp`
 	maxPrivateKeyBytes    = 1 << 20
 	maxLogLineBytes       = runtimepolicy.SSHMaxLogEntryBytes
 )
 
+var defaultIdentityFiles = []string{
+	"~/.ssh/id_ed25519",
+	"~/.ssh/id_ecdsa",
+	"~/.ssh/id_rsa",
+}
+
 type Connector struct {
 	knownHostsPath    string
+	sshConfigPath     string
 	homeDir           string
 	keepAliveInterval time.Duration
 	dialTimeout       time.Duration
@@ -48,6 +60,10 @@ type Option func(*Connector)
 
 func WithKnownHostsPath(path string) Option {
 	return func(c *Connector) { c.knownHostsPath = strings.TrimSpace(path) }
+}
+
+func WithSSHConfigPath(path string) Option {
+	return func(c *Connector) { c.sshConfigPath = strings.TrimSpace(path) }
 }
 
 func WithHomeDir(home string) Option {
@@ -74,7 +90,7 @@ func NewConnector(options ...Option) *Connector {
 	connector := &Connector{
 		keepAliveInterval: defaultKeepAliveEvery,
 		dialTimeout:       defaultDialTimeout,
-		remoteACPCommand:  "protonman --acp",
+		remoteACPCommand:  defaultACPCommand,
 	}
 	for _, option := range options {
 		if option != nil {
@@ -84,12 +100,52 @@ func NewConnector(options ...Option) *Connector {
 	return connector
 }
 
+// ListConfigHosts returns concrete Host entries discovered from the user's
+// OpenSSH client configuration file (typically ~/.ssh/config).
+func (c *Connector) ListConfigHosts() []sshconnection.ConfigHostEntry {
+	return listSSHConfigHosts(c.sshConfigFile(), c.home())
+}
+
 type preparedAuth struct {
 	methods   []gossh.AuthMethod
 	cleanup   func()
 	label     string
 	agentConn net.Conn
 	agent     agent.ExtendedAgent
+}
+
+func (a *preparedAuth) close() {
+	if a != nil && a.cleanup != nil {
+		a.cleanup()
+	}
+}
+
+type resolvedTarget struct {
+	alias              string
+	host               string
+	port               int
+	user               string
+	hostKeyAddr        string
+	knownHostsFiles    []string
+	knownHostsNone     bool
+	authMethod         sshconnection.AuthMethod
+	privateKeyPath     string
+	identityFiles      []string
+	identitiesOnly     bool
+	forwardAgent       bool
+	keepAlive          bool
+	keepAliveInterval  time.Duration
+	dialTimeout        time.Duration
+	proxyJump          []string
+	proxyCommand       string
+	pubkeyAuth         *bool
+	passwordAuth       *bool
+	kbdInteractiveAuth *bool
+	displayTarget      string
+}
+
+func (t resolvedTarget) dialAddress() string {
+	return net.JoinHostPort(t.host, strconv.Itoa(t.port))
 }
 
 func (c *Connector) home() string {
@@ -102,6 +158,13 @@ func (c *Connector) home() string {
 	return os.Getenv("HOME")
 }
 
+func (c *Connector) sshConfigFile() string {
+	if c.sshConfigPath != "" {
+		return c.sshConfigPath
+	}
+	return defaultSSHConfigPath(c.home())
+}
+
 func (c *Connector) knownHostsFile() string {
 	if c.knownHostsPath != "" {
 		return c.knownHostsPath
@@ -109,53 +172,372 @@ func (c *Connector) knownHostsFile() string {
 	return filepath.Join(c.home(), ".ssh", "known_hosts")
 }
 
-func (c *Connector) prepareAuth(profile sshconnection.Profile, secrets sshservice.SSHSecrets) (preparedAuth, error) {
-	cleanup := func() {}
-	cleanupAgent := func() {}
+func (c *Connector) resolveProfileTarget(profile sshconnection.Profile) (resolvedTarget, error) {
+	home := c.home()
+	keepAliveInterval := c.keepAliveInterval
+	if keepAliveInterval <= 0 {
+		keepAliveInterval = defaultKeepAliveEvery
+	}
+	dialTimeout := c.dialTimeout
+	if dialTimeout <= 0 {
+		dialTimeout = defaultDialTimeout
+	}
+
+	if profile.AuthMethod != sshconnection.AuthConfig {
+		host := strings.TrimSpace(profile.Host)
+		port := profile.Port
+		if port <= 0 {
+			port = sshconnection.DefaultPort
+		}
+		user := strings.TrimSpace(profile.User)
+		addr := net.JoinHostPort(host, strconv.Itoa(port))
+		return resolvedTarget{
+			alias:             host,
+			host:              host,
+			port:              port,
+			user:              user,
+			hostKeyAddr:       addr,
+			knownHostsFiles:   []string{c.knownHostsFile()},
+			authMethod:        profile.AuthMethod,
+			privateKeyPath:    profile.PrivateKeyPath,
+			forwardAgent:      profile.ForwardAgent,
+			keepAlive:         profile.KeepAlive,
+			keepAliveInterval: keepAliveInterval,
+			dialTimeout:       dialTimeout,
+			displayTarget:     profile.Target(),
+		}, nil
+	}
+
+	alias := strings.TrimSpace(profile.ConfigHost)
+	if alias == "" {
+		alias = strings.TrimSpace(profile.Host)
+	}
+	cfg, err := resolveSSHConfig(c.sshConfigFile(), home, alias)
+	if err != nil {
+		return resolvedTarget{}, err
+	}
+	return c.targetFromResolvedConfig(cfg, profile, true), nil
+}
+
+func (c *Connector) targetFromResolvedConfig(cfg resolvedSSHConfig, profile sshconnection.Profile, applyProfile bool) resolvedTarget {
+	home := c.home()
+	host := cfg.HostName
+	port := cfg.Port
+	if port <= 0 {
+		port = sshconnection.DefaultPort
+	}
+	user := cfg.User
+	if user == "" {
+		user = currentLocalUser()
+	}
+	forwardAgent := cfg.ForwardAgent
+	keepAlive := false
+	keepAliveInterval := c.keepAliveInterval
+	if keepAliveInterval <= 0 {
+		keepAliveInterval = defaultKeepAliveEvery
+	}
+	if cfg.ServerAliveEvery > 0 {
+		keepAliveInterval = cfg.ServerAliveEvery
+		keepAlive = true
+	}
+	dialTimeout := c.dialTimeout
+	if dialTimeout <= 0 {
+		dialTimeout = defaultDialTimeout
+	}
+	if cfg.ConnectTimeout > 0 && cfg.ConnectTimeout < dialTimeout {
+		dialTimeout = cfg.ConnectTimeout
+	}
+	if applyProfile {
+		if profile.Port > 0 {
+			port = profile.Port
+		}
+		if strings.TrimSpace(profile.User) != "" {
+			user = strings.TrimSpace(profile.User)
+		}
+		if profile.ForwardAgent {
+			forwardAgent = true
+		}
+		keepAlive = profile.KeepAlive || keepAlive
+	}
+
+	hostKeyHost := host
+	if cfg.HostKeyAlias != "" {
+		hostKeyHost = cfg.HostKeyAlias
+	}
+	hostKeyAddr := net.JoinHostPort(hostKeyHost, strconv.Itoa(port))
+
+	var knownFiles []string
+	knownNone := false
+	if c.knownHostsPath != "" {
+		knownFiles = []string{c.knownHostsPath}
+	} else if cfg.UserKnownHostsNone {
+		knownNone = true
+	} else if len(cfg.UserKnownHosts) > 0 {
+		knownFiles = cfg.UserKnownHosts
+	} else {
+		knownFiles = []string{
+			filepath.Join(home, ".ssh", "known_hosts"),
+			filepath.Join(home, ".ssh", "known_hosts2"),
+		}
+	}
+
+	displayTarget := fmt.Sprintf("%s@%s", user, net.JoinHostPort(host, strconv.Itoa(port)))
+	if cfg.Alias != "" && cfg.Alias != host {
+		displayTarget = fmt.Sprintf("%s (%s)", cfg.Alias, displayTarget)
+	}
+
+	return resolvedTarget{
+		alias:              cfg.Alias,
+		host:               host,
+		port:               port,
+		user:               user,
+		hostKeyAddr:        hostKeyAddr,
+		knownHostsFiles:    knownFiles,
+		knownHostsNone:     knownNone,
+		authMethod:         sshconnection.AuthConfig,
+		identityFiles:      cfg.IdentityFiles,
+		identitiesOnly:     cfg.IdentitiesOnly,
+		forwardAgent:       forwardAgent,
+		keepAlive:          keepAlive,
+		keepAliveInterval:  keepAliveInterval,
+		dialTimeout:        dialTimeout,
+		proxyJump:          cfg.ProxyJump,
+		proxyCommand:       cfg.ProxyCommand,
+		pubkeyAuth:         cfg.PubkeyAuth,
+		passwordAuth:       cfg.PasswordAuth,
+		kbdInteractiveAuth: cfg.KbdInteractiveAuth,
+		displayTarget:      displayTarget,
+	}
+}
+
+func (c *Connector) openAgent(ctx context.Context) (net.Conn, agent.ExtendedAgent, error) {
+	socket := strings.TrimSpace(os.Getenv("SSH_AUTH_SOCK"))
+	if socket == "" {
+		return nil, nil, errors.New("SSH agent is unavailable: SSH_AUTH_SOCK is not set")
+	}
+	dialer := net.Dialer{Timeout: 5 * time.Second}
+	conn, err := dialer.DialContext(ctx, "unix", socket)
+	if err != nil {
+		return nil, nil, fmt.Errorf("connect SSH agent: %w", err)
+	}
+	return conn, agent.NewClient(conn), nil
+}
+
+func (c *Connector) prepareAuth(ctx context.Context, target resolvedTarget, secrets sshservice.SSHSecrets) (preparedAuth, error) {
 	var agentConn net.Conn
 	var agentClient agent.ExtendedAgent
-	switch profile.AuthMethod {
+	cleanup := func() {
+		if agentConn != nil {
+			_ = agentConn.Close()
+		}
+	}
+	attachAgentIfNeeded := func() {
+		if agentClient != nil || !target.forwardAgent {
+			return
+		}
+		if conn, client, err := c.openAgent(ctx); err == nil {
+			agentConn = conn
+			agentClient = client
+		}
+	}
+
+	switch target.authMethod {
 	case sshconnection.AuthKey:
-		path := expandHome(profile.PrivateKeyPath, c.home())
-		raw, err := readPrivateKeyFile(path)
+		path := expandHome(target.privateKeyPath, c.home())
+		signer, err := loadPrivateKeySigner(path, secrets.Passphrase)
 		if err != nil {
 			return preparedAuth{}, err
 		}
-		var signer gossh.Signer
-		if secrets.Passphrase != "" {
-			signer, err = gossh.ParsePrivateKeyWithPassphrase(raw, []byte(secrets.Passphrase))
-		} else {
-			signer, err = gossh.ParsePrivateKey(raw)
-		}
-		if err != nil {
-			return preparedAuth{}, fmt.Errorf("parse private key %q: %w", path, err)
-		}
-		return preparedAuth{methods: []gossh.AuthMethod{gossh.PublicKeys(signer)}, cleanup: cleanup, label: "publickey"}, nil
-	case sshconnection.AuthAgent:
-		socket := strings.TrimSpace(os.Getenv("SSH_AUTH_SOCK"))
-		if socket == "" {
-			return preparedAuth{}, errors.New("SSH agent is unavailable: SSH_AUTH_SOCK is not set")
-		}
-		conn, err := net.DialTimeout("unix", socket, 5*time.Second)
-		if err != nil {
-			return preparedAuth{}, fmt.Errorf("connect SSH agent: %w", err)
-		}
-		agentConn = conn
-		agentClient = agent.NewClient(conn)
-		cleanupAgent = func() { _ = conn.Close() }
+		attachAgentIfNeeded()
 		return preparedAuth{
-			methods:   []gossh.AuthMethod{gossh.PublicKeysCallback(agentClient.Signers)},
-			cleanup:   cleanupAgent,
+			methods:   []gossh.AuthMethod{gossh.PublicKeys(signer)},
+			cleanup:   cleanup,
 			label:     "publickey",
 			agentConn: agentConn,
 			agent:     agentClient,
 		}, nil
+
+	case sshconnection.AuthAgent:
+		conn, client, err := c.openAgent(ctx)
+		if err != nil {
+			return preparedAuth{}, err
+		}
+		agentConn = conn
+		agentClient = client
+		return preparedAuth{
+			methods:   []gossh.AuthMethod{gossh.PublicKeysCallback(agentClient.Signers)},
+			cleanup:   cleanup,
+			label:     "publickey",
+			agentConn: agentConn,
+			agent:     agentClient,
+		}, nil
+
 	case sshconnection.AuthPassword:
 		if secrets.Password == "" {
 			return preparedAuth{}, errors.New("SSH password is required")
 		}
-		password := secrets.Password
-		keyboard := gossh.KeyboardInteractive(func(_, _ string, questions []string, echos []bool) ([]string, error) {
+		attachAgentIfNeeded()
+		return preparedAuth{
+			methods:   passwordAuthMethods(secrets.Password, true, true),
+			cleanup:   cleanup,
+			label:     "password",
+			agentConn: agentConn,
+			agent:     agentClient,
+		}, nil
+
+	case sshconnection.AuthConfig:
+		return c.prepareConfigAuth(ctx, target, secrets)
+
+	default:
+		return preparedAuth{}, fmt.Errorf("unsupported SSH authentication method %q", target.authMethod)
+	}
+}
+
+func (c *Connector) prepareConfigAuth(ctx context.Context, target resolvedTarget, secrets sshservice.SSHSecrets) (preparedAuth, error) {
+	home := c.home()
+	var agentConn net.Conn
+	var agentClient agent.ExtendedAgent
+	cleanup := func() {
+		if agentConn != nil {
+			_ = agentConn.Close()
+		}
+	}
+
+	allowPubkey := target.pubkeyAuth == nil || *target.pubkeyAuth
+	allowPassword := target.passwordAuth == nil || *target.passwordAuth
+	allowKbd := target.kbdInteractiveAuth == nil || *target.kbdInteractiveAuth
+
+	if conn, client, err := c.openAgent(ctx); err == nil {
+		agentConn = conn
+		agentClient = client
+	}
+
+	var methods []gossh.AuthMethod
+	var labels []string
+	var passphraseNeeded error
+	var keyErrors []error
+
+	if allowPubkey {
+		candidateFiles := target.identityFiles
+		explicitFiles := len(candidateFiles) > 0
+		if !explicitFiles && !target.identitiesOnly {
+			for _, rel := range defaultIdentityFiles {
+				candidateFiles = append(candidateFiles, expandHome(rel, home))
+			}
+		}
+
+		var fileSigners []gossh.Signer
+		var allowedPubKeys map[string]struct{}
+		if target.identitiesOnly && explicitFiles {
+			allowedPubKeys = make(map[string]struct{}, len(candidateFiles))
+		}
+		for _, path := range candidateFiles {
+			if allowedPubKeys != nil {
+				if pubKey, ok := readPublicKeyFile(path + ".pub"); ok {
+					allowedPubKeys[string(pubKey.Marshal())] = struct{}{}
+				}
+			}
+			signer, err := loadPrivateKeySigner(path, secrets.Passphrase)
+			if err != nil {
+				if errors.Is(err, os.ErrNotExist) && !explicitFiles {
+					continue
+				}
+				var ppErr *gossh.PassphraseMissingError
+				if errors.As(err, &ppErr) {
+					if passphraseNeeded == nil {
+						passphraseNeeded = fmt.Errorf("private key %q requires a passphrase", path)
+					}
+					continue
+				}
+				if errors.Is(err, os.ErrNotExist) {
+					continue
+				}
+				keyErrors = append(keyErrors, err)
+				continue
+			}
+			if allowedPubKeys != nil {
+				allowedPubKeys[string(signer.PublicKey().Marshal())] = struct{}{}
+			}
+			fileSigners = append(fileSigners, signer)
+		}
+
+		// Combine agent signers and file signers into a single PublicKeysCallback
+		// because golang.org/x/crypto/ssh tries only the first "publickey"
+		// AuthMethod in ClientConfig.Auth.
+		var agentSigners []gossh.Signer
+		if agentClient != nil && (!target.identitiesOnly || allowedPubKeys != nil) {
+			restrictToAllowed := target.identitiesOnly && allowedPubKeys != nil
+			if all, err := agentClient.Signers(); err == nil {
+				for _, s := range all {
+					if restrictToAllowed {
+						if _, ok := allowedPubKeys[string(s.PublicKey().Marshal())]; !ok {
+							continue
+						}
+					}
+					agentSigners = append(agentSigners, s)
+				}
+			}
+		}
+		if len(agentSigners) > 0 || len(fileSigners) > 0 {
+			var combined []gossh.Signer
+			seen := make(map[string]struct{}, len(agentSigners)+len(fileSigners))
+			add := func(s gossh.Signer) {
+				if s == nil {
+					return
+				}
+				key := string(s.PublicKey().Marshal())
+				if _, dup := seen[key]; dup {
+					return
+				}
+				seen[key] = struct{}{}
+				combined = append(combined, s)
+			}
+			for _, s := range agentSigners {
+				add(s)
+			}
+			for _, s := range fileSigners {
+				add(s)
+			}
+			methods = append(methods, gossh.PublicKeys(combined...))
+			labels = append(labels, "publickey")
+		}
+	}
+
+	if secrets.Password != "" && (allowPassword || allowKbd) {
+		methods = append(methods, passwordAuthMethods(secrets.Password, allowPassword, allowKbd)...)
+		labels = append(labels, "password")
+	}
+
+	if len(methods) == 0 {
+		cleanup()
+		if passphraseNeeded != nil {
+			return preparedAuth{}, passphraseNeeded
+		}
+		if len(keyErrors) > 0 {
+			return preparedAuth{}, keyErrors[0]
+		}
+		if allowPassword && secrets.Password == "" {
+			return preparedAuth{}, fmt.Errorf("no usable SSH key found for %q; unlock ssh-agent, configure IdentityFile in ~/.ssh/config, or provide a password", target.alias)
+		}
+		return preparedAuth{}, fmt.Errorf("no usable SSH authentication method available for %q", target.alias)
+	}
+
+	return preparedAuth{
+		methods:   methods,
+		cleanup:   cleanup,
+		label:     strings.Join(labels, "/"),
+		agentConn: agentConn,
+		agent:     agentClient,
+	}, nil
+}
+
+func passwordAuthMethods(password string, allowPassword, allowKbd bool) []gossh.AuthMethod {
+	var methods []gossh.AuthMethod
+	if allowPassword {
+		methods = append(methods, gossh.Password(password))
+	}
+	if allowKbd {
+		methods = append(methods, gossh.KeyboardInteractive(func(_, _ string, questions []string, echos []bool) ([]string, error) {
 			if len(questions) == 0 {
 				return nil, nil
 			}
@@ -168,15 +550,38 @@ func (c *Connector) prepareAuth(profile sshconnection.Profile, secrets sshservic
 				answers[index] = password
 			}
 			return answers, nil
-		})
-		return preparedAuth{
-			methods: []gossh.AuthMethod{gossh.Password(password), keyboard},
-			cleanup: cleanup,
-			label:   "password",
-		}, nil
-	default:
-		return preparedAuth{}, fmt.Errorf("unsupported SSH authentication method %q", profile.AuthMethod)
+		}))
 	}
+	return methods
+}
+
+func loadPrivateKeySigner(path, passphrase string) (gossh.Signer, error) {
+	raw, err := readPrivateKeyFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var signer gossh.Signer
+	if passphrase != "" {
+		signer, err = gossh.ParsePrivateKeyWithPassphrase(raw, []byte(passphrase))
+	} else {
+		signer, err = gossh.ParsePrivateKey(raw)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("parse private key %q: %w", path, err)
+	}
+	return signer, nil
+}
+
+func readPublicKeyFile(path string) (gossh.PublicKey, bool) {
+	raw, err := os.ReadFile(path)
+	if err != nil || len(raw) > maxPrivateKeyBytes {
+		return nil, false
+	}
+	pub, _, _, _, err := gossh.ParseAuthorizedKey(raw)
+	if err != nil {
+		return nil, false
+	}
+	return pub, true
 }
 
 func readPrivateKeyFile(path string) ([]byte, error) {
@@ -232,60 +637,153 @@ func expandHome(path, home string) string {
 	return path
 }
 
-func (c *Connector) connectionConfig(profile sshconnection.Profile, secrets sshservice.SSHSecrets) (gossh.ClientConfig, *preparedAuth, *string, error) {
-	knownHostsPath := c.knownHostsFile()
-	knownCallback, err := knownhosts.New(knownHostsPath)
+func loadKnownHostsCallback(target resolvedTarget) (gossh.HostKeyCallback, *string, error) {
+	if target.knownHostsNone {
+		return nil, nil, errors.New("known_hosts verification cannot be disabled (UserKnownHostsFile none)")
+	}
+	existing := make([]string, 0, len(target.knownHostsFiles))
+	for _, p := range target.knownHostsFiles {
+		info, err := os.Stat(p)
+		if err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		existing = append(existing, p)
+	}
+	if len(existing) == 0 {
+		return nil, nil, fmt.Errorf("load known_hosts: no readable known_hosts file found (checked %s)", strings.Join(target.knownHostsFiles, ", "))
+	}
+	knownCallback, err := knownhosts.New(existing...)
 	if err != nil {
-		return gossh.ClientConfig{}, nil, nil, fmt.Errorf("load known_hosts %q: %w", knownHostsPath, err)
+		return nil, nil, fmt.Errorf("load known_hosts %q: %w", strings.Join(existing, ", "), err)
 	}
 	fingerprint := new(string)
-	hostKeyCallback := func(hostname string, remote net.Addr, key gossh.PublicKey) error {
+	callback := func(hostname string, remote net.Addr, key gossh.PublicKey) error {
 		if err := knownCallback(hostname, remote, key); err != nil {
-			return err
+			return fmt.Errorf("host key verification failed for %s: %w", hostname, err)
 		}
 		*fingerprint = gossh.FingerprintSHA256(key)
 		return nil
 	}
-	auth, err := c.prepareAuth(profile, secrets)
+	return callback, fingerprint, nil
+}
+
+func (c *Connector) connectionConfig(ctx context.Context, target resolvedTarget, secrets sshservice.SSHSecrets) (gossh.ClientConfig, *preparedAuth, *string, error) {
+	hostKeyCallback, fingerprint, err := loadKnownHostsCallback(target)
+	if err != nil {
+		return gossh.ClientConfig{}, nil, nil, err
+	}
+	auth, err := c.prepareAuth(ctx, target, secrets)
 	if err != nil {
 		return gossh.ClientConfig{}, nil, nil, err
 	}
 	config := gossh.ClientConfig{
-		User:            profile.User,
+		User:            target.user,
 		Auth:            auth.methods,
 		HostKeyCallback: hostKeyCallback,
-		Timeout:         c.dialTimeout,
+		Timeout:         target.dialTimeout,
 	}
 	return config, &auth, fingerprint, nil
 }
 
-func (c *Connector) dialClient(ctx context.Context, profile sshconnection.Profile, secrets sshservice.SSHSecrets) (*gossh.Client, sshconnection.ConnectionStatus, *preparedAuth, error) {
-	config, auth, fingerprint, err := c.connectionConfig(profile, secrets)
-	if err != nil {
-		return nil, sshconnection.ConnectionStatus{}, nil, err
+func (c *Connector) dialTarget(
+	ctx context.Context,
+	target resolvedTarget,
+	secrets sshservice.SSHSecrets,
+	parentClient *gossh.Client,
+	visited map[string]struct{},
+	depth int,
+) (*gossh.Client, sshconnection.ConnectionStatus, *preparedAuth, []*gossh.Client, error) {
+	if depth > maxProxyJumpHops {
+		return nil, sshconnection.ConnectionStatus{}, nil, nil, fmt.Errorf("ProxyJump depth limit (%d) exceeded", maxProxyJumpHops)
 	}
-	address := net.JoinHostPort(profile.Host, strconv.Itoa(profile.Port))
-	dialer := net.Dialer{Timeout: c.dialTimeout}
-	started := time.Now()
-	conn, err := dialer.DialContext(ctx, "tcp", address)
-	if err != nil {
-		if auth != nil {
-			auth.cleanup()
+	var jumpClients []*gossh.Client
+	closeJumps := func() {
+		for i := len(jumpClients) - 1; i >= 0; i-- {
+			_ = jumpClients[i].Close()
 		}
-		return nil, sshconnection.ConnectionStatus{}, nil, fmt.Errorf("connect %s: %w", address, err)
 	}
-	deadline := time.Now().Add(c.dialTimeout)
+
+	if parentClient == nil && len(target.proxyJump) > 0 {
+		nextVisited := make(map[string]struct{}, len(visited)+1)
+		for k, v := range visited {
+			nextVisited[k] = v
+		}
+		nextVisited[strings.ToLower(target.alias)] = struct{}{}
+		for _, hopSpec := range target.proxyJump {
+			hopUser, hopHost, hopPort := parseProxyJumpSpec(hopSpec)
+			if hopHost == "" {
+				closeJumps()
+				return nil, sshconnection.ConnectionStatus{}, nil, nil, fmt.Errorf("invalid ProxyJump host %q", hopSpec)
+			}
+			if _, cycle := nextVisited[strings.ToLower(hopHost)]; cycle {
+				closeJumps()
+				return nil, sshconnection.ConnectionStatus{}, nil, nil, fmt.Errorf("ProxyJump cycle detected at %q", hopHost)
+			}
+			hopCfg, err := resolveSSHConfig(c.sshConfigFile(), c.home(), hopHost)
+			if err != nil {
+				closeJumps()
+				return nil, sshconnection.ConnectionStatus{}, nil, nil, fmt.Errorf("resolve ProxyJump %q: %w", hopHost, err)
+			}
+			if hopUser != "" {
+				hopCfg.User = hopUser
+			}
+			if hopPort > 0 {
+				hopCfg.Port = hopPort
+			}
+			hopTarget := c.targetFromResolvedConfig(hopCfg, sshconnection.Profile{}, false)
+			// Jump hops use agent/key auth only; never leak the target password to a bastion.
+			hopClient, _, hopAuth, nestedJumps, err := c.dialTarget(ctx, hopTarget, sshservice.SSHSecrets{}, parentClient, nextVisited, depth+1)
+			if hopAuth != nil {
+				hopAuth.close()
+			}
+			if err != nil {
+				closeJumps()
+				return nil, sshconnection.ConnectionStatus{}, nil, nil, fmt.Errorf("ProxyJump %q: %w", hopSpec, err)
+			}
+			jumpClients = append(jumpClients, nestedJumps...)
+			jumpClients = append(jumpClients, hopClient)
+			parentClient = hopClient
+			nextVisited[strings.ToLower(hopHost)] = struct{}{}
+		}
+	}
+
+	config, auth, fingerprint, err := c.connectionConfig(ctx, target, secrets)
+	if err != nil {
+		closeJumps()
+		return nil, sshconnection.ConnectionStatus{}, nil, nil, err
+	}
+
+	address := target.dialAddress()
+	started := time.Now()
+	var conn net.Conn
+	switch {
+	case parentClient != nil:
+		conn, err = dialViaSSHClient(ctx, parentClient, address, target.dialTimeout)
+	case target.proxyCommand != "":
+		conn, err = dialViaProxyCommand(ctx, target.proxyCommand)
+	default:
+		dialer := net.Dialer{Timeout: target.dialTimeout}
+		conn, err = dialer.DialContext(ctx, "tcp", address)
+	}
+	if err != nil {
+		auth.close()
+		closeJumps()
+		return nil, sshconnection.ConnectionStatus{}, nil, nil, fmt.Errorf("connect %s: %w", address, err)
+	}
+
+	deadline := time.Now().Add(target.dialTimeout)
 	if existing, ok := ctx.Deadline(); ok && existing.Before(deadline) {
 		deadline = existing
 	}
 	_ = conn.SetDeadline(deadline)
-	sshConn, chans, reqs, err := gossh.NewClientConn(conn, address, &config)
+	stopCancel := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	sshConn, chans, reqs, err := gossh.NewClientConn(conn, target.hostKeyAddr, &config)
+	stopCancel()
 	if err != nil {
 		_ = conn.Close()
-		if auth != nil {
-			auth.cleanup()
-		}
-		return nil, sshconnection.ConnectionStatus{}, nil, fmt.Errorf("SSH handshake %s: %w", address, err)
+		auth.close()
+		closeJumps()
+		return nil, sshconnection.ConnectionStatus{}, nil, nil, fmt.Errorf("SSH handshake %s: %w", address, err)
 	}
 	_ = conn.SetDeadline(time.Time{})
 	client := gossh.NewClient(sshConn, chans, reqs)
@@ -296,23 +794,154 @@ func (c *Connector) dialClient(ctx context.Context, profile sshconnection.Profil
 		HostKey:     *fingerprint,
 		ConnectedAt: time.Now().UTC(),
 	}
-	return client, status, auth, nil
+	return client, status, auth, jumpClients, nil
 }
+
+func dialViaSSHClient(ctx context.Context, parent *gossh.Client, address string, timeout time.Duration) (net.Conn, error) {
+	dialCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	type dialRes struct {
+		conn net.Conn
+		err  error
+	}
+	ch := make(chan dialRes, 1)
+	go func() {
+		conn, err := parent.Dial("tcp", address)
+		ch <- dialRes{conn: conn, err: err}
+	}()
+	select {
+	case res := <-ch:
+		return res.conn, res.err
+	case <-dialCtx.Done():
+		go func() {
+			if res := <-ch; res.conn != nil {
+				_ = res.conn.Close()
+			}
+		}()
+		return nil, dialCtx.Err()
+	}
+}
+
+func dialViaProxyCommand(ctx context.Context, command string) (net.Conn, error) {
+	shell := "/bin/sh"
+	args := []string{"-c", command}
+	if runtime.GOOS == "windows" {
+		shell = "cmd"
+		args = []string{"/C", command}
+	}
+	cmd := exec.CommandContext(ctx, shell, args...)
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, fmt.Errorf("ProxyCommand stdin: %w", err)
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		_ = stdin.Close()
+		return nil, fmt.Errorf("ProxyCommand stdout: %w", err)
+	}
+	stderrLW := &limitedWriter{buf: &bytes.Buffer{}, limit: maxLogLineBytes}
+	cmd.Stderr = stderrLW
+	if err := cmd.Start(); err != nil {
+		_ = stdin.Close()
+		_ = stdout.Close()
+		return nil, fmt.Errorf("start ProxyCommand: %w", err)
+	}
+	return &proxyCommandConn{
+		cmd:    cmd,
+		stdin:  stdin,
+		stdout: stdout,
+		stderr: stderrLW,
+	}, nil
+}
+
+type limitedWriter struct {
+	mu    sync.Mutex
+	buf   *bytes.Buffer
+	limit int
+}
+
+func (w *limitedWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	rem := w.limit - w.buf.Len()
+	if rem > 0 {
+		if len(p) > rem {
+			_, _ = w.buf.Write(p[:rem])
+		} else {
+			_, _ = w.buf.Write(p)
+		}
+	}
+	return len(p), nil
+}
+
+func (w *limitedWriter) String() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return strings.TrimSpace(w.buf.String())
+}
+
+type proxyCommandConn struct {
+	cmd    *exec.Cmd
+	stdin  io.WriteCloser
+	stdout io.ReadCloser
+	stderr *limitedWriter
+	once   sync.Once
+}
+
+func (c *proxyCommandConn) Read(p []byte) (int, error) {
+	n, err := c.stdout.Read(p)
+	if err != nil && errors.Is(err, io.EOF) && c.stderr != nil {
+		if msg := c.stderr.String(); msg != "" {
+			return n, fmt.Errorf("ProxyCommand closed: %s", msg)
+		}
+	}
+	return n, err
+}
+
+func (c *proxyCommandConn) Write(p []byte) (int, error) { return c.stdin.Write(p) }
+func (c *proxyCommandConn) Close() error {
+	c.once.Do(func() {
+		_ = c.stdin.Close()
+		_ = c.stdout.Close()
+		if c.cmd != nil && c.cmd.Process != nil {
+			_ = c.cmd.Process.Kill()
+			_ = c.cmd.Wait()
+		}
+	})
+	return nil
+}
+func (c *proxyCommandConn) LocalAddr() net.Addr                { return proxyAddr("local") }
+func (c *proxyCommandConn) RemoteAddr() net.Addr               { return proxyAddr("proxy-command") }
+func (c *proxyCommandConn) SetDeadline(t time.Time) error      { return nil }
+func (c *proxyCommandConn) SetReadDeadline(t time.Time) error  { return nil }
+func (c *proxyCommandConn) SetWriteDeadline(t time.Time) error { return nil }
+
+type proxyAddr string
+
+func (a proxyAddr) Network() string { return string(a) }
+func (a proxyAddr) String() string  { return string(a) }
 
 func (c *Connector) Test(ctx context.Context, profile sshconnection.Profile, secrets sshservice.SSHSecrets) (sshconnection.ConnectionStatus, []sshconnection.LogEntry, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	client, status, auth, err := c.dialClient(ctx, profile, secrets)
+	target, err := c.resolveProfileTarget(profile)
 	if err != nil {
 		return sshconnection.ConnectionStatus{State: sshconnection.StateFailed, Error: err.Error()}, nil, err
 	}
-	if auth != nil {
-		auth.cleanup()
+	client, status, auth, jumpClients, err := c.dialTarget(ctx, target, secrets, nil, nil, 0)
+	if err != nil {
+		return sshconnection.ConnectionStatus{State: sshconnection.StateFailed, Error: err.Error()}, nil, err
 	}
-	defer client.Close()
+	defer func() {
+		_ = client.Close()
+		for i := len(jumpClients) - 1; i >= 0; i-- {
+			_ = jumpClients[i].Close()
+		}
+		auth.close()
+	}()
 	logs := []sshconnection.LogEntry{
-		{At: time.Now().UTC(), Text: "Connected to " + profile.Target()},
+		{At: time.Now().UTC(), Text: "Connected to " + target.displayTarget},
 		{At: time.Now().UTC(), Text: "Host key verified (" + status.HostKey + ")"},
 		{At: time.Now().UTC(), Text: "Authenticated with " + status.AuthMethod},
 	}
@@ -326,7 +955,11 @@ func (c *Connector) Connect(ctx context.Context, profile sshconnection.Profile, 
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	client, status, auth, err := c.dialClient(ctx, profile, secrets)
+	target, err := c.resolveProfileTarget(profile)
+	if err != nil {
+		return nil, err
+	}
+	client, status, auth, jumpClients, err := c.dialTarget(ctx, target, secrets, nil, nil, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -336,26 +969,34 @@ func (c *Connector) Connect(ctx context.Context, profile sshconnection.Profile, 
 			onLog(sshconnection.LogEntry{At: time.Now().UTC(), Text: strutil.TruncateBytes(redacted, maxLogLineBytes, "")})
 		}
 	}
-	logEntry("Connected to " + profile.Target())
+	logEntry("Connected to " + target.displayTarget)
 	logEntry("Host key verified (" + status.HostKey + ")")
 	logEntry("Authenticated with " + status.AuthMethod)
 
 	remote := &remoteClient{
 		client:            client,
+		jumpClients:       jumpClients,
 		profile:           profile,
+		target:            target,
 		status:            status,
 		onLog:             onLog,
 		stop:              make(chan struct{}),
 		auth:              auth,
 		commandString:     c.remoteACPCommand,
-		keepAliveInterval: c.keepAliveInterval,
+		keepAliveInterval: target.keepAliveInterval,
 	}
-	if auth != nil && auth.agent != nil && profile.ForwardAgent {
-		if err := agent.ForwardToAgent(client, auth.agent); err != nil {
-			logEntry("Agent forwarding unavailable: " + err.Error())
+	if target.forwardAgent {
+		if auth != nil && auth.agent != nil {
+			if err := agent.ForwardToAgent(client, auth.agent); err != nil {
+				logEntry("Agent forwarding unavailable: " + err.Error())
+			} else {
+				remote.forwardAgentReady = true
+			}
+		} else {
+			logEntry("Agent forwarding unavailable: SSH_AUTH_SOCK is not accessible")
 		}
 	}
-	if profile.KeepAlive {
+	if target.keepAlive {
 		go remote.keepAlive()
 	}
 	return remote, nil
@@ -363,18 +1004,52 @@ func (c *Connector) Connect(ctx context.Context, profile sshconnection.Profile, 
 
 type remoteClient struct {
 	client            *gossh.Client
+	jumpClients       []*gossh.Client
 	profile           sshconnection.Profile
+	target            resolvedTarget
+	statusMu          sync.RWMutex
 	status            sshconnection.ConnectionStatus
 	onLog             func(sshconnection.LogEntry)
+	onDisconnect      func(error)
 	stop              chan struct{}
 	auth              *preparedAuth
 	commandString     string
 	keepAliveInterval time.Duration
+	forwardAgentReady bool
 	once              sync.Once
 }
 
+func (r *remoteClient) SetOnDisconnect(fn func(error)) {
+	r.statusMu.Lock()
+	r.onDisconnect = fn
+	r.statusMu.Unlock()
+}
+
 func (r *remoteClient) Status() sshconnection.ConnectionStatus {
+	r.statusMu.RLock()
+	defer r.statusMu.RUnlock()
 	return r.status
+}
+
+func (r *remoteClient) sendKeepAlive(timeout time.Duration) error {
+	if timeout <= 0 {
+		timeout = 10 * time.Second
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, _, err := r.client.SendRequest("keepalive@openssh.com", true, nil)
+		done <- err
+	}()
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case err := <-done:
+		return err
+	case <-r.stop:
+		return nil
+	case <-timer.C:
+		return fmt.Errorf("keepalive timed out after %s", timeout)
+	}
 }
 
 func (r *remoteClient) keepAlive() {
@@ -382,6 +1057,7 @@ func (r *remoteClient) keepAlive() {
 	if interval <= 0 {
 		interval = defaultKeepAliveEvery
 	}
+	timeout := min(max(interval, 5*time.Second), 15*time.Second)
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
@@ -389,8 +1065,17 @@ func (r *remoteClient) keepAlive() {
 		case <-r.stop:
 			return
 		case <-ticker.C:
-			if _, _, err := r.client.SendRequest("keepalive@openssh.com", true, nil); err != nil {
+			if err := r.sendKeepAlive(timeout); err != nil {
 				r.log("SSH connection lost: " + err.Error())
+				r.statusMu.Lock()
+				r.status.State = sshconnection.StateDisconnected
+				r.status.Error = err.Error()
+				cb := r.onDisconnect
+				r.statusMu.Unlock()
+				_ = r.Disconnect()
+				if cb != nil {
+					cb(err)
+				}
 				return
 			}
 		}
@@ -409,10 +1094,14 @@ func (r *remoteClient) Disconnect() error {
 	var err error
 	r.once.Do(func() {
 		close(r.stop)
+		r.statusMu.Lock()
+		r.status.State = sshconnection.StateDisconnected
+		r.statusMu.Unlock()
 		err = r.client.Close()
-		if r.auth != nil && r.auth.cleanup != nil {
-			r.auth.cleanup()
+		for i := len(r.jumpClients) - 1; i >= 0; i-- {
+			_ = r.jumpClients[i].Close()
 		}
+		r.auth.close()
 	})
 	return err
 }
@@ -426,7 +1115,7 @@ func (r *remoteClient) OpenACPStream(ctx context.Context) (io.ReadWriteCloser, e
 		return nil, fmt.Errorf("open SSH session: %w", err)
 	}
 	command := r.command()
-	if r.profile.ForwardAgent {
+	if r.forwardAgentReady {
 		_ = agent.RequestAgentForwarding(session)
 	}
 	stdin, err := session.StdinPipe()
@@ -459,10 +1148,10 @@ func (r *remoteClient) OpenACPStream(ctx context.Context) (io.ReadWriteCloser, e
 
 func (r *remoteClient) command() string {
 	command := strings.TrimSpace(r.commandString)
-	if command != "" {
-		return command
+	if command == "" || command == defaultACPCommand {
+		return defaultACPLaunchCmd
 	}
-	return "protonman --acp"
+	return command
 }
 
 type acpStream struct {
@@ -505,7 +1194,7 @@ func (r *remoteClient) OpenTerminal(ctx context.Context, cols, rows int, cwd str
 		_ = session.Close()
 		return nil, fmt.Errorf("request remote PTY: %w", err)
 	}
-	if r.profile.ForwardAgent {
+	if r.forwardAgentReady {
 		_ = agent.RequestAgentForwarding(session)
 	}
 	stdin, err := session.StdinPipe()
@@ -525,15 +1214,18 @@ func (r *remoteClient) OpenTerminal(ctx context.Context, cols, rows int, cwd str
 	}
 	targetDir := strings.TrimSpace(cwd)
 	if targetDir == "" {
-		targetDir = r.profile.RemoteWorkspace
+		targetDir = strings.TrimSpace(r.profile.RemoteWorkspace)
 	}
-	remoteCommand := "cd " + shellSingleQuote(targetDir) + " && exec \"${SHELL:-/bin/sh}\" -l"
+	remoteCommand := `exec "${SHELL:-/bin/sh}" -l`
+	if targetDir != "" {
+		remoteCommand = "cd " + shellSingleQuote(targetDir) + ` && exec "${SHELL:-/bin/sh}" -l`
+	}
 	if err := session.Start(remoteCommand); err != nil {
 		_ = session.Close()
 		return nil, fmt.Errorf("start remote shell: %w", err)
 	}
 	go drainRemoteStderr(stderr, r.log)
-	return &remoteTerminal{session: session, stdin: stdin, stdout: stdout, command: "ssh " + r.profile.Target()}, nil
+	return &remoteTerminal{session: session, stdin: stdin, stdout: stdout, command: "ssh " + r.target.displayTarget}, nil
 }
 
 type remoteTerminal struct {
@@ -623,4 +1315,6 @@ func drainRemoteStderr(reader io.Reader, log func(string)) {
 
 var _ sshservice.SSHConnector = (*Connector)(nil)
 var _ sshservice.SSHRemoteClient = (*remoteClient)(nil)
+var _ sshservice.SSHDisconnectNotifier = (*remoteClient)(nil)
+var _ sshservice.SSHConfigHostLister = (*Connector)(nil)
 var _ terminalservice.TerminalProcess = (*remoteTerminal)(nil)

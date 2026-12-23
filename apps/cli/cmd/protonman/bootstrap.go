@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"weak"
@@ -24,6 +25,7 @@ import (
 	"github.com/phongsathornpt/protonman/apps/cli/internal/base/contextutil"
 	"github.com/phongsathornpt/protonman/apps/cli/internal/base/runtimepolicy"
 	"github.com/phongsathornpt/protonman/apps/cli/internal/core/agentprofile"
+	"github.com/phongsathornpt/protonman/apps/cli/internal/core/appconfig"
 	"github.com/phongsathornpt/protonman/apps/cli/internal/core/permission"
 	"github.com/phongsathornpt/protonman/apps/cli/internal/core/session"
 	"github.com/phongsathornpt/protonman/apps/cli/internal/core/tool"
@@ -64,6 +66,25 @@ type appRuntime struct {
 	sessionWorkspacesMu   sync.Mutex
 	sessionWorkspaces     []weak.Pointer[workspace.Workspace]
 	sessionWorkspacesByID map[string]weak.Pointer[workspace.Workspace]
+}
+
+func externalRuntimeWarnings(agentCfg appconfig.AgentConfig) []string {
+	var warnings []string
+	if rt := strings.ToLower(strings.TrimSpace(agentCfg.Runtime)); rt != "" && rt != "protonman" {
+		warnings = append(warnings, fmt.Sprintf("agent.runtime %q applies to Desktop ACP sessions only; running built-in protonman runtime", rt))
+	}
+	var externalProfiles []string
+	for profile, route := range agentCfg.Subagents {
+		rt := strings.ToLower(strings.TrimSpace(route.Runtime))
+		if rt != "" && rt != "protonman" {
+			externalProfiles = append(externalProfiles, fmt.Sprintf("%s->%s", profile, rt))
+		}
+	}
+	if len(externalProfiles) > 0 {
+		slices.Sort(externalProfiles)
+		warnings = append(warnings, fmt.Sprintf("subagent profile(s) %s route to external ACP runtime(s), which require Protonman Desktop (ACP mode) and will fail if invoked in TUI/headless mode", strings.Join(externalProfiles, ", ")))
+	}
+	return warnings
 }
 
 func reconcileDelegatedTaskStatus(ctx context.Context, sessionsRoot, sessionID, taskID string, status tododomain.Status) error {
@@ -121,6 +142,11 @@ func buildRuntime(ctx context.Context, options cliOptions) (*appRuntime, error) 
 	}
 	for _, warning := range loadedConfig.Warnings {
 		fmt.Fprintln(os.Stderr, "warning:", warning)
+	}
+	if !options.acp {
+		for _, warning := range externalRuntimeWarnings(loadedConfig.Agent) {
+			fmt.Fprintln(os.Stderr, "warning:", warning)
+		}
 	}
 	workspaceRoot, err := workspace.New(workDir, loadedConfig.ProtectedPaths)
 	if err != nil {
@@ -306,6 +332,11 @@ func buildRuntime(ctx context.Context, options cliOptions) (*appRuntime, error) 
 		return nil, fmt.Errorf("configure subagent reasoning: %w", err)
 	}
 	coordinator.SetReasoningResolver(subagentReasoningResolver)
+	subagentRuntimeResolver, err := app.BuildSubagentRuntimeResolver(loadedConfig.Agent.Subagents)
+	if err != nil {
+		return nil, fmt.Errorf("configure subagent runtimes: %w", err)
+	}
+	coordinator.SetRuntimeResolver(subagentRuntimeResolver)
 	resources, err := session.ResolveResources(dirs.Sessions, sessionID)
 	if err != nil {
 		return nil, fmt.Errorf("resolve session resources: %w", err)

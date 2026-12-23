@@ -12,22 +12,32 @@ import (
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/acpclient"
 )
 
-// ACPAgentProfile is the single supervised Protonman ACP process definition.
-// The desktop drives exactly one agent: `protonman --acp`.
+// ACPAgentProfile describes a supervised local CLI ACP agent process.
 type ACPAgentProfile struct {
-	ID          string
-	DisplayName string
-	Command     string
-	Args        []string
-	Env         []string
+	ID                  string
+	DisplayName         string
+	Kind                string // "builtin" | "cli" | "ssh"
+	Transport           string // "builtin" | "native" | "adapter" | "custom"
+	Command             string
+	Args                []string
+	Env                 []string
+	InstallCmd          string
+	Enabled             bool
+	AutoStart           bool
+	PreferredAuthMethod string
+	Custom              bool
 }
 
 func DefaultACPAgentProfile() ACPAgentProfile {
 	return ACPAgentProfile{
 		ID:          ProtonmanAgentID,
 		DisplayName: "Protonman",
+		Kind:        "builtin",
+		Transport:   "builtin",
 		Command:     resolveACPBinary(),
 		Args:        []string{"--acp"},
+		Enabled:     true,
+		AutoStart:   true,
 	}
 }
 
@@ -60,62 +70,81 @@ type agentSessionLock struct {
 }
 
 type agentSessionLockRegistry struct {
-	mu     sync.Mutex
-	locked *agentSessionLock
+	mu    sync.Mutex
+	locks map[string]*agentSessionLock
 }
 
 func (r *agentSessionLockRegistry) lock() func() {
-	unlock, _ := r.lockContext(context.Background())
+	return r.lockFor(ProtonmanAgentID)
+}
+
+func (r *agentSessionLockRegistry) lockFor(agentID string) func() {
+	unlock, _ := r.lockForContext(context.Background(), agentID)
 	return unlock
 }
 
 func (r *agentSessionLockRegistry) lockContext(ctx context.Context) (func(), bool) {
+	return r.lockForContext(ctx, ProtonmanAgentID)
+}
+
+func (r *agentSessionLockRegistry) lockForContext(ctx context.Context, agentID string) (func(), bool) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	key := strings.TrimSpace(agentID)
+	if key == "" {
+		key = ProtonmanAgentID
+	}
 	r.mu.Lock()
-	lock := r.locked
+	if r.locks == nil {
+		r.locks = make(map[string]*agentSessionLock)
+	}
+	lock := r.locks[key]
 	if lock == nil {
 		lock = &agentSessionLock{token: make(chan struct{}, 1)}
 		lock.token <- struct{}{}
-		r.locked = lock
+		r.locks[key] = lock
 	}
 	lock.refs++
 	r.mu.Unlock()
 
 	select {
 	case <-ctx.Done():
-		r.release(lock)
+		r.release(key, lock)
 		return nil, false
 	case <-lock.token:
 	}
 	if ctx.Err() != nil {
 		lock.token <- struct{}{}
-		r.release(lock)
+		r.release(key, lock)
 		return nil, false
 	}
 	return func() {
 		lock.token <- struct{}{}
-		r.release(lock)
+		r.release(key, lock)
 	}, true
 }
 
-func (r *agentSessionLockRegistry) release(lock *agentSessionLock) {
+func (r *agentSessionLockRegistry) release(key string, lock *agentSessionLock) {
 	r.mu.Lock()
 	lock.refs--
-	if lock.refs == 0 && r.locked == lock {
-		r.locked = nil
+	if lock.refs == 0 && r.locks[key] == lock {
+		delete(r.locks, key)
 	}
 	r.mu.Unlock()
 }
 
 func (c *controller) lockAgentSession() func() {
-	return c.sessionLocks.lock()
+	return c.sessionLocks.lockFor(ProtonmanAgentID)
+}
+
+func (c *controller) lockSessionForAgent(agentID string) func() {
+	return c.sessionLocks.lockFor(agentID)
 }
 
 func (c *controller) lockAgentSessionContext(ctx context.Context) (func(), bool) {
 	if ctx == nil {
 		ctx = c.context()
 	}
-	return c.sessionLocks.lockContext(ctx)
+	return c.sessionLocks.lockForContext(ctx, ProtonmanAgentID)
 }

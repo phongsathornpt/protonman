@@ -145,6 +145,7 @@ type agentEntry struct {
 	request           Request
 	languageModel     port.LanguageModel
 	reasoningEffort   domain.ReasoningEffort
+	runtimeID         string
 	toolRuntime       childToolRuntime
 	dependencies      []*agentEntry
 	cancel            context.CancelFunc
@@ -170,6 +171,8 @@ type Coordinator struct {
 	modelResolver      *ModelResolver
 	agentModelResolver AgentModelResolverFunc
 	reasoningResolver  *ReasoningResolver
+	runtimeResolver    *RuntimeResolver
+	externalExecutor   ExternalExecutor
 	catalog            *agentcatalog.Catalog
 	maxDepth           int
 	parentRegistry     tool.Registry
@@ -261,6 +264,16 @@ type AgentModelResolverFunc func(ref string, fallback port.LanguageModel) (port.
 // WithAgentModelResolver configures explicit agent/model reference resolution.
 func WithAgentModelResolver(resolver AgentModelResolverFunc) Option {
 	return func(c *Coordinator) { c.agentModelResolver = resolver }
+}
+
+// WithRuntimeResolver configures optional per-profile external ACP runtime routing.
+func WithRuntimeResolver(resolver *RuntimeResolver) Option {
+	return func(c *Coordinator) { c.runtimeResolver = resolver }
+}
+
+// WithExternalExecutor configures the callback used when a profile routes to an external runtime.
+func WithExternalExecutor(executor ExternalExecutor) Option {
+	return func(c *Coordinator) { c.externalExecutor = executor }
 }
 
 // WithAgentCatalog configures the immutable agent definition catalog.

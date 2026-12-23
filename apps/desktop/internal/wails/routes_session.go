@@ -63,6 +63,10 @@ func registerSessionRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSta
 		agentID := strings.TrimSpace(r.FormValue("agentId"))
 		sessID := strings.TrimSpace(r.FormValue("sessionId"))
 		title := strings.TrimSpace(r.FormValue("title"))
+		if sessID != "" && title == "" {
+			renderComponent(w, r, http.StatusOK, views.PartialResponse(ui.buildViewModelNoTimeline(ctrl), false))
+			return
+		}
 		if sessID != "" && title != "" {
 			ctrl.RenameSession(sessID, title, agentID)
 		}
@@ -111,11 +115,22 @@ func registerSessionRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSta
 	mux.HandleFunc("POST /actions/session/select", func(w http.ResponseWriter, r *http.Request) {
 		_ = r.ParseForm()
 		hostID := strings.TrimSpace(r.FormValue("hostId"))
+		agentID := strings.TrimSpace(r.FormValue("agentId"))
 		projID := strings.TrimSpace(r.FormValue("projectId"))
 		sessID := strings.TrimSpace(r.FormValue("sessionId"))
+		if agentID == "" {
+			agentID = hostID
+		}
+		if agentID == "" {
+			agentID = controller.ProtonmanAgentID
+		}
 		ui.mu.Lock()
-		if hostID != "" {
+		if strings.HasPrefix(agentID, "ssh:") {
+			ui.hostID = agentID
+		} else if hostID != "" && strings.HasPrefix(hostID, "ssh:") {
 			ui.hostID = hostID
+		} else {
+			ui.hostID = controller.ProtonmanAgentID
 		}
 		if projID != "" {
 			ui.expandedProjID = projID
@@ -128,11 +143,25 @@ func registerSessionRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSta
 		ui.draftError = ""
 		ui.timelineLimit = defaultTimelinePageSize
 		ui.mu.Unlock()
-		ctrl.SelectSessionForAgent(hostID, sessID)
+		ctrl.SelectSessionForAgent(agentID, sessID)
 		renderComponent(w, r, http.StatusOK, views.PartialResponse(ui.buildViewModel(ctrl), true))
 	})
 
 	mux.HandleFunc("POST /actions/session/new", func(w http.ResponseWriter, r *http.Request) {
+		snap := ctrl.Snapshot()
+		selID := strings.ToLower(strings.TrimSpace(snap.SelectedAgentID))
+		if selID != "" && selID != controller.ProtonmanAgentID {
+			for _, a := range snap.CLIAgents {
+				if a.ID == selID && a.State != "connected" && a.State != "auth_required" {
+					ui.mu.Lock()
+					ui.closePopoversLocked()
+					ui.draftError = a.DisplayName + " is not connected yet (" + model.AgentStateLabel(a.State) + ")."
+					ui.mu.Unlock()
+					renderComponent(w, r, http.StatusOK, views.PartialResponse(ui.buildViewModelNoTimeline(ctrl), false))
+					return
+				}
+			}
+		}
 		ui.mu.Lock()
 		ui.view = "session"
 		ui.closePopoversLocked()
@@ -326,7 +355,7 @@ func registerSessionRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSta
 		_ = r.ParseForm()
 		name := strings.TrimSpace(r.FormValue("name"))
 		switch name {
-		case "model", "reasoning", "permission":
+		case "agent", "model", "reasoning", "permission":
 		default:
 			name = ""
 		}

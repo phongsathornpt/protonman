@@ -21,6 +21,7 @@ import (
 
 func (c *controller) run() {
 	c.spawn(func() { c.superviseProtonman() })
+	c.spawn(func() { c.startAutoStartCLIAgents() })
 	<-c.context().Done()
 }
 
@@ -48,7 +49,7 @@ func (c *controller) superviseProtonman() {
 		}
 		startedClient.Store(client)
 
-		features, err := initializeACP(c.context(), client)
+		features, version, protocolVersion, err := initializeACPWithInfo(c.context(), client, initializeACPParams())
 		if err != nil {
 			log.Printf("desktop controller: ACP initialize failed for %s: %v", profile.ID, err)
 			_ = client.Close()
@@ -63,32 +64,14 @@ func (c *controller) superviseProtonman() {
 			continue
 		}
 		c.setFeatures(features)
-		client.SetRequestHandler(func(requestCtx context.Context, request acpclient.Request) (any, error) {
-			switch request.Method {
-			case requestPermissionMethod:
-				return c.handlePermissionRequestFrom(client, requestCtx, request)
-			case requestQuestionMethod, legacyRequestQuestionMethod:
-				return c.handleQuestionRequestFrom(client, requestCtx, request)
-			case methodElicitationCreate:
-				return c.handleElicitationRequestFrom(client, requestCtx, request)
-			case methodFSReadTextFile:
-				return c.handleReadTextFileRequest(client, requestCtx, request)
-			case methodFSWriteTextFile:
-				return c.handleWriteTextFileRequest(client, requestCtx, request)
-			case methodTerminalCreate:
-				return c.handleTerminalCreateRequest(client, requestCtx, request)
-			case methodTerminalOutput:
-				return c.handleTerminalOutputRequest(client, requestCtx, request)
-			case methodTerminalWait:
-				return c.handleTerminalWaitForExitRequest(client, requestCtx, request)
-			case methodTerminalKill:
-				return c.handleTerminalKillRequest(client, requestCtx, request)
-			case methodTerminalRelease:
-				return c.handleTerminalReleaseRequest(client, requestCtx, request)
-			default:
-				return nil, fmt.Errorf("%w: %s", acpclient.ErrMethodNotHandled, request.Method)
-			}
-		})
+		c.mu.Lock()
+		c.ensureCLIAgentsLocked()
+		if rt := c.cliAgents[ProtonmanAgentID]; rt != nil {
+			rt.version = version
+			rt.protocolVersion = protocolVersion
+		}
+		c.mu.Unlock()
+		c.attachAgentRequestHandlers(client)
 
 		c.setClient(client)
 		connectedAt := time.Now()
@@ -145,21 +128,29 @@ func (c *controller) refreshSessionsForAgent(client *acpclient.Client, agentID s
 		c.notify()
 		return nil
 	}
-	c.mu.Lock()
-	c.sessionsLoading = true
-	c.sessionsError = ""
-	c.revision++
-	c.mu.Unlock()
-	c.notify()
-	defer c.lockAgentSession()()
+	isPrimary := !isCLIAgent(agentID)
+	if isPrimary {
+		c.mu.Lock()
+		c.sessionsLoading = true
+		c.sessionsError = ""
+		c.revision++
+		c.mu.Unlock()
+		c.notify()
+	}
+	defer c.lockSessionForAgent(agentID)()
 	callCtx, cancel := context.WithTimeout(c.context(), reconnectRequestTimeout)
 	defer cancel()
 	remoteSessions, err := listAllACPSessions(callCtx, client)
 	if err != nil {
 		c.mu.Lock()
-		c.sessionsLoading = false
-		c.sessionsLoaded = true
-		c.sessionsError = compactError(err)
+		if isPrimary {
+			c.sessionsLoading = false
+			c.sessionsLoaded = true
+			c.sessionsError = compactError(err)
+		} else {
+			c.markAgentAuthRequiredLocked(agentID, err)
+			c.snapshotCache = SnapshotCache{}
+		}
 		c.revision++
 		c.mu.Unlock()
 		c.notify()
@@ -179,9 +170,11 @@ func (c *controller) refreshSessionsForAgent(client *acpclient.Client, agentID s
 	next := projectSessions(c.state, agentID, remoteSessions, defaultWorkspace)
 	c.state = next
 	c.applyProjectSettingsLocked()
-	c.sessionsLoaded = true
-	c.sessionsLoading = false
-	c.sessionsError = ""
+	if isPrimary {
+		c.sessionsLoaded = true
+		c.sessionsLoading = false
+		c.sessionsError = ""
+	}
 	c.pruneSessionRuntimeLocked()
 	c.pruneSessionRefreshersLocked()
 	c.revision++
@@ -323,6 +316,7 @@ func (c *controller) setClient(client *acpclient.Client) {
 	c.notify()
 	c.spawn(c.RefreshProviders)
 	c.spawn(c.RefreshPermissionSettings)
+	c.spawn(c.RefreshProfileSettings)
 	if refreshAuth {
 		c.spawn(func() { c.queryAuthStatus(authClient) })
 	}
@@ -331,14 +325,35 @@ func (c *controller) setClient(client *acpclient.Client) {
 func (c *controller) markDisconnected(client *acpclient.Client) {
 	c.mu.Lock()
 	if c.client != client {
-		// Remote agents share the same disconnect path without touching the
-		// local connection or its sessions.
+		// CLI and SSH remote agents share the same disconnect path without
+		// touching the local Protonman connection or its sessions.
 		agentID, connectionID, ok := c.unregisterAgentClientLocked(client)
 		if !ok {
 			c.mu.Unlock()
 			return
 		}
 		c.state = desktopstate.MarkAgentDisconnected(c.state, agentID)
+		if isCLIAgent(agentID) {
+			if rt := c.cliAgents[agentID]; rt != nil {
+				rt.cancel = nil
+				resetCLIAgentAuthLocked(rt)
+				if rt.installed {
+					rt.state = "idle"
+					rt.status = "Disconnected"
+				} else {
+					rt.state = "missing"
+					rt.status = "Not installed"
+				}
+			}
+			c.revision++
+			c.snapshotCache = SnapshotCache{}
+			sessionIDs := c.sessionIDsForAgentLocked(agentID)
+			c.mu.Unlock()
+			c.revokeBridgeAgent(agentID)
+			c.closeAgentTerminals(sessionIDs)
+			c.notify()
+			return
+		}
 		c.status = "Remote disconnected · " + strings.TrimPrefix(agentID, sshAgentPrefix)
 		c.revision++
 		sessionIDs := c.sessionIDsForAgentLocked(agentID)
@@ -353,6 +368,7 @@ func (c *controller) markDisconnected(client *acpclient.Client) {
 	c.client = nil
 	c.unregisterAgentClientLocked(client)
 	c.features = acpAgentFeatures{}
+	c.authSeq++
 	c.authState = ""
 	c.authAccounts = nil
 	c.authBusy = false
@@ -405,8 +421,21 @@ func initializeACPParams() map[string]any {
 			// The desktop renders standard subagent_update notifications as
 			// delegated-agent status cards.
 			"subagents": map[string]any{},
+			"_meta": map[string]any{
+				"protonmanSubagentDelegate": true,
+			},
 		},
 	}
+}
+
+// initializeExternalACPParams omits Protonman-only reverse delegation so
+// external runtimes (agy, claude, codex) never attempt recursive callbacks.
+func initializeExternalACPParams() map[string]any {
+	params := initializeACPParams()
+	if caps, ok := params["clientCapabilities"].(map[string]any); ok {
+		delete(caps, "_meta")
+	}
+	return params
 }
 
 func initializeACP(ctx context.Context, client *acpclient.Client) (acpAgentFeatures, error) {
@@ -421,6 +450,7 @@ func initializeRemoteACPParams() map[string]any {
 	caps, _ := params["clientCapabilities"].(map[string]any)
 	delete(caps, "fs")
 	delete(caps, "terminal")
+	delete(caps, "_meta")
 	if auth, ok := caps["auth"].(map[string]any); ok {
 		auth["terminal"] = false
 	}
@@ -432,20 +462,25 @@ func initializeRemoteACP(ctx context.Context, client *acpclient.Client) (acpAgen
 }
 
 func initializeACPWithParams(ctx context.Context, client *acpclient.Client, params map[string]any) (acpAgentFeatures, error) {
+	features, _, _, err := initializeACPWithInfo(ctx, client, params)
+	return features, err
+}
+
+func initializeACPWithInfo(ctx context.Context, client *acpclient.Client, params map[string]any) (acpAgentFeatures, string, int, error) {
 	callCtx, cancel := context.WithTimeout(ctx, reconnectRequestTimeout)
 	defer cancel()
 	var result initializeACPResponse
 	err := client.Call(callCtx, "initialize", params, &result)
 	if err != nil {
 		if errors.Is(err, io.EOF) {
-			return acpAgentFeatures{}, errors.New("connection closed unexpectedly (EOF)")
+			return acpAgentFeatures{}, "", 0, errors.New("connection closed unexpectedly (EOF)")
 		}
-		return acpAgentFeatures{}, err
+		return acpAgentFeatures{}, "", 0, err
 	}
 	if result.ProtocolVersion != 1 {
-		return acpAgentFeatures{}, fmt.Errorf("unsupported ACP v%d", result.ProtocolVersion)
+		return acpAgentFeatures{}, "", result.ProtocolVersion, fmt.Errorf("unsupported ACP v%d", result.ProtocolVersion)
 	}
-	return result.features(), nil
+	return result.features(), strings.TrimSpace(result.AgentInfo.Version), result.ProtocolVersion, nil
 }
 
 func resolveACPBinary() string {

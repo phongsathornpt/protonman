@@ -263,7 +263,12 @@ func (c *controller) loadSessionHistory(sessionID string) {
 		c.mu.RUnlock()
 	}
 	params := c.sessionHistoryLoadParams(sessionID, workspace, additionalDirectories)
-	if len(folderMeta) > 0 {
+	if isCLIAgent(agentID) {
+		if servers, _ := c.mcpServersForAgentSession(agentID, sessionID); len(servers) > 0 {
+			params["mcpServers"] = servers
+		}
+	}
+	if isProtonmanAgent(agentID) && len(folderMeta) > 0 {
 		meta, _ := params["_meta"].(map[string]any)
 		protonMeta, _ := meta["protonman"].(map[string]any)
 		if protonMeta == nil {
@@ -278,7 +283,7 @@ func (c *controller) loadSessionHistory(sessionID string) {
 	}
 
 	c.spawn(func() {
-		unlock, acquired := c.lockAgentSessionContext(callCtx)
+		unlock, acquired := c.sessionLocks.lockForContext(callCtx, agentID)
 		if !acquired {
 			c.finishSessionHistoryLoadRequest(client, sessionID, request, callCtx.Err(), nil, nil, nil)
 			return

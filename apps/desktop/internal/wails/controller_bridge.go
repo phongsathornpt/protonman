@@ -4,6 +4,7 @@ package wailsdesktop
 
 import (
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/controller"
+	"github.com/phongsathornpt/protonman/apps/desktop/internal/preferences"
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/sshconnection"
 	desktopstate "github.com/phongsathornpt/protonman/apps/desktop/internal/state"
 	"github.com/phongsathornpt/protonman/packages/shared/userstores"
@@ -60,6 +61,8 @@ type runtimeController interface {
 	ReconnectMCP()
 	RefreshPermissionSettingsAsync()
 	SavePermissionSettingsAsync(settings controller.PermissionSettingsSnapshot, onDone func(error))
+	RefreshProfileSettingsAsync()
+	SaveProfileSettingsAsync(settings controller.ProfileSettingsSnapshot, onDone func(error))
 	SaveProjectSettings(settings userstores.ProjectWorkspaceSettings) error
 	RemoveProject(workspaceKey string) error
 	RefreshProjectAvailability()
@@ -69,8 +72,22 @@ type runtimeController interface {
 	ConnectSSH(id, password, passphrase string) error
 	DisconnectSSH(id string) error
 	OpenSSHRemoteSession(id string) error
+	ListSSHConfigHosts() []sshconnection.ConfigHostEntry
 	ListRemoteDirectories(agentID, remotePath string) (controller.RemoteDirList, error)
 	AddRemoteProject(agentID, remotePath, name string) error
+	// Multi-agent CLI ACP support.
+	SetSelectedAgent(agentID string)
+	SetAgentEnabled(agentID string, enabled bool) error
+	ConnectAgent(agentID string) error
+	DisconnectAgent(agentID string) error
+	SaveAgentConfig(cfg preferences.ACPAgentConfig) error
+	ResetOrDeleteAgent(agentID string) error
+	RecheckAgents()
+	AuthenticateAgent(agentID, methodID string, remember bool)
+	LogoutAgent(agentID string)
+	RefreshAgentAuthStatus(agentID string)
+	DismissAgentAuthPrompt(agentID string)
+	NewSessionForAgent(agentID string)
 }
 
 type refreshCoalescer struct {

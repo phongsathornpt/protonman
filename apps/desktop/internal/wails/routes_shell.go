@@ -16,6 +16,7 @@ import (
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/wails/views"
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/wails/views/model"
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/wails/views/rightbar"
+	"github.com/phongsathornpt/protonman/apps/desktop/internal/wails/views/settings"
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/wails/views/sidebar"
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/wails/views/workspace"
 )
@@ -245,6 +246,15 @@ func renderDeltaSync(w http.ResponseWriter, r *http.Request, ui *uiState, rev ui
 	if prev.hasSidebar && prev.sidebarCollapsed != vm.SidebarCollapsed {
 		prev.hasSidebar = false
 	}
+	modalKey := ""
+	if vm.Modal == "settings" || vm.Modal == "project" {
+		modalKey = vm.Modal + ":" + vm.SettingsTab + ":" + vm.SettingsDetailKind + ":" + vm.SettingsDetailID + ":" + vm.AgentsSubTab + ":" + vm.AuthAgentID
+	}
+	if prev.modalKey != modalKey {
+		prev.hasSettingsNav = false
+		prev.hasAuthHost = false
+		prev.hasAgentsLive = false
+	}
 	termRunningFlipped := prev.hasTermScreen && prev.termRunning != termRunning
 	next := prev
 	next.view = vm.View
@@ -254,6 +264,7 @@ func renderDeltaSync(w http.ResponseWriter, r *http.Request, ui *uiState, rev ui
 	next.sidebarCollapsed = vm.SidebarCollapsed
 	next.termID = termID
 	next.termRunning = termRunning
+	next.modalKey = modalKey
 
 	outBuf := acquireBuffer()
 	defer releaseBuffer(outBuf)
@@ -393,6 +404,39 @@ func renderDeltaSync(w http.ResponseWriter, r *http.Request, ui *uiState, rev ui
 			next.hasTermHead = false
 			next.hasTermErr = false
 			next.hasTermScreen = false
+		}
+	}
+
+	if vm.Modal == "settings" || vm.Modal == "project" {
+		next.settingsNav, err = appendSyncPartial(r, outBuf, partBuf, "#settings-modal-nav", "outerMorph", prev.settingsNav, prev.hasSettingsNav, renderComp(settings.SettingsModalNav(vm)))
+		if err != nil {
+			http.Error(w, "render error", http.StatusInternalServerError)
+			return
+		}
+		next.hasSettingsNav = true
+	}
+	if vm.Modal == "settings" && vm.SettingsTab == "auth" {
+		next.authHost, err = appendSyncPartial(r, outBuf, partBuf, "#settings-auth-host", "innerMorph", prev.authHost, prev.hasAuthHost, renderComp(settings.AuthTab(vm)))
+		if err != nil {
+			http.Error(w, "render error", http.StatusInternalServerError)
+			return
+		}
+		next.hasAuthHost = true
+	} else if vm.Modal == "settings" && vm.SettingsTab == "agents" && vm.SettingsDetailKind == "" && model.NonEmpty(vm.AgentsSubTab, "runtimes") == "runtimes" {
+		next.agentsLive, err = appendSyncPartial(r, outBuf, partBuf, "#agents-panel-runtimes", "outerMorph", prev.agentsLive, prev.hasAgentsLive, renderComp(settings.AgentRuntimesPanel(vm)))
+		if err != nil {
+			http.Error(w, "render error", http.StatusInternalServerError)
+			return
+		}
+		next.hasAgentsLive = true
+	} else if vm.Modal == "settings" && vm.SettingsTab == "agents" && vm.SettingsDetailKind == "edit" {
+		if editing := model.FindAgent(vm.Agents, vm.SettingsDetailID); editing != nil {
+			next.agentsLive, err = appendSyncPartial(r, outBuf, partBuf, "#agent-detail-live", "innerMorph", prev.agentsLive, prev.hasAgentsLive, renderComp(settings.AgentDetailLive(editing)))
+			if err != nil {
+				http.Error(w, "render error", http.StatusInternalServerError)
+				return
+			}
+			next.hasAgentsLive = true
 		}
 	}
 

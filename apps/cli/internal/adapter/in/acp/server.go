@@ -15,6 +15,7 @@ import (
 	"github.com/phongsathornpt/protonman/apps/cli/internal/app"
 	"github.com/phongsathornpt/protonman/apps/cli/internal/core/tool"
 	"github.com/phongsathornpt/protonman/apps/cli/internal/engine/toolcall"
+	"github.com/phongsathornpt/protonman/apps/cli/internal/feature/agent"
 	"github.com/phongsathornpt/protonman/apps/cli/internal/feature/skill"
 	"github.com/phongsathornpt/protonman/packages/shared/userstores"
 )
@@ -90,8 +91,12 @@ type Server struct {
 
 	providersControl     *ProvidersControl
 	permissionsControl   *PermissionsControl
+	profilesControl      *ProfilesControl
 	runtimeControl       *sessionRuntimeControl
 	modelOptionsProvider SessionModelOptionsProvider
+
+	delegateProgressMu sync.Mutex
+	delegateProgress   map[string]func(agent.ExternalProgress)
 }
 
 func (s *Server) supportsFormElicitation() bool {
@@ -375,6 +380,12 @@ func (s *Server) route(ctx context.Context, request RPCRequest, output io.Writer
 		return result, nil, err
 	}
 	if result, handled, err := s.dispatchPermissions(ctx, request); handled {
+		return result, nil, err
+	}
+	if result, handled, err := s.dispatchProfiles(ctx, request); handled {
+		return result, nil, err
+	}
+	if result, handled, err := s.dispatchSubagentProgress(ctx, request); handled {
 		return result, nil, err
 	}
 	if result, handled, err := s.dispatchProjects(ctx, request); handled {

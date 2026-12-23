@@ -87,13 +87,23 @@ func (c *controller) handlePermissionRequestFrom(source *acpclient.Client, ctx c
 		agentID = currentAgentID
 	}
 	item.AgentID = agentID
+	if run := c.delegatedRunForSessionLocked(agentID, params.SessionID); run != nil {
+		if !run.mutating && isMutatingPermissionRequest(toolName, command, item.Title) {
+			c.mu.Unlock()
+			return rejectPermissionOptionResponse(item.Options), nil
+		}
+		item.AgentID = run.parentAgentID
+		item.SessionID = run.parentSessionID
+		params.SessionID = run.parentSessionID
+		item.Title = fmt.Sprintf("[%s · %s] %s", strings.ToUpper(run.profile), run.targetAgentID, item.Title)
+	}
 	item.RequestID = SessionRefStorageKey(desktopstate.SessionRef{AgentID: agentID, SessionID: item.RequestID})
-	session, sessionExists := SessionByID(c.state, params.SessionID, agentID)
+	session, sessionExists := SessionByID(c.state, params.SessionID, item.AgentID)
 	if !sessionExists {
 		c.mu.Unlock()
 		return nil, errors.New("permission request references an unknown session")
 	}
-	if session.AgentID != "" && session.AgentID != agentID {
+	if session.AgentID != "" && session.AgentID != item.AgentID {
 		c.mu.Unlock()
 		return nil, errors.New("permission request agent does not own the session")
 	}
@@ -107,7 +117,7 @@ func (c *controller) handlePermissionRequestFrom(source *acpclient.Client, ctx c
 	c.permissionWait[item.RequestID] = waiter
 	desktopstate.Apply(&c.state, desktopstate.Event{
 		Kind:       desktopstate.EventPermissionRequested,
-		AgentID:    agentID,
+		AgentID:    item.AgentID,
 		SessionID:  params.SessionID,
 		Permission: item,
 	})

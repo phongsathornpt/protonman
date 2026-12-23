@@ -88,7 +88,14 @@ type Snapshot struct {
 	PermissionSettingsSaving      bool
 	PermissionSettingsUnsupported bool
 	PermissionSettingsError       string
+	ProfileSettings               ProfileSettingsSnapshot
+	ProfileSettingsLoaded         bool
+	ProfileSettingsSaving         bool
+	ProfileSettingsUnsupported    bool
+	ProfileSettingsError          string
 	SSHConnections                []SSHConnectionSnapshot
+	CLIAgents                     []CLIAgentSnapshot
+	SelectedAgentID               string
 	Terminals                     []terminalservice.TerminalSnapshot
 	TerminalActiveID              string
 	TerminalError                 string
@@ -133,6 +140,9 @@ type controller struct {
 	clientAgents     map[*acpclient.Client]string
 	agentFeatures    map[string]acpAgentFeatures
 	agentConnections map[string]string
+	cliAgents        map[string]*cliAgentRuntime
+	cliAgentOrder    []string
+	selectedAgentID  string
 	status           string
 
 	preferences                   *preferences.DesktopPreferences
@@ -145,6 +155,11 @@ type controller struct {
 	permissionSettingsSaving      bool
 	permissionSettingsUnsupported bool
 	permissionSettingsError       string
+	profileSettings               ProfileSettingsSnapshot
+	profileSettingsLoaded         bool
+	profileSettingsSaving         bool
+	profileSettingsUnsupported    bool
+	profileSettingsError          string
 	sshConnections                *sshservice.SSHConnections
 	rightBarStates                map[string]preferences.DesktopRightBarState
 	userTerminals                 *terminalservice.Terminals
@@ -174,6 +189,9 @@ type controller struct {
 	messageSequence         map[string]uint64
 	permissionWait          map[string]chan string
 	questionWait            map[string]chan desktopstate.QuestionResponse
+	delegatedRuns           map[string]*delegatedSubagentRun
+	delegatedBySession      map[string]string
+	subagentBridge          *subagentMCPBridge
 	compactionSummaries     map[string]compactionSummaryState
 	servicesMu              sync.Mutex
 	terminals               map[string]*desktopTerminal
@@ -194,6 +212,7 @@ type controller struct {
 	authBusy             bool
 	authProgress         string
 	authError            string
+	authSeq              uint64
 	terminalAuthLauncher terminalAuthLauncherFunc
 	pendingElicitations  map[string]pendingElicitation
 
@@ -252,10 +271,13 @@ func New(parent context.Context, onChange func(), integrations userstores.MCPInt
 		mcpIntegrations:         integrations,
 		preferences:             prefs,
 		permissionSettings:      defaultPermissionSettingsSnapshot(),
+		profileSettings:         defaultProfileSettingsSnapshot(),
 		agentClients:            make(map[string]*acpclient.Client),
 		clientAgents:            make(map[*acpclient.Client]string),
 		agentFeatures:           make(map[string]acpAgentFeatures),
 		agentConnections:        make(map[string]string),
+		cliAgents:               make(map[string]*cliAgentRuntime),
+		selectedAgentID:         ProtonmanAgentID,
 		rightBarStates:          make(map[string]preferences.DesktopRightBarState),
 		terminalActive:          make(map[string]string),
 		pinnedSessions:          make([]string, 0),
@@ -278,6 +300,10 @@ func New(parent context.Context, onChange func(), integrations userstores.MCPInt
 	if prefs != nil && prefs.Available() {
 		instance.loadPreferences()
 	}
+	instance.mu.Lock()
+	instance.ensureCLIAgentsLocked()
+	instance.applyEnvACPAgentsLocked()
+	instance.mu.Unlock()
 	instance.spawn(func() { instance.run() })
 	// Return startup-transient heap pages (session list parse, first
 	// snapshot clones) once the initial load settles instead of letting the
@@ -402,6 +428,9 @@ func (c *controller) loadPreferences() {
 			c.rightBarStates[key] = preferences.NormalizeDesktopRightBarState(value)
 		}
 	}
+	if len(state.ACPAgents) > 0 {
+		c.applyAgentConfigsLocked(state.ACPAgents)
+	}
 	c.revision++
 }
 
@@ -477,6 +506,7 @@ func (c *controller) Close() {
 	c.closed = true
 	c.lifecycleMu.Unlock()
 	c.closeClientTerminals()
+	c.closeSubagentBridge()
 	if c.userTerminals != nil {
 		c.userTerminals.CloseAll()
 	}
@@ -516,6 +546,12 @@ func (c *controller) Close() {
 	c.mu.Lock()
 	if c.cancel != nil {
 		c.cancel()
+	}
+	for _, rt := range c.cliAgents {
+		if rt != nil && rt.cancel != nil {
+			rt.cancel()
+			rt.cancel = nil
+		}
 	}
 	c.client = nil
 	clear(c.agentClients)
@@ -646,7 +682,14 @@ func (c *controller) Snapshot() Snapshot {
 		PermissionSettingsSaving:      c.permissionSettingsSaving,
 		PermissionSettingsUnsupported: c.permissionSettingsUnsupported,
 		PermissionSettingsError:       c.permissionSettingsError,
+		ProfileSettings:               cloneProfileSettingsSnapshot(c.profileSettings),
+		ProfileSettingsLoaded:         c.profileSettingsLoaded,
+		ProfileSettingsSaving:         c.profileSettingsSaving,
+		ProfileSettingsUnsupported:    c.profileSettingsUnsupported,
+		ProfileSettingsError:          c.profileSettingsError,
 		SSHConnections:                c.sshConnectionSnapshotsLocked(),
+		CLIAgents:                     c.cliAgentSnapshotsLocked(),
+		SelectedAgentID:               c.selectedAgentID,
 		TerminalError:                 c.terminalError,
 		TerminalActiveID:              c.terminalActive[activeStorageKey],
 	}

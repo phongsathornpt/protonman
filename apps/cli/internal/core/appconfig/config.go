@@ -31,6 +31,7 @@ type AgentConfig struct {
 	Subagents            map[string]modelconfig.SubagentRoute `json:"subagents,omitempty"`
 	MaxToolCalls         int                                  `json:"max_tool_calls"`
 	Profile              string                               `json:"profile"`
+	Runtime              string                               `json:"runtime,omitempty"`
 	ReasoningEffort      domain.ReasoningEffort               `json:"reasoning_effort"`
 	MaxLiveSubagents     int                                  `json:"max_live_subagents"`
 	MaxRetainedSubagents int                                  `json:"max_retained_subagents"`

@@ -13,23 +13,36 @@ templ MCPTab(vm model.ViewModel) {
 		@mcpDetailView(vm)
 	} else {
 		<div class="toolbar-row-ref">
-			<div class="summary-meta-ref">
+			<div class="summary-meta-ref summary-pills-row">
 				<span class="chip-ref accent">MCP</span>
-				<span>{ fmt.Sprintf("%d configured", len(vm.MCP.Items)) }</span>
-				<button class="btn-ref sm" type="button" disabled?={ vm.MCP.Reconnecting } hx-post="/actions/settings/mcp/reconnect" hx-swap="none">Reconnect all</button>
+				<span class="summary-pill"><span class="tabular-num">{ fmt.Sprintf("%d configured", len(vm.MCP.Items)) }</span></span>
 			</div>
-			if len(vm.MCP.Items) > 0 {
-				<button class="btn-ref primary" type="button" hx-get="/modals/settings/mcp/detail?mode=new" hx-swap="none">@shared.Icon("i-plus", "ic ic-xs") Add integration</button>
-			}
+			<div class="perm-actions">
+				<button class="btn-ref" type="button" disabled?={ vm.MCP.Reconnecting } hx-post="/actions/settings/mcp/reconnect" hx-swap="none">
+					if vm.MCP.Reconnecting {
+						<span class="step-spin agent-spin" aria-hidden="true"></span>
+						<span>Reconnecting…</span>
+					} else {
+						@shared.Icon("i-refresh", "ic ic-xs")
+						<span>Reconnect all</span>
+					}
+				</button>
+				if len(vm.MCP.Items) > 0 {
+					<button class="btn-ref primary" type="button" hx-get="/modals/settings/mcp/detail?mode=new" hx-swap="none">@shared.Icon("i-plus", "ic ic-xs")<span>Add integration</span></button>
+				}
+			</div>
 		</div>
 		if vm.MCP.Error != "" {
-			<div class="sb-notice err" role="alert">{ vm.MCP.Error }</div>
+			<div class="sb-notice err modal-status-banner" role="alert">
+				@shared.Icon("i-alert-circle", "ic ic-xs")
+				<span>{ vm.MCP.Error }</span>
+			</div>
 		}
 		if len(vm.MCP.Items) == 0 {
 			@shared.EmptyCard(
-				"i-bolt",
+				"i-plug",
 				"No MCP servers configured",
-				"Attach external stdio MCP tools using a preset or custom command. Secrets stay in environment variables.",
+				"Attach external stdio MCP tools using a preset below or a custom command. Secrets stay in environment variables.",
 				"Add integration",
 				"/modals/settings/mcp/detail?mode=new",
 			)
@@ -37,13 +50,16 @@ templ MCPTab(vm model.ViewModel) {
 			<div class="row-list-ref">
 				for _, it := range vm.MCP.Items {
 					<article class="row-card-ref active">
-						<div class="row-top-ref">
+						<div class="row-top-ref row-align-center">
 							<div class="row-id-ref">
-								<span class="brand-badge ok">@shared.Icon("i-bolt", "ic ic-sm")</span>
+								<span class="brand-badge ok">@shared.Icon("i-plug", "ic ic-sm")</span>
 								<div class="item-main">
 									<div class="row-title-ref">
 										<span>{ it.Name }</span>
-										<span class="chip-ref ok">Configured</span>
+										<span class="chip-ref ok">@shared.Icon("i-check", "ic ic-xs") Configured</span>
+										if envCount := model.CountNonEmptyLines(it.Env); envCount > 0 {
+											<span class="chip-ref subtle tabular-num">{ fmt.Sprintf("%d env", envCount) }</span>
+										}
 									</div>
 									<div class="item-sub mono-sub">{ it.Command + " " + model.SingleLineArgs(it.Args) }</div>
 								</div>
@@ -63,13 +79,25 @@ templ MCPTab(vm model.ViewModel) {
 				}
 			</div>
 		}
-		<div class="section-label-ref section-gap">Quick Presets</div>
-		<div class="preset-strip">
-			<button class="btn-ref sm" type="button" hx-get="/modals/settings/mcp/detail?mode=new&preset=github" hx-swap="none">GitHub</button>
-			<button class="btn-ref sm" type="button" hx-get="/modals/settings/mcp/detail?mode=new&preset=memory" hx-swap="none">Memory</button>
-			<button class="btn-ref sm" type="button" hx-get="/modals/settings/mcp/detail?mode=new&preset=filesystem" hx-swap="none">Filesystem</button>
-			<button class="btn-ref sm" type="button" hx-get="/modals/settings/mcp/detail?mode=new&preset=fetch" hx-swap="none">Fetch</button>
-			<button class="btn-ref sm" type="button" hx-get="/modals/settings/mcp/detail?mode=new" hx-swap="none">@shared.Icon("i-plus", "ic ic-xs") Custom</button>
+		<div class="settings-section-head section-gap">
+			<div class="section-label-ref">Quick Presets</div>
+			<span class="item-sub">Pre-fills command and recommended env names</span>
+		</div>
+		<div class="preset-grid-ref">
+			for _, preset := range []string{"github", "memory", "filesystem", "fetch", ""} {
+				{{ label, desc, icon := model.MCPPresetMeta(preset) }}
+				{{ targetURL := "/modals/settings/mcp/detail?mode=new" }}
+				if preset != "" {
+					{{ targetURL = "/modals/settings/mcp/detail?mode=new&preset=" + preset }}
+				}
+				<button class="preset-card-ref" type="button" hx-get={ targetURL } hx-swap="none">
+					<span class="kv-icon-tile" aria-hidden="true">@shared.Icon(icon, "ic ic-xs")</span>
+					<span class="preset-card-copy">
+						<strong>{ label }</strong>
+						<small>{ desc }</small>
+					</span>
+				</button>
+			}
 		</div>
 	}
 }
@@ -78,6 +106,23 @@ templ mcpDetailView(vm model.ViewModel) {
 	{{ editing := model.FindMCP(vm.MCP.Items, vm.SettingsDetailID) }}
 	{{ isEdit := vm.SettingsDetailKind == "edit" && editing != nil }}
 	{{ presetName, presetCmd, presetArgs, presetEnv := model.MCPPresetDefaults(vm.SettingsPreset) }}
+	{{ draft := vm.FormDrafts.MCP }}
+	{{ valName := presetName }}
+	{{ valCmd := presetCmd }}
+	{{ valArgs := presetArgs }}
+	{{ valEnv := presetEnv }}
+	if isEdit {
+		{{ valName = editing.Name }}
+		{{ valCmd = editing.Command }}
+		{{ valArgs = editing.Args }}
+		{{ valEnv = editing.Env }}
+	}
+	if draft != nil {
+		{{ valName = draft.Name }}
+		{{ valCmd = draft.Command }}
+		{{ valArgs = draft.ArgsJSON }}
+		{{ valEnv = draft.EnvJSON }}
+	}
 	if isEdit {
 		@shared.DetailCrumb("All integrations", "/modals/settings/mcp/list", editing.Name, "Configured", "ok")
 	} else if presetName != "" {
@@ -86,7 +131,7 @@ templ mcpDetailView(vm model.ViewModel) {
 		@shared.DetailCrumb("All integrations", "/modals/settings/mcp/list", "New integration", "Not saved", "")
 	}
 	@shared.WarnBanner("External MCP tool schemas and outputs are treated as untrusted data.")
-	<form id="mcpDetailForm" class="ref-card" hx-post="/actions/settings/mcp" hx-swap="none">
+	<form id="mcpDetailForm" class="ref-card" hx-post="/actions/settings/mcp" hx-swap="none" data-dirty?={ draft != nil }>
 		<div class="card-head-ref">
 			<span>Server configuration</span>
 			<span class="item-sub">* Required</span>
@@ -95,36 +140,21 @@ templ mcpDetailView(vm model.ViewModel) {
 			<div class="form-grid">
 				<label class="field">
 					<span>Integration name *</span>
-					if isEdit {
-						<input class="q-input mono-sub" type="text" name="name" value={ editing.Name } placeholder="e.g. github" required/>
-					} else {
-						<input class="q-input mono-sub" type="text" name="name" value={ presetName } placeholder="e.g. github" required/>
-					}
+					<input class="q-input mono-sub" type="text" name="name" value={ valName } placeholder="e.g. github" autocapitalize="off" autocorrect="off" spellcheck="false" required/>
 				</label>
 				<label class="field">
 					<span>Command *</span>
-					if isEdit {
-						<input class="q-input mono-sub" type="text" name="command" value={ editing.Command } placeholder="npx, uvx, or binary path" required/>
-					} else {
-						<input class="q-input mono-sub" type="text" name="command" value={ presetCmd } placeholder="npx, uvx, or binary path" required/>
-					}
+					<input class="q-input mono-sub" type="text" name="command" value={ valCmd } placeholder="npx, uvx, or binary path" autocapitalize="off" autocorrect="off" spellcheck="false" required/>
 				</label>
 				<label class="field field-wide">
 					<span>Arguments (one per line or JSON array)</span>
-					if isEdit {
-						<textarea class="q-textarea mono-sub" name="argsJSON" rows="3">{ editing.Args }</textarea>
-					} else {
-						<textarea class="q-textarea mono-sub" name="argsJSON" rows="3">{ presetArgs }</textarea>
-					}
+					<textarea class="q-textarea mono-sub" name="argsJSON" rows="3" autocapitalize="off" autocorrect="off" spellcheck="false">{ valArgs }</textarea>
+					<small class="field-help">Example: <code class="inline-code-pill">-y</code> followed by the package name on the next line.</small>
 				</label>
 				<label class="field field-wide">
 					<span>Environment variable names (pass-through only)</span>
-					if isEdit {
-						<textarea class="q-textarea mono-sub" name="envJSON" rows="2" placeholder="GITHUB_PERSONAL_ACCESS_TOKEN">{ editing.Env }</textarea>
-					} else {
-						<textarea class="q-textarea mono-sub" name="envJSON" rows="2" placeholder="GITHUB_PERSONAL_ACCESS_TOKEN">{ presetEnv }</textarea>
-					}
-					<small class="item-sub">List variable names only — never paste raw API tokens here.</small>
+					<textarea class="q-textarea mono-sub" name="envJSON" rows="2" placeholder="GITHUB_PERSONAL_ACCESS_TOKEN" autocapitalize="off" autocorrect="off" spellcheck="false">{ valEnv }</textarea>
+					<small class="field-help">List variable names only (or KEY=VAL if required) — never paste raw API tokens here.</small>
 				</label>
 			</div>
 		</div>

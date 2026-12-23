@@ -2,9 +2,12 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
+	"sync/atomic"
+	"time"
 	"unicode/utf8"
 
 	"github.com/phongsathornpt/protonman/apps/cli/internal/core/permission"
@@ -16,6 +19,124 @@ import (
 	"github.com/phongsathornpt/protonman/packages/proton-sdk/domain"
 	"github.com/phongsathornpt/protonman/packages/proton-sdk/port"
 )
+
+func (c *Coordinator) executeEntry(ctx context.Context, req Request, runtimeID string, languageModel port.LanguageModel, reasoningEffort domain.ReasoningEffort, runtimeSpec childToolRuntime, inbox *messageInbox, timeout time.Duration) (Result, error) {
+	if runtimeID != "" && runtimeID != InternalRuntimeID {
+		return c.executeExternal(ctx, req, runtimeID, reasoningEffort, inbox, timeout)
+	}
+	return c.executeWithRuntime(ctx, req, languageModel, reasoningEffort, runtimeSpec, inbox)
+}
+
+func (c *Coordinator) executeExternal(ctx context.Context, req Request, runtimeID string, reasoningEffort domain.ReasoningEffort, inbox *messageInbox, timeout time.Duration) (Result, error) {
+	if inbox != nil {
+		defer inbox.close()
+	}
+	base := Result{
+		SessionID: req.SessionID, AgentID: req.ID, Profile: req.Profile,
+		Agent: req.Agent, Description: req.Description, Provider: runtimeID,
+	}
+	if err := ctx.Err(); err != nil {
+		return base, err
+	}
+	c.agentsMu.RLock()
+	executor := c.externalExecutor
+	c.agentsMu.RUnlock()
+	if executor == nil {
+		return base, fmt.Errorf("profile %s is configured to run on external ACP runtime %q, which requires Protonman Desktop (ACP mode); in TUI/headless mode, switch it to protonman or provider/model in ~/.protonman/config.json", req.Profile, runtimeID)
+	}
+	cwd := ""
+	if c.workspace != nil {
+		cwd = c.workspace.Root()
+	}
+	var callSeq uint64
+	onProgress := func(p ExternalProgress) {
+		switch p.Kind {
+		case "thought", "text":
+			if p.Text != "" {
+				c.emit(ctx, Event{
+					Kind: EventAgentProgress, SessionID: req.SessionID, AgentID: req.ID,
+					ParentID: req.ParentID, Profile: req.Profile, ProgressKind: p.Kind, Text: p.Text,
+				})
+			}
+		case "tool_call":
+			name := strings.TrimSpace(p.ToolName)
+			if name == "" {
+				name = runtimeID + "_tool"
+			}
+			callID := fmt.Sprintf("%s-ext-%d", req.ID, atomic.AddUint64(&callSeq, 1))
+			args, _ := json.Marshal(map[string]string{"title": p.ToolTitle})
+			call, err := tool.NewCall(callID, name, args)
+			if err != nil {
+				return
+			}
+			c.emit(ctx, Event{
+				Kind: EventAgentProgress, SessionID: req.SessionID, AgentID: req.ID,
+				ParentID: req.ParentID, Profile: req.Profile, Call: &call,
+				ProgressKind: "tool_call", ToolStatus: "in_progress",
+			})
+		case "tool_result":
+			name := strings.TrimSpace(p.ToolName)
+			if name == "" {
+				name = runtimeID + "_tool"
+			}
+			seq := atomic.LoadUint64(&callSeq)
+			if seq == 0 {
+				seq = atomic.AddUint64(&callSeq, 1)
+			}
+			callID := fmt.Sprintf("%s-ext-%d", req.ID, seq)
+			args, _ := json.Marshal(map[string]string{"title": p.ToolTitle})
+			call, err := tool.NewCall(callID, name, args)
+			if err != nil {
+				return
+			}
+			status := strings.TrimSpace(p.ToolStatus)
+			if status == "" {
+				status = "completed"
+			}
+			c.emit(ctx, Event{
+				Kind: EventAgentProgress, SessionID: req.SessionID, AgentID: req.ID,
+				ParentID: req.ParentID, Profile: req.Profile, Call: &call,
+				ProgressKind: "tool_result", ToolStatus: status, ToolOutput: p.ToolOutput,
+			})
+		}
+	}
+	extRes, err := executor.Execute(ctx, ExternalRequest{
+		SessionID:       req.SessionID,
+		AgentID:         req.ID,
+		ParentID:        req.ParentID,
+		Profile:         req.Profile,
+		Agent:           req.Agent,
+		Runtime:         runtimeID,
+		Task:            req.Task,
+		Context:         req.Context,
+		Cwd:             cwd,
+		Mutating:        req.Profile.IsMutating(),
+		ReasoningEffort: reasoningEffort,
+		Timeout:         timeout,
+	}, onProgress)
+	if extRes.Model != "" {
+		base.Model = extRes.Model
+	}
+	if len(extRes.Evidence) > 0 {
+		base.Evidence = append([]EvidenceRef(nil), extRes.Evidence...)
+	}
+	if len(extRes.ChangedTargets) > 0 {
+		base.ChangedTargets = append([]string(nil), extRes.ChangedTargets...)
+	}
+	base.Rounds = 1
+	if err != nil {
+		return base, err
+	}
+	if extRes.Err != nil {
+		return base, extRes.Err
+	}
+	conclusion, findings, blockers := parseChildSemanticResult(extRes.FinalText, base.Evidence)
+	base.Conclusion = conclusion
+	base.Findings = findings
+	base.Blockers = blockers
+	base.Summary = conclusion
+	return base, nil
+}
 
 func (c *Coordinator) execute(ctx context.Context, req Request) (Result, error) {
 	c.agentsMu.RLock()

@@ -282,6 +282,10 @@ func (c *controller) refreshSessionContextFrom(source *acpclient.Client, session
 	if !ok {
 		return
 	}
+	if !isProtonmanAgent(agentID) {
+		tracker.finish(trackerKey, time.Now())
+		return
+	}
 	c.spawn(func() {
 		defer tracker.finish(trackerKey, time.Now())
 		start := time.Now()
@@ -302,6 +306,10 @@ func (c *controller) refreshSessionMemoryFrom(source *acpclient.Client, sessionI
 	sessionID = strings.TrimSpace(sessionID)
 	client, tracker, trackerKey, agentID, ok := c.beginSessionRefresh(sessionID, force, memoryRefreshKind, source, agentIDs...)
 	if !ok {
+		return
+	}
+	if !isProtonmanAgent(agentID) {
+		tracker.finish(trackerKey, time.Now())
 		return
 	}
 	c.spawn(func() {
@@ -368,10 +376,13 @@ func (c *controller) refreshSessionRuntime(sessionID string, force bool, agentID
 				if applied {
 					c.notify()
 				}
-				if provider != "" {
+				if provider != "" || !isProtonmanAgent(agentID) {
 					return
 				}
 			}
+		}
+		if !isProtonmanAgent(agentID) {
+			return
 		}
 		var result sessionRuntimeResult
 		if err := c.callInspector(client, "_protonman/session/runtime", map[string]any{"sessionId": sessionID}, &result); err != nil {
@@ -389,6 +400,10 @@ func (c *controller) refreshSessionSkillsFrom(source *acpclient.Client, sessionI
 	sessionID = strings.TrimSpace(sessionID)
 	client, tracker, trackerKey, agentID, ok := c.beginSessionRefresh(sessionID, force, skillsRefreshKind, source, agentIDs...)
 	if !ok {
+		return
+	}
+	if !isProtonmanAgent(agentID) {
+		tracker.finish(trackerKey, time.Now())
 		return
 	}
 	c.spawn(func() {

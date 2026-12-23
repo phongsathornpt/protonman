@@ -272,3 +272,97 @@ func TestSSHConnectionsRedactsErrorBeforeTruncation(t *testing.T) {
 		t.Fatalf("secret prefix leaked after truncation: %q", compacted)
 	}
 }
+
+func TestSSHConnectionsRejectsDuplicateInFlightConnectAndSaveDisconnectsOnTransportChange(t *testing.T) {
+	repo := &memorySSHRepo{}
+	client := &fakeSSHRemoteClient{}
+	connector := &blockingSSHConnector{
+		started: make(chan struct{}),
+		release: make(chan struct{}),
+		client:  client,
+	}
+	service := NewSSHConnections(repo, connector)
+	saved, err := service.SaveProfile(sshTestProfile("dup"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := service.Connect(context.Background(), saved.ID, SSHSecrets{})
+		done <- err
+	}()
+	<-connector.started
+	if _, err := service.Connect(context.Background(), saved.ID, SSHSecrets{}); err == nil || !strings.Contains(err.Error(), "already in progress") {
+		t.Fatalf("expected already-in-progress error, got %v", err)
+	}
+	close(connector.release)
+	if err := <-done; err != nil {
+		t.Fatalf("primary connect failed: %v", err)
+	}
+	// Display-only rename keeps the live client connected.
+	renamed := saved
+	renamed.Name = "Renamed"
+	if _, err := service.SaveProfile(renamed); err != nil {
+		t.Fatal(err)
+	}
+	if client.disconnected != 0 {
+		t.Fatalf("rename disconnected live client %d times", client.disconnected)
+	}
+	// Transport change disconnects stale live client.
+	retargeted := renamed
+	retargeted.Host = "other.example.com"
+	if _, err := service.SaveProfile(retargeted); err != nil {
+		t.Fatal(err)
+	}
+	if client.disconnected != 1 {
+		t.Fatalf("transport change disconnected = %d, want 1", client.disconnected)
+	}
+}
+
+func TestSSHConnectionsHandlesAsyncClientDrop(t *testing.T) {
+	repo := &memorySSHRepo{}
+	client := &droppingSSHRemoteClient{}
+	connector := &fakeSSHConnector{client: &client.fakeSSHRemoteClient}
+	// Use a dedicated connector returning the dropping notifier client.
+	service := NewSSHConnections(repo, notifierSSHConnector{client: client})
+	saved, err := service.SaveProfile(sshTestProfile("drop"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.Connect(context.Background(), saved.ID, SSHSecrets{}); err != nil {
+		t.Fatal(err)
+	}
+	_ = connector
+	if client.onDrop == nil {
+		t.Fatal("service did not register SetOnDisconnect callback")
+	}
+	client.onDrop(errors.New("keepalive timeout"))
+	snap := service.Snapshot()
+	if snap[0].Status.State != "failed" || !strings.Contains(snap[0].Status.Error, "keepalive timeout") {
+		t.Fatalf("snapshot after drop = %#v", snap[0].Status)
+	}
+	if _, err := service.OpenACPStream(context.Background(), saved.ID); err == nil {
+		t.Fatal("dropped client must not be reused")
+	}
+}
+
+type droppingSSHRemoteClient struct {
+	fakeSSHRemoteClient
+	onDrop func(error)
+}
+
+func (c *droppingSSHRemoteClient) SetOnDisconnect(fn func(error)) {
+	c.onDrop = fn
+}
+
+type notifierSSHConnector struct {
+	client *droppingSSHRemoteClient
+}
+
+func (c notifierSSHConnector) Test(context.Context, sshconnection.Profile, SSHSecrets) (sshconnection.ConnectionStatus, []sshconnection.LogEntry, error) {
+	return sshconnection.ConnectionStatus{State: sshconnection.StateConnected}, nil, nil
+}
+
+func (c notifierSSHConnector) Connect(context.Context, sshconnection.Profile, SSHSecrets, func(sshconnection.LogEntry)) (SSHRemoteClient, error) {
+	return c.client, nil
+}

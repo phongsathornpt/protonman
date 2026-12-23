@@ -102,7 +102,22 @@ func (c *controller) SaveSSHConnection(profile sshconnection.Profile) (sshconnec
 	if service == nil {
 		return sshconnection.Profile{}, errors.New("SSH connections are unavailable")
 	}
-	return service.SaveProfile(profile)
+	prev, prevErr := service.Profile(strings.TrimSpace(profile.ID))
+	saved, err := service.SaveProfile(profile)
+	if err == nil && prevErr == nil && !sshconnection.TransportEqual(prev, saved) {
+		c.closeRemoteAgent(sshAgentID(saved.ID))
+	}
+	return saved, err
+}
+
+func (c *controller) ListSSHConfigHosts() []sshconnection.ConfigHostEntry {
+	c.mu.RLock()
+	service := c.sshConnections
+	c.mu.RUnlock()
+	if service == nil {
+		return nil
+	}
+	return service.ListConfigHosts()
 }
 
 func (c *controller) DeleteSSHConnection(id string) error {

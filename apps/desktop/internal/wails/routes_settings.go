@@ -10,6 +10,7 @@ import (
 
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/controller"
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/wails/views"
+	"github.com/phongsathornpt/protonman/apps/desktop/internal/wails/views/model"
 )
 
 const asyncOpTimeout = 5 * time.Second
@@ -102,12 +103,25 @@ func registerSettingsRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSt
 	mux.HandleFunc("GET /modals/settings/{tab}", func(w http.ResponseWriter, r *http.Request) {
 		tab := normalizeSettingsTab(r.PathValue("tab"))
 		sub := r.URL.Query().Get("sub")
+		authAgent := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("agent")))
+		if tab == "profiles" {
+			tab = "agents"
+			sub = "profiles"
+		}
 		ui.mu.Lock()
 		ui.modal = "settings"
 		ui.settingsTab = tab
 		if tab == "permissions" && sub != "" {
 			ui.permSubTab = normalizePermSubTab(sub)
 		}
+		if tab == "agents" && sub != "" {
+			ui.agentsSubTab = normalizeAgentsSubTab(sub)
+		}
+		effectiveAgentsSub := normalizeAgentsSubTab(ui.agentsSubTab)
+		if tab == "auth" && authAgent != "" {
+			ui.authAgentID = authAgent
+		}
+		effectiveAuthAgent := ui.authAgentID
 		ui.clearSettingsDetailLocked()
 		ui.modalNotice = ""
 		ui.modalError = ""
@@ -116,12 +130,30 @@ func registerSettingsRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSt
 		ui.closePopoversLocked()
 		ui.mu.Unlock()
 		switch tab {
+		case "agents":
+			if effectiveAgentsSub == "profiles" {
+				ctrl.RefreshProfileSettingsAsync()
+				if len(ctrl.Snapshot().Providers) == 0 {
+					ctrl.RefreshProvidersAsync()
+				}
+			} else {
+				ctrl.RecheckAgents()
+			}
 		case "auth":
-			ctrl.RefreshAuthStatus()
+			if effectiveAuthAgent != "" && effectiveAuthAgent != controller.ProtonmanAgentID {
+				ctrl.RefreshAgentAuthStatus(effectiveAuthAgent)
+			} else {
+				ctrl.RefreshAuthStatus()
+			}
 		case "providers":
 			ctrl.RefreshProvidersAsync()
 		case "permissions":
 			ctrl.RefreshPermissionSettingsAsync()
+		case "remote":
+			hosts := buildSSHConfigHostViews(ctrl.ListSSHConfigHosts())
+			ui.mu.Lock()
+			ui.sshConfigHosts = hosts
+			ui.mu.Unlock()
 		}
 		renderComponent(w, r, http.StatusOK, views.PartialResponse(ui.buildViewModelNoTimeline(ctrl), false))
 	})
@@ -138,12 +170,19 @@ func registerSettingsRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSt
 				mode = "new"
 			}
 		}
+		var sshConfigHosts []model.SSHConfigHostView
+		if tab == "remote" {
+			sshConfigHosts = buildSSHConfigHostViews(ctrl.ListSSHConfigHosts())
+		}
 		ui.mu.Lock()
 		ui.modal = "settings"
 		ui.settingsTab = tab
 		ui.settingsDetailKind = mode
 		ui.settingsDetailID = id
 		ui.settingsPreset = preset
+		if tab == "remote" {
+			ui.sshConfigHosts = sshConfigHosts
+		}
 		ui.modalNotice = ""
 		ui.modalError = ""
 		ui.remotePicker = nil
@@ -182,7 +221,7 @@ func registerSettingsRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSt
 
 	// --- Auth ---
 	mux.HandleFunc("POST /actions/auth/refresh", func(w http.ResponseWriter, r *http.Request) {
-		ui.setModalStatus("Refreshing authentication status…", "")
+		ui.setModalStatus("", "")
 		ctrl.RefreshAuthStatus()
 		renderComponent(w, r, http.StatusOK, views.PartialResponse(ui.buildViewModelNoTimeline(ctrl), false))
 	})
@@ -191,14 +230,15 @@ func registerSettingsRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSt
 		_ = r.ParseForm()
 		methodID := strings.TrimSpace(r.FormValue("methodId"))
 		if methodID != "" {
-			ui.setModalStatus("Starting sign-in…", "")
+			ui.setModalStatus("", "")
+			ui.setAuthBusyMethod(controller.ProtonmanAgentID, methodID)
 			ctrl.Authenticate(methodID)
 		}
 		renderComponent(w, r, http.StatusOK, views.PartialResponse(ui.buildViewModelNoTimeline(ctrl), false))
 	})
 
 	mux.HandleFunc("POST /actions/auth/logout", func(w http.ResponseWriter, r *http.Request) {
-		ui.setModalStatus("Signed out.", "")
+		ui.setModalStatus("", "")
 		ctrl.Logout()
 		renderComponent(w, r, http.StatusOK, views.PartialResponse(ui.buildViewModelNoTimeline(ctrl), false))
 	})
@@ -220,11 +260,23 @@ func registerSettingsRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSt
 			DefaultModel: strings.TrimSpace(r.FormValue("defaultModel")),
 			Activate:     r.FormValue("activate") == "true",
 		}
+		provDraft := &model.ProviderDraft{
+			ProviderName: params.ProviderName,
+			ProviderType: params.ProviderType,
+			BaseURL:      params.BaseURL,
+			DefaultModel: params.DefaultModel,
+		}
 		if params.ProviderName == "" || params.BaseURL == "" {
+			ui.mu.Lock()
+			ui.formDrafts.Provider = provDraft
+			ui.mu.Unlock()
 			ui.setModalStatus("", "Provider name and base URL are required.")
 		} else {
 			err, done := waitAsyncErr(func(cb func(error)) { ctrl.SaveProvider(params, cb) })
 			if err != nil {
+				ui.mu.Lock()
+				ui.formDrafts.Provider = provDraft
+				ui.mu.Unlock()
 				ui.setModalStatus("", err.Error())
 			} else if done {
 				ui.clearSettingsDetail()
@@ -260,9 +312,19 @@ func registerSettingsRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSt
 		_ = r.ParseForm()
 		name := strings.TrimSpace(r.FormValue("name"))
 		command := strings.TrimSpace(r.FormValue("command"))
-		argsJSON := parseMCPArgsJSON(r.FormValue("argsJSON"))
-		envJSON := parseMCPEnvJSON(r.FormValue("envJSON"))
+		rawArgs := r.FormValue("argsJSON")
+		rawEnv := r.FormValue("envJSON")
+		argsJSON := parseMCPArgsJSON(rawArgs)
+		envJSON := parseMCPEnvJSON(rawEnv)
 		if name == "" || command == "" {
+			ui.mu.Lock()
+			ui.formDrafts.MCP = &model.MCPDraft{
+				Name:     name,
+				Command:  command,
+				ArgsJSON: rawArgs,
+				EnvJSON:  rawEnv,
+			}
+			ui.mu.Unlock()
 			ui.setModalStatus("", "MCP server name and command are required.")
 		} else {
 			ctrl.SaveMCPIntegration(name, command, argsJSON, envJSON)
@@ -327,5 +389,88 @@ func registerSettingsRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSt
 			ui.setModalStatus("Saving permissions…", "")
 		}
 		renderComponent(w, r, http.StatusOK, views.PartialResponse(ui.buildViewModelNoTimeline(ctrl), false))
+	})
+
+	// --- Agent Profiles (UNI / STR / AGI / INT) ---
+	mux.HandleFunc("POST /actions/settings/profiles/refresh", func(w http.ResponseWriter, r *http.Request) {
+		ui.mu.Lock()
+		ui.modal = "settings"
+		ui.settingsTab = "agents"
+		ui.agentsSubTab = "profiles"
+		ui.modalNotice = "Refreshing agent profiles…"
+		ui.modalError = ""
+		ui.mu.Unlock()
+		ctrl.RefreshProfileSettingsAsync()
+		renderComponent(w, r, http.StatusOK, views.PartialResponse(ui.buildViewModelNoTimeline(ctrl), false))
+	})
+
+	mux.HandleFunc("POST /actions/settings/profiles", func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		ui.mu.Lock()
+		ui.modal = "settings"
+		ui.settingsTab = "agents"
+		ui.agentsSubTab = "profiles"
+		ui.mu.Unlock()
+		snap := ctrl.Snapshot()
+		base := controller.EnsureProfileDefaults(snap.ProfileSettings)
+		next := controller.ProfileSettingsSnapshot{
+			SubagentsEnabled: r.FormValue("subagentsEnabled") == "true",
+			Profile:          strings.ToLower(strings.TrimSpace(r.FormValue("profile"))),
+			Runtime:          strings.ToLower(strings.TrimSpace(r.FormValue("runtime"))),
+			ReasoningEffort:  strings.ToLower(strings.TrimSpace(r.FormValue("reasoningEffort"))),
+			Subagents:        make([]controller.SubagentProfileSnapshot, 0, len(base.Subagents)),
+		}
+		if next.Profile == "" {
+			next.Profile = "universal"
+		}
+		if next.Runtime == "" {
+			next.Runtime = controller.ProtonmanAgentID
+		}
+		if next.ReasoningEffort == "" {
+			next.ReasoningEffort = "auto"
+		}
+		var validationErrs []string
+		for _, entry := range base.Subagents {
+			entry.Runtime = strings.ToLower(strings.TrimSpace(r.FormValue("runtime_" + entry.Profile)))
+			if entry.Runtime == controller.ProtonmanAgentID {
+				entry.Runtime = ""
+			}
+			entry.Provider = strings.TrimSpace(r.FormValue("provider_" + entry.Profile))
+			entry.Model = strings.TrimSpace(r.FormValue("model_" + entry.Profile))
+			entry.ReasoningEffort = strings.ToLower(strings.TrimSpace(r.FormValue("reasoning_" + entry.Profile)))
+			if entry.ReasoningEffort == "" {
+				entry.ReasoningEffort = "auto"
+			}
+			if entry.Runtime != "" {
+				entry.Provider = ""
+				entry.Model = ""
+			} else if (entry.Provider == "") != (entry.Model == "") {
+				validationErrs = append(validationErrs, entry.Profile+": set both provider and model, or leave both blank to inherit Universal")
+			}
+			next.Subagents = append(next.Subagents, entry)
+		}
+		preserveDraft := false
+		if len(validationErrs) > 0 {
+			preserveDraft = true
+			ui.setModalStatus("", "Subagent profile "+strings.Join(validationErrs, " · ")+".")
+		} else {
+			err, done := waitAsyncErr(func(cb func(error)) { ctrl.SaveProfileSettingsAsync(next, cb) })
+			if err != nil {
+				preserveDraft = true
+				ui.setModalStatus("", err.Error())
+			} else if done {
+				ui.setModalStatus("Profiles saved.", "")
+			} else {
+				ui.setModalStatus("Saving profiles…", "")
+			}
+		}
+		vm := ui.buildViewModelNoTimeline(ctrl)
+		if preserveDraft {
+			draftSnap := ctrl.Snapshot()
+			draftSnap.ProfileSettings = next
+			draftSnap.ProfileSettingsLoaded = true
+			vm.ProfileSettings = buildProfileSettingsView(draftSnap)
+		}
+		renderComponent(w, r, http.StatusOK, views.PartialResponse(vm, false))
 	})
 }

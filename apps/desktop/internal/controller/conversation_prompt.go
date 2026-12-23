@@ -148,12 +148,15 @@ func (c *controller) SendExpandedPrompt(prompt ExpandedPrompt) string {
 	c.mu.Unlock()
 	c.notify()
 
+	if isCLIAgent(agentID) {
+		mcpServers, _ = c.mcpServersForAgentSession(agentID, sessionID)
+	}
 	c.spawn(func() { c.runPrompt(client, session, prompt, mcpServers) })
 	return ""
 }
 
 func (c *controller) runPrompt(client *acpclient.Client, session desktopstate.SessionState, prompt ExpandedPrompt, mcpServers []map[string]any) {
-	defer c.lockAgentSession()()
+	defer c.lockSessionForAgent(session.AgentID)()
 	params := map[string]any{"sessionId": session.ID, "cwd": session.Workspace}
 	c.mu.RLock()
 	supportsResume := c.supportsSessionResumeForAgentLocked(session.AgentID)
@@ -232,13 +235,18 @@ func (c *controller) runPrompt(client *acpclient.Client, session desktopstate.Se
 			"sessionId": session.ID,
 			"prompt":    promptBlocks,
 		}
+		reauthenticated := false
 		err = promptACPWithReauthentication(c.context(), client, profile, authMethods, promptParams, &result, func(methodName string) {
+			reauthenticated = true
 			name := strings.TrimSpace(methodName)
 			if name == "" {
 				name = "Protonman"
 			}
 			c.setStatus("Re-authenticating · " + name)
 		})
+		if err == nil && reauthenticated {
+			c.refreshAuthStatusAfterReauth(session.AgentID, client)
+		}
 	}
 
 	c.mu.Lock()
@@ -248,6 +256,9 @@ func (c *controller) runPrompt(client *acpclient.Client, session desktopstate.Se
 	}
 	c.clearMessageStreamsLocked(session.ID)
 	if err != nil {
+		if c.markAgentAuthRequiredLocked(session.AgentID, err) {
+			c.snapshotCache = SnapshotCache{}
+		}
 		promptFailure := describePromptFailure(err)
 		desktopstate.Apply(&c.state, desktopstate.Event{Kind: desktopstate.EventPromptFailed, AgentID: session.AgentID, SessionID: session.ID})
 		c.applyTimelineEventLocked(desktopstate.Event{

@@ -45,6 +45,7 @@ type fileAgent struct {
 	Definitions          map[string]fileAgentDefinition `json:"definitions,omitempty"`
 	MaxToolCalls         *int                           `json:"max_tool_calls,omitempty"`
 	Profile              *string                        `json:"profile,omitempty"`
+	Runtime              *string                        `json:"runtime,omitempty"`
 	ReasoningEffort      *string                        `json:"reasoning_effort,omitempty"`
 	MaxLiveSubagents     *int                           `json:"max_live_subagents,omitempty"`
 	MaxRetainedSubagents *int                           `json:"max_retained_subagents,omitempty"`
@@ -56,6 +57,7 @@ type fileAgent struct {
 }
 
 type fileSubagent struct {
+	Runtime         string  `json:"runtime,omitempty"`
 	Provider        string  `json:"provider,omitempty"`
 	Model           string  `json:"model,omitempty"`
 	ReasoningEffort *string `json:"reasoning_effort,omitempty"`

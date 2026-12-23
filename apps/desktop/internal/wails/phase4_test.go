@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/controller"
+	"github.com/phongsathornpt/protonman/apps/desktop/internal/sshconnection"
 	desktopstate "github.com/phongsathornpt/protonman/apps/desktop/internal/state"
 )
 
@@ -113,6 +114,69 @@ func TestPhase4SSHAndRemoteFolderPicker(t *testing.T) {
 	postForm(h, "/actions/ssh/delete", "id=dev-1")
 	if len(ctrl.sshActions) != 5 {
 		t.Fatalf("sshActions = %#v", ctrl.sshActions)
+	}
+}
+
+func TestSSHConfigProfileUIAndValidation(t *testing.T) {
+	ctrl := newFakeController()
+	ctrl.sshConfigHosts = []sshconnection.ConfigHostEntry{
+		{Alias: "prod-bastion", HostName: "10.0.0.10", User: "deploy", Port: 2222},
+	}
+	h := newHandler(ctrl, newUIState("mocha"))
+
+	// Invalid port and authMethod must fail instead of silently defaulting to 22 / key.
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/modals/settings/remote/detail?mode=new", nil))
+	rec := postForm(h, "/actions/ssh/save", "name=bad&host=h&port=99999&user=u&authMethod=key&remoteWorkspace=/srv")
+	if !strings.Contains(rec.Body.String(), "SSH port must be between 1 and 65535") {
+		t.Fatalf("invalid port was not rejected: %.400s", rec.Body.String())
+	}
+	rec = postForm(h, "/actions/ssh/save", "name=bad&host=h&port=22&user=u&authMethod=bogus&remoteWorkspace=/srv")
+	if !strings.Contains(rec.Body.String(), "Unsupported SSH authentication method") {
+		t.Fatalf("invalid authMethod was not rejected: %.400s", rec.Body.String())
+	}
+
+	// Detail view surfaces discovered ~/.ssh/config aliases.
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/modals/settings/remote/detail?mode=new", nil))
+	if !strings.Contains(rec.Body.String(), `value="config"`) || !strings.Contains(rec.Body.String(), `data-ssh-config-pick="prod-bastion"`) {
+		t.Fatal("remote detail view missing SSH config option or discovered alias quick-pick")
+	}
+
+	// Saving an SSH config profile keeps Port=0 and sets ConfigHost.
+	rec = postForm(h, "/actions/ssh/save", "name=Prod&authMethod=config&configHost=prod-bastion&remoteWorkspace=/srv/app")
+	if len(ctrl.sshProfiles) != 1 || ctrl.sshProfiles[0].AuthMethod != sshconnection.AuthConfig || ctrl.sshProfiles[0].ConfigHost != "prod-bastion" || ctrl.sshProfiles[0].Port != 0 {
+		t.Fatalf("saved config profile = %#v", ctrl.sshProfiles)
+	}
+	if !strings.Contains(rec.Body.String(), "ssh config") {
+		t.Fatal("remote list card missing ssh config badge")
+	}
+
+	// Password-auth profile exposes ephemeral inline password connect form.
+	postForm(h, "/actions/ssh/save", "name=PW&host=pw.internal&port=22&user=ubuntu&authMethod=password&remoteWorkspace=/srv")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/modals/settings/remote", nil))
+	if !strings.Contains(rec.Body.String(), `name="password"`) {
+		t.Fatal("password-auth SSH card missing ephemeral password connect input")
+	}
+}
+
+func TestSSHHostMenuHiddenWhenDisabled(t *testing.T) {
+	ctrl := newFakeController()
+	h := newHandler(ctrl, newUIState("mocha"))
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	body := rec.Body.String()
+	for _, hidden := range []string{`id="btnHostTrigger"`, `Manage SSH`, `Open Remote SSH settings`} {
+		if strings.Contains(body, hidden) {
+			t.Fatalf("SSH host menu should be hidden, found %q", hidden)
+		}
+	}
+
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/modals/settings/general", nil))
+	if strings.Contains(rec.Body.String(), `hx-get="/modals/settings/remote"`) {
+		t.Fatal("Settings Remote tab nav item should be hidden while SSH host menu is disabled")
 	}
 }
 
@@ -294,5 +358,387 @@ func TestAuditFixesModalsEditConfirmAboutAndFolders(t *testing.T) {
 		if !strings.Contains(pbody, want) {
 			t.Fatalf("unified project settings missing %q", want)
 		}
+	}
+}
+
+func TestSettingsModalRedesignUXContracts(t *testing.T) {
+	ctrl := newFakeController()
+	ctrl.snap.CLIAgents = []controller.CLIAgentSnapshot{
+		{
+			ID:          controller.ProtonmanAgentID,
+			DisplayName: "Protonman",
+			Kind:        "builtin",
+			Transport:   "builtin",
+			Installed:   true,
+			Enabled:     true,
+			State:       "connected",
+			Status:      "Connected",
+		},
+		{
+			ID:          controller.AntigravityAgentID,
+			DisplayName: "Antigravity",
+			Kind:        "cli",
+			Transport:   "native",
+			Command:     "agy",
+			Installed:   true,
+			Enabled:     true,
+			State:       "auth_required",
+			AuthState:   "not_required",
+			Status:      "Sign in needed",
+		},
+	}
+	ctrl.snap.Providers = []desktopstate.ProviderState{
+		{ID: "openai", Name: "OpenAI", Protocol: "openai-compatible", BaseURL: "https://api.openai.com/v1", RequiresKey: true, HasKey: false, IsActive: true},
+	}
+	ctrl.snap.State.Integrations = []desktopstate.MCPIntegrationState{
+		{Name: "github", Command: "npx", Args: []string{"-y", "@modelcontextprotocol/server-github"}, Env: []string{"GITHUB_PERSONAL_ACCESS_TOKEN"}},
+	}
+	ctrl.snap.PermissionSettings.Mode = "always-approve"
+	h := newHandler(ctrl, newUIState("mocha"))
+
+	// Grouped rail navigation with icons and status/count badges.
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/modals/settings/general", nil))
+	genBody := rec.Body.String()
+	for _, want := range []string{
+		`Runtime &amp; AI`,
+		`Security`,
+		`href="#i-palette"`,
+		`href="#i-cpu"`,
+		`href="#i-key"`,
+		`href="#i-plug"`,
+		`href="#i-shield"`,
+		`nav-badge-ref warn`,
+		`swatch-split-light`,
+		`prec-chain-inline`,
+	} {
+		if !strings.Contains(genBody, want) {
+			t.Fatalf("general settings missing %q", want)
+		}
+	}
+
+	// Agents detail uses q-textarea (not 32px q-input), humanized auth state, and switch checkbox.
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/modals/settings/agents/detail?mode=edit&id=antigravity", nil))
+	agentBody := rec.Body.String()
+	for _, want := range []string{
+		`class="q-textarea mono-sub" name="args"`,
+		`class="q-textarea mono-sub" name="env"`,
+		`>not required<`,
+		`class="switch-check-input"`,
+	} {
+		if !strings.Contains(agentBody, want) {
+			t.Fatalf("agents detail missing %q", want)
+		}
+	}
+
+	// Providers list flags missing API key; detail secret toggle exposes aria-pressed.
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/modals/settings/providers", nil))
+	if !strings.Contains(rec.Body.String(), "Key missing") {
+		t.Fatal("providers list missing 'Key missing' badge when RequiresKey && !HasKey")
+	}
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/modals/settings/providers/detail?mode=edit&id=openai", nil))
+	if !strings.Contains(rec.Body.String(), `aria-pressed="false"`) || !strings.Contains(rec.Body.String(), `href="#i-eye-off"`) {
+		t.Fatal("provider secret toggle missing aria-pressed or eye-off icon")
+	}
+
+	// MCP list shows preset cards and env count chip.
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/modals/settings/mcp", nil))
+	mcpBody := rec.Body.String()
+	for _, want := range []string{`preset-card-ref`, `1 env`, `Issues, PRs &amp; repo search`} {
+		if !strings.Contains(mcpBody, want) {
+			t.Fatalf("mcp tab missing %q", want)
+		}
+	}
+
+	// Permissions safety uses switch checkboxes while preserving <label class="kv-row check-row">.
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/modals/settings/permissions?sub=safety", nil))
+	permSafetyBody := rec.Body.String()
+	for _, want := range []string{`class="switch-check-input"`, `role="tabpanel"`, `aria-controls="perm-panel-safety"`, `aria-labelledby="perm-tab-safety"`} {
+		if !strings.Contains(permSafetyBody, want) {
+			t.Fatalf("permissions safety tab missing %q", want)
+		}
+	}
+
+	// Unsupported permissions disables form controls via fieldset.
+	ctrl.snap.PermissionSettingsUnsupported = true
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/modals/settings/permissions?sub=policy", nil))
+	if !strings.Contains(rec.Body.String(), `<fieldset class="perm-fieldset" disabled>`) {
+		t.Fatal("unsupported permissions did not disable permForm controls with fieldset")
+	}
+
+	// Agents summary and badge include failed and starting agents; missing adapters split into Available to Install.
+	ctrl.snap.CLIAgents = append(ctrl.snap.CLIAgents,
+		controller.CLIAgentSnapshot{ID: "claude", DisplayName: "Claude Code", Kind: "cli", Installed: true, Enabled: true, State: "failed", Status: "Error"},
+		controller.CLIAgentSnapshot{ID: "codex", DisplayName: "Codex", Kind: "cli", Installed: true, Enabled: true, State: "starting", Status: "Starting…"},
+		controller.CLIAgentSnapshot{ID: "cursor", DisplayName: "Cursor", Kind: "cli", Installed: false, Enabled: false, State: "missing", Status: "Not installed"},
+	)
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/modals/settings/agents", nil))
+	agentsBody := rec.Body.String()
+	for _, want := range []string{`1 failed`, `1 starting`, `nav-badge-ref danger`, `Installed Runtimes`, `Available to Install`} {
+		if !strings.Contains(agentsBody, want) {
+			t.Fatalf("agents view missing %q", want)
+		}
+	}
+
+	// Auth tab links tablist buttons to tabpanel when multiple agents are enabled.
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/modals/settings/auth?agent=antigravity", nil))
+	if !strings.Contains(rec.Body.String(), `id="auth-tabpanel" role="tabpanel"`) || !strings.Contains(rec.Body.String(), `aria-controls="auth-tabpanel"`) {
+		t.Fatal("auth tab missing tabpanel/aria-controls wiring")
+	}
+
+	// New provider mode shows non-edit API key placeholder and data-secret-label.
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/modals/settings/providers/detail?mode=new", nil))
+	newProvBody := rec.Body.String()
+	if !strings.Contains(newProvBody, `placeholder="Enter API key"`) || strings.Contains(newProvBody, `Leave blank to keep existing key`) || !strings.Contains(newProvBody, `data-secret-label="API key"`) {
+		t.Fatalf("new provider detail has wrong API key placeholder/label: %.600s", newProvBody)
+	}
+
+	// Remote list hides stale latency when disconnected/failed.
+	ctrl.snap.SSHConnections = []controller.SSHConnectionSnapshot{
+		{Profile: sshconnection.Profile{ID: "h1", Name: "Box", Host: "box.internal", User: "u", AuthMethod: sshconnection.AuthKey}, State: "disconnected", LatencyMs: 42},
+	}
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/modals/settings/remote", nil))
+	if strings.Contains(rec.Body.String(), `42ms`) {
+		t.Fatal("disconnected SSH card should not display stale latency")
+	}
+
+	// CSS uses :has(input:checked) for live radio card selection and drops dead/washed rules.
+	cssRec := httptest.NewRecorder()
+	h.ServeHTTP(cssRec, httptest.NewRequest(http.MethodGet, "/assets/app.css", nil))
+	cssBody := cssRec.Body.String()
+	if !strings.Contains(cssBody, `.mode-card-ref:has(input:checked)`) {
+		t.Fatal("app.css missing .mode-card-ref:has(input:checked)")
+	}
+	for _, gone := range []string{`.preset-strip`, `filter: brightness(1.06)`, `.ag-inner-ref`} {
+		if strings.Contains(cssBody, gone) {
+			t.Fatalf("app.css should not contain %q", gone)
+		}
+	}
+
+	// JS guards focus trap against .hidden ancestors and tracks copy reset timers.
+	jsRec := httptest.NewRecorder()
+	h.ServeHTTP(jsRec, httptest.NewRequest(http.MethodGet, "/assets/app.js", nil))
+	jsBody := jsRec.Body.String()
+	for _, want := range []string{`copyResetTimers`, `el.closest(".hidden")`, `data-secret-label`} {
+		if !strings.Contains(jsBody, want) {
+			t.Fatalf("app.js missing %q", want)
+		}
+	}
+}
+
+func TestProfilesSettingsTabAndRoutes(t *testing.T) {
+	ctrl := newFakeController()
+	ctrl.snap.Providers = []desktopstate.ProviderState{
+		{ID: "openai", Name: "OpenAI", Protocol: "openai-compatible", BaseURL: "https://api.openai.com/v1", DefaultModel: "gpt-4.1", IsActive: true},
+	}
+	h := newHandler(ctrl, newUIState("mocha"))
+
+	// Verify Agents and Profiles are merged under one sidebar menu item.
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/modals/settings/agents?sub=runtimes", nil))
+	runtimesBody := rec.Body.String()
+	if strings.Contains(runtimesBody, `hx-get="/modals/settings/profiles"`) {
+		t.Fatal("sidebar must not expose a separate Profiles menu item once merged under Agents")
+	}
+	for _, want := range []string{`id="agents-tab-runtimes"`, `id="agents-tab-profiles"`, `role="tabpanel"`, `aria-controls="agents-panel-runtimes"`} {
+		if !strings.Contains(runtimesBody, want) {
+			t.Fatalf("merged Agents runtimes view missing %q", want)
+		}
+	}
+
+	// Both /modals/settings/agents?sub=profiles and legacy /modals/settings/profiles open Profiles subtab.
+	ctrl.snap.CLIAgents = []controller.CLIAgentSnapshot{
+		{ID: controller.ProtonmanAgentID, DisplayName: "Protonman", Kind: "builtin", Transport: "builtin", Installed: true, Enabled: true, State: "connected"},
+		{ID: controller.AntigravityAgentID, DisplayName: "Antigravity", Kind: "cli", Transport: "native", Command: "agy", Installed: true, Enabled: true, State: "connected"},
+	}
+	for _, path := range []string{"/modals/settings/agents?sub=profiles", "/modals/settings/profiles"} {
+		rec = httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		body := rec.Body.String()
+		for _, want := range []string{"UNI", "STR", "AGI", "INT", "Universal", "Enable subagent delegation", "Save profiles", "OpenAI (openai)", `id="agents-panel-profiles"`, "Custom overrides", "How overrides resolve", "Trusted project .protonman/config.json", "Root ACP runtime", `data-profile-runtime="agility"`, `value="antigravity"`} {
+			if !strings.Contains(body, want) {
+				t.Fatalf("%s missing %q", path, want)
+			}
+		}
+	}
+
+	// Reject half-configured provider/model pair while preserving unsaved edits and canonical metadata.
+	rec = postForm(h, "/actions/settings/profiles", "subagentsEnabled=true&profile=universal&runtime=protonman&reasoningEffort=auto&provider_strength=openai&reasoning_agility=low")
+	errBody := rec.Body.String()
+	for _, want := range []string{"set both provider and model", `value="low" selected`, `Reasoning: Low`, `>Mutating<`, `substantial implementation`} {
+		if !strings.Contains(errBody, want) {
+			t.Fatalf("validation error response missing %q", want)
+		}
+	}
+
+	// Valid save routes UNI -> protonman and AGI -> antigravity while keeping STR provider/model override.
+	rec = postForm(h, "/actions/settings/profiles", "profile=universal&runtime=protonman&reasoningEffort=high&provider_strength=openai&model_strength=gpt-4.1&reasoning_strength=medium&runtime_agility=antigravity&provider_agility=openai&model_agility=ignored&reasoning_agility=low")
+	saveBody := rec.Body.String()
+	for _, want := range []string{"Profiles saved.", `id="agents-panel-profiles"`, "Custom model", "ACP: Antigravity", "Reasoning: Low", "2 / 3", "Delegation paused"} {
+		if !strings.Contains(saveBody, want) {
+			t.Fatalf("expected %q on Agents->Profiles after save", want)
+		}
+	}
+	if ctrl.savedProfiles == nil || ctrl.savedProfiles.SubagentsEnabled || ctrl.savedProfiles.Runtime != "protonman" || ctrl.savedProfiles.ReasoningEffort != "high" {
+		t.Fatalf("savedProfiles = %#v", ctrl.savedProfiles)
+	}
+	if got := ctrl.savedProfiles.Subagents[0]; got.Profile != "strength" || !got.Mutating || got.ShortLabel != "STR" || got.Runtime != "" || got.Provider != "openai" || got.Model != "gpt-4.1" || got.ReasoningEffort != "medium" {
+		t.Fatalf("strength override = %#v", got)
+	}
+	if got := ctrl.savedProfiles.Subagents[1]; got.Profile != "agility" || got.Runtime != "antigravity" || got.Provider != "" || got.Model != "" || got.ReasoningEffort != "low" {
+		t.Fatalf("agility override = %#v", got)
+	}
+
+	// Missing provider flags card clearly; disconnected state disables form.
+	ctrl.snap.ProfileSettings.Subagents[0].Provider = "deleted-gw"
+	ctrl.snap.Connection = controller.ConnectionReconnecting
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/modals/settings/agents?sub=profiles", nil))
+	discBody := rec.Body.String()
+	for _, want := range []string{"Provider missing", "Local Protonman runtime is disconnected", `<fieldset class="perm-fieldset" disabled>`} {
+		if !strings.Contains(discBody, want) {
+			t.Fatalf("disconnected/missing-provider view missing %q", want)
+		}
+	}
+
+	// CSS prevents horizontal overflow inside profile-override-grid and JS toggles runtime fields.
+	cssRec := httptest.NewRecorder()
+	h.ServeHTTP(cssRec, httptest.NewRequest(http.MethodGet, "/assets/app.css", nil))
+	if !strings.Contains(cssRec.Body.String(), `.profile-override-grid .q-input`) {
+		t.Fatal("app.css missing .profile-override-grid .q-input min-width override")
+	}
+	jsRec := httptest.NewRecorder()
+	h.ServeHTTP(jsRec, httptest.NewRequest(http.MethodGet, "/assets/app.js", nil))
+	if !strings.Contains(jsRec.Body.String(), `data-profile-runtime`) {
+		t.Fatal("app.js missing data-profile-runtime handler")
+	}
+}
+
+func TestInputComponentColorAndFlowFixes(t *testing.T) {
+	ctrl := newFakeController()
+	ctrl.snap.State.QuestionInbox = []desktopstate.QuestionRequest{
+		{
+			RequestID: "q-input-1",
+			Questions: []desktopstate.QuestionItemState{{Question: "Pick one?", Options: []string{"A", "B"}}},
+		},
+	}
+	ctrl.snap.State.Sessions[0].Title = "Original Title"
+	h := newHandler(ctrl, newUIState("mocha"))
+
+	// Tokens expose color-scheme and WCAG 1.4.11 --outline-control across all themes.
+	tokRec := httptest.NewRecorder()
+	h.ServeHTTP(tokRec, httptest.NewRequest(http.MethodGet, "/assets/tokens.css", nil))
+	tokCSS := tokRec.Body.String()
+	for _, want := range []string{"color-scheme: dark;", "color-scheme: light;", "--outline-control: #6c7086;", "--outline-control: #7c7f93;", "--outline-control: #838ba7;", "--outline-control: #6e738d;"} {
+		if !strings.Contains(tokCSS, want) {
+			t.Fatalf("tokens.css missing %q", want)
+		}
+	}
+
+	// CSS resets select, restores input text/placeholder color, focus rings, and readonly/disabled cues.
+	cssRec := httptest.NewRecorder()
+	h.ServeHTTP(cssRec, httptest.NewRequest(http.MethodGet, "/assets/app.css", nil))
+	css := cssRec.Body.String()
+	for _, want := range []string{
+		"button, input, textarea, select { font: inherit; color: inherit; }",
+		".q-input::placeholder, .term-input::placeholder, .q-textarea::placeholder",
+		".q-input.mono-sub, .q-textarea.mono-sub { color: var(--fg); }",
+		".q-input[readonly], .q-textarea[readonly]",
+		".q-other-row:focus-within",
+		"border-color: var(--primary);\n  box-shadow: 0 0 0 1px var(--primary);",
+	} {
+		if !strings.Contains(css, want) {
+			t.Fatalf("app.css missing %q", want)
+		}
+	}
+
+	// JS guards attachment-only Enter, empty suggest Enter, SSH hidden disabled/required, secret caret, dirty Esc, and duplicate submit.
+	jsRec := httptest.NewRecorder()
+	h.ServeHTTP(jsRec, httptest.NewRequest(http.MethodGet, "/assets/app.js", nil))
+	js := jsRec.Body.String()
+	for _, want := range []string{
+		"hasAttachments",
+		"data-unsaved-esc",
+		"setFormSubmitPending",
+		"ctrl.required = isConfig",
+		"secretInp.setSelectionRange",
+		"dirtyFormsSelector",
+	} {
+		if !strings.Contains(js, want) {
+			t.Fatalf("app.js missing %q", want)
+		}
+	}
+
+	// Provider API key label does not wrap eye button; error keeps non-secret draft and never echoes secret.
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/modals/settings/providers/detail?mode=new", nil))
+	provHTML := rec.Body.String()
+	if !strings.Contains(provHTML, `<label for="providerApiKey">API key</label>`) {
+		t.Fatalf("provider detail missing explicit label for providerApiKey")
+	}
+	rec = postForm(h, "/actions/settings/provider", "providerName=my-gw&providerType=anthropic&baseURL=&apiKey=sk-secret-value&defaultModel=claude-sonnet")
+	provErr := rec.Body.String()
+	for _, want := range []string{`value="my-gw"`, `value="anthropic" selected`, `value="claude-sonnet"`, "data-dirty", "Re-enter API key"} {
+		if !strings.Contains(provErr, want) {
+			t.Fatalf("provider error response missing %q", want)
+		}
+	}
+	if strings.Contains(provErr, "sk-secret-value") {
+		t.Fatal("provider error response echoed raw secret")
+	}
+
+	// MCP error keeps draft values.
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/modals/settings/mcp/detail?mode=new", nil))
+	rec = postForm(h, "/actions/settings/mcp", "name=my-mcp&command=&argsJSON=-y%0Apkg&envJSON=API_TOKEN")
+	mcpErr := rec.Body.String()
+	for _, want := range []string{`value="my-mcp"`, "-y\npkg", "API_TOKEN", "data-dirty"} {
+		if !strings.Contains(mcpErr, want) {
+			t.Fatalf("mcp error response missing %q", want)
+		}
+	}
+
+	// SSH invalid port preserves draft and toggles disabled/required for config vs key mode.
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/modals/settings/remote/detail?mode=new", nil))
+	rec = postForm(h, "/actions/ssh/save", "name=Bastion&authMethod=config&configHost=prod-b&port=99999&user=ops&remoteWorkspace=/srv/app")
+	sshErr := rec.Body.String()
+	for _, want := range []string{`value="Bastion"`, `value="prod-b"`, `value="99999"`, `value="ops"`, `value="/srv/app"`, `name="host"`, `disabled`, `required`, "data-dirty"} {
+		if !strings.Contains(sshErr, want) {
+			t.Fatalf("ssh error response missing %q", want)
+		}
+	}
+
+	// Profiles reports all invalid subagent profiles at once instead of stopping at the first.
+	rec = postForm(h, "/actions/settings/profiles", "subagentsEnabled=true&profile=universal&runtime=protonman&reasoningEffort=auto&provider_strength=openai&model_agility=fast")
+	if body := rec.Body.String(); !strings.Contains(body, "strength: set both provider and model") || !strings.Contains(body, "agility: set both provider and model") {
+		t.Fatalf("expected both profile validation errors, got %.500s", body)
+	}
+
+	// Question Other badge is linked via <label for=...>.
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	if qRec := postForm(h, "/actions/session/select", "hostId=protonman&agentId=protonman&projectId=p1&sessionId=s1"); !strings.Contains(qRec.Body.String(), `<label class="q-num" for="q-other-q-input-1">`) {
+		t.Fatalf("question other badge not associated with input")
+	}
+
+	// Blank session rename keeps rename input open instead of silently discarding.
+	_ = postForm(h, "/actions/session/rename-start", "sessionId=s1")
+	renEmpty := postForm(h, "/actions/session/rename", "agentId=protonman&sessionId=s1&title=+++")
+	if !strings.Contains(renEmpty.Body.String(), `id="sessRenameInput"`) {
+		t.Fatal("blank rename should keep rename input open")
+	}
+	if len(ctrl.renamedSessions) != 0 {
+		t.Fatalf("blank rename should not invoke RenameSession: %#v", ctrl.renamedSessions)
 	}
 }

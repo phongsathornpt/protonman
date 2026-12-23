@@ -17,6 +17,7 @@ import (
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/runtimepolicy"
 	sshout "github.com/phongsathornpt/protonman/apps/desktop/internal/ssh"
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/sshservice"
+	"github.com/phongsathornpt/protonman/apps/desktop/internal/subagentmcp"
 	terminaladapter "github.com/phongsathornpt/protonman/apps/desktop/internal/terminal"
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/terminalservice"
 	wailsdesktop "github.com/phongsathornpt/protonman/apps/desktop/internal/wails"
@@ -25,7 +26,7 @@ import (
 	"github.com/phongsathornpt/protonman/packages/shared/userstores"
 )
 
-const desktopWailsUsage = "usage: protonman-desktop [--version] [--help]"
+const desktopWailsUsage = "usage: protonman-desktop [--subagent-mcp] [--version] [--help]"
 
 func maybeStartPProf() {
 	addr := envconfig.Value(envconfig.Pprof)
@@ -48,6 +49,12 @@ func handleDesktopCLI(args []string, stdout io.Writer) bool {
 		return false
 	}
 	switch args[0] {
+	case "--subagent-mcp":
+		if err := subagentmcp.RunStdio(context.Background(), os.Stdin, os.Stdout, os.Getenv); err != nil {
+			fmt.Fprintf(os.Stderr, "protonman-desktop --subagent-mcp: %v\n", err)
+			os.Exit(1)
+		}
+		return true
 	case "--version", "-version":
 		fmt.Fprintf(stdout, "%s Desktop %s\n", buildinfo.Name, buildinfo.Version())
 		return true

@@ -2,50 +2,189 @@ package settings
 
 import (
 	"fmt"
+	"net/url"
 
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/wails/views/model"
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/wails/views/shared"
 )
 
 templ AuthTab(vm model.ViewModel) {
+	{{ enabled := model.EnabledAgents(vm.Agents) }}
+	{{ selected := model.FindAgent(vm.Agents, vm.AuthAgentID) }}
+	if selected == nil && len(vm.Agents) > 0 {
+		{{ selected = &vm.Agents[0] }}
+	}
+	if len(enabled) > 1 {
+		<div class="subtabs-ref subtabs-inline" role="tablist" aria-label="Select agent">
+			for _, a := range enabled {
+				<button
+					id={ "auth-tab-" + a.ID }
+					class={ "subtab-ref", templ.KV("active", selected != nil && selected.ID == a.ID) }
+					type="button"
+					role="tab"
+					aria-selected={ shared.BoolStr(selected != nil && selected.ID == a.ID) }
+					aria-controls="auth-tabpanel"
+					tabindex={ func() string { if selected != nil && selected.ID == a.ID { return "0" }; return "-1" }() }
+					hx-get={ "/modals/settings/auth?agent=" + url.QueryEscape(a.ID) }
+					hx-swap="none"
+				>
+					<span class={ "dot", model.AgentDotClass(a.State) } aria-hidden="true"></span>
+					<span>{ a.DisplayName }</span>
+					if a.State == "auth_required" {
+						<span class="subtab-count-ref warn">!</span>
+					}
+				</button>
+			}
+		</div>
+	}
+	{{ agentID := "protonman" }}
+	{{ agentName := "Protonman ACP runtime" }}
+	{{ authState := vm.Auth.State }}
+	{{ authBusy := vm.Auth.Busy }}
+	{{ busyMethodID := vm.Auth.BusyMethodID }}
+	{{ authProgress := vm.Auth.Progress }}
+	{{ authError := vm.Auth.Error }}
+	{{ refreshSupported := vm.Auth.Supported }}
+	{{ logoutSupported := vm.Auth.LogoutSupported }}
+	{{ accounts := vm.Auth.Accounts }}
+	{{ methods := vm.Auth.Methods }}
+	if selected != nil && !selected.IsProtonman {
+		{{ agentID = selected.ID }}
+		{{ agentName = selected.DisplayName }}
+		{{ authState = selected.AuthState }}
+		{{ authBusy = selected.AuthBusy }}
+		{{ busyMethodID = selected.AuthBusyMethodID }}
+		{{ authProgress = selected.AuthProgress }}
+		{{ authError = selected.AuthError }}
+		{{ refreshSupported = selected.AuthStatusSupported }}
+		{{ logoutSupported = selected.LogoutSupported }}
+		{{ accounts = selected.AuthAccounts }}
+		{{ methods = selected.AuthMethods }}
+	}
+	{{ isSignedIn := authState == "signed_in" || authState == "authenticated" }}
+	if len(enabled) > 1 && selected != nil {
+		<div id="auth-tabpanel" role="tabpanel" aria-labelledby={ "auth-tab-" + selected.ID }>
+			@authTabContent(selected, agentID, agentName, authState, authBusy, busyMethodID, authProgress, authError, refreshSupported, logoutSupported, accounts, methods, isSignedIn)
+		</div>
+	} else {
+		@authTabContent(selected, agentID, agentName, authState, authBusy, busyMethodID, authProgress, authError, refreshSupported, logoutSupported, accounts, methods, isSignedIn)
+	}
+}
+
+templ authTabContent(
+	selected *model.AgentView,
+	agentID string,
+	agentName string,
+	authState string,
+	authBusy bool,
+	busyMethodID string,
+	authProgress string,
+	authError string,
+	refreshSupported bool,
+	logoutSupported bool,
+	accounts []model.AuthAccountView,
+	methods []model.AuthMethodView,
+	isSignedIn bool,
+) {
 	<div class="section-label-ref">Authentication Status</div>
-	<div class={ "ref-card", templ.KV("connected", vm.Auth.State == "signed_in" || vm.Auth.State == "authenticated") }>
+	<div class={ "ref-card", templ.KV("connected", isSignedIn), templ.KV("warn-border", authState == "unauthenticated") }>
 		<div class="card-body-ref">
-			<div class="row-top-ref">
-				<div class="item-main">
-					<div class="row-title-ref">
-						<span class={ "chip-ref", templ.KV("ok", vm.Auth.State == "signed_in" || vm.Auth.State == "authenticated") }>
-							{ model.NonEmpty(vm.Auth.State, "unknown") }
+			<div class="row-top-ref row-align-center">
+				<div class="row-id-ref">
+					if selected != nil {
+						<span class={ "brand-badge lg", model.AgentToneClass(selected.ID), templ.KV("ok", isSignedIn), templ.KV("warn", authState == "unauthenticated") }>
+							@shared.Icon(selected.Icon, "ic ic-sm")
 						</span>
-						<span>Protonman ACP runtime</span>
+					} else {
+						<span class={ "brand-badge lg accent", templ.KV("ok", isSignedIn) }>
+							@shared.Icon("i-key", "ic ic-sm")
+						</span>
+					}
+					<div class="item-main">
+						<div class="row-title-ref">
+							<span>{ agentName }</span>
+							<span class={ "chip-ref", "agent-status-chip", templ.KV("accent", authBusy), templ.KV("ok", !authBusy && isSignedIn), templ.KV("warn", !authBusy && authState == "unauthenticated") }>
+								if authBusy {
+									<span class="step-spin agent-spin" aria-hidden="true"></span>
+									if busyMethodID != "" {
+										<span>Signing in…</span>
+									} else {
+										<span>Working…</span>
+									}
+								} else {
+									if isSignedIn {
+										<span class="dot dot-ok" aria-hidden="true"></span>
+									} else if authState == "unauthenticated" {
+										<span class="dot dot-warn" aria-hidden="true"></span>
+									}
+									if selected != nil && !selected.IsProtonman && !refreshSupported && selected.State == "connected" && authState == "" {
+										managed by agent
+									} else {
+										{ model.HumanizeState(authState, "unknown") }
+									}
+								}
+							</span>
+						</div>
+						<p class="item-sub auth-hero-desc">Credentials stay managed inside the connected ACP agent runtime and are never exposed to desktop views.</p>
 					</div>
-					<p class="ref-desc">Credentials stay managed by the connected ACP agent runtime and are never exposed to desktop views.</p>
 				</div>
 				<div class="perm-actions">
-					<button class="btn-ref" type="button" hx-post="/actions/auth/refresh" hx-swap="none">Refresh</button>
-					if vm.Auth.LogoutSupported {
-						<button class="btn-ref danger" type="button" hx-post="/actions/auth/logout" hx-swap="none">Sign out</button>
+					if selected != nil && !selected.IsProtonman && selected.State == "idle" {
+						<button class="btn-ref primary" type="button" hx-post="/actions/agents/connect" hx-vals={ fmt.Sprintf(`{"agentId":%q}`, selected.ID) } hx-swap="none">Connect</button>
+					} else {
+						if refreshSupported {
+							if agentID == "protonman" {
+								<button class="btn-ref" type="button" hx-post="/actions/auth/refresh" hx-swap="none">
+									@shared.Icon("i-refresh", "ic ic-xs")
+									<span>Refresh</span>
+								</button>
+							} else {
+								<button class="btn-ref" type="button" hx-post="/actions/agents/auth-refresh" hx-vals={ fmt.Sprintf(`{"agentId":%q}`, agentID) } hx-swap="none">
+									@shared.Icon("i-refresh", "ic ic-xs")
+									<span>Refresh</span>
+								</button>
+							}
+						}
+						if logoutSupported {
+							if agentID == "protonman" {
+								<button class="btn-ref danger" type="button" hx-post="/actions/auth/logout" hx-swap="none">Sign out</button>
+							} else {
+								<button class="btn-ref danger" type="button" hx-post="/actions/agents/logout" hx-vals={ fmt.Sprintf(`{"agentId":%q}`, agentID) } hx-swap="none">Sign out</button>
+							}
+						}
 					}
 				</div>
 			</div>
-			if vm.Auth.Busy && vm.Auth.Progress != "" {
-				<div class="sb-notice">{ vm.Auth.Progress }</div>
+			if authBusy && authProgress != "" {
+				<div class="sb-notice modal-status-banner auth-inline-banner auth-progress-banner" role="status" aria-live="polite">
+					<span class="step-spin agent-spin" aria-hidden="true"></span>
+					<span>{ authProgress }</span>
+				</div>
 			}
-			if vm.Auth.Error != "" {
-				<div class="sb-notice err" role="alert">{ vm.Auth.Error }</div>
+			if authError != "" {
+				<div class="sb-notice err modal-status-banner auth-inline-banner" role="alert">
+					@shared.Icon("i-alert-circle", "ic ic-xs")
+					<span>{ authError }</span>
+				</div>
 			}
 		</div>
 	</div>
-	if len(vm.Auth.Accounts) > 0 {
-		<div class="section-label-ref section-gap">Accounts</div>
+	if len(accounts) > 0 {
+		<div class="settings-section-head section-gap">
+			<div class="section-label-ref">Accounts</div>
+			<span class="chip-ref subtle tabular-num">{ fmt.Sprintf("%d", len(accounts)) }</span>
+		</div>
 		<div class="ref-card">
-			for _, acc := range vm.Auth.Accounts {
+			for _, acc := range accounts {
 				<div class="kv-row">
-					<div>
-						<strong>{ acc.Label }</strong>
-						if acc.Email != "" || acc.Organization != "" {
-							<small>{ acc.Email + " " + acc.Organization }</small>
-						}
+					<div class="kv-leading-group">
+						<span class="kv-icon-tile" aria-hidden="true">@shared.Icon("i-user", "ic ic-xs")</span>
+						<div>
+							<strong>{ acc.Label }</strong>
+							if acc.Email != "" || acc.Organization != "" {
+								<small>{ acc.Email + " " + acc.Organization }</small>
+							}
+						</div>
 					</div>
 					if acc.Active {
 						<span class="chip-ref ok">@shared.Icon("i-check", "ic ic-xs") Active</span>
@@ -55,29 +194,81 @@ templ AuthTab(vm model.ViewModel) {
 		</div>
 	}
 	<div class="section-label-ref section-gap">Sign-in Methods</div>
-	if len(vm.Auth.Methods) == 0 {
-		<p class="ref-desc">No authentication methods advertised by the active agent.</p>
+	if selected != nil && !selected.IsProtonman && selected.State == "idle" {
+		@shared.EmptyCard(
+			"i-plug",
+			fmt.Sprintf("Connect %s first", selected.DisplayName),
+			"Start the agent runtime to load its advertised authentication methods.",
+			"",
+			"",
+		)
+	} else if len(methods) == 0 {
+		@shared.EmptyCard(
+			"i-key",
+			"No sign-in methods advertised",
+			"The active agent does not expose interactive authentication methods or manages credentials externally.",
+			"",
+			"",
+		)
 	} else {
 		<div class="row-list-ref">
-			for _, m := range vm.Auth.Methods {
-				<article class="row-card-ref">
-					<div class="row-top-ref">
-						<div class="item-main">
-							<div class="row-title-ref">{ m.Name }</div>
-							if m.Description != "" {
-								<div class="item-sub">{ m.Description }</div>
-							}
+			for _, m := range methods {
+				<article class="row-card-ref method-card-ref">
+					<div class="row-top-ref row-align-center">
+						<div class="row-id-ref">
+							<span class="kv-icon-tile lg" aria-hidden="true">@shared.Icon("i-key", "ic ic-sm")</span>
+							<div class="item-main">
+								<div class="row-title-ref">
+									<span>{ m.Name }</span>
+									if selected != nil && selected.PreferredAuthMethod == m.ID {
+										<span class="chip-ref ok">Preferred</span>
+									}
+								</div>
+								if m.Description != "" {
+									<div class="item-sub">{ m.Description }</div>
+								}
+							</div>
 						</div>
-						<button
-							class="btn-ref primary"
-							type="button"
-							disabled?={ vm.Auth.Busy }
-							hx-post="/actions/auth/login"
-							hx-vals={ fmt.Sprintf(`{"methodId":%q}`, m.ID) }
-							hx-swap="none"
-						>
-							Sign in
-						</button>
+						{{ isMethodBusy := authBusy && busyMethodID == m.ID }}
+						if agentID == "protonman" {
+							<button
+								class="btn-ref primary btn-auth-method"
+								type="button"
+								disabled?={ authBusy }
+								if isMethodBusy {
+									aria-busy="true"
+								}
+								hx-post="/actions/auth/login"
+								hx-vals={ fmt.Sprintf(`{"methodId":%q}`, m.ID) }
+								hx-swap="none"
+							>
+								if isMethodBusy {
+									<span class="step-spin agent-spin" aria-hidden="true"></span>
+									<span>Signing in…</span>
+								} else {
+									<span>Sign in</span>
+								}
+							</button>
+						} else {
+							<button
+								class="btn-ref primary btn-auth-method"
+								type="button"
+								disabled?={ authBusy }
+								if isMethodBusy {
+									aria-busy="true"
+								}
+								hx-post="/actions/agents/auth"
+								hx-vals={ fmt.Sprintf(`{"agentId":%q,"methodId":%q,"remember":"true"}`, agentID, m.ID) }
+								hx-swap="none"
+							>
+								if isMethodBusy {
+									<span class="step-spin agent-spin" aria-hidden="true"></span>
+									<span>Signing in…</span>
+								} else {
+									<span>Sign in</span>
+								}
+							</button>
+						}
 					</div>
 				</article>
 			}

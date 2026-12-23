@@ -129,6 +129,7 @@ func run(ctx context.Context, args []string) error {
 			acp.WithSessionConfigModelOptions(acpSessionModelOptionsProvider(runtimeState)),
 			acp.WithProvidersControl(acpProvidersControl(runtimeState)),
 			acp.WithPermissionsControl(acpPermissionsControl(runtimeState)),
+			acp.WithProfilesControl(acpProfilesControl(runtimeState)),
 			acp.WithProjectSettings(userstores.NewProjectSettings(configadapter.NewUserDesktopProjectSettingsStore(""))),
 			acp.WithSessionRegistryAccessFactory(func(sessionID, cwd string, folders []acp.AuthorizedFolder) (tool.Registry, error) {
 				return runtimeState.registryForACPSessionFolders(sessionID, cwd, folders)
@@ -138,6 +139,9 @@ func run(ctx context.Context, args []string) error {
 		)
 		if serverErr != nil {
 			return fmt.Errorf("create ACP server: %w", serverErr)
+		}
+		if runtimeState.coordinator != nil {
+			runtimeState.coordinator.SetExternalExecutor(server.SubagentExternalExecutor())
 		}
 		return server.Serve(ctx, os.Stdin, os.Stdout)
 	}

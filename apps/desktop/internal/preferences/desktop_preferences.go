@@ -85,8 +85,22 @@ func NormalizeDesktopRightBarState(state DesktopRightBarState) DesktopRightBarSt
 	return state
 }
 
+// ACPAgentConfig persists user configuration for built-in and custom CLI ACP
+// agents (without storing credentials).
+type ACPAgentConfig struct {
+	ID                  string   `json:"id"`
+	DisplayName         string   `json:"displayName,omitempty"`
+	Command             string   `json:"command,omitempty"`
+	Args                []string `json:"args,omitempty"`
+	Env                 []string `json:"env,omitempty"`
+	Enabled             bool     `json:"enabled"`
+	AutoStart           bool     `json:"autoStart,omitempty"`
+	PreferredAuthMethod string   `json:"preferredAuthMethod,omitempty"`
+	Custom              bool     `json:"custom,omitempty"`
+}
+
 // DesktopPreferencesState holds desktop UI preferences such as pinned sessions,
-// custom session titles, and active sidebar filter mode.
+// custom session titles, active sidebar filter mode, and CLI ACP agent configs.
 type DesktopPreferencesState struct {
 	PinnedSessions       []string                        `json:"pinnedSessions,omitempty"`
 	CustomTitles         map[string]string               `json:"customTitles,omitempty"`
@@ -94,6 +108,7 @@ type DesktopPreferencesState struct {
 	Theme                string                          `json:"theme,omitempty"`
 	AgentDefaultModels   map[string]string               `json:"agentDefaultModels,omitempty"`
 	AgentAvailableModels map[string][]string             `json:"agentAvailableModels,omitempty"`
+	ACPAgents            []ACPAgentConfig                `json:"acpAgents,omitempty"`
 	RightBar             map[string]DesktopRightBarState `json:"rightBar,omitempty"`
 }
 
@@ -396,6 +411,44 @@ func (p *DesktopPreferences) SetAgentAvailableModels(ctx context.Context, agentI
 	return p.save(ctx)
 }
 
+// SetACPAgents replaces the persisted CLI ACP agent configs and saves them.
+func (p *DesktopPreferences) SetACPAgents(ctx context.Context, agents []ACPAgentConfig) error {
+	if p == nil {
+		return nil
+	}
+	const maxACPAgents = 32
+	out := make([]ACPAgentConfig, 0, min(len(agents), maxACPAgents))
+	seen := make(map[string]struct{}, len(agents))
+	for _, raw := range agents {
+		id := strings.ToLower(strings.TrimSpace(raw.ID))
+		if id == "" || len(id) > maxPersistedIDBytes {
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		out = append(out, ACPAgentConfig{
+			ID:                  id,
+			DisplayName:         strings.TrimSpace(raw.DisplayName),
+			Command:             strings.TrimSpace(raw.Command),
+			Args:                slices.Clone(raw.Args),
+			Env:                 slices.Clone(raw.Env),
+			Enabled:             raw.Enabled,
+			AutoStart:           raw.AutoStart,
+			PreferredAuthMethod: strings.TrimSpace(raw.PreferredAuthMethod),
+			Custom:              raw.Custom,
+		})
+		if len(out) >= maxACPAgents {
+			break
+		}
+	}
+	p.mu.Lock()
+	p.state.ACPAgents = out
+	p.mu.Unlock()
+	return p.save(ctx)
+}
+
 func (p *DesktopPreferences) cloneStateLocked() DesktopPreferencesState {
 	cloned := DesktopPreferencesState{
 		PinnedSessions:       append([]string(nil), p.state.PinnedSessions...),
@@ -404,7 +457,21 @@ func (p *DesktopPreferences) cloneStateLocked() DesktopPreferencesState {
 		Theme:                p.state.Theme,
 		AgentDefaultModels:   make(map[string]string, len(p.state.AgentDefaultModels)),
 		AgentAvailableModels: make(map[string][]string, len(p.state.AgentAvailableModels)),
+		ACPAgents:            make([]ACPAgentConfig, 0, len(p.state.ACPAgents)),
 		RightBar:             make(map[string]DesktopRightBarState, len(p.state.RightBar)),
+	}
+	for _, a := range p.state.ACPAgents {
+		cloned.ACPAgents = append(cloned.ACPAgents, ACPAgentConfig{
+			ID:                  a.ID,
+			DisplayName:         a.DisplayName,
+			Command:             a.Command,
+			Args:                slices.Clone(a.Args),
+			Env:                 slices.Clone(a.Env),
+			Enabled:             a.Enabled,
+			AutoStart:           a.AutoStart,
+			PreferredAuthMethod: a.PreferredAuthMethod,
+			Custom:              a.Custom,
+		})
 	}
 	for k, v := range p.state.CustomTitles {
 		cloned.CustomTitles[k] = v

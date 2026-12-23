@@ -19,10 +19,14 @@
   var lastTermResizeKey = "";
   var lastTermMetrics = null;
   var copyLiveTimer = null;
+  var copyResetTimers = new WeakMap();
   var activeDragCleanup = null;
   var lastNativeRectKey = "";
   var nativeRectRAF = 0;
   var openToolIDs = new Set();
+  var dirtyFormsSelector = "#providerDetailForm, #mcpDetailForm, #agentDetailForm, #remoteDetailForm, #projectForm, #profilesForm";
+  var escapeDiscardTimer = null;
+  var escapeDiscardArmed = false;
   var suggestTimer = null;
   var suggestAbort = null;
   var suggestStart = -1;
@@ -397,7 +401,9 @@
             return;
           }
           if (e.key === "Enter") {
+            e.preventDefault();
             closeSuggest();
+            return;
           }
         }
       }
@@ -407,7 +413,8 @@
       if (e.isComposing || e.keyCode === 229) return;
       e.preventDefault();
       var form = document.getElementById("composerForm");
-      if (form && e.target.value.trim() !== "") {
+      var hasAttachments = !!document.querySelector("#composer-attachments .draft-chip");
+      if (form && (e.target.value.trim() !== "" || hasAttachments)) {
         if (typeof form.requestSubmit === "function") {
           form.requestSubmit();
         } else {
@@ -435,6 +442,24 @@
       }
       return;
     }
+    // Arrow-key navigation inside tablists (Auth agent switcher, Permissions subtabs).
+    var activeTab = document.activeElement && document.activeElement.closest ? document.activeElement.closest("[role='tab']") : null;
+    if (activeTab && (e.key === "ArrowRight" || e.key === "ArrowLeft" || e.key === "Home" || e.key === "End")) {
+      var tablist = activeTab.closest("[role='tablist']");
+      if (tablist) {
+        var tabs = Array.prototype.slice.call(tablist.querySelectorAll("[role='tab']:not([disabled])"));
+        if (tabs.length > 1) {
+          e.preventDefault();
+          var tIdx = tabs.indexOf(activeTab);
+          var nIdx = 0;
+          if (e.key === "ArrowRight") nIdx = (tIdx + 1) % tabs.length;
+          else if (e.key === "ArrowLeft") nIdx = (tIdx - 1 + tabs.length) % tabs.length;
+          else if (e.key === "End") nIdx = tabs.length - 1;
+          tabs[nIdx].focus();
+          return;
+        }
+      }
+    }
     // Keep keyboard Tab trapped inside an open modal dialog.
     if (e.key === "Tab") {
       var modalCard = document.querySelector(".modal-scrim .modal-card");
@@ -442,7 +467,9 @@
         var focusables = Array.prototype.slice.call(modalCard.querySelectorAll(
           "a[href], button:not([disabled]), input:not([disabled]):not([type='hidden']), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])"
         )).filter(function (el) {
-          return el.offsetParent !== null || el.classList.contains("sr-only");
+          if (el.closest(".hidden") || el.closest("[hidden]")) return false;
+          if (el.offsetParent !== null) return true;
+          return el.classList.contains("sr-only") && el.parentElement && el.parentElement.offsetParent !== null;
         });
         if (focusables.length > 0) {
           var first = focusables[0];
@@ -486,14 +513,41 @@
       var imgEl = document.getElementById("lightboxImage");
       if (imgEl) imgEl.removeAttribute("src");
       var detailBack = document.getElementById("btnDetailBack");
-      if (detailBack) {
-        detailBack.click();
-        return;
-      }
       var modalBackdrop = document.getElementById("modalBackdrop");
-      if (modalBackdrop) {
-        modalBackdrop.click();
-        return;
+      if (detailBack || modalBackdrop) {
+        var dirtyForm = document.querySelector(".modal-scrim form[data-dirty]:not([data-dirty='false'])");
+        if (dirtyForm && !escapeDiscardArmed) {
+          escapeDiscardArmed = true;
+          var paneScroll = dirtyForm.closest(".pane-scroll-ref") || dirtyForm.parentElement;
+          if (paneScroll && !paneScroll.querySelector("[data-unsaved-esc='true']")) {
+            var warn = document.createElement("div");
+            warn.className = "sb-notice modal-status-banner";
+            warn.setAttribute("data-unsaved-esc", "true");
+            warn.setAttribute("role", "status");
+            warn.textContent = "Unsaved changes — press Esc again to discard.";
+            paneScroll.insertBefore(warn, paneScroll.firstChild);
+          }
+          if (escapeDiscardTimer) clearTimeout(escapeDiscardTimer);
+          escapeDiscardTimer = setTimeout(function () {
+            escapeDiscardArmed = false;
+            escapeDiscardTimer = null;
+            document.querySelectorAll("[data-unsaved-esc='true']").forEach(function (el) { el.remove(); });
+          }, 4000);
+          return;
+        }
+        escapeDiscardArmed = false;
+        if (escapeDiscardTimer) {
+          clearTimeout(escapeDiscardTimer);
+          escapeDiscardTimer = null;
+        }
+        if (detailBack) {
+          detailBack.click();
+          return;
+        }
+        if (modalBackdrop) {
+          modalBackdrop.click();
+          return;
+        }
       }
       var backdrop = document.getElementById("popoverBackdrop");
       if (backdrop) {
@@ -702,6 +756,10 @@
   });
 
   document.addEventListener("input", function (e) {
+    if (e.target && e.target.closest) {
+      var trackedForm = e.target.closest(dirtyFormsSelector);
+      if (trackedForm) trackedForm.dataset.dirty = "true";
+    }
     if (e.target && e.target.classList && e.target.classList.contains("q-other-input")) {
       var qForm = e.target.closest("form");
       var qSubmit = qForm && qForm.querySelector(".q-submit-pill");
@@ -789,6 +847,63 @@
 
   window.addEventListener("resize", updateTimelineFade);
 
+  document.addEventListener("change", function (e) {
+    if (e.target && e.target.closest) {
+      var trackedChangeForm = e.target.closest(dirtyFormsSelector);
+      if (trackedChangeForm) trackedChangeForm.dataset.dirty = "true";
+    }
+    var profileRuntimeSel = e.target && e.target.closest ? e.target.closest("[data-profile-runtime]") : null;
+    if (profileRuntimeSel) {
+      var profileID = profileRuntimeSel.getAttribute("data-profile-runtime") || "";
+      var card = profileRuntimeSel.closest("[data-profile-card]");
+      if (card && profileID) {
+        var rt = (profileRuntimeSel.value || "protonman").toLowerCase();
+        var isExternal = rt !== "" && rt !== "protonman";
+        card.querySelectorAll("[data-profile-llm-field='" + profileID + "']").forEach(function (field) {
+          field.hidden = isExternal;
+          field.querySelectorAll("input, select").forEach(function (ctrl) {
+            ctrl.disabled = isExternal;
+          });
+        });
+        card.querySelectorAll("[data-profile-ext-note='" + profileID + "']").forEach(function (note) {
+          note.hidden = !isExternal;
+        });
+      }
+      return;
+    }
+    var sel = e.target && e.target.closest ? e.target.closest("[data-ssh-auth-select]") : null;
+    if (!sel) return;
+    var form = sel.closest("#remoteDetailForm");
+    if (!form) return;
+    var mode = sel.value || "key";
+    var isConfig = mode === "config";
+    form.setAttribute("data-ssh-mode", mode);
+    form.querySelectorAll("[data-ssh-field='config']").forEach(function (el) {
+      el.hidden = !isConfig;
+      el.querySelectorAll("input, select").forEach(function (ctrl) {
+        ctrl.disabled = !isConfig;
+        if (ctrl.name === "configHost") ctrl.required = isConfig;
+      });
+    });
+    form.querySelectorAll("[data-ssh-field='manual']").forEach(function (el) {
+      el.hidden = isConfig;
+      el.querySelectorAll("input, select").forEach(function (ctrl) {
+        ctrl.disabled = isConfig;
+        if (ctrl.name === "host") ctrl.required = !isConfig;
+      });
+    });
+    form.querySelectorAll("[data-ssh-field='key']").forEach(function (el) {
+      var hideKey = mode !== "key";
+      el.hidden = hideKey;
+      el.querySelectorAll("input, select").forEach(function (ctrl) {
+        ctrl.disabled = hideKey;
+      });
+    });
+    var portInp = form.querySelector("input[name='port']");
+    if (portInp) {
+      portInp.placeholder = isConfig ? "From ssh config" : "22";
+    }
+  });
   document.addEventListener("click", function (e) {
     var suggestOpt = e.target && e.target.closest ? e.target.closest("[data-suggest-insert]") : null;
     if (suggestOpt) {
@@ -880,8 +995,34 @@
       var targetId = eyeBtn.getAttribute("data-toggle-secret");
       var secretInp = targetId && document.getElementById(targetId);
       if (secretInp) {
-        secretInp.type = secretInp.type === "password" ? "text" : "password";
-        eyeBtn.setAttribute("aria-label", secretInp.type === "password" ? "Show API key" : "Hide API key");
+        var nextShow = secretInp.type === "password";
+        var secretLabel = eyeBtn.getAttribute("data-secret-label") || "secret";
+        var selStart = null;
+        var selEnd = null;
+        try {
+          selStart = secretInp.selectionStart;
+          selEnd = secretInp.selectionEnd;
+        } catch (_) {}
+        secretInp.type = nextShow ? "text" : "password";
+        eyeBtn.setAttribute("aria-pressed", nextShow ? "true" : "false");
+        eyeBtn.setAttribute("aria-label", (nextShow ? "Hide " : "Show ") + secretLabel);
+        secretInp.focus();
+        if (selStart !== null && selEnd !== null && typeof secretInp.setSelectionRange === "function") {
+          try { secretInp.setSelectionRange(selStart, selEnd); } catch (_) {}
+        }
+      }
+      return;
+    }
+    // Quick-pick an SSH config alias from ~/.ssh/config into the remote detail form.
+    var sshPickBtn = e.target && e.target.closest ? e.target.closest("[data-ssh-config-pick]") : null;
+    if (sshPickBtn) {
+      var alias = sshPickBtn.getAttribute("data-ssh-config-pick") || "";
+      var sshForm = sshPickBtn.closest("#remoteDetailForm");
+      if (sshForm && alias) {
+        var aliasInp = sshForm.querySelector("input[name='configHost']");
+        var nameInp = sshForm.querySelector("input[name='name']");
+        if (aliasInp) aliasInp.value = alias;
+        if (nameInp && !nameInp.value.trim()) nameInp.value = alias;
       }
       return;
     }
@@ -931,18 +1072,23 @@
     if (copyAttrBtn && navigator.clipboard) {
       var text = copyAttrBtn.getAttribute("data-copy-text") || "";
       navigator.clipboard.writeText(text).then(function () {
-        if (copyAttrBtn.textContent.trim() !== "") {
-          var prev = copyAttrBtn.textContent;
-          copyAttrBtn.textContent = "Copied";
-          copyAttrBtn.classList.add("copied");
-          setTimeout(function () {
-            copyAttrBtn.textContent = prev;
-            copyAttrBtn.classList.remove("copied");
-          }, 1200);
-        } else {
-          copyAttrBtn.classList.add("copied");
-          setTimeout(function () { copyAttrBtn.classList.remove("copied"); }, 1200);
+        var prevTimer = copyResetTimers.get(copyAttrBtn);
+        if (prevTimer) clearTimeout(prevTimer);
+        var labelEl = copyAttrBtn.classList.contains("copy-btn-ref") ? copyAttrBtn.querySelector("span") : copyAttrBtn;
+        var hasText = labelEl && labelEl.textContent.trim() !== "";
+        if (hasText && !copyAttrBtn.dataset.copyOrigLabel) {
+          copyAttrBtn.dataset.copyOrigLabel = labelEl.textContent;
         }
+        if (hasText) labelEl.textContent = "Copied";
+        copyAttrBtn.classList.add("copied");
+        var resetTimer = setTimeout(function () {
+          copyResetTimers.delete(copyAttrBtn);
+          if (hasText && copyAttrBtn.dataset.copyOrigLabel) {
+            labelEl.textContent = copyAttrBtn.dataset.copyOrigLabel;
+          }
+          copyAttrBtn.classList.remove("copied");
+        }, 1200);
+        copyResetTimers.set(copyAttrBtn, resetTimer);
         announceCopy("Copied to clipboard");
       }).catch(function () {});
       return;
@@ -953,23 +1099,47 @@
     var code = card && card.querySelector("code");
     if (!code || !navigator.clipboard) return;
     navigator.clipboard.writeText(code.textContent || "").then(function () {
-      var prev = btn.textContent;
+      var prevTimer = copyResetTimers.get(btn);
+      if (prevTimer) clearTimeout(prevTimer);
+      if (!btn.dataset.copyOrigLabel) btn.dataset.copyOrigLabel = btn.textContent;
       btn.textContent = "Copied";
       btn.classList.add("copied");
       announceCopy("Code copied");
-      setTimeout(function () {
-        btn.textContent = prev;
+      var resetTimer = setTimeout(function () {
+        copyResetTimers.delete(btn);
+        btn.textContent = btn.dataset.copyOrigLabel;
         btn.classList.remove("copied");
       }, 1200);
+      copyResetTimers.set(btn, resetTimer);
     }).catch(function () {});
   });
+
+  function setFormSubmitPending(src, pending) {
+    if (!src || !src.id || !src.matches || !src.matches(dirtyFormsSelector + ", #permForm")) return;
+    document.querySelectorAll("button[type='submit'][form='" + src.id + "']").forEach(function (btn) {
+      if (pending) {
+        if (btn.disabled) return;
+        btn.dataset.pendingLock = "true";
+        btn.disabled = true;
+        btn.setAttribute("aria-busy", "true");
+      } else if (btn.dataset.pendingLock === "true") {
+        delete btn.dataset.pendingLock;
+        btn.disabled = false;
+        btn.removeAttribute("aria-busy");
+      }
+    });
+  }
 
   document.addEventListener("htmx:after:request", function (e) {
     var src = e.detail && e.detail.elt ? e.detail.elt : e.target;
     if (!src) return;
+    setFormSubmitPending(src, false);
     var resp = e.detail && e.detail.ctx ? e.detail.ctx.response : null;
     var status = resp ? resp.status : 200;
     if (status >= 400) return;
+    if (src.dataset && src.dataset.dirty === "true") {
+      delete src.dataset.dirty;
+    }
     var headers = resp && resp.headers ? resp.headers : (resp && resp.raw ? resp.raw.headers : null);
     var keepDraft = headers && typeof headers.get === "function" && headers.get("X-Proton-Keep-Draft") === "1";
     if (src.id === "composerForm") {
@@ -985,6 +1155,7 @@
 
   document.addEventListener("htmx:before:request", function (e) {
     var src = e.detail && e.detail.elt ? e.detail.elt : e.target;
+    setFormSubmitPending(src, true);
     if (src && src.id === "btnLoadEarlier") {
       var tl = document.getElementById("timeline");
       if (tl) {
@@ -995,6 +1166,7 @@
 
   function clearLoadEarlierOnFailure(e) {
     var src = e.detail && e.detail.elt ? e.detail.elt : e.target;
+    setFormSubmitPending(src, false);
     if (src && src.id === "btnLoadEarlier") {
       loadEarlierState = null;
     }
@@ -1181,6 +1353,7 @@
     var modalNowOpen = !!document.querySelector(".modal-scrim");
     if (modalNowOpen && !modalWasOpen) {
       modalWasOpen = true;
+      escapeDiscardArmed = false;
       var activeEl = document.activeElement;
       if (activeEl && !activeEl.closest(".modal-scrim")) {
         lastModalTrigger = activeEl;
@@ -1189,6 +1362,11 @@
       if (closeBtn) closeBtn.focus();
     } else if (!modalNowOpen && modalWasOpen) {
       modalWasOpen = false;
+      escapeDiscardArmed = false;
+      if (escapeDiscardTimer) {
+        clearTimeout(escapeDiscardTimer);
+        escapeDiscardTimer = null;
+      }
       if (lastModalTrigger && document.contains(lastModalTrigger)) {
         lastModalTrigger.focus();
       }

@@ -187,6 +187,9 @@ func (c *controller) profileForAgentLocked(agentID string) ACPAgentProfile {
 	if agentID == "" || agentID == ProtonmanAgentID {
 		return CloneACPAgentProfile(c.profile)
 	}
+	if rt := c.cliAgents[agentID]; rt != nil {
+		return CloneACPAgentProfile(rt.profile)
+	}
 	return ACPAgentProfile{ID: agentID, DisplayName: agentID}
 }
 

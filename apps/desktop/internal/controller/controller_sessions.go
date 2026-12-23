@@ -503,9 +503,19 @@ func (c *controller) NewSession() {
 	if hasProject {
 		if remoteID, remote := projectIsRemote(project); remote {
 			targetAgentID = remoteID
+		} else if c.selectedAgentID != "" {
+			targetAgentID = c.selectedAgentID
 		}
 	} else if isSSHAgent(c.state.ActiveAgentID) {
 		targetAgentID = strings.TrimSpace(c.state.ActiveAgentID)
+	} else if c.selectedAgentID != "" {
+		targetAgentID = c.selectedAgentID
+	}
+	if targetAgentID == ProtonmanAgentID && c.profileSettings.Runtime != "" && c.profileSettings.Runtime != ProtonmanAgentID {
+		rtID := normalizeAgentID(c.profileSettings.Runtime)
+		if rt := c.cliAgents[rtID]; rt != nil && rt.profile.Enabled && rt.state == "connected" && c.clientForAgentLocked(rtID) != nil {
+			targetAgentID = rtID
+		}
 	}
 	client := c.clientForAgentLocked(targetAgentID)
 	connected := c.agentConnectedLocked(targetAgentID, client)
@@ -546,7 +556,15 @@ func (c *controller) NewSession() {
 	c.mu.Unlock()
 	c.notify()
 	params := c.mcpNewSessionParams(workspace, sessionDirectories)
-	if len(folderMeta) > 0 {
+	bridgeToken := ""
+	if isCLIAgent(targetAgentID) {
+		var servers []map[string]any
+		servers, bridgeToken = c.mcpServersForAgentSession(targetAgentID, "")
+		if len(servers) > 0 {
+			params["mcpServers"] = servers
+		}
+	}
+	if isProtonmanAgent(targetAgentID) && len(folderMeta) > 0 {
 		params["_meta"] = map[string]any{
 			"protonman": map[string]any{"folders": folderMeta},
 		}
@@ -561,7 +579,7 @@ func (c *controller) NewSession() {
 			c.notify()
 		}()
 
-		defer c.lockAgentSession()()
+		defer c.lockSessionForAgent(targetAgentID)()
 		if features.SupportsSessionOptions && strings.TrimSpace(defaultModel) != "" {
 			optionsCtx, optionsCancel := context.WithTimeout(c.context(), reconnectRequestTimeout)
 			var options struct {
@@ -584,6 +602,7 @@ func (c *controller) NewSession() {
 			ConfigOptions []acpConfigOption `json:"configOptions,omitempty"`
 			Models        *acpModelsResult  `json:"models,omitempty"`
 		}
+		reauthenticated := false
 		err := createACPSession(
 			c.context(),
 			client,
@@ -592,6 +611,7 @@ func (c *controller) NewSession() {
 			params,
 			&result,
 			func(methodName string) {
+				reauthenticated = true
 				methodName = strings.TrimSpace(methodName)
 				if methodName == "" {
 					methodName = "agent"
@@ -603,8 +623,16 @@ func (c *controller) NewSession() {
 				c.setStatus("Signing in with " + methodName + "\u2026")
 			},
 		)
+		if err == nil && reauthenticated {
+			c.refreshAuthStatusAfterReauth(targetAgentID, client)
+		}
 		if err == nil && strings.TrimSpace(result.SessionID) == "" {
 			err = errors.New("ACP returned an empty session ID")
+		}
+		if err == nil {
+			c.bindBridgeSession(bridgeToken, result.SessionID)
+		} else {
+			c.revokeBridgeToken(bridgeToken)
 		}
 
 		c.mu.Lock()
@@ -613,6 +641,12 @@ func (c *controller) NewSession() {
 			return
 		}
 		if err != nil {
+			if c.markAgentAuthRequiredLocked(targetAgentID, err) {
+				c.status = "Sign in required for " + profile.DisplayName
+				c.snapshotCache = SnapshotCache{}
+				c.mu.Unlock()
+				return
+			}
 			c.status = "New session failed \u00b7 " + compactError(err)
 			c.mu.Unlock()
 			return

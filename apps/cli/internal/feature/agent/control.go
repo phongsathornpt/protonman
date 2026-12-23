@@ -162,6 +162,28 @@ func (c *Coordinator) SetReasoningResolver(resolver *ReasoningResolver) {
 	c.agentsMu.Unlock()
 }
 
+// SetRuntimeResolver updates immutable per-profile external runtime overrides
+// for future admissions. Already admitted agents keep their bound runtime.
+func (c *Coordinator) SetRuntimeResolver(resolver *RuntimeResolver) {
+	if c == nil {
+		return
+	}
+	c.agentsMu.Lock()
+	c.runtimeResolver = resolver
+	c.agentsMu.Unlock()
+}
+
+// SetExternalExecutor configures the executor used for profiles routed to
+// external ACP runtimes.
+func (c *Coordinator) SetExternalExecutor(executor ExternalExecutor) {
+	if c == nil {
+		return
+	}
+	c.agentsMu.Lock()
+	c.externalExecutor = executor
+	c.agentsMu.Unlock()
+}
+
 // SetReasoningEffort updates the explicit reasoning override inherited by new subagent turns.
 func (c *Coordinator) SetReasoningEffort(effort domain.ReasoningEffort) {
 	if !effort.Valid() {

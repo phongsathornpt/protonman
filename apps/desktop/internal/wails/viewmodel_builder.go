@@ -190,6 +190,13 @@ func buildViewModelFromSnapshot(snap controller.Snapshot, ui uiViewSnapshot, now
 	if ui.filterMode != "" {
 		filterMode = normalizeFilterMode(ui.filterMode)
 	}
+	agentFilter := strings.ToLower(strings.TrimSpace(ui.agentFilter))
+
+	agents := buildAgentViews(snap)
+	agentNames := make(map[string]string, len(agents))
+	for _, a := range agents {
+		agentNames[a.ID] = a.DisplayName
+	}
 
 	q := strings.ToLower(strings.TrimSpace(ui.query))
 	var matches []model.RecentEntry
@@ -227,6 +234,9 @@ func buildViewModelFromSnapshot(snap controller.Snapshot, ui uiViewSnapshot, now
 		}
 		hName := hostNames[agentID]
 		if hName == "" {
+			hName = agentNames[agentID]
+		}
+		if hName == "" {
 			hName = agentID
 		}
 		pName := projNames[sess.ProjectID]
@@ -253,6 +263,9 @@ func buildViewModelFromSnapshot(snap controller.Snapshot, ui uiViewSnapshot, now
 			continue
 		}
 		if filterMode == "running" && !isRunning {
+			continue
+		}
+		if agentFilter != "" && strings.ToLower(agentID) != agentFilter {
 			continue
 		}
 		sessionsByProj[sess.ProjectID] = append(sessionsByProj[sess.ProjectID], item)
@@ -661,8 +674,14 @@ func buildViewModelFromSnapshot(snap controller.Snapshot, ui uiViewSnapshot, now
 		for _, o := range p.Options {
 			opts = append(opts, model.PermissionOptionView{ID: o.ID, Name: o.Name, Kind: o.Kind})
 		}
+		permAgent := strings.TrimSpace(p.AgentID)
+		if permAgent == "" {
+			permAgent = controller.ProtonmanAgentID
+		}
 		perms = append(perms, model.PermissionCard{
 			RequestID: p.RequestID,
+			AgentID:   permAgent,
+			AgentName: agentNames[permAgent],
 			Title:     p.Title,
 			Detail:    p.Detail,
 			ToolName:  p.ToolName,
@@ -689,8 +708,14 @@ func buildViewModelFromSnapshot(snap controller.Snapshot, ui uiViewSnapshot, now
 			step = len(qItem.Questions) - 1
 		}
 		cur := qItem.Questions[step]
+		qAgent := strings.TrimSpace(qItem.AgentID)
+		if qAgent == "" {
+			qAgent = controller.ProtonmanAgentID
+		}
 		questions = append(questions, model.QuestionCard{
 			RequestID:   qItem.RequestID,
+			AgentID:     qAgent,
+			AgentName:   agentNames[qAgent],
 			Question:    cur.Question,
 			Options:     cur.Options,
 			Recommended: cur.Recommended,
@@ -815,6 +840,7 @@ func buildViewModelFromSnapshot(snap controller.Snapshot, ui uiViewSnapshot, now
 			DefaultModel: p.DefaultModel,
 		})
 	}
+	attachProviderModels(provItems, snap.ProviderModels)
 	providersVM := model.ProvidersView{
 		Items:          provItems,
 		ActiveProvider: snap.ActiveProvider,
@@ -862,6 +888,8 @@ func buildViewModelFromSnapshot(snap controller.Snapshot, ui uiViewSnapshot, now
 		Error:                  snap.PermissionSettingsError,
 	}
 
+	profileSettingsVM := buildProfileSettingsView(snap)
+
 	sshProfiles := make([]model.SSHProfileView, 0, len(snap.SSHConnections))
 	for _, c := range snap.SSHConnections {
 		st := "disconnected"
@@ -884,6 +912,8 @@ func buildViewModelFromSnapshot(snap controller.Snapshot, ui uiViewSnapshot, now
 			Port:            c.Profile.Port,
 			User:            c.Profile.User,
 			AuthMethod:      string(c.Profile.AuthMethod),
+			ConfigHost:      c.Profile.ConfigHost,
+			Target:          c.Profile.Target(),
 			PrivateKeyPath:  c.Profile.PrivateKeyPath,
 			RemoteWorkspace: c.Profile.RemoteWorkspace,
 			KeepAlive:       c.Profile.KeepAlive,
@@ -932,6 +962,31 @@ func buildViewModelFromSnapshot(snap controller.Snapshot, ui uiViewSnapshot, now
 	if ui.view == "session" {
 		composerMenu = ui.composerMenu
 	}
+	selectedAgentID := strings.ToLower(strings.TrimSpace(snap.SelectedAgentID))
+	if selectedAgentID == "" {
+		selectedAgentID = controller.ProtonmanAgentID
+	}
+	var activeAgent *model.AgentView
+	if ui.view == "session" && activeSess != nil {
+		activeAgent = model.FindAgent(agents, activeSess.AgentID)
+	}
+	if activeAgent == nil {
+		activeAgent = model.FindAgent(agents, selectedAgentID)
+	}
+	if activeAgent == nil && len(agents) > 0 {
+		activeAgent = &agents[0]
+	}
+	var pendingAuthAgent *model.AgentView
+	for i := range agents {
+		if agents[i].Enabled && agents[i].PendingAuth && len(agents[i].AuthMethods) > 0 {
+			pendingAuthAgent = &agents[i]
+			break
+		}
+	}
+	authAgentID := strings.ToLower(strings.TrimSpace(ui.authAgentID))
+	if authAgentID == "" || model.FindAgent(agents, authAgentID) == nil {
+		authAgentID = controller.ProtonmanAgentID
+	}
 	return model.ViewModel{
 		Theme:                   theme,
 		View:                    ui.view,
@@ -952,6 +1007,7 @@ func buildViewModelFromSnapshot(snap controller.Snapshot, ui uiViewSnapshot, now
 		ConfirmDeleteID:         ui.confirmDeleteID,
 		RenamingSessionID:       ui.renamingSessionID,
 		FilterMode:              filterMode,
+		AgentFilter:             agentFilter,
 		FilterOpen:              ui.filterOpen,
 		SearchOpen:              ui.searchOpen,
 		ShowAllSessions:         ui.showAllSessions,
@@ -978,6 +1034,7 @@ func buildViewModelFromSnapshot(snap controller.Snapshot, ui uiViewSnapshot, now
 		SettingsDetailID:        ui.settingsDetailID,
 		SettingsPreset:          ui.settingsPreset,
 		PermSubTab:              normalizePermSubTab(ui.permSubTab),
+		AgentsSubTab:            normalizeAgentsSubTab(ui.agentsSubTab),
 		ModalProject:            modalProject,
 		ModalProjectHostID:      modalProjectHostID,
 		ModalProjectHostName:    modalProjectHostName,
@@ -990,8 +1047,15 @@ func buildViewModelFromSnapshot(snap controller.Snapshot, ui uiViewSnapshot, now
 		Providers:               providersVM,
 		MCP:                     mcpVM,
 		PermissionSettings:      permSettingsVM,
+		ProfileSettings:         profileSettingsVM,
 		ProjectSettingsErr:      snap.ProjectSettingsError,
 		SSHProfiles:             sshProfiles,
+		SSHConfigHosts:          ui.sshConfigHosts,
+		Agents:                  agents,
+		SelectedAgentID:         selectedAgentID,
+		ActiveAgent:             activeAgent,
+		PendingAuthAgent:        pendingAuthAgent,
+		AuthAgentID:             authAgentID,
 		RemotePicker:            ui.remotePicker,
 		ImageViewer:             imageVM,
 		Version:                 buildinfo.Version(),
@@ -1004,4 +1068,124 @@ func buildViewModelFromSnapshot(snap controller.Snapshot, ui uiViewSnapshot, now
 		ProviderCount:           len(snap.Providers),
 		SSHCount:                len(snap.SSHConnections),
 	}
+}
+
+func buildAgentViews(snap controller.Snapshot) []model.AgentView {
+	if len(snap.CLIAgents) == 0 {
+		state := "starting"
+		switch snap.Connection {
+		case controller.ConnectionConnected, "":
+			state = "connected"
+		case controller.ConnectionReconnecting:
+			state = "failed"
+		}
+		return []model.AgentView{{
+			ID:             controller.ProtonmanAgentID,
+			DisplayName:    "Protonman",
+			ShortCode:      model.AgentCode(controller.ProtonmanAgentID),
+			Icon:           model.AgentIconID(controller.ProtonmanAgentID),
+			Kind:           "builtin",
+			Transport:      "builtin",
+			TransportLabel: model.AgentTransportLabel("builtin"),
+			Installed:      true,
+			Enabled:        true,
+			AutoStart:      true,
+			State:          state,
+			StateLabel:     model.AgentStateLabel(state),
+			IsProtonman:    true,
+			Capabilities: model.AgentCapabilitiesView{
+				LoadSession:           true,
+				ListSessions:          true,
+				Resume:                true,
+				Close:                 true,
+				Delete:                true,
+				Title:                 true,
+				Options:               true,
+				AdditionalDirectories: true,
+				Images:                true,
+				AuthStatus:            snap.AuthStatusSupported,
+				Logout:                snap.LogoutSupported,
+			},
+		}}
+	}
+	out := make([]model.AgentView, 0, len(snap.CLIAgents))
+	for _, a := range snap.CLIAgents {
+		accounts := make([]model.AuthAccountView, 0, len(a.AuthAccounts))
+		for _, acc := range a.AuthAccounts {
+			active := acc.Active != nil && *acc.Active
+			accounts = append(accounts, model.AuthAccountView{
+				Label:        acc.Label,
+				Email:        acc.Email,
+				Organization: acc.Organization,
+				Active:       active,
+			})
+		}
+		methods := make([]model.AuthMethodView, 0, len(a.AuthMethods))
+		for _, m := range a.AuthMethods {
+			name := strings.TrimSpace(m.Name)
+			if name == "" {
+				name = m.ID
+			}
+			methods = append(methods, model.AuthMethodView{
+				ID:          m.ID,
+				Name:        name,
+				Description: m.Description,
+				Type:        m.Type,
+			})
+		}
+		isProtonman := a.ID == controller.ProtonmanAgentID || strings.HasPrefix(a.ID, "ssh:")
+		out = append(out, model.AgentView{
+			ID:                  a.ID,
+			DisplayName:         a.DisplayName,
+			ShortCode:           model.AgentCode(a.ID),
+			Icon:                model.AgentIconID(a.ID),
+			Kind:                a.Kind,
+			Transport:           a.Transport,
+			TransportLabel:      model.AgentTransportLabel(a.Transport),
+			Command:             a.Command,
+			Args:                strings.Join(a.Args, "\n"),
+			Env:                 strings.Join(a.Env, "\n"),
+			ResolvedPath:        a.ResolvedPath,
+			Installed:           a.Installed,
+			InstallCmd:          a.InstallCmd,
+			Enabled:             a.Enabled,
+			AutoStart:           a.AutoStart,
+			Custom:              a.Custom,
+			PreferredAuthMethod: a.PreferredAuthMethod,
+			State:               a.State,
+			StateLabel:          model.AgentStateLabel(a.State),
+			Status:              a.Status,
+			Error:               a.Error,
+			Version:             a.Version,
+			ProtocolVersion:     a.ProtocolVersion,
+			AuthState:           a.AuthState,
+			AuthAccounts:        accounts,
+			AuthMethods:         methods,
+			AuthStatusSupported: a.AuthStatusSupported,
+			LogoutSupported:     a.LogoutSupported,
+			AuthBusy:            a.AuthBusy,
+			AuthProgress:        a.AuthProgress,
+			AuthError:           a.AuthError,
+			PendingAuth:         a.PendingAuth,
+			IsProtonman:         isProtonman,
+			Capabilities: model.AgentCapabilitiesView{
+				LoadSession:           a.Features.SupportsLoadSession,
+				ListSessions:          a.Features.SupportsSessionList,
+				Resume:                a.Features.SupportsSessionResume,
+				Close:                 a.Features.SupportsSessionClose,
+				Delete:                a.Features.SupportsSessionDelete,
+				Title:                 a.Features.SupportsSessionTitle,
+				Options:               a.Features.SupportsSessionOptions,
+				AdditionalDirectories: a.Features.SupportsAdditionalDirectories,
+				Images:                a.Features.SupportsPromptImage,
+				Audio:                 a.Features.SupportsPromptAudio,
+				EmbeddedContext:       a.Features.SupportsPromptEmbeddedContext,
+				MCPHTTP:               a.Features.SupportsMCPHTTP,
+				MCPSSE:                a.Features.SupportsMCPSSE,
+				AuthStatus:            a.Features.SupportsAuthStatus,
+				Logout:                a.Features.SupportsLogout,
+			},
+		})
+	}
+	return out
 }

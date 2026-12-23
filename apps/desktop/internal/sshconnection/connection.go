@@ -29,10 +29,11 @@ const (
 	AuthKey      AuthMethod = "key"
 	AuthAgent    AuthMethod = "agent"
 	AuthPassword AuthMethod = "password"
+	AuthConfig   AuthMethod = "config"
 )
 
 func (m AuthMethod) Valid() bool {
-	return m == AuthKey || m == AuthAgent || m == AuthPassword
+	return m == AuthKey || m == AuthAgent || m == AuthPassword || m == AuthConfig
 }
 
 type State string
@@ -51,10 +52,20 @@ type Profile struct {
 	Port            int        `json:"port"`
 	User            string     `json:"user"`
 	AuthMethod      AuthMethod `json:"authMethod"`
+	ConfigHost      string     `json:"configHost,omitempty"`
 	PrivateKeyPath  string     `json:"privateKeyPath,omitempty"`
 	RemoteWorkspace string     `json:"remoteWorkspace"`
 	KeepAlive       bool       `json:"keepAlive"`
 	ForwardAgent    bool       `json:"forwardAgent"`
+}
+
+// ConfigHostEntry describes one concrete Host alias discovered from the user's
+// OpenSSH client configuration (typically ~/.ssh/config).
+type ConfigHostEntry struct {
+	Alias    string `json:"alias"`
+	HostName string `json:"hostName,omitempty"`
+	User     string `json:"user,omitempty"`
+	Port     int    `json:"port,omitempty"`
 }
 
 type ConnectionStatus struct {
@@ -87,6 +98,7 @@ func NormalizeProfile(profile Profile) (Profile, error) {
 	profile.Name = strings.TrimSpace(profile.Name)
 	profile.Host = strings.TrimSpace(profile.Host)
 	profile.User = strings.TrimSpace(profile.User)
+	profile.ConfigHost = strings.TrimSpace(profile.ConfigHost)
 	profile.PrivateKeyPath = strings.TrimSpace(profile.PrivateKeyPath)
 	profile.RemoteWorkspace = strings.TrimSpace(profile.RemoteWorkspace)
 	if profile.ID == "" || len(profile.ID) > maxProfileIDBytes || strings.ContainsAny(profile.ID, " \t\r\n") || containsControlChar(profile.ID) {
@@ -95,29 +107,53 @@ func NormalizeProfile(profile Profile) (Profile, error) {
 	if profile.Name == "" || utf8.RuneCountInString(profile.Name) > maxProfileNameRunes || containsControlChar(profile.Name) {
 		return Profile{}, fmt.Errorf("connection name must be 1..%d characters", maxProfileNameRunes)
 	}
-	if profile.Host == "" || len(profile.Host) > maxHostBytes || strings.ContainsAny(profile.Host, " \t\r\n") || containsControlChar(profile.Host) {
-		return Profile{}, fmt.Errorf("invalid SSH host %q", profile.Host)
-	}
-	if profile.Port == 0 {
-		profile.Port = DefaultPort
-	}
-	if profile.Port < 1 || profile.Port > 65535 {
-		return Profile{}, fmt.Errorf("SSH port must be between 1 and 65535")
-	}
-	if profile.User == "" || len(profile.User) > maxUserBytes || strings.ContainsAny(profile.User, " \t\r\n") || containsControlChar(profile.User) {
-		return Profile{}, fmt.Errorf("invalid SSH user %q", profile.User)
-	}
 	if !profile.AuthMethod.Valid() {
 		return Profile{}, fmt.Errorf("unsupported SSH authentication method %q", profile.AuthMethod)
 	}
-	if len(profile.PrivateKeyPath) > maxPrivateKeyPathLen || containsControlChar(profile.PrivateKeyPath) {
-		return Profile{}, fmt.Errorf("private key path is invalid")
-	}
-	if profile.AuthMethod == AuthKey && profile.PrivateKeyPath == "" {
-		return Profile{}, fmt.Errorf("private key path is required for key authentication")
-	}
-	if profile.AuthMethod != AuthKey {
+	if profile.AuthMethod == AuthConfig {
+		if profile.ConfigHost == "" {
+			profile.ConfigHost = profile.Host
+		}
+		if profile.ConfigHost == "" || len(profile.ConfigHost) > maxHostBytes || strings.ContainsAny(profile.ConfigHost, " \t\r\n") || containsControlChar(profile.ConfigHost) {
+			return Profile{}, fmt.Errorf("invalid SSH config host %q", profile.ConfigHost)
+		}
+		if profile.Host == "" {
+			profile.Host = profile.ConfigHost
+		}
+		if len(profile.Host) > maxHostBytes || strings.ContainsAny(profile.Host, " \t\r\n") || containsControlChar(profile.Host) {
+			return Profile{}, fmt.Errorf("invalid SSH host %q", profile.Host)
+		}
+		// Keep Port == 0 for AuthConfig so ~/.ssh/config Port is not shadowed by 22.
+		if profile.Port < 0 || profile.Port > 65535 {
+			return Profile{}, fmt.Errorf("SSH port must be between 1 and 65535")
+		}
+		if len(profile.User) > maxUserBytes || strings.ContainsAny(profile.User, " \t\r\n") || containsControlChar(profile.User) {
+			return Profile{}, fmt.Errorf("invalid SSH user %q", profile.User)
+		}
 		profile.PrivateKeyPath = ""
+	} else {
+		profile.ConfigHost = ""
+		if profile.Host == "" || len(profile.Host) > maxHostBytes || strings.ContainsAny(profile.Host, " \t\r\n") || containsControlChar(profile.Host) {
+			return Profile{}, fmt.Errorf("invalid SSH host %q", profile.Host)
+		}
+		if profile.Port == 0 {
+			profile.Port = DefaultPort
+		}
+		if profile.Port < 1 || profile.Port > 65535 {
+			return Profile{}, fmt.Errorf("SSH port must be between 1 and 65535")
+		}
+		if profile.User == "" || len(profile.User) > maxUserBytes || strings.ContainsAny(profile.User, " \t\r\n") || containsControlChar(profile.User) {
+			return Profile{}, fmt.Errorf("invalid SSH user %q", profile.User)
+		}
+		if len(profile.PrivateKeyPath) > maxPrivateKeyPathLen || containsControlChar(profile.PrivateKeyPath) {
+			return Profile{}, fmt.Errorf("private key path is invalid")
+		}
+		if profile.AuthMethod == AuthKey && profile.PrivateKeyPath == "" {
+			return Profile{}, fmt.Errorf("private key path is required for key authentication")
+		}
+		if profile.AuthMethod != AuthKey {
+			profile.PrivateKeyPath = ""
+		}
 	}
 	if profile.RemoteWorkspace == "" || len(profile.RemoteWorkspace) > maxRemotePathBytes || containsControlChar(profile.RemoteWorkspace) {
 		return Profile{}, fmt.Errorf("remote workspace folder is required")
@@ -181,11 +217,48 @@ func RedactText(text string, secrets ...string) string {
 	return text
 }
 
-// Target formats the user@host:port target for display and logs.
+// TransportEqual reports whether two profiles describe the same underlying SSH
+// transport and authentication parameters. Display-only changes (such as Name)
+// return true so live sessions are preserved.
+func TransportEqual(a, b Profile) bool {
+	return a.Host == b.Host &&
+		a.Port == b.Port &&
+		a.User == b.User &&
+		a.AuthMethod == b.AuthMethod &&
+		a.ConfigHost == b.ConfigHost &&
+		a.PrivateKeyPath == b.PrivateKeyPath &&
+		a.KeepAlive == b.KeepAlive &&
+		a.ForwardAgent == b.ForwardAgent
+}
+
+// Target formats the connection target for display and logs.
 func (p Profile) Target() string {
+	if p.AuthMethod == AuthConfig {
+		alias := strings.TrimSpace(p.ConfigHost)
+		if alias == "" {
+			alias = strings.TrimSpace(p.Host)
+		}
+		if strings.Contains(alias, ":") && !strings.HasPrefix(alias, "[") {
+			alias = "[" + alias + "]"
+		}
+		if p.User != "" && p.Port > 0 {
+			return fmt.Sprintf("%s@%s:%d", p.User, alias, p.Port)
+		}
+		if p.User != "" {
+			return p.User + "@" + alias
+		}
+		if p.Port > 0 {
+			return fmt.Sprintf("%s:%d", alias, p.Port)
+		}
+		return alias
+	}
 	host := p.Host
 	if strings.Contains(host, ":") && !strings.HasPrefix(host, "[") {
 		host = "[" + host + "]"
 	}
-	return fmt.Sprintf("%s@%s:%d", p.User, host, p.Port)
+	port := p.Port
+	if port == 0 {
+		port = DefaultPort
+	}
+	return fmt.Sprintf("%s@%s:%d", p.User, host, port)
 }

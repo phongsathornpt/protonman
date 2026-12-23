@@ -96,6 +96,9 @@ func (c *controller) handleACPEventFrom(source *acpclient.Client, event acpclien
 	case "elicitation/complete":
 		c.handleElicitationCompleteNotificationFrom(source, event.Params)
 		return
+	case methodSubagentCancel:
+		c.handleSubagentCancelNotification(event.Params)
+		return
 	case "session/update":
 	default:
 		return
@@ -134,6 +137,11 @@ func (c *controller) handleACPEventFrom(source *acpclient.Client, event acpclien
 		agentID = currentAgentID
 	}
 	update.AgentID = agentID
+	if run := c.delegatedRunForSessionLocked(agentID, payload.SessionID); run != nil {
+		c.mu.Unlock()
+		c.handleDelegatedSessionUpdate(run, payload)
+		return
+	}
 	childSubagentID := ""
 	if _, exists := SessionByID(c.state, payload.SessionID, agentID); !exists {
 		if parentID := parentSessionIDForSubagent(c.state, agentID, payload.SessionID); parentID != "" {

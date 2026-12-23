@@ -16,8 +16,8 @@ templ OverlayBackdrop(open bool) {
 }
 
 templ WarnBanner(text string) {
-	<div class="banner-ref warn">
-		@Icon("i-warn", "ic ic-xs")
+	<div class="banner-ref warn" role="note">
+		@Icon("i-warn", "ic ic-xs banner-ic")
 		<span>{ text }</span>
 	</div>
 }
@@ -25,16 +25,17 @@ templ WarnBanner(text string) {
 templ DetailCrumb(backLabel string, backURL string, title string, chipText string, chipClass string) {
 	<div class="detail-crumb-ref">
 		<div class="crumb-left-ref">
-			<button id="btnDetailBack" class="btn-ref sm" type="button" hx-post={ backURL } hx-swap="none">
+			<button id="btnDetailBack" class="btn-ref sm crumb-back-btn" type="button" hx-post={ backURL } hx-swap="none">
 				@Icon("i-back", "ic ic-xs")
 				<span>{ backLabel }</span>
 			</button>
-			<strong>{ title }</strong>
+			<span class="crumb-sep" aria-hidden="true">/</span>
+			<strong class="crumb-title-ref">{ title }</strong>
 			if chipText != "" {
 				<span class={ "chip-ref", chipClass }>{ chipText }</span>
 			}
 		</div>
-		<span class="crumb-hint-ref">Esc: back to list</span>
+		<span class="crumb-hint-ref"><kbd class="kbd-cap">Esc</kbd> back</span>
 	</div>
 }
 
@@ -44,9 +45,7 @@ templ EmptyCard(iconID string, title string, desc string, ctaLabel string, ctaUR
 		<h3>{ title }</h3>
 		<p>{ desc }</p>
 		if ctaLabel != "" && ctaURL != "" {
-			<button class="btn-ref primary" type="button" hx-get={ ctaURL } hx-swap="none">@Icon("i-plus", "ic ic-xs") {
-	ctaLabel 
-}</button>
+			<button class="btn-ref primary" type="button" hx-get={ ctaURL } hx-swap="none">@Icon("i-plus", "ic ic-xs")<span>{ ctaLabel }</span></button>
 		}
 	</div>
 }
@@ -54,9 +53,12 @@ templ EmptyCard(iconID string, title string, desc string, ctaLabel string, ctaUR
 templ DangerZone(desc string, btnLabel string, postURL string, hxVals string, confirmMsg string) {
 	<div class="ref-card danger-zone-ref section-gap">
 		<div class="danger-row-ref">
-			<div>
-				<strong class="danger-title-ref">Danger zone</strong>
-				<div class="item-sub">{ desc }</div>
+			<div class="danger-copy-ref">
+				<span class="brand-badge danger sm" aria-hidden="true">@Icon("i-warn", "ic ic-xs")</span>
+				<div>
+					<strong class="danger-title-ref">Danger zone</strong>
+					<div class="item-sub">{ desc }</div>
+				</div>
 			</div>
 			<div class="confirm-inline-wrap">
 				<button
@@ -77,23 +79,169 @@ templ DangerZone(desc string, btnLabel string, postURL string, hxVals string, co
 
 templ ModalStatusBanners(errMsg string, noticeMsg string) {
 	if errMsg != "" {
-		<div class="sb-notice err" role="alert">{ errMsg }</div>
+		<div class="sb-notice err modal-status-banner" role="alert">
+			@Icon("i-alert-circle", "ic ic-xs")
+			<span>{ errMsg }</span>
+		</div>
 	}
 	if noticeMsg != "" {
-		<div class="sb-notice ok-note" role="status">{ noticeMsg }</div>
+		<div class="sb-notice ok-note modal-status-banner" role="status">
+			@Icon("i-check-circle", "ic ic-xs")
+			<span>{ noticeMsg }</span>
+		</div>
 	}
 }
 
-templ KvCopyRow(label string, path string) {
-	<div class="kv-row">
-		<div><strong>{ label }</strong><small class="mono-sub">{ path }</small></div>
-		<button class="btn-ref" type="button" data-copy-text={ path }>Copy</button>
+templ KvIconCopyRow(iconID string, label string, path string) {
+	<div class="kv-row kv-row-copy">
+		<div class="kv-leading-group">
+			<span class="kv-icon-tile" aria-hidden="true">@Icon(iconID, "ic ic-xs")</span>
+			<div class="kv-copy-main">
+				<strong>{ label }</strong>
+				<small class="mono-sub kv-path-text">{ path }</small>
+			</div>
+		</div>
+		<button class="btn-ref sm copy-btn-ref" type="button" data-copy-text={ path } aria-label={ "Copy " + label + " path" }>
+			@Icon("i-copy", "ic ic-xs ic-copy")
+			@Icon("i-check", "ic ic-xs ic-check")
+			<span>Copy</span>
+		</button>
 	</div>
+}
+
+templ SwitchCheckbox(name string, value string, checked bool) {
+	<span class="switch-check-wrap">
+		<input class="switch-check-input" type="checkbox" name={ name } value={ value } checked?={ checked }/>
+		<span class="switch-check-track" aria-hidden="true"><span class="switch-check-thumb"></span></span>
+	</span>
 }
 
 templ HostTag(name string, show bool) {
 	if show {
 		<span class="proj-host-tag">{ name }</span>
+	}
+}
+
+templ AgentMark(id string, name string, cls string) {
+	<span class={ "agent-mark", agentTone(id), cls } title={ name } aria-hidden="true">
+		@Icon(agentIcon(id), "ic ic-xs")
+	</span>
+}
+
+templ AgentChip(id string, name string) {
+	<span class={ "agent-chip", agentTone(id) } title={ name }>
+		@Icon(agentIcon(id), "ic ic-xs")
+		<span>{ agentCode(id) }</span>
+	</span>
+}
+
+templ AgentStatusChip(state string, label string) {
+	<span class={ "chip-ref", "agent-status-chip", agentChipTone(state) }>
+		if state == "starting" {
+			<span class="step-spin agent-spin" aria-hidden="true"></span>
+		} else {
+			<span class={ "dot", agentDot(state) } aria-hidden="true"></span>
+		}
+		<span>{ label }</span>
+	</span>
+}
+
+templ CopyCmdBar(cmd string, hint string) {
+	<div class="copy-cmd-bar">
+		<div class="copy-cmd-main">
+			if hint != "" {
+				<span class="copy-cmd-hint">{ hint }</span>
+			}
+			<code class="copy-cmd-code">{ cmd }</code>
+		</div>
+		<button class="btn-ref sm" type="button" data-copy-text={ cmd } aria-label={ "Copy command: " + cmd }>Copy</button>
+	</div>
+}
+
+templ SwitchToggle(checked bool, label string, postURL string, vals string, disabled bool) {
+	<button
+		class={ "switch-toggle", templ.KV("on", checked) }
+		type="button"
+		role="switch"
+		aria-checked={ BoolStr(checked) }
+		aria-label={ label }
+		disabled?={ disabled }
+		hx-post={ postURL }
+		hx-vals={ vals }
+		hx-swap="none"
+	>
+		<span class="switch-thumb" aria-hidden="true"></span>
+	</button>
+}
+
+func agentIcon(id string) string {
+	switch id {
+	case "", "protonman":
+		return "i-agent-protonman"
+	case "antigravity":
+		return "i-agent-antigravity"
+	case "claude":
+		return "i-agent-claude"
+	case "codex":
+		return "i-agent-codex"
+	default:
+		return "i-terminal"
+	}
+}
+
+func agentCode(id string) string {
+	switch id {
+	case "", "protonman":
+		return "PRO"
+	case "antigravity":
+		return "AGY"
+	case "claude":
+		return "CLD"
+	case "codex":
+		return "CDX"
+	default:
+		return "ACP"
+	}
+}
+
+func agentTone(id string) string {
+	switch id {
+	case "", "protonman":
+		return "tone-pro"
+	case "antigravity":
+		return "tone-agy"
+	case "claude":
+		return "tone-cld"
+	case "codex":
+		return "tone-cdx"
+	default:
+		return "tone-custom"
+	}
+}
+
+func agentDot(state string) string {
+	switch state {
+	case "connected":
+		return "dot-ok"
+	case "starting", "auth_required":
+		return "dot-warn"
+	case "failed":
+		return "dot-err"
+	default:
+		return "dot-off"
+	}
+}
+
+func agentChipTone(state string) string {
+	switch state {
+	case "connected":
+		return "ok"
+	case "starting", "auth_required":
+		return "warn"
+	case "failed":
+		return "danger"
+	default:
+		return ""
 	}
 }
 

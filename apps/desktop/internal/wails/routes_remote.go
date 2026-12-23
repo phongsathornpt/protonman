@@ -12,30 +12,90 @@ import (
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/wails/views/model"
 )
 
+func buildSSHConfigHostViews(entries []sshconnection.ConfigHostEntry) []model.SSHConfigHostView {
+	if len(entries) == 0 {
+		return nil
+	}
+	out := make([]model.SSHConfigHostView, 0, len(entries))
+	for _, entry := range entries {
+		alias := strings.TrimSpace(entry.Alias)
+		if alias == "" {
+			continue
+		}
+		out = append(out, model.SSHConfigHostView{
+			Alias:    alias,
+			HostName: strings.TrimSpace(entry.HostName),
+			User:     strings.TrimSpace(entry.User),
+			Port:     entry.Port,
+		})
+	}
+	return out
+}
+
 func registerRemoteRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiState) {
 	mux.HandleFunc("POST /actions/ssh/save", func(w http.ResponseWriter, r *http.Request) {
 		_ = r.ParseForm()
-		port, err := strconv.Atoi(strings.TrimSpace(r.FormValue("port")))
-		if err != nil || port <= 0 || port > 65535 {
-			port = sshconnection.DefaultPort
-		}
-		authMethod := sshconnection.AuthMethod(strings.TrimSpace(r.FormValue("authMethod")))
-		if !authMethod.Valid() {
-			authMethod = sshconnection.AuthKey
-		}
-		profile := sshconnection.Profile{
+		rawAuth := strings.TrimSpace(r.FormValue("authMethod"))
+		rawPort := strings.TrimSpace(r.FormValue("port"))
+		sshDraft := &model.SSHDraft{
 			ID:              strings.TrimSpace(r.FormValue("id")),
 			Name:            strings.TrimSpace(r.FormValue("name")),
+			AuthMethod:      rawAuth,
+			ConfigHost:      strings.TrimSpace(r.FormValue("configHost")),
 			Host:            strings.TrimSpace(r.FormValue("host")),
-			Port:            port,
+			Port:            rawPort,
 			User:            strings.TrimSpace(r.FormValue("user")),
-			AuthMethod:      authMethod,
 			PrivateKeyPath:  strings.TrimSpace(r.FormValue("privateKeyPath")),
 			RemoteWorkspace: strings.TrimSpace(r.FormValue("remoteWorkspace")),
 			KeepAlive:       r.FormValue("keepAlive") == "true",
 			ForwardAgent:    r.FormValue("forwardAgent") == "true",
 		}
+		authMethod := sshconnection.AuthKey
+		if rawAuth != "" {
+			candidate := sshconnection.AuthMethod(rawAuth)
+			if !candidate.Valid() {
+				ui.mu.Lock()
+				ui.formDrafts.SSH = sshDraft
+				ui.mu.Unlock()
+				ui.setModalStatus("", "Unsupported SSH authentication method.")
+				renderComponent(w, r, http.StatusOK, views.PartialResponse(ui.buildViewModelNoTimeline(ctrl), false))
+				return
+			}
+			authMethod = candidate
+		}
+		sshDraft.AuthMethod = string(authMethod)
+		port := 0
+		if rawPort != "" {
+			parsed, err := strconv.Atoi(rawPort)
+			if err != nil || parsed < 1 || parsed > 65535 {
+				ui.mu.Lock()
+				ui.formDrafts.SSH = sshDraft
+				ui.mu.Unlock()
+				ui.setModalStatus("", "SSH port must be between 1 and 65535.")
+				renderComponent(w, r, http.StatusOK, views.PartialResponse(ui.buildViewModelNoTimeline(ctrl), false))
+				return
+			}
+			port = parsed
+		} else if authMethod != sshconnection.AuthConfig {
+			port = sshconnection.DefaultPort
+		}
+		profile := sshconnection.Profile{
+			ID:              sshDraft.ID,
+			Name:            sshDraft.Name,
+			Host:            sshDraft.Host,
+			Port:            port,
+			User:            sshDraft.User,
+			AuthMethod:      authMethod,
+			ConfigHost:      sshDraft.ConfigHost,
+			PrivateKeyPath:  sshDraft.PrivateKeyPath,
+			RemoteWorkspace: sshDraft.RemoteWorkspace,
+			KeepAlive:       sshDraft.KeepAlive,
+			ForwardAgent:    sshDraft.ForwardAgent,
+		}
 		if _, err := ctrl.SaveSSHConnection(profile); err != nil {
+			ui.mu.Lock()
+			ui.formDrafts.SSH = sshDraft
+			ui.mu.Unlock()
 			ui.setModalStatus("", err.Error())
 		} else {
 			ui.clearSettingsDetail()

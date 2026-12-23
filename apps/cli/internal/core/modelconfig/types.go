@@ -31,8 +31,9 @@ type Selection struct {
 	Provider string `json:"provider"`
 }
 
-// SubagentRoute contains a per-profile model/reasoning override.
+// SubagentRoute contains a per-profile runtime/model/reasoning override.
 type SubagentRoute struct {
+	Runtime         string                 `json:"runtime,omitempty"`
 	Provider        ProviderName           `json:"provider"`
 	Model           ModelID                `json:"model"`
 	ReasoningEffort domain.ReasoningEffort `json:"reasoning_effort"`

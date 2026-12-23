@@ -2,6 +2,7 @@ package rightbar
 
 import (
 	"fmt"
+	"net/url"
 
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/wails/views/model"
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/wails/views/shared"
@@ -162,6 +163,31 @@ templ RightBarTerminalHeader(vm model.ViewModel) {
 }
 
 templ RightBarOverview(vm model.ViewModel) {
+	{{ isThirdParty := vm.ActiveAgent != nil && !vm.ActiveAgent.IsProtonman }}
+	if a := vm.ActiveAgent; a != nil && (len(model.EnabledAgents(vm.Agents)) > 1 || isThirdParty) {
+		<button
+			class="rb-agent-card"
+			type="button"
+			hx-get={ "/modals/settings/agents/detail?mode=edit&id=" + url.QueryEscape(a.ID) }
+			hx-swap="none"
+		>
+			<div class="rb-agent-top">
+				@shared.AgentMark(a.ID, a.DisplayName, "")
+				<div class="rb-tool-meta">
+					<div class="rb-tool-title">{ a.DisplayName }</div>
+					<div class="rb-tool-sub tabular-num">
+						if a.Version != "" {
+							{ fmt.Sprintf("ACP v1 · %s", a.Version) }
+						} else {
+							{ a.TransportLabel }
+						}
+					</div>
+				</div>
+				@shared.AgentStatusChip(a.State, a.StateLabel)
+			</div>
+		</button>
+		<div class="rb-divider"></div>
+	}
 	<div class="rb-quick-list">
 		<div class="rb-link-row static-row rb-stat-row" role="status">
 			@shared.Icon("i-check", "ic ic-xs")
@@ -173,11 +199,13 @@ templ RightBarOverview(vm model.ViewModel) {
 				<span class="tl-status">No diffs</span>
 			}
 		</div>
-		<button class="rb-link-row clickable" type="button" hx-get="/modals/settings/mcp" hx-swap="none">
-			@shared.Icon("i-bolt", "ic ic-xs")
-			<span class="rb-link-label">Plugins</span>
-			@shared.Icon("i-chev-right", "ic ic-xs rb-chev")
-		</button>
+		if !isThirdParty {
+			<button class="rb-link-row clickable" type="button" hx-get="/modals/settings/mcp" hx-swap="none">
+				@shared.Icon("i-bolt", "ic ic-xs")
+				<span class="rb-link-label">Plugins</span>
+				@shared.Icon("i-chev-right", "ic ic-xs rb-chev")
+			</button>
+		}
 	</div>
 	<div class="rb-divider"></div>
 	<div class="rb-section">
@@ -245,71 +273,78 @@ templ RightBarOverview(vm model.ViewModel) {
 			}
 		}
 	</div>
-	<div class="rb-section">
-		<div class="rb-sec-head">
-			<span>Inspector</span>
-			if vm.Inspector.TodoCount > 0 {
-				<span class="rb-count">{ fmt.Sprintf("%d/%d", vm.Inspector.TodoDone, vm.Inspector.TodoCount) }</span>
-			}
+	if isThirdParty {
+		<div class="rb-section">
+			<div class="rb-sec-head"><span>Runtime</span></div>
+			<p class="rb-muted">{ fmt.Sprintf("Context, memory, and skills are managed by %s.", vm.ActiveAgent.DisplayName) }</p>
 		</div>
-		<div class="rb-inspector-rows">
-			<div class="rb-tool-item">
-				@shared.Icon("i-spark", "ic ic-xs rb-tool-ic")
-				<div class="rb-tool-meta">
-					<div class="rb-tool-title">Goal</div>
-					<div class="rb-tool-sub">
-						if vm.Inspector.Goal != "" {
-							{ vm.Inspector.Goal }
-						} else {
-							No active goal set.
-						}
+	} else {
+		<div class="rb-section">
+			<div class="rb-sec-head">
+				<span>Inspector</span>
+				if vm.Inspector.TodoCount > 0 {
+					<span class="rb-count">{ fmt.Sprintf("%d/%d", vm.Inspector.TodoDone, vm.Inspector.TodoCount) }</span>
+				}
+			</div>
+			<div class="rb-inspector-rows">
+				<div class="rb-tool-item">
+					@shared.Icon("i-spark", "ic ic-xs rb-tool-ic")
+					<div class="rb-tool-meta">
+						<div class="rb-tool-title">Goal</div>
+						<div class="rb-tool-sub">
+							if vm.Inspector.Goal != "" {
+								{ vm.Inspector.Goal }
+							} else {
+								No active goal set.
+							}
+						</div>
+					</div>
+				</div>
+				<div class="rb-tool-item">
+					@shared.Icon("i-check", "ic ic-xs rb-tool-ic")
+					<div class="rb-tool-meta">
+						<div class="rb-tool-title">Task plan</div>
+						<div class="rb-tool-sub">{ fmt.Sprintf("%d completed of %d tasks", vm.Inspector.TodoDone, vm.Inspector.TodoCount) }</div>
+					</div>
+				</div>
+				<div class="rb-tool-item">
+					@shared.Icon("i-sidebar", "ic ic-xs rb-tool-ic")
+					<div class="rb-tool-meta">
+						<div class="rb-tool-title">Memory · Skills</div>
+						<div class="rb-tool-sub">{ fmt.Sprintf("%d memories · %d skills", vm.Inspector.MemoryCount, vm.Inspector.SkillsCount) }</div>
 					</div>
 				</div>
 			</div>
-			<div class="rb-tool-item">
-				@shared.Icon("i-check", "ic ic-xs rb-tool-ic")
-				<div class="rb-tool-meta">
-					<div class="rb-tool-title">Task plan</div>
-					<div class="rb-tool-sub">{ fmt.Sprintf("%d completed of %d tasks", vm.Inspector.TodoDone, vm.Inspector.TodoCount) }</div>
+		</div>
+		if len(vm.Inspector.Skills) > 0 {
+			<div class="rb-section">
+				<div class="rb-sec-head">
+					<span>Skills</span>
+					<span class="rb-count">{ fmt.Sprintf("%d", len(vm.Inspector.Skills)) }</span>
+				</div>
+				<div class="rb-skill-list">
+					for _, sk := range vm.Inspector.Skills {
+						<button
+							class={ "rb-skill-row", templ.KV("active", sk.Active) }
+							type="button"
+							aria-pressed={ shared.BoolStr(sk.Active) }
+							title={ sk.Description }
+							hx-post="/actions/skills/toggle"
+							hx-vals={ fmt.Sprintf(`{"name":%q}`, sk.Name) }
+							hx-swap="none"
+						>
+							<span class={ "dot", templ.KV("dot-ok", sk.Active), templ.KV("dot-off", !sk.Active) }></span>
+							<span class="rb-skill-name">{ sk.Name }</span>
+							if sk.Active {
+								<span class="rb-skill-pill active">active</span>
+							} else if sk.Scope != "" {
+								<span class="rb-skill-pill">{ sk.Scope }</span>
+							}
+						</button>
+					}
 				</div>
 			</div>
-			<div class="rb-tool-item">
-				@shared.Icon("i-sidebar", "ic ic-xs rb-tool-ic")
-				<div class="rb-tool-meta">
-					<div class="rb-tool-title">Memory · Skills</div>
-					<div class="rb-tool-sub">{ fmt.Sprintf("%d memories · %d skills", vm.Inspector.MemoryCount, vm.Inspector.SkillsCount) }</div>
-				</div>
-			</div>
-		</div>
-	</div>
-	if len(vm.Inspector.Skills) > 0 {
-		<div class="rb-section">
-			<div class="rb-sec-head">
-				<span>Skills</span>
-				<span class="rb-count">{ fmt.Sprintf("%d", len(vm.Inspector.Skills)) }</span>
-			</div>
-			<div class="rb-skill-list">
-				for _, sk := range vm.Inspector.Skills {
-					<button
-						class={ "rb-skill-row", templ.KV("active", sk.Active) }
-						type="button"
-						aria-pressed={ shared.BoolStr(sk.Active) }
-						title={ sk.Description }
-						hx-post="/actions/skills/toggle"
-						hx-vals={ fmt.Sprintf(`{"name":%q}`, sk.Name) }
-						hx-swap="none"
-					>
-						<span class={ "dot", templ.KV("dot-ok", sk.Active), templ.KV("dot-off", !sk.Active) }></span>
-						<span class="rb-skill-name">{ sk.Name }</span>
-						if sk.Active {
-							<span class="rb-skill-pill active">active</span>
-						} else if sk.Scope != "" {
-							<span class="rb-skill-pill">{ sk.Scope }</span>
-						}
-					</button>
-				}
-			</div>
-		</div>
+		}
 	}
 }
 

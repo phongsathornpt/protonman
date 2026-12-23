@@ -38,7 +38,7 @@ templ Sidebar(vm model.ViewModel) {
 	<button
 		class="btn-new-conv"
 		type="button"
-		disabled?={ vm.Host.State != "online" || vm.ActiveProj == nil }
+		disabled?={ !model.CanStartSession(vm) }
 		hx-post="/actions/session/new"
 		hx-swap="none"
 	>
@@ -95,7 +95,7 @@ templ Sidebar(vm model.ViewModel) {
 			</button>
 		</form>
 	}
-	<div class={ "sb-proj-head", templ.KV("popover-open", vm.SwitcherOpen || vm.FilterOpen) }>
+	<div class={ "sb-proj-head", templ.KV("popover-open", (model.SSHHostMenuEnabled && vm.SwitcherOpen) || vm.FilterOpen) }>
 		<button
 			class="sb-proj-label"
 			type="button"
@@ -105,20 +105,22 @@ templ Sidebar(vm model.ViewModel) {
 		>
 			Projects
 		</button>
-		<button
-			id="btnHostTrigger"
-			class={ "host-trigger", templ.KV("open", vm.SwitcherOpen) }
-			type="button"
-			aria-haspopup="menu"
-			aria-expanded={ shared.BoolStr(vm.SwitcherOpen) }
-			aria-label={ "Switch host, current: " + vm.Host.Name }
-			hx-post="/actions/host-switcher/toggle"
-			hx-swap="none"
-		>
-			<span class={ "dot", model.DotClass(vm.Host.State) }></span>
-			<span class="hname">{ vm.Host.Name }</span>
-			@shared.Icon("i-chev-down", "ic ic-xs")
-		</button>
+		if model.SSHHostMenuEnabled {
+			<button
+				id="btnHostTrigger"
+				class={ "host-trigger", templ.KV("open", vm.SwitcherOpen) }
+				type="button"
+				aria-haspopup="menu"
+				aria-expanded={ shared.BoolStr(vm.SwitcherOpen) }
+				aria-label={ "Switch host, current: " + vm.Host.Name }
+				hx-post="/actions/host-switcher/toggle"
+				hx-swap="none"
+			>
+				<span class={ "dot", model.DotClass(vm.Host.State) }></span>
+				<span class="hname">{ vm.Host.Name }</span>
+				@shared.Icon("i-chev-down", "ic ic-xs")
+			</button>
+		}
 		<button
 			id="btnFilterTrigger"
 			class={ "mini-icon", templ.KV("active", vm.FilterOpen || vm.FilterMode != "all") }
@@ -132,7 +134,7 @@ templ Sidebar(vm model.ViewModel) {
 		>
 			@shared.Icon("i-sliders", "ic ic-xs")
 		</button>
-		if vm.SwitcherOpen {
+		if model.SSHHostMenuEnabled && vm.SwitcherOpen {
 			<div class="host-popover" role="menu" aria-label="Switch host">
 				<div class="pop-head">Host</div>
 				for _, h := range vm.Hosts {
@@ -169,8 +171,9 @@ templ Sidebar(vm model.ViewModel) {
 			</div>
 		}
 		if vm.FilterOpen {
+			{{ enabledAgents := model.EnabledAgents(vm.Agents) }}
 			<div class="host-popover" role="menu" aria-label="Filter sessions">
-				<div class="pop-head">Filter</div>
+				<div class="pop-head">Status</div>
 				for _, mode := range []string{"all", "pinned", "running"} {
 					<button
 						class={ "pop-item", templ.KV("selected", vm.FilterMode == mode) }
@@ -186,6 +189,41 @@ templ Sidebar(vm model.ViewModel) {
 							@shared.Icon("i-check", "ic ic-xs")
 						}
 					</button>
+				}
+				if len(enabledAgents) > 1 {
+					<div class="pop-div"></div>
+					<div class="pop-head">Agent</div>
+					<button
+						class={ "pop-item", templ.KV("selected", vm.AgentFilter == "") }
+						type="button"
+						role="menuitemradio"
+						aria-checked={ shared.BoolStr(vm.AgentFilter == "") }
+						hx-post="/actions/filter/agent"
+						hx-vals='{"agent":""}'
+						hx-swap="none"
+					>
+						<span class="pop-item-text"><span class="pop-item-name">All agents</span></span>
+						if vm.AgentFilter == "" {
+							@shared.Icon("i-check", "ic ic-xs")
+						}
+					</button>
+					for _, a := range enabledAgents {
+						<button
+							class={ "pop-item", templ.KV("selected", vm.AgentFilter == a.ID) }
+							type="button"
+							role="menuitemradio"
+							aria-checked={ shared.BoolStr(vm.AgentFilter == a.ID) }
+							hx-post="/actions/filter/agent"
+							hx-vals={ fmt.Sprintf(`{"agent":%q}`, a.ID) }
+							hx-swap="none"
+						>
+							@shared.AgentMark(a.ID, a.DisplayName, "")
+							<span class="pop-item-text"><span class="pop-item-name">{ a.DisplayName }</span></span>
+							if vm.AgentFilter == a.ID {
+								@shared.Icon("i-check", "ic ic-xs")
+							}
+						</button>
+					}
 				}
 			</div>
 		}
@@ -211,17 +249,25 @@ templ Sidebar(vm model.ViewModel) {
 			@shared.Icon("i-settings", "ic ic-sm")
 			<span>Settings</span>
 		</button>
-		<button class="foot-status" type="button" hx-get="/modals/settings/remote" hx-swap="none" aria-label="Open Remote SSH settings">
-			<span class={ "dot", model.DotClass(vm.Host.State) }></span>
-			<span>
-				if vm.Host.Remote {
-					SSH host
-				} else {
-					Local runtime
-				}
-			</span>
-			<span class="f-right">{ vm.Host.Latency }</span>
-		</button>
+		if model.SSHHostMenuEnabled {
+			<button class="foot-status" type="button" hx-get="/modals/settings/remote" hx-swap="none" aria-label="Open Remote SSH settings">
+				<span class={ "dot", model.DotClass(vm.Host.State) }></span>
+				<span>
+					if vm.Host.Remote {
+						SSH host
+					} else {
+						Local runtime
+					}
+				</span>
+				<span class="f-right">{ vm.Host.Latency }</span>
+			</button>
+		} else {
+			<button class="foot-status" type="button" hx-get="/modals/settings/agents" hx-swap="none" aria-label="Manage ACP agents">
+				<span class={ "dot", model.DotClass(vm.Host.State) }></span>
+				<span>{ model.ReadyAgentSummary(vm.Agents) }</span>
+				<span class="f-right">{ vm.Host.Latency }</span>
+			</button>
+		}
 	</div>
 }
 
@@ -235,14 +281,14 @@ templ SidebarTree(vm model.ViewModel) {
 		} else {
 			for _, m := range vm.SearchMatches {
 				<button
-					class={ "sess-row", templ.KV("active", vm.View == "session" && vm.ActiveSession != nil && vm.ActiveSession.ID == m.Session.ID) }
+					class={ "sess-row", templ.KV("active", vm.View == "session" && vm.ActiveSession != nil && vm.ActiveSession.ID == m.Session.ID && vm.ActiveSession.AgentID == m.Session.AgentID) }
 					type="button"
 					hx-post="/actions/session/select"
-					hx-vals={ fmt.Sprintf(`{"hostId":%q,"projectId":%q,"sessionId":%q}`, m.HostID, m.ProjectID, m.Session.ID) }
+					hx-vals={ fmt.Sprintf(`{"hostId":%q,"agentId":%q,"projectId":%q,"sessionId":%q}`, m.HostID, m.Session.AgentID, m.ProjectID, m.Session.ID) }
 					hx-swap="none"
 				>
 					<span class="sess-title">{ m.Session.Title }</span>
-					<span class="sess-time">{ m.HostName }</span>
+					@shared.AgentChip(m.Session.AgentID, m.HostName)
 				</button>
 			}
 		}
@@ -290,6 +336,7 @@ templ SidebarTree(vm model.ViewModel) {
 							}
 						</div>
 					} else {
+						{{ multiAgent := len(model.EnabledAgents(vm.Agents)) > 1 }}
 						for _, s := range p.Sessions {
 							if vm.RenamingSessionID == s.ID {
 								<form class="sess-rename-form" hx-post="/actions/session/rename" hx-swap="none">
@@ -303,6 +350,7 @@ templ SidebarTree(vm model.ViewModel) {
 										value={ s.Title }
 										aria-label="Rename session"
 										data-autofocus="true"
+										required
 									/>
 									<button class="sess-act" type="submit" title="Save title" aria-label="Save title">
 										@shared.Icon("i-check", "ic ic-xs")
@@ -312,19 +360,22 @@ templ SidebarTree(vm model.ViewModel) {
 									</button>
 								</form>
 							} else {
-								<div class={ "sess-wrap", templ.KV("active", vm.View == "session" && vm.ActiveSession != nil && vm.ActiveSession.ID == s.ID), templ.KV("menu-open", vm.SessionMenuID == s.ID) }>
+								{{ isActiveSess := vm.View == "session" && vm.ActiveSession != nil && vm.ActiveSession.ID == s.ID && vm.ActiveSession.AgentID == s.AgentID }}
+								<div class={ "sess-wrap", templ.KV("active", isActiveSess), templ.KV("menu-open", vm.SessionMenuID == s.ID) }>
 									<button
-										class={ "sess-row", templ.KV("active", vm.View == "session" && vm.ActiveSession != nil && vm.ActiveSession.ID == s.ID) }
+										class={ "sess-row", templ.KV("active", isActiveSess) }
 										type="button"
-										if vm.View == "session" && vm.ActiveSession != nil && vm.ActiveSession.ID == s.ID {
+										if isActiveSess {
 											aria-current="page"
 										}
 										hx-post="/actions/session/select"
-										hx-vals={ fmt.Sprintf(`{"hostId":%q,"projectId":%q,"sessionId":%q}`, vm.Host.ID, p.ID, s.ID) }
+										hx-vals={ fmt.Sprintf(`{"hostId":%q,"agentId":%q,"projectId":%q,"sessionId":%q}`, vm.Host.ID, s.AgentID, p.ID, s.ID) }
 										hx-swap="none"
 									>
 										if s.Running {
 											<span class="step-spin sb-run-spin" aria-label="Running"></span>
+										} else if multiAgent {
+											@shared.AgentMark(s.AgentID, s.AgentID, "sess-agent-mark")
 										} else if s.Pinned {
 											<span class="sess-pin-mark" aria-hidden="true">@shared.Icon("i-star", "ic ic-xs")</span>
 										}

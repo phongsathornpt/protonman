@@ -92,6 +92,29 @@ func BuildSubagentReasoningResolver(configured map[string]modelconfig.SubagentRo
 	return agent.NewReasoningResolver(overrides)
 }
 
+// BuildSubagentRuntimeResolver validates and snapshots per-profile external ACP
+// runtime routes. Empty or "protonman" entries continue using the built-in loop.
+func BuildSubagentRuntimeResolver(configured map[string]modelconfig.SubagentRoute) (*agent.RuntimeResolver, error) {
+	if len(configured) == 0 {
+		return nil, nil
+	}
+	overrides := make(map[agentprofile.Profile]string, len(configured))
+	for rawProfile, subagentConfig := range configured {
+		profile, err := agentprofile.ParseSubagentProfile(rawProfile)
+		if err != nil {
+			return nil, fmt.Errorf("subagent runtime %q: %w", rawProfile, err)
+		}
+		runtimeID := strings.ToLower(strings.TrimSpace(subagentConfig.Runtime))
+		if runtimeID != "" && runtimeID != agent.InternalRuntimeID {
+			overrides[profile] = runtimeID
+		}
+	}
+	if len(overrides) == 0 {
+		return nil, nil
+	}
+	return agent.NewRuntimeResolver(overrides)
+}
+
 // AgentModelSelectorSpec contains immutable inputs used to build provider-
 // neutral models for explicit model references supplied to subagents or agent
 // definitions.

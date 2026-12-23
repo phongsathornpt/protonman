@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/wails/views"
+	"github.com/phongsathornpt/protonman/apps/desktop/internal/wails/views/model"
 	"github.com/phongsathornpt/protonman/packages/shared/userstores"
 )
 
@@ -99,7 +100,8 @@ func registerProjectRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSta
 				Access:  access,
 			})
 		}
-		if addPath := strings.TrimSpace(r.FormValue("addFolderPath")); addPath != "" {
+		addPath := strings.TrimSpace(r.FormValue("addFolderPath"))
+		if addPath != "" {
 			folders = append(folders, userstores.ProjectFolderSettings{
 				Path:    addPath,
 				Primary: len(folders) == 0,
@@ -111,8 +113,36 @@ func registerProjectRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSta
 			Name:         name,
 			Folders:      folders,
 		}); err != nil {
+			draftFolders := make([]model.ProjectFolderDraft, 0, len(paths))
+			for i, p := range paths {
+				clean := strings.TrimSpace(p)
+				if clean == "" {
+					continue
+				}
+				access := userstores.FolderAccessReadWrite
+				if i < len(accesses) && strings.TrimSpace(accesses[i]) == "read_only" {
+					access = "read_only"
+				}
+				draftFolders = append(draftFolders, model.ProjectFolderDraft{
+					Path:      clean,
+					Access:    access,
+					Primary:   i == primaryIdx,
+					Available: true,
+				})
+			}
+			ui.mu.Lock()
+			ui.formDrafts.Project = &model.ProjectDraft{
+				WorkspaceKey:  key,
+				Name:          name,
+				AddFolderPath: addPath,
+				Folders:       draftFolders,
+			}
+			ui.mu.Unlock()
 			ui.setModalStatus("", err.Error())
 		} else {
+			ui.mu.Lock()
+			ui.formDrafts.Project = nil
+			ui.mu.Unlock()
 			ui.setModalStatus("Project settings saved.", "")
 		}
 		renderComponent(w, r, http.StatusOK, views.PartialResponse(ui.buildViewModelNoTimeline(ctrl), false))

@@ -5,6 +5,179 @@ import (
 	"strings"
 )
 
+// SSHHostMenuEnabled controls whether SSH host switcher, Home Hosts/Manage SSH,
+// and the Remote tab in Settings are exposed in the desktop UI.
+const SSHHostMenuEnabled = false
+
+type SettingsTabGroup struct {
+	Label string
+	Tabs  []string
+}
+
+// SettingsNavGroups groups the top-level Settings navigation tabs for clearer scanning.
+func SettingsNavGroups() []SettingsTabGroup {
+	runtimeTabs := []string{"agents", "auth", "providers", "mcp"}
+	securityTabs := []string{"permissions"}
+	if SSHHostMenuEnabled {
+		securityTabs = append(securityTabs, "remote")
+	}
+	return []SettingsTabGroup{
+		{Label: "", Tabs: []string{"general"}},
+		{Label: "Runtime & AI", Tabs: runtimeTabs},
+		{Label: "Security", Tabs: securityTabs},
+	}
+}
+
+func SettingsTabIcon(id string) string {
+	switch id {
+	case "general":
+		return "i-palette"
+	case "agents":
+		return "i-cpu"
+	case "auth":
+		return "i-key"
+	case "providers":
+		return "i-spark"
+	case "mcp":
+		return "i-plug"
+	case "permissions":
+		return "i-shield"
+	case "remote":
+		return "i-globe"
+	case "about":
+		return "i-info"
+	default:
+		return "i-settings"
+	}
+}
+
+func HumanizeState(raw, fallback string) string {
+	v := strings.TrimSpace(raw)
+	if v == "" {
+		return fallback
+	}
+	return strings.ReplaceAll(v, "_", " ")
+}
+
+type AgentCountSummary struct {
+	Connected  int
+	Ready      int
+	Starting   int
+	AuthNeeded int
+	Failed     int
+	Missing    int
+}
+
+func AgentCounts(items []AgentView) AgentCountSummary {
+	var out AgentCountSummary
+	for _, a := range items {
+		if !a.Installed {
+			out.Missing++
+			continue
+		}
+		if !a.Enabled {
+			continue
+		}
+		switch a.State {
+		case "connected":
+			out.Connected++
+		case "idle":
+			out.Ready++
+		case "starting":
+			out.Starting++
+		case "auth_required":
+			out.AuthNeeded++
+		case "failed":
+			out.Failed++
+		}
+	}
+	return out
+}
+
+func ProfileOverrideCount(items []SubagentProfileView) int {
+	n := 0
+	for _, sp := range items {
+		hasRuntime := sp.Runtime != "" && sp.Runtime != "protonman"
+		hasModel := sp.Provider != "" && sp.Model != ""
+		hasReasoning := sp.ReasoningEffort != "" && sp.ReasoningEffort != "auto"
+		if hasRuntime || hasModel || hasReasoning {
+			n++
+		}
+	}
+	return n
+}
+
+func SSHConnectedCount(items []SSHProfileView) int {
+	n := 0
+	for _, s := range items {
+		if s.State == "connected" {
+			n++
+		}
+	}
+	return n
+}
+
+func SettingsTabBadge(vm ViewModel, id string) (text, tone string) {
+	switch id {
+	case "agents":
+		counts := AgentCounts(vm.Agents)
+		if counts.Failed > 0 {
+			return fmt.Sprintf("%d!", counts.Failed+counts.AuthNeeded), "danger"
+		}
+		if counts.AuthNeeded > 0 {
+			return fmt.Sprintf("%d!", counts.AuthNeeded), "warn"
+		}
+		if total := counts.Connected + counts.Ready; total > 0 {
+			return fmt.Sprintf("%d", total), ""
+		}
+	case "auth":
+		for _, a := range vm.Agents {
+			if a.Enabled && a.State == "auth_required" {
+				return "!", "warn"
+			}
+		}
+	case "providers":
+		if n := len(vm.Providers.Items); n > 0 {
+			return fmt.Sprintf("%d", n), ""
+		}
+	case "mcp":
+		if n := len(vm.MCP.Items); n > 0 {
+			return fmt.Sprintf("%d", n), ""
+		}
+	case "permissions":
+		mode := strings.ToLower(strings.TrimSpace(vm.PermissionSettings.Mode))
+		switch mode {
+		case "always-approve":
+			return "auto", "warn"
+		case "plan":
+			return "plan", "accent"
+		}
+	case "remote":
+		if n := SSHConnectedCount(vm.SSHProfiles); n > 0 {
+			return fmt.Sprintf("%d", n), "ok"
+		}
+		if n := len(vm.SSHProfiles); n > 0 {
+			return fmt.Sprintf("%d", n), ""
+		}
+	}
+	return "", ""
+}
+
+func MCPPresetMeta(preset string) (label, desc, icon string) {
+	switch preset {
+	case "github":
+		return "GitHub", "Issues, PRs & repo search", "i-globe"
+	case "memory":
+		return "Memory", "Persistent knowledge graph", "i-database"
+	case "filesystem":
+		return "Filesystem", "Scoped local file access", "i-folder"
+	case "fetch":
+		return "Fetch", "Web page & markdown fetch", "i-bolt"
+	default:
+		return "Custom", "Any stdio MCP command", "i-plus"
+	}
+}
+
 // IsMCPToolName reports whether a tool name or title uses an MCP namespace prefix.
 func IsMCPToolName(name string) bool {
 	lower := strings.ToLower(strings.TrimSpace(name))
@@ -161,6 +334,8 @@ type PermissionOptionView struct {
 
 type PermissionCard struct {
 	RequestID string
+	AgentID   string
+	AgentName string
 	Title     string
 	Detail    string
 	ToolName  string
@@ -172,6 +347,8 @@ type PermissionCard struct {
 
 type QuestionCard struct {
 	RequestID   string
+	AgentID     string
+	AgentName   string
 	Question    string
 	Options     []string
 	Recommended string
@@ -228,6 +405,7 @@ type AuthView struct {
 	Supported       bool
 	LogoutSupported bool
 	Busy            bool
+	BusyMethodID    string
 	Progress        string
 	Error           string
 	Accounts        []AuthAccountView
@@ -245,6 +423,7 @@ type ProviderItemView struct {
 	IsFree       bool
 	HasKey       bool
 	DefaultModel string
+	Models       []string
 }
 
 type ProvidersView struct {
@@ -290,6 +469,52 @@ type PermissionSettingsView struct {
 	Error                  string
 }
 
+type SubagentProfileView struct {
+	Profile          string
+	ShortLabel       string
+	Description      string
+	Mutating         bool
+	DefaultReasoning string
+	Runtime          string
+	Provider         string
+	Model            string
+	ReasoningEffort  string
+}
+
+type ProfileSettingsView struct {
+	SubagentsEnabled bool
+	Profile          string
+	Runtime          string
+	ReasoningEffort  string
+	Subagents        []SubagentProfileView
+	Loaded           bool
+	Saving           bool
+	Unsupported      bool
+	Disconnected     bool
+	Error            string
+}
+
+type SSHConfigHostView struct {
+	Alias    string
+	HostName string
+	User     string
+	Port     int
+}
+
+func SSHConfigHostSummary(h SSHConfigHostView) string {
+	target := strings.TrimSpace(h.HostName)
+	if target == "" {
+		target = strings.TrimSpace(h.Alias)
+	}
+	if h.User != "" {
+		target = h.User + "@" + target
+	}
+	if h.Port > 0 && h.Port != 22 {
+		target = fmt.Sprintf("%s:%d", target, h.Port)
+	}
+	return target
+}
+
 type SSHProfileView struct {
 	ID              string
 	Name            string
@@ -297,6 +522,8 @@ type SSHProfileView struct {
 	Port            int
 	User            string
 	AuthMethod      string
+	ConfigHost      string
+	Target          string
 	PrivateKeyPath  string
 	RemoteWorkspace string
 	KeepAlive       bool
@@ -304,6 +531,51 @@ type SSHProfileView struct {
 	State           string // "disconnected" | "connecting" | "connected" | "failed"
 	Latency         string
 	Error           string
+}
+
+func SSHProfileTarget(s SSHProfileView) string {
+	if strings.TrimSpace(s.Target) != "" {
+		return s.Target
+	}
+	if s.AuthMethod == "config" {
+		alias := strings.TrimSpace(s.ConfigHost)
+		if alias == "" {
+			alias = strings.TrimSpace(s.Host)
+		}
+		if s.User != "" && s.Port > 0 {
+			return fmt.Sprintf("%s@%s:%d", s.User, alias, s.Port)
+		}
+		if s.User != "" {
+			return s.User + "@" + alias
+		}
+		if s.Port > 0 {
+			return fmt.Sprintf("%s:%d", alias, s.Port)
+		}
+		return alias
+	}
+	host := s.Host
+	if strings.Contains(host, ":") && !strings.HasPrefix(host, "[") {
+		host = "[" + host + "]"
+	}
+	port := s.Port
+	if port == 0 {
+		port = 22
+	}
+	return fmt.Sprintf("%s@%s:%d", s.User, host, port)
+}
+
+func SSHNeedsSecret(s SSHProfileView) (kind string, needed bool) {
+	if s.State == "connected" {
+		return "", false
+	}
+	lower := strings.ToLower(s.Error)
+	if strings.Contains(lower, "passphrase") {
+		return "passphrase", true
+	}
+	if s.AuthMethod == "password" || strings.Contains(lower, "password is required") || strings.Contains(lower, "provide a password") {
+		return "password", true
+	}
+	return "", false
 }
 
 type RemoteDirItemView struct {
@@ -332,6 +604,259 @@ type ImageViewerView struct {
 	Rotate    int
 }
 
+type AgentCapabilitiesView struct {
+	LoadSession           bool
+	ListSessions          bool
+	Resume                bool
+	Close                 bool
+	Delete                bool
+	Title                 bool
+	Options               bool
+	AdditionalDirectories bool
+	Images                bool
+	Audio                 bool
+	EmbeddedContext       bool
+	MCPHTTP               bool
+	MCPSSE                bool
+	AuthStatus            bool
+	Logout                bool
+}
+
+type AgentView struct {
+	ID                  string
+	DisplayName         string
+	ShortCode           string
+	Icon                string
+	Kind                string // "builtin" | "cli"
+	Transport           string // "builtin" | "native" | "adapter" | "custom"
+	TransportLabel      string
+	Command             string
+	Args                string
+	Env                 string
+	ResolvedPath        string
+	Installed           bool
+	InstallCmd          string
+	Enabled             bool
+	AutoStart           bool
+	Custom              bool
+	PreferredAuthMethod string
+	State               string // "connected" | "idle" | "starting" | "auth_required" | "missing" | "failed"
+	StateLabel          string
+	Status              string
+	Error               string
+	Version             string
+	ProtocolVersion     int
+	AuthState           string
+	AuthAccounts        []AuthAccountView
+	AuthMethods         []AuthMethodView
+	AuthStatusSupported bool
+	LogoutSupported     bool
+	AuthBusy            bool
+	AuthBusyMethodID    string
+	AuthProgress        string
+	AuthError           string
+	PendingAuth         bool
+	IsProtonman         bool
+	Capabilities        AgentCapabilitiesView
+}
+
+func AgentCode(id string) string {
+	switch strings.ToLower(strings.TrimSpace(id)) {
+	case "", "protonman":
+		return "PRO"
+	case "antigravity":
+		return "AGY"
+	case "claude":
+		return "CLD"
+	case "codex":
+		return "CDX"
+	default:
+		return "ACP"
+	}
+}
+
+func AgentIconID(id string) string {
+	switch strings.ToLower(strings.TrimSpace(id)) {
+	case "", "protonman":
+		return "i-agent-protonman"
+	case "antigravity":
+		return "i-agent-antigravity"
+	case "claude":
+		return "i-agent-claude"
+	case "codex":
+		return "i-agent-codex"
+	default:
+		return "i-terminal"
+	}
+}
+
+func AgentToneClass(id string) string {
+	switch strings.ToLower(strings.TrimSpace(id)) {
+	case "", "protonman":
+		return "tone-pro"
+	case "antigravity":
+		return "tone-agy"
+	case "claude":
+		return "tone-cld"
+	case "codex":
+		return "tone-cdx"
+	default:
+		return "tone-custom"
+	}
+}
+
+func AgentDotClass(state string) string {
+	switch state {
+	case "connected":
+		return "dot-ok"
+	case "starting", "auth_required":
+		return "dot-warn"
+	case "failed":
+		return "dot-err"
+	default:
+		return "dot-off"
+	}
+}
+
+func AgentStatusChipTone(state string) string {
+	switch state {
+	case "connected":
+		return "ok"
+	case "starting", "auth_required":
+		return "warn"
+	case "failed":
+		return "danger"
+	default:
+		return ""
+	}
+}
+
+func AgentStateLabel(state string) string {
+	switch state {
+	case "connected":
+		return "Connected"
+	case "idle":
+		return "Ready"
+	case "starting":
+		return "Starting…"
+	case "auth_required":
+		return "Sign in needed"
+	case "missing":
+		return "Not installed"
+	case "failed":
+		return "Error"
+	default:
+		return "Ready"
+	}
+}
+
+func AgentTransportLabel(transport string) string {
+	switch transport {
+	case "builtin":
+		return "Built-in"
+	case "native":
+		return "Native ACP"
+	case "adapter":
+		return "Adapter"
+	default:
+		return "Custom ACP"
+	}
+}
+
+func FindAgent(items []AgentView, id string) *AgentView {
+	id = strings.ToLower(strings.TrimSpace(id))
+	for i := range items {
+		if items[i].ID == id {
+			return &items[i]
+		}
+	}
+	return nil
+}
+
+func CanStartSession(vm ViewModel) bool {
+	if vm.ActiveProj == nil {
+		return false
+	}
+	if vm.Host.Remote {
+		return vm.Host.State == "online"
+	}
+	sel := FindAgent(vm.Agents, vm.SelectedAgentID)
+	if sel == nil || sel.IsProtonman {
+		return vm.Host.State == "online"
+	}
+	return sel.State == "connected"
+}
+
+func EnabledAgents(items []AgentView) []AgentView {
+	out := make([]AgentView, 0, len(items))
+	for _, a := range items {
+		if a.Enabled {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+func ReadyAgentSummary(items []AgentView) string {
+	ready := 0
+	enabled := 0
+	authNeed := 0
+	for _, a := range items {
+		if !a.Enabled {
+			continue
+		}
+		enabled++
+		if a.State == "connected" || a.State == "idle" {
+			ready++
+		}
+		if a.State == "auth_required" {
+			authNeed++
+		}
+	}
+	if authNeed > 0 {
+		return fmt.Sprintf("%d needs sign-in", authNeed)
+	}
+	if enabled <= 1 {
+		return "Local runtime"
+	}
+	return fmt.Sprintf("%d of %d agents ready", ready, enabled)
+}
+
+func AgentCapabilityLabels(c AgentCapabilitiesView) []string {
+	var out []string
+	if c.LoadSession {
+		out = append(out, "Load session")
+	}
+	if c.ListSessions {
+		out = append(out, "List sessions")
+	}
+	if c.Resume {
+		out = append(out, "Resume")
+	}
+	if c.AdditionalDirectories {
+		out = append(out, "Additional dirs")
+	}
+	if c.Images {
+		out = append(out, "Images")
+	}
+	if c.Audio {
+		out = append(out, "Audio")
+	}
+	if c.EmbeddedContext {
+		out = append(out, "Embedded context")
+	}
+	if c.MCPHTTP {
+		out = append(out, "MCP HTTP")
+	}
+	if c.MCPSSE {
+		out = append(out, "MCP SSE")
+	}
+	if c.Logout {
+		out = append(out, "Auth logout")
+	}
+	return out
+}
+
 type ViewModel struct {
 	Theme                   string
 	View                    string // "home" | "session"
@@ -352,6 +877,7 @@ type ViewModel struct {
 	ConfirmDeleteID         string
 	RenamingSessionID       string
 	FilterMode              string // "all" | "pinned" | "running"
+	AgentFilter             string // "" | agent id
 	FilterOpen              bool
 	SearchOpen              bool
 	ShowAllSessions         bool
@@ -378,6 +904,7 @@ type ViewModel struct {
 	SettingsDetailID        string
 	SettingsPreset          string
 	PermSubTab              string // "policy" | "rules" | "safety"
+	AgentsSubTab            string // "runtimes" | "profiles"
 	ModalProject            *ProjectItem
 	ModalProjectHostID      string
 	ModalProjectHostName    string
@@ -386,12 +913,20 @@ type ViewModel struct {
 	ConfirmRemoveProjectKey string
 	ModalNotice             string
 	ModalError              string
+	FormDrafts              FormDrafts
 	Auth                    AuthView
 	Providers               ProvidersView
 	MCP                     MCPView
 	PermissionSettings      PermissionSettingsView
+	ProfileSettings         ProfileSettingsView
 	ProjectSettingsErr      string
 	SSHProfiles             []SSHProfileView
+	SSHConfigHosts          []SSHConfigHostView
+	Agents                  []AgentView
+	SelectedAgentID         string
+	ActiveAgent             *AgentView
+	PendingAuthAgent        *AgentView
+	AuthAgentID             string
 	RemotePicker            *RemotePickerView
 	ImageViewer             *ImageViewerView
 	Version                 string
@@ -433,6 +968,8 @@ func SettingsTabLabel(id string) string {
 	switch id {
 	case "general":
 		return "General"
+	case "agents":
+		return "Agents"
 	case "auth":
 		return "Authentication"
 	case "providers":
@@ -454,14 +991,16 @@ func SettingsTabDesc(id string) string {
 	switch id {
 	case "general":
 		return "Appearance and application preferences."
+	case "agents":
+		return "Manage ACP coding agent runtimes and Universal / STR / AGI / INT subagent profiles."
 	case "auth":
-		return "Review sign-in status, accounts, and available sign-in methods."
+		return "Manage sign-in status and authentication methods for each connected ACP agent."
 	case "providers":
-		return "Configure API keys, endpoints, and default models for LLM providers."
+		return "Configure API keys, endpoints, and default models. Applies to Protonman runtime."
 	case "mcp":
-		return "Connect external stdio tools to your sessions."
+		return "Connect external stdio tools to Protonman sessions."
 	case "permissions":
-		return "Control tool autonomy, manage allow/ask/deny rules, and guard sensitive paths."
+		return "Control tool autonomy, rules, and guarded paths for Protonman tool calls."
 	case "remote":
 		return "Manage saved SSH profiles and connect to remote Protonman runtimes."
 	case "about":

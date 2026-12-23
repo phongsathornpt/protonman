@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/phongsathornpt/protonman/apps/cli/internal/app"
 	"github.com/phongsathornpt/protonman/apps/cli/internal/core/agentcatalog"
 	"github.com/phongsathornpt/protonman/apps/cli/internal/core/modelconfig"
 	"github.com/phongsathornpt/protonman/apps/cli/internal/core/permission"
@@ -159,15 +160,36 @@ func mergeDocument(document fileDocument, snapshot *Snapshot, source ValueSource
 			if !validSubagentModelProfile(profile) {
 				return fmt.Errorf("agent.subagents.%s: unsupported profile; expected strength, agility, or intelligence", profile)
 			}
+			runtimeID := strings.ToLower(strings.TrimSpace(raw.Runtime))
 			provider := strings.TrimSpace(raw.Provider)
 			modelID := strings.TrimSpace(raw.Model)
+			if runtimeID != "" && !app.IsValidRuntimeID(runtimeID) {
+				return fmt.Errorf("agent.subagents.%s.runtime: invalid runtime id %q", profile, raw.Runtime)
+			}
 			if (provider == "") != (modelID == "") {
 				return fmt.Errorf("agent.subagents.%s: provider and model must both be set or both be omitted", profile)
 			}
+			if runtimeID != "" && runtimeID != "protonman" && provider != "" {
+				return fmt.Errorf("agent.subagents.%s: external runtime %q cannot be combined with provider/model overrides", profile, runtimeID)
+			}
 			current := snapshot.Agent.Subagents[profile]
+			if runtimeID != "" {
+				if runtimeID == "protonman" {
+					current.Runtime = ""
+				} else {
+					current.Runtime = runtimeID
+					// A later config layer switching to an external runtime replaces any inherited model route.
+					current.Provider = ""
+					current.Model = ""
+				}
+			}
 			if provider != "" {
+				current.Runtime = ""
 				current.Provider = modelconfig.ProviderName(provider)
 				current.Model = modelconfig.ModelID(modelID)
+			}
+			if current.Runtime != "" && (current.Provider != "" || current.Model != "") {
+				return fmt.Errorf("agent.subagents.%s: external runtime %q cannot be combined with provider/model overrides", profile, current.Runtime)
 			}
 			if raw.ReasoningEffort != nil {
 				effort, err := domain.ParseReasoningEffort(*raw.ReasoningEffort)
@@ -176,7 +198,7 @@ func mergeDocument(document fileDocument, snapshot *Snapshot, source ValueSource
 				}
 				current.ReasoningEffort = effort
 			}
-			if current.Provider != "" || current.Model != "" || current.ReasoningEffort != domain.ReasoningDefault {
+			if current.Runtime != "" || current.Provider != "" || current.Model != "" || current.ReasoningEffort != domain.ReasoningDefault {
 				snapshot.Agent.Subagents[profile] = current
 			}
 		}
@@ -208,6 +230,15 @@ func mergeDocument(document fileDocument, snapshot *Snapshot, source ValueSource
 	if document.Agent.Profile != nil {
 		snapshot.Agent.Profile = strings.TrimSpace(*document.Agent.Profile)
 		snapshot.Provenance[FieldAgentProfile] = source
+	}
+	if document.Agent.Runtime != nil {
+		runtimeID := strings.ToLower(strings.TrimSpace(*document.Agent.Runtime))
+		if runtimeID == "" {
+			runtimeID = "protonman"
+		} else if !app.IsValidRuntimeID(runtimeID) {
+			return fmt.Errorf("agent.runtime: invalid runtime id %q", *document.Agent.Runtime)
+		}
+		snapshot.Agent.Runtime = runtimeID
 	}
 	if document.Agent.ReasoningEffort != nil {
 		effort, err := domain.ParseReasoningEffort(*document.Agent.ReasoningEffort)

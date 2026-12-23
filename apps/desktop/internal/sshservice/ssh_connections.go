@@ -51,6 +51,18 @@ type SSHConnector interface {
 	Connect(context.Context, sshconnection.Profile, SSHSecrets, func(sshconnection.LogEntry)) (SSHRemoteClient, error)
 }
 
+// SSHDisconnectNotifier is an optional interface implemented by remote clients
+// that detect asynchronous connection loss (e.g. failed keepalives).
+type SSHDisconnectNotifier interface {
+	SetOnDisconnect(func(error))
+}
+
+// SSHConfigHostLister is an optional interface implemented by connectors that
+// can enumerate concrete Host aliases from OpenSSH client config.
+type SSHConfigHostLister interface {
+	ListConfigHosts() []sshconnection.ConfigHostEntry
+}
+
 // SSHConnectionInfo is the immutable status projection for one connection.
 type SSHConnectionInfo struct {
 	State       string
@@ -91,6 +103,7 @@ type SSHConnections struct {
 	records    map[string]*sshConnectionRecord
 	clients    map[string]SSHRemoteClient
 	connectGen map[string]uint64
+	connecting map[string]bool
 	onChange   func()
 }
 
@@ -101,11 +114,25 @@ func NewSSHConnections(repository SSHConnectionsRepository, connector SSHConnect
 		records:    make(map[string]*sshConnectionRecord),
 		clients:    make(map[string]SSHRemoteClient),
 		connectGen: make(map[string]uint64),
+		connecting: make(map[string]bool),
 	}
 }
 
 func (s *SSHConnections) Available() bool {
 	return s != nil && s.repository != nil && s.connector != nil
+}
+
+// ListConfigHosts returns concrete Host aliases discovered from the user's
+// OpenSSH client config when supported by the configured connector.
+func (s *SSHConnections) ListConfigHosts() []sshconnection.ConfigHostEntry {
+	if s == nil || s.connector == nil {
+		return nil
+	}
+	lister, ok := s.connector.(SSHConfigHostLister)
+	if !ok {
+		return nil
+	}
+	return lister.ListConfigHosts()
 }
 
 func (s *SSHConnections) SetOnChange(fn func()) {
@@ -147,6 +174,7 @@ func (s *SSHConnections) Load(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	var removedClients []SSHRemoteClient
 	s.mu.Lock()
 	s.profiles = normalized
 	for id := range s.records {
@@ -154,7 +182,19 @@ func (s *SSHConnections) Load(ctx context.Context) error {
 			delete(s.records, id)
 		}
 	}
+	for id, client := range s.clients {
+		if !profileExists(normalized, id) {
+			s.bumpConnectGenLocked(id)
+			removedClients = append(removedClients, client)
+			delete(s.clients, id)
+		}
+	}
 	s.mu.Unlock()
+	for _, client := range removedClients {
+		if client != nil {
+			_ = client.Disconnect()
+		}
+	}
 	s.notify()
 	return nil
 }
@@ -212,8 +252,12 @@ func (s *SSHConnections) SaveProfile(profile sshconnection.Profile) (sshconnecti
 	s.mu.RLock()
 	updated := make([]sshconnection.Profile, 0, len(s.profiles)+1)
 	replaced := false
+	transportChanged := false
 	for _, existing := range s.profiles {
 		if existing.ID == normalized.ID {
+			if !sshconnection.TransportEqual(existing, normalized) {
+				transportChanged = true
+			}
 			updated = append(updated, normalized)
 			replaced = true
 			continue
@@ -234,9 +278,22 @@ func (s *SSHConnections) SaveProfile(profile sshconnection.Profile) (sshconnecti
 	if err := s.repository.Save(ctx, profiles); err != nil {
 		return sshconnection.Profile{}, err
 	}
+	var staleClient SSHRemoteClient
 	s.mu.Lock()
 	s.profiles = profiles
+	if transportChanged {
+		s.bumpConnectGenLocked(normalized.ID)
+		staleClient = s.clients[normalized.ID]
+		delete(s.clients, normalized.ID)
+		if record, ok := s.records[normalized.ID]; ok {
+			record.status = sshconnection.ConnectionStatus{State: sshconnection.StateDisconnected}
+			s.appendLogLocked(record, "Connection settings changed; disconnected previous session", SSHSecrets{})
+		}
+	}
 	s.mu.Unlock()
+	if staleClient != nil {
+		_ = staleClient.Disconnect()
+	}
 	s.notify()
 	return normalized, nil
 }
@@ -333,14 +390,18 @@ func (s *SSHConnections) TestConnection(ctx context.Context, id string, secrets 
 		info.State = string(sshconnection.StateFailed)
 	}
 	s.mu.Lock()
+	if !profileExists(s.profiles, profile.ID) {
+		s.mu.Unlock()
+		return info, err
+	}
 	record := s.recordLocked(profile.ID)
-	if record.status.State != sshconnection.StateConnected {
+	if record.status.State != sshconnection.StateConnected && record.status.State != sshconnection.StateConnecting {
 		record.status = sshStatusFromInfo(info)
 	}
 	for _, entry := range logs {
 		s.appendLogLocked(record, entry.Text, secrets)
 	}
-	if err != nil && record.status.State != sshconnection.StateConnected {
+	if err != nil && record.status.State != sshconnection.StateConnected && record.status.State != sshconnection.StateConnecting {
 		s.appendLogLocked(record, "Test failed: "+compactSSHError(err, secrets), secrets)
 	}
 	s.mu.Unlock()
@@ -361,25 +422,53 @@ func (s *SSHConnections) Connect(ctx context.Context, id string, secrets SSHSecr
 	}
 	callCtx, cancel := context.WithTimeout(ctx, sshConnectTimeout)
 	defer cancel()
+	var staleExisting SSHRemoteClient
 	s.mu.Lock()
 	if existing := s.clients[profile.ID]; existing != nil {
 		status := existing.Status()
-		s.mu.Unlock()
-		return sshInfoFromStatus(status), nil
+		if status.State == sshconnection.StateConnected || status.State == "" {
+			s.mu.Unlock()
+			return sshInfoFromStatus(status), nil
+		}
+		staleExisting = existing
+		delete(s.clients, profile.ID)
 	}
+	if s.connecting == nil {
+		s.connecting = make(map[string]bool)
+	}
+	if s.connecting[profile.ID] {
+		s.mu.Unlock()
+		return SSHConnectionInfo{State: string(sshconnection.StateConnecting)}, errors.New("SSH connection is already in progress")
+	}
+	s.connecting[profile.ID] = true
 	gen := s.connectGen[profile.ID]
 	record := s.recordLocked(profile.ID)
 	record.status = sshconnection.ConnectionStatus{State: sshconnection.StateConnecting}
 	s.mu.Unlock()
+	if staleExisting != nil {
+		_ = staleExisting.Disconnect()
+	}
 	s.notify()
+
+	defer func() {
+		s.mu.Lock()
+		if s.connectGen[profile.ID] == gen && s.connecting != nil {
+			delete(s.connecting, profile.ID)
+		}
+		s.mu.Unlock()
+	}()
 
 	// Clear explicit handshake secrets as soon as Connect returns so the
 	// long-lived stderr log callback does not retain credentials in memory.
 	var secretsMu sync.Mutex
 	activeSecrets := secrets
+	sawConnectedLog := false
 	client, err := s.connector.Connect(callCtx, profile, secrets, func(entry sshconnection.LogEntry) {
 		secretsMu.Lock()
 		logSecrets := activeSecrets
+		if strings.HasPrefix(entry.Text, "Connected to ") {
+			sawConnectedLog = true
+		}
 		secretsMu.Unlock()
 		s.mu.Lock()
 		if !profileExists(s.profiles, profile.ID) || s.connectGen[profile.ID] != gen {
@@ -393,6 +482,7 @@ func (s *SSHConnections) Connect(ctx context.Context, id string, secrets SSHSecr
 	})
 	secretsMu.Lock()
 	activeSecrets = SSHSecrets{}
+	loggedConnected := sawConnectedLog
 	secretsMu.Unlock()
 	if err != nil {
 		info := SSHConnectionInfo{State: string(sshconnection.StateFailed), Error: compactSSHError(err, secrets)}
@@ -409,12 +499,26 @@ func (s *SSHConnections) Connect(ctx context.Context, id string, secrets SSHSecr
 		return info, err
 	}
 	if client == nil {
-		return SSHConnectionInfo{}, errors.New("SSH connector returned no client")
+		info := SSHConnectionInfo{State: string(sshconnection.StateFailed), Error: "SSH connector returned no client"}
+		s.mu.Lock()
+		if profileExists(s.profiles, profile.ID) && s.connectGen[profile.ID] == gen {
+			record := s.recordLocked(profile.ID)
+			record.status = sshStatusFromInfo(info)
+		}
+		s.mu.Unlock()
+		s.notify()
+		return info, errors.New("SSH connector returned no client")
 	}
 	info := sshInfoFromStatus(client.Status())
 	info.Error = redactAndCompactText(info.Error, secrets)
 	if info.State == "" {
 		info.State = string(sshconnection.StateConnected)
+	}
+	if notifier, ok := client.(SSHDisconnectNotifier); ok {
+		profileID := profile.ID
+		notifier.SetOnDisconnect(func(dropErr error) {
+			s.handleClientDropped(profileID, gen, client, dropErr)
+		})
 	}
 	s.mu.Lock()
 	if !profileExists(s.profiles, profile.ID) || s.connectGen[profile.ID] != gen {
@@ -435,7 +539,9 @@ func (s *SSHConnections) Connect(ctx context.Context, id string, secrets SSHSecr
 	s.clients[profile.ID] = client
 	record = s.recordLocked(profile.ID)
 	record.status = sshStatusFromInfo(info)
-	s.appendLogLocked(record, "Connected to "+profile.Target(), secrets)
+	if !loggedConnected {
+		s.appendLogLocked(record, "Connected to "+profile.Target(), secrets)
+	}
 	s.mu.Unlock()
 	s.notify()
 	return info, nil
@@ -483,14 +589,44 @@ func (s *SSHConnections) OpenTerminal(ctx context.Context, id string, cols, rows
 	return client.OpenTerminal(ctx, cols, rows, cwd)
 }
 
+func (s *SSHConnections) handleClientDropped(id string, gen uint64, client SSHRemoteClient, dropErr error) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	if s.connectGen[id] != gen || s.clients[id] != client {
+		s.mu.Unlock()
+		return
+	}
+	delete(s.clients, id)
+	if profileExists(s.profiles, id) {
+		record := s.recordLocked(id)
+		errText := "connection lost"
+		if dropErr != nil {
+			errText = compactSSHError(dropErr, SSHSecrets{})
+		}
+		record.status = sshconnection.ConnectionStatus{
+			State: sshconnection.StateFailed,
+			Error: errText,
+		}
+		s.appendLogLocked(record, "Disconnected: "+errText, SSHSecrets{})
+	}
+	s.mu.Unlock()
+	s.notify()
+}
+
 func (s *SSHConnections) connectedClient(id string) (SSHRemoteClient, error) {
 	if s == nil {
 		return nil, errors.New("SSH connection service is unavailable")
 	}
+	id = strings.TrimSpace(id)
 	s.mu.RLock()
-	client := s.clients[strings.TrimSpace(id)]
+	client := s.clients[id]
 	s.mu.RUnlock()
 	if client == nil {
+		return nil, errors.New("SSH connection is not connected")
+	}
+	if st := client.Status().State; st == sshconnection.StateDisconnected || st == sshconnection.StateFailed {
 		return nil, errors.New("SSH connection is not connected")
 	}
 	return client, nil

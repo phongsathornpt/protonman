@@ -34,11 +34,12 @@ Editor / Desktop Frontend (Client)
 
 | Agent | ACP Support | Command | Arguments | Configuration Details |
 |---|---|---|---|---|
-| **Protonman** | **Native** | `protonman` | `["--acp"]` | Native ACP daemon. Supports extensions: `protonman/session/context`, `protonman/session/memory`, `protonman/session/runtime`. |
+| **Protonman** | **Native** | `protonman` | `["--acp"]` | Native ACP daemon. Supports extensions: `_protonman/session/context`, `_protonman/session/memory`, `_protonman/session/runtime`, `_protonman/session/skills`. |
+| **Google Antigravity** | **Native** | `agy` | `["acp"]` | Native `agy acp` stdio server (v1.6.1+). Advertises 3 `authMethods` (`oauth-personal`, `gemini-api-key`, `agent-platform`), `auth.logout`, `session/list`, `session/resume`, `session/fork`, `image`/`audio`/`embeddedContext`, and `mcpCapabilities.http`. Supports `--login` for interactive Google login. |
+| **Claude Code** | **Adapter Required** | `claude-agent-acp` | `[]` | Install via `npm install -g @agentclientprotocol/claude-agent-acp` (replaces deprecated `@zed-industries/claude-*-acp`). Uses Claude Code login or `ANTHROPIC_API_KEY`. |
+| **Codex** | **Adapter Required** | `codex-acp` | `[]` | Install via `npm install -g @agentclientprotocol/codex-acp` (replaces deprecated `@zed-industries/codex-acp`). Wraps `@openai/codex`; supports ChatGPT login, `OPENAI_API_KEY`, or `CODEX_API_KEY`. |
 | **Cline** | **Native** | `cline` | `["--acp"]` | Native `--acp` flag in Cline CLI (`cline --acp`) for editor integration. |
 | **OpenCode** | **Native** | `opencode` | `["acp"]` | Native `acp` subcommand (`opencode acp`), as implemented by the official OpenCode Zed extension. |
-| **Google Antigravity** | **Archive / Bridge** | `/path/to/agy_acp_server.par` | `[]` | Public CLI `agy` has **NO** `--acp` flag. Requires Google's platform archive (`agy_acp_server.par`) or an ACP-to-NDJSON bridge. |
-| **Claude Code** | **Adapter Required** | `npx ...` / bridge | `[]` | Public CLI `claude` has **NO** native `--acp` mode. Requires an ACP adapter (e.g. Zed's Claude adapter or bridge). |
 
 ---
 

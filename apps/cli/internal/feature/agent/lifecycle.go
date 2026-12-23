@@ -85,21 +85,31 @@ func (c *Coordinator) Spawn(ctx context.Context, req Request) (Handle, error) {
 		c.agentsMu.Unlock()
 		return Handle{}, fmt.Errorf("%w (%d)", ErrLiveLimit, c.maxLiveAgents)
 	}
-	boundModel := c.languageModel
-	if c.modelResolver != nil {
-		boundModel = c.modelResolver.Resolve(req.Profile, boundModel)
+	boundRuntime := ""
+	if c.runtimeResolver != nil {
+		boundRuntime = c.runtimeResolver.Resolve(req.Profile)
 	}
-	if req.Model != "" && c.agentModelResolver != nil {
-		resolvedModel, resolveErr := c.agentModelResolver(req.Model, boundModel)
-		if resolveErr != nil {
-			c.agentsMu.Unlock()
-			return Handle{}, resolveErr
+	boundModel := c.languageModel
+	if boundRuntime == "" {
+		if c.modelResolver != nil {
+			boundModel = c.modelResolver.Resolve(req.Profile, boundModel)
 		}
-		if resolvedModel != nil {
-			boundModel = resolvedModel
+		if req.Model != "" && c.agentModelResolver != nil {
+			resolvedModel, resolveErr := c.agentModelResolver(req.Model, boundModel)
+			if resolveErr != nil {
+				c.agentsMu.Unlock()
+				return Handle{}, resolveErr
+			}
+			if resolvedModel != nil {
+				boundModel = resolvedModel
+			}
 		}
 	}
 	providerName, modelID := languageModelIdentity(boundModel)
+	if boundRuntime != "" {
+		providerName = boundRuntime
+		modelID = ""
+	}
 	boundReasoning := c.reasoningEffort
 	if c.reasoningResolver != nil {
 		boundReasoning = c.reasoningResolver.Resolve(req.Profile, boundReasoning)
@@ -155,7 +165,7 @@ func (c *Coordinator) Spawn(ctx context.Context, req Request) (Handle, error) {
 		permissionTimeout: c.toolPermissionTimeout, executionTimeout: c.toolExecutionTimeout, observer: c.toolObserver,
 	}
 	entry := &agentEntry{
-		request: req, languageModel: boundModel, reasoningEffort: boundReasoning, toolRuntime: runtimeSpec, status: queuedStatus,
+		request: req, languageModel: boundModel, reasoningEffort: boundReasoning, runtimeID: boundRuntime, toolRuntime: runtimeSpec, status: queuedStatus,
 		dependencies: dependencies, cancel: runCancel, done: make(chan struct{}), started: make(chan struct{}),
 		inbox: newMessageInbox(),
 	}
@@ -258,15 +268,19 @@ func (c *Coordinator) runEntry(runCtx context.Context, entry *agentEntry, req Re
 
 	c.emit(execCtx, Event{Kind: EventAgentStarted, SessionID: req.SessionID, AgentID: req.ID, ParentID: req.ParentID, Profile: req.Profile, Agent: req.Agent, Description: req.Description, TaskID: req.TaskID, Message: req.Task, QueueDuration: queueDuration})
 	execCtx = WithTurnRef(execCtx, TurnRef{SessionID: req.SessionID, TurnID: req.ID, Depth: req.Depth})
-	res, runErr := c.executeWithRuntime(execCtx, req, entry.languageModel, entry.reasoningEffort, entry.toolRuntime, entry.inbox)
+	res, runErr := c.executeEntry(execCtx, req, entry.runtimeID, entry.languageModel, entry.reasoningEffort, entry.toolRuntime, entry.inbox, executionTimeout)
 	if errors.Is(runErr, context.DeadlineExceeded) && runCtx.Err() == nil && execCtx.Err() != nil {
 		runErr = executionTimeoutError()
 	}
 	c.agentsMu.RLock()
 	provider, modelID := entry.status.Provider, entry.status.Model
 	c.agentsMu.RUnlock()
-	res.Provider = provider
-	res.Model = modelID
+	if provider != "" {
+		res.Provider = provider
+	}
+	if modelID != "" {
+		res.Model = modelID
+	}
 	res.QueueDuration = queueDuration
 	res.Duration = time.Since(startedAt)
 	res.TotalDuration = time.Since(queuedAt)

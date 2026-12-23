@@ -91,6 +91,13 @@ type syncDigestSet struct {
 	hasTermErr          bool
 	termScreen          uint64
 	hasTermScreen       bool
+	modalKey            string
+	settingsNav         uint64
+	hasSettingsNav      bool
+	authHost            uint64
+	hasAuthHost         bool
+	agentsLive          uint64
+	hasAgentsLive       bool
 }
 
 type uiState struct {
@@ -118,6 +125,7 @@ type uiState struct {
 	confirmDeleteID         string
 	renamingSessionID       string
 	filterMode              string
+	agentFilter             string
 	filterOpen              bool
 	searchOpen              bool
 	showAllSessions         bool
@@ -128,12 +136,17 @@ type uiState struct {
 	settingsDetailKind      string // "" | "new" | "edit"
 	settingsDetailID        string
 	settingsPreset          string
+	authAgentID             string
 	permSubTab              string // "policy" | "rules" | "safety"
+	agentsSubTab            string // "runtimes" | "profiles"
 	modalProjectID          string
 	confirmRemoveProjectKey string
 	modalNotice             string
 	modalError              string
+	authMethodBusy          map[string]string
+	formDrafts              model.FormDrafts
 	remotePicker            *model.RemotePickerView
+	sshConfigHosts          []model.SSHConfigHostView
 	imageID                 string
 	imageZoom               int
 	imageRotate             int
@@ -158,6 +171,7 @@ func newUIState(initialTheme string) *uiState {
 		rightBarTab:   "overview",
 		settingsTab:   "general",
 		permSubTab:    "policy",
+		agentsSubTab:  "runtimes",
 		timelineLimit: defaultTimelinePageSize,
 		imageZoom:     100,
 	}
@@ -174,7 +188,7 @@ func normalizeFilterMode(mode string) string {
 
 func normalizeSettingsTab(tab string) string {
 	switch strings.ToLower(strings.TrimSpace(tab)) {
-	case "general", "auth", "providers", "mcp", "permissions", "remote", "about":
+	case "general", "agents", "profiles", "auth", "providers", "mcp", "permissions", "remote", "about":
 		return strings.ToLower(strings.TrimSpace(tab))
 	default:
 		return "general"
@@ -188,6 +202,13 @@ func normalizePermSubTab(sub string) string {
 	default:
 		return "policy"
 	}
+}
+
+func normalizeAgentsSubTab(sub string) string {
+	if strings.ToLower(strings.TrimSpace(sub)) == "profiles" {
+		return "profiles"
+	}
+	return "runtimes"
 }
 
 func normalizeTheme(theme string) string {
@@ -228,6 +249,7 @@ func (u *uiState) clearSettingsDetailLocked() {
 	u.settingsDetailKind = ""
 	u.settingsDetailID = ""
 	u.settingsPreset = ""
+	u.formDrafts = model.FormDrafts{}
 }
 
 type uiViewSnapshot struct {
@@ -250,6 +272,7 @@ type uiViewSnapshot struct {
 	confirmDeleteID         string
 	renamingSessionID       string
 	filterMode              string
+	agentFilter             string
 	filterOpen              bool
 	searchOpen              bool
 	showAllSessions         bool
@@ -260,12 +283,15 @@ type uiViewSnapshot struct {
 	settingsDetailKind      string
 	settingsDetailID        string
 	settingsPreset          string
+	authAgentID             string
 	permSubTab              string
+	agentsSubTab            string
 	modalProjectID          string
 	confirmRemoveProjectKey string
 	modalNotice             string
 	modalError              string
 	remotePicker            *model.RemotePickerView
+	sshConfigHosts          []model.SSHConfigHostView
 	imageID                 string
 	imageZoom               int
 	imageRotate             int
@@ -318,6 +344,7 @@ func (u *uiState) viewSnapshotLocked(snap controller.Snapshot) uiViewSnapshot {
 		confirmDeleteID:         u.confirmDeleteID,
 		renamingSessionID:       u.renamingSessionID,
 		filterMode:              u.filterMode,
+		agentFilter:             u.agentFilter,
 		filterOpen:              u.filterOpen,
 		searchOpen:              u.searchOpen,
 		showAllSessions:         u.showAllSessions,
@@ -328,12 +355,15 @@ func (u *uiState) viewSnapshotLocked(snap controller.Snapshot) uiViewSnapshot {
 		settingsDetailKind:      u.settingsDetailKind,
 		settingsDetailID:        u.settingsDetailID,
 		settingsPreset:          u.settingsPreset,
+		authAgentID:             u.authAgentID,
 		permSubTab:              u.permSubTab,
+		agentsSubTab:            u.agentsSubTab,
 		modalProjectID:          u.modalProjectID,
 		confirmRemoveProjectKey: u.confirmRemoveProjectKey,
 		modalNotice:             u.modalNotice,
 		modalError:              u.modalError,
 		remotePicker:            u.remotePicker,
+		sshConfigHosts:          append([]model.SSHConfigHostView(nil), u.sshConfigHosts...),
 		imageID:                 u.imageID,
 		imageZoom:               u.imageZoom,
 		imageRotate:             u.imageRotate,
@@ -355,10 +385,52 @@ func (u *uiState) buildViewModelWithOptions(ctrl runtimeController, includeTimel
 	snap := ctrl.Snapshot()
 	u.mu.Lock()
 	uvs := u.viewSnapshotLocked(snap)
+	drafts := u.formDrafts
 	u.mu.Unlock()
 	vm := buildViewModelFromSnapshot(snap, uvs, time.Now(), includeTimeline)
+	vm.FormDrafts = drafts
+	u.applyAuthBusyMethods(&vm)
 	syncNativeTermState(u, vm)
 	return vm
+}
+
+func (u *uiState) setAuthBusyMethod(agentID, methodID string) {
+	id := strings.ToLower(strings.TrimSpace(agentID))
+	if id == "" {
+		id = controller.ProtonmanAgentID
+	}
+	u.mu.Lock()
+	if u.authMethodBusy == nil {
+		u.authMethodBusy = make(map[string]string)
+	}
+	u.authMethodBusy[id] = strings.TrimSpace(methodID)
+	u.mu.Unlock()
+}
+
+func (u *uiState) applyAuthBusyMethods(vm *model.ViewModel) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if len(u.authMethodBusy) == 0 {
+		return
+	}
+	if vm.Auth.Busy {
+		vm.Auth.BusyMethodID = u.authMethodBusy[controller.ProtonmanAgentID]
+	} else {
+		delete(u.authMethodBusy, controller.ProtonmanAgentID)
+	}
+	for i := range vm.Agents {
+		if vm.Agents[i].IsProtonman {
+			continue
+		}
+		if vm.Agents[i].AuthBusy {
+			vm.Agents[i].AuthBusyMethodID = u.authMethodBusy[vm.Agents[i].ID]
+		} else {
+			delete(u.authMethodBusy, vm.Agents[i].ID)
+		}
+	}
+	if vm.PendingAuthAgent != nil && vm.PendingAuthAgent.AuthBusy {
+		vm.PendingAuthAgent.AuthBusyMethodID = u.authMethodBusy[vm.PendingAuthAgent.ID]
+	}
 }
 
 func newHandler(ctrl runtimeController, ui *uiState) http.Handler {
@@ -377,6 +449,7 @@ func newHandler(ctrl runtimeController, ui *uiState) http.Handler {
 	registerSessionRoutes(mux, ctrl, ui)
 	registerRightBarRoutes(mux, ctrl, ui)
 	registerSettingsRoutes(mux, ctrl, ui)
+	registerAgentRoutes(mux, ctrl, ui)
 	registerRemoteRoutes(mux, ctrl, ui)
 	registerProjectRoutes(mux, ctrl, ui)
 	registerMediaRoutes(mux, ctrl, ui)

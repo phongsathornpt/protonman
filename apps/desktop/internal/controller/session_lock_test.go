@@ -14,7 +14,7 @@ func TestAgentSessionLockRegistryReleasesUnusedKeys(t *testing.T) {
 		unlock := registry.lock()
 		unlock()
 	}
-	if registry.locked != nil {
+	if len(registry.locks) != 0 {
 		t.Fatal("retained idle session lock")
 	}
 }
@@ -43,12 +43,12 @@ func TestAgentSessionLockRegistryKeepsWaitersOnSameLock(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("waiting operation did not acquire the session lock")
 	}
-	if registry.locked == nil {
+	if registry.locks[ProtonmanAgentID] == nil {
 		t.Fatal("session lock missing while held")
 	}
 	secondUnlock()
 	<-finished
-	if registry.locked != nil {
+	if len(registry.locks) != 0 {
 		t.Fatal("retained released session lock")
 	}
 }
@@ -75,11 +75,11 @@ func TestAgentSessionLockRegistryCancelsWaitingAcquisition(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("cancelled waiter remained blocked")
 	}
-	if registry.locked == nil || registry.locked.refs != 1 {
+	if registry.locks[ProtonmanAgentID] == nil || registry.locks[ProtonmanAgentID].refs != 1 {
 		t.Fatal("retained waiter references, want only the holder")
 	}
 	firstUnlock()
-	if registry.locked != nil {
+	if len(registry.locks) != 0 {
 		t.Fatal("retained released session lock")
 	}
 }

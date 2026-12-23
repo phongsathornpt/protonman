@@ -16,9 +16,11 @@ import (
 	"time"
 
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/controller"
+	"github.com/phongsathornpt/protonman/apps/desktop/internal/preferences"
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/sshconnection"
 	desktopstate "github.com/phongsathornpt/protonman/apps/desktop/internal/state"
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/terminalservice"
+	"github.com/phongsathornpt/protonman/apps/desktop/internal/wails/views/model"
 	"github.com/phongsathornpt/protonman/packages/shared/userstores"
 )
 
@@ -49,15 +51,18 @@ type fakeController struct {
 	removedMCP      []string
 	mcpReconnects   int
 	savedPerms      *controller.PermissionSettingsSnapshot
+	savedProfiles   *controller.ProfileSettingsSnapshot
 	savedProject    *userstores.ProjectWorkspaceSettings
 	removedProjects []string
 	projRefreshes   int
 	sshProfiles     []sshconnection.Profile
+	sshConfigHosts  []sshconnection.ConfigHostEntry
 	sshActions      []string
 	renamedSessions []string
 	deletedSessions []string
 	remoteAdded     []string
 	remoteListing   controller.RemoteDirList
+	agentActions    []string
 }
 
 func newFakeController() *fakeController {
@@ -342,6 +347,20 @@ func (f *fakeController) SavePermissionSettingsAsync(settings controller.Permiss
 	}
 }
 
+func (f *fakeController) RefreshProfileSettingsAsync() {}
+
+func (f *fakeController) SaveProfileSettingsAsync(settings controller.ProfileSettingsSnapshot, onDone func(error)) {
+	f.mu.Lock()
+	cp := settings
+	f.savedProfiles = &cp
+	f.snap.ProfileSettings = cp
+	f.snap.ProfileSettingsLoaded = true
+	f.mu.Unlock()
+	if onDone != nil {
+		onDone(nil)
+	}
+}
+
 func (f *fakeController) SaveProjectSettings(settings userstores.ProjectWorkspaceSettings) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -430,6 +449,12 @@ func (f *fakeController) OpenSSHRemoteSession(id string) error {
 	return nil
 }
 
+func (f *fakeController) ListSSHConfigHosts() []sshconnection.ConfigHostEntry {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]sshconnection.ConfigHostEntry(nil), f.sshConfigHosts...)
+}
+
 func (f *fakeController) ListRemoteDirectories(agentID, remotePath string) (controller.RemoteDirList, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -441,6 +466,104 @@ func (f *fakeController) AddRemoteProject(agentID, remotePath, name string) erro
 	defer f.mu.Unlock()
 	f.remoteAdded = append(f.remoteAdded, agentID+":"+remotePath+":"+name)
 	return nil
+}
+
+func (f *fakeController) SetSelectedAgent(agentID string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.snap.SelectedAgentID = agentID
+	f.agentActions = append(f.agentActions, "select:"+agentID)
+}
+
+func (f *fakeController) SetAgentEnabled(agentID string, enabled bool) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.agentActions = append(f.agentActions, fmt.Sprintf("toggle:%s:%t", agentID, enabled))
+	for i := range f.snap.CLIAgents {
+		if f.snap.CLIAgents[i].ID == agentID {
+			f.snap.CLIAgents[i].Enabled = enabled
+		}
+	}
+	return nil
+}
+
+func (f *fakeController) ConnectAgent(agentID string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.agentActions = append(f.agentActions, "connect:"+agentID)
+	for i := range f.snap.CLIAgents {
+		if f.snap.CLIAgents[i].ID == agentID {
+			f.snap.CLIAgents[i].State = "connected"
+		}
+	}
+	return nil
+}
+
+func (f *fakeController) DisconnectAgent(agentID string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.agentActions = append(f.agentActions, "disconnect:"+agentID)
+	for i := range f.snap.CLIAgents {
+		if f.snap.CLIAgents[i].ID == agentID {
+			f.snap.CLIAgents[i].State = "idle"
+		}
+	}
+	return nil
+}
+
+func (f *fakeController) SaveAgentConfig(cfg preferences.ACPAgentConfig) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.agentActions = append(f.agentActions, "save:"+cfg.ID)
+	return nil
+}
+
+func (f *fakeController) ResetOrDeleteAgent(agentID string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.agentActions = append(f.agentActions, "reset:"+agentID)
+	return nil
+}
+
+func (f *fakeController) RecheckAgents() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.agentActions = append(f.agentActions, "recheck")
+}
+
+func (f *fakeController) AuthenticateAgent(agentID, methodID string, remember bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.agentActions = append(f.agentActions, fmt.Sprintf("auth:%s:%s:%t", agentID, methodID, remember))
+}
+
+func (f *fakeController) LogoutAgent(agentID string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.agentActions = append(f.agentActions, "logout:"+agentID)
+}
+
+func (f *fakeController) RefreshAgentAuthStatus(agentID string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.agentActions = append(f.agentActions, "auth-refresh:"+agentID)
+}
+
+func (f *fakeController) DismissAgentAuthPrompt(agentID string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.agentActions = append(f.agentActions, "auth-dismiss:"+agentID)
+	for i := range f.snap.CLIAgents {
+		if f.snap.CLIAgents[i].ID == agentID {
+			f.snap.CLIAgents[i].PendingAuth = false
+		}
+	}
+}
+
+func (f *fakeController) NewSessionForAgent(agentID string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.agentActions = append(f.agentActions, "new:"+agentID)
 }
 
 func TestPageSetsCSPAndRendersHome(t *testing.T) {
@@ -462,14 +585,19 @@ func TestPageSetsCSPAndRendersHome(t *testing.T) {
 		`id="home-body"`,
 		`class="home-top-grid"`,
 		`aria-current="page"`,
-		`aria-current="true"`,
 		"New conversations open in ",
-		"1 project · online",
 		"1 session",
 		"proton:refresh",
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("GET / missing %q", want)
+		}
+	}
+	if model.SSHHostMenuEnabled {
+		for _, want := range []string{`aria-current="true"`, "1 project · online"} {
+			if !strings.Contains(body, want) {
+				t.Fatalf("GET / missing %q", want)
+			}
 		}
 	}
 	if strings.Contains(body, "Home stays active without stuck state") {

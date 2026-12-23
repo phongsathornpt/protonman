@@ -12,27 +12,32 @@ templ RemoteTab(vm model.ViewModel) {
 	if vm.SettingsDetailKind != "" {
 		@remoteDetailView(vm)
 	} else {
+		{{ connectedCount := model.SSHConnectedCount(vm.SSHProfiles) }}
 		<div class="toolbar-row-ref">
-			<div class="summary-meta-ref">
-				<span>{ fmt.Sprintf("%d saved", len(vm.SSHProfiles)) }</span>
+			<div class="summary-meta-ref summary-pills-row">
+				<span class="summary-pill"><span class="tabular-num">{ fmt.Sprintf("%d saved", len(vm.SSHProfiles)) }</span></span>
+				if connectedCount > 0 {
+					<span class="summary-pill"><span class="dot dot-ok" aria-hidden="true"></span><span class="tabular-num">{ fmt.Sprintf("%d connected", connectedCount) }</span></span>
+				}
 			</div>
 			if len(vm.SSHProfiles) > 0 {
-				<button class="btn-ref primary" type="button" hx-get="/modals/settings/remote/detail?mode=new" hx-swap="none">@shared.Icon("i-plus", "ic ic-xs") New connection</button>
+				<button class="btn-ref primary" type="button" hx-get="/modals/settings/remote/detail?mode=new" hx-swap="none">@shared.Icon("i-plus", "ic ic-xs")<span>New connection</span></button>
 			}
 		</div>
 		if len(vm.SSHProfiles) == 0 {
 			@shared.EmptyCard(
-				"i-terminal",
+				"i-globe",
 				"No remote connections yet",
-				"Save an SSH host profile to browse files, run terminals, and launch remote Protonman sessions.",
+				"Save an SSH config alias or host profile to browse files, run terminals, and launch remote Protonman sessions.",
 				"New connection",
 				"/modals/settings/remote/detail?mode=new",
 			)
 		} else {
 			<div class="row-list-ref">
 				for _, s := range vm.SSHProfiles {
+					{{ secretKind, needsSecret := model.SSHNeedsSecret(s) }}
 					<article class={ "row-card-ref", templ.KV("active", s.State == "connected"), templ.KV("failed", s.State == "failed") }>
-						<div class="row-top-ref">
+						<div class="row-top-ref row-align-center">
 							<div class="row-id-ref">
 								<span class={ "brand-badge", templ.KV("ok", s.State == "connected"), templ.KV("danger", s.State == "failed") }>@shared.Icon("i-terminal", "ic ic-sm")</span>
 								<div class="item-main">
@@ -42,9 +47,17 @@ templ RemoteTab(vm model.ViewModel) {
 											<span class={ "dot", model.SSHDotClass(s.State) }></span>
 											{ s.State }
 										</span>
+										if s.AuthMethod == "config" {
+											<span class="chip-ref subtle">ssh config</span>
+										}
+										if s.State == "connected" && s.Latency != "" {
+											<span class="chip-ref subtle mono-chip">{ s.Latency }</span>
+										}
 									</div>
-									<div class="item-sub mono-sub">{ fmt.Sprintf("%s@%s:%d", s.User, s.Host, s.Port) }</div>
-									<div class="item-sub mono-sub">{ s.RemoteWorkspace + " " + s.Latency }</div>
+									<div class="item-sub mono-sub">{ model.SSHProfileTarget(s) }</div>
+									if s.RemoteWorkspace != "" {
+										<div class="item-sub mono-sub">{ s.RemoteWorkspace }</div>
+									}
 								</div>
 							</div>
 							<div class="perm-actions">
@@ -52,7 +65,7 @@ templ RemoteTab(vm model.ViewModel) {
 									<button class="btn-ref sm primary" type="button" hx-post="/actions/ssh/open" hx-vals={ fmt.Sprintf(`{"id":%q}`, s.ID) } hx-swap="none">Open session</button>
 									<button class="btn-ref sm" type="button" hx-get={ "/modals/remote-picker?agent=" + url.QueryEscape("ssh:"+s.ID) + "&path=" + url.QueryEscape(s.RemoteWorkspace) } hx-swap="none">Browse…</button>
 									<button class="btn-ref sm" type="button" hx-post="/actions/ssh/disconnect" hx-vals={ fmt.Sprintf(`{"id":%q}`, s.ID) } hx-swap="none">Disconnect</button>
-								} else {
+								} else if !needsSecret {
 									<button class="btn-ref sm primary" type="button" hx-post="/actions/ssh/connect" hx-vals={ fmt.Sprintf(`{"id":%q}`, s.ID) } hx-swap="none">Connect</button>
 								}
 								<button
@@ -65,8 +78,29 @@ templ RemoteTab(vm model.ViewModel) {
 								</button>
 							</div>
 						</div>
+						if needsSecret {
+							{{ inputID := "sshSecret-" + s.ID }}
+							<form class="card-actions-ref ssh-secret-bar" hx-post="/actions/ssh/connect" hx-swap="none">
+								<input type="hidden" name="id" value={ s.ID }/>
+								<div class="secret-wrap secret-wrap-grow">
+									if secretKind == "passphrase" {
+										<input id={ inputID } class="q-input" type="password" name="passphrase" placeholder="Key passphrase (not saved)" autocomplete="off" required/>
+									} else {
+										<input id={ inputID } class="q-input" type="password" name="password" placeholder="SSH password (not saved)" autocomplete="off" required/>
+									}
+									<button class="eye-btn-ref" type="button" data-toggle-secret={ inputID } data-secret-label={ secretKind } aria-label={ "Show " + secretKind } aria-pressed="false">
+										@shared.Icon("i-eye", "ic ic-xs ic-eye-show")
+										@shared.Icon("i-eye-off", "ic ic-xs ic-eye-hide")
+									</button>
+								</div>
+								<button class="btn-ref sm primary" type="submit">Connect</button>
+							</form>
+						}
 						if s.Error != "" {
-							<div class="row-err-ref">{ s.Error }</div>
+							<div class="row-err-ref" role="alert">
+								@shared.Icon("i-alert-circle", "ic ic-xs")
+								<span>{ s.Error }</span>
+							</div>
 						}
 					</article>
 				}
@@ -78,6 +112,7 @@ templ RemoteTab(vm model.ViewModel) {
 templ remoteDetailView(vm model.ViewModel) {
 	{{ editing := model.FindSSH(vm.SSHProfiles, vm.SettingsDetailID) }}
 	{{ isEdit := vm.SettingsDetailKind == "edit" && editing != nil }}
+	{{ isConfig := isEdit && editing.AuthMethod == "config" }}
 	if isEdit {
 		if editing.State == "connected" {
 			@shared.DetailCrumb("All connections", "/modals/settings/remote/list", editing.Name, editing.State, "ok")
@@ -90,15 +125,15 @@ templ remoteDetailView(vm model.ViewModel) {
 		@shared.DetailCrumb("All connections", "/modals/settings/remote/list", "New connection", "Not saved", "")
 	}
 	if isEdit && editing.State == "connected" {
-		<div class="ref-card connected" style="margin-bottom:12px">
+		<div class="ref-card connected section-gap-below">
 			<div class="card-body-ref">
-				<div class="row-top-ref">
+				<div class="row-top-ref row-align-center">
 					<div>
 						<div class="row-title-ref">
 							<span class="chip-ref ok">@shared.Icon("i-check", "ic ic-xs") Connected</span>
-							<span class="mono-sub">{ fmt.Sprintf("%s@%s:%d", editing.User, editing.Host, editing.Port) }</span>
+							<span class="mono-sub">{ model.SSHProfileTarget(*editing) }</span>
 						</div>
-						<div class="item-sub mono-sub" style="margin-top:4px">{ editing.RemoteWorkspace }</div>
+						<div class="item-sub mono-sub remote-ws-sub">{ editing.RemoteWorkspace }</div>
 					</div>
 					<div class="perm-actions">
 						<button class="btn-ref sm" type="button" hx-get={ "/modals/remote-picker?agent=" + url.QueryEscape("ssh:"+editing.ID) + "&path=" + url.QueryEscape(editing.RemoteWorkspace) } hx-swap="none">Browse…</button>
@@ -106,18 +141,57 @@ templ remoteDetailView(vm model.ViewModel) {
 					</div>
 				</div>
 				<div class="status-grid-ref section-gap">
-					<div class="kpi-cell"><small>Latency</small><strong>{ model.NonEmpty(editing.Latency, "—") }</strong></div>
+					<div class="kpi-cell"><small>Latency</small><strong class="tabular-num">{ model.NonEmpty(editing.Latency, "—") }</strong></div>
 					<div class="kpi-cell"><small>Auth</small><strong>{ model.NonEmpty(editing.AuthMethod, "key") }</strong></div>
 				</div>
 			</div>
 		</div>
 	}
-	<form id="remoteDetailForm" class="ref-card" hx-post="/actions/ssh/save" hx-swap="none">
-		if isEdit {
-			<input type="hidden" name="id" value={ editing.ID }/>
-		} else {
-			<input type="hidden" name="id"/>
+	{{ draft := vm.FormDrafts.SSH }}
+	{{ valID := "" }}
+	{{ valName := "" }}
+	{{ valAuth := "key" }}
+	{{ valConfigHost := "" }}
+	{{ valHost := "" }}
+	{{ valPort := "22" }}
+	{{ valUser := "" }}
+	{{ valKeyPath := "" }}
+	{{ valRemoteWS := "" }}
+	{{ valKeepAlive := true }}
+	{{ valForwardAgent := false }}
+	if isEdit {
+		{{ valID = editing.ID }}
+		{{ valName = editing.Name }}
+		{{ valAuth = model.NonEmpty(editing.AuthMethod, "key") }}
+		{{ valConfigHost = editing.ConfigHost }}
+		{{ valHost = editing.Host }}
+		if editing.Port > 0 {
+			{{ valPort = fmt.Sprintf("%d", editing.Port) }}
+		} else if editing.AuthMethod == "config" {
+			{{ valPort = "" }}
 		}
+		{{ valUser = editing.User }}
+		{{ valKeyPath = editing.PrivateKeyPath }}
+		{{ valRemoteWS = editing.RemoteWorkspace }}
+		{{ valKeepAlive = editing.KeepAlive }}
+		{{ valForwardAgent = editing.ForwardAgent }}
+	}
+	if draft != nil {
+		{{ valID = draft.ID }}
+		{{ valName = draft.Name }}
+		{{ valAuth = model.NonEmpty(draft.AuthMethod, "key") }}
+		{{ valConfigHost = draft.ConfigHost }}
+		{{ valHost = draft.Host }}
+		{{ valPort = draft.Port }}
+		{{ valUser = draft.User }}
+		{{ valKeyPath = draft.PrivateKeyPath }}
+		{{ valRemoteWS = draft.RemoteWorkspace }}
+		{{ valKeepAlive = draft.KeepAlive }}
+		{{ valForwardAgent = draft.ForwardAgent }}
+		{{ isConfig = valAuth == "config" }}
+	}
+	<form id="remoteDetailForm" class="ref-card" hx-post="/actions/ssh/save" hx-swap="none" data-ssh-mode={ valAuth } data-dirty?={ draft != nil }>
+		<input type="hidden" name="id" value={ valID }/>
 		<div class="card-head-ref">
 			<span>Connection details</span>
 			<span class="item-sub">* Required</span>
@@ -126,74 +200,79 @@ templ remoteDetailView(vm model.ViewModel) {
 			<div class="form-grid">
 				<label class="field">
 					<span>Connection name *</span>
-					if isEdit {
-						<input class="q-input" type="text" name="name" value={ editing.Name } placeholder="dev-box" required/>
-					} else {
-						<input class="q-input" type="text" name="name" placeholder="dev-box" required/>
-					}
-				</label>
-				<label class="field">
-					<span>Host *</span>
-					if isEdit {
-						<input class="q-input" type="text" name="host" value={ editing.Host } placeholder="example.internal" required/>
-					} else {
-						<input class="q-input" type="text" name="host" placeholder="example.internal" required/>
-					}
-				</label>
-				<label class="field">
-					<span>Port *</span>
-					if isEdit && editing.Port > 0 {
-						<input class="q-input mono-sub" type="number" name="port" value={ fmt.Sprintf("%d", editing.Port) } min="1" max="65535"/>
-					} else {
-						<input class="q-input mono-sub" type="number" name="port" value="22" min="1" max="65535"/>
-					}
-				</label>
-				<label class="field">
-					<span>Username *</span>
-					if isEdit {
-						<input class="q-input" type="text" name="user" value={ editing.User } placeholder="ubuntu" required/>
-					} else {
-						<input class="q-input" type="text" name="user" placeholder="ubuntu" required/>
-					}
+					<input class="q-input" type="text" name="name" value={ valName } placeholder="dev-box" required/>
 				</label>
 				<label class="field">
 					<span>Authentication *</span>
-					<select class="q-input" name="authMethod">
-						<option value="key" selected?={ !isEdit || editing.AuthMethod == "" || editing.AuthMethod == "key" }>key</option>
-						<option value="agent" selected?={ isEdit && editing.AuthMethod == "agent" }>agent</option>
-						<option value="password" selected?={ isEdit && editing.AuthMethod == "password" }>password</option>
+					<select class="q-input" name="authMethod" data-ssh-auth-select="true">
+						<option value="config" selected?={ isConfig }>SSH config (~/.ssh/config)</option>
+						<option value="key" selected?={ valAuth == "key" }>key</option>
+						<option value="agent" selected?={ valAuth == "agent" }>agent</option>
+						<option value="password" selected?={ valAuth == "password" }>password</option>
 					</select>
 				</label>
-				<label class="field">
-					<span>Private key path</span>
-					if isEdit {
-						<input class="q-input mono-sub" type="text" name="privateKeyPath" value={ editing.PrivateKeyPath } placeholder="~/.ssh/id_ed25519"/>
-					} else {
-						<input class="q-input mono-sub" type="text" name="privateKeyPath" placeholder="~/.ssh/id_ed25519"/>
+				<label class="field field-wide" data-ssh-field="config" hidden?={ !isConfig }>
+					<span>SSH config host alias *</span>
+					<input class="q-input mono-sub" type="text" name="configHost" value={ valConfigHost } list="sshConfigHostsList" placeholder="prod-bastion" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" disabled?={ !isConfig } required?={ isConfig }/>
+					if len(vm.SSHConfigHosts) > 0 {
+						<datalist id="sshConfigHostsList">
+							for _, ch := range vm.SSHConfigHosts {
+								<option value={ ch.Alias }>{ model.SSHConfigHostSummary(ch) }</option>
+							}
+						</datalist>
+						<div class="ssh-pick-chips">
+							for _, ch := range vm.SSHConfigHosts {
+								<button
+									class="chip-pick-btn"
+									type="button"
+									data-ssh-config-pick={ ch.Alias }
+									title={ model.SSHConfigHostSummary(ch) }
+								>
+									@shared.Icon("i-terminal", "ic ic-xs")
+									<span>{ ch.Alias }</span>
+								</button>
+							}
+						</div>
 					}
+					<small class="field-help">Resolves HostName, User, Port, IdentityFile, ProxyJump, and KnownHosts from ~/.ssh/config at connect time.</small>
+				</label>
+				<label class="field" data-ssh-field="manual" hidden?={ isConfig }>
+					<span>Host *</span>
+					<input class="q-input" type="text" name="host" value={ valHost } placeholder="example.internal" autocapitalize="off" autocorrect="off" spellcheck="false" disabled?={ isConfig } required?={ !isConfig }/>
+				</label>
+				<label class="field" data-ssh-field="port">
+					<span>Port</span>
+					<input class="q-input mono-sub" type="number" inputmode="numeric" name="port" value={ valPort } min="1" max="65535" placeholder={ func() string { if isConfig { return "From ssh config" }; return "22" }() }/>
+				</label>
+				<label class="field" data-ssh-field="user">
+					<span>Username</span>
+					<input class="q-input" type="text" name="user" value={ valUser } placeholder="ubuntu" autocapitalize="off" autocorrect="off" spellcheck="false"/>
+				</label>
+				<label class="field" data-ssh-field="key" hidden?={ valAuth != "key" }>
+					<span>Private key path</span>
+					<input class="q-input mono-sub" type="text" name="privateKeyPath" value={ valKeyPath } placeholder="~/.ssh/id_ed25519" autocapitalize="off" autocorrect="off" spellcheck="false" disabled?={ valAuth != "key" }/>
 				</label>
 				<label class="field field-wide">
 					<span>Remote workspace folder *</span>
-					if isEdit {
-						<input class="q-input mono-sub" type="text" name="remoteWorkspace" value={ editing.RemoteWorkspace } placeholder="/home/ubuntu/repo" required/>
-					} else {
-						<input class="q-input mono-sub" type="text" name="remoteWorkspace" placeholder="/home/ubuntu/repo" required/>
-					}
+					<input class="q-input mono-sub" type="text" name="remoteWorkspace" value={ valRemoteWS } placeholder="/home/ubuntu/repo" autocapitalize="off" autocorrect="off" spellcheck="false" required/>
 				</label>
 			</div>
 		</div>
 		<label class="kv-row check-row">
 			<div><strong>Keep connection alive</strong><small>Send keepalive packets so long sessions stay attached.</small></div>
-			<input type="checkbox" name="keepAlive" value="true" checked?={ !isEdit || editing.KeepAlive }/>
+			@shared.SwitchCheckbox("keepAlive", "true", valKeepAlive)
 		</label>
 		<label class="kv-row check-row">
 			<div><strong>Forward SSH agent</strong><small>Share local agent keys with commands run on the remote host.</small></div>
-			<input type="checkbox" name="forwardAgent" value="true" checked?={ isEdit && editing.ForwardAgent }/>
+			@shared.SwitchCheckbox("forwardAgent", "true", valForwardAgent)
 		</label>
 		if isEdit {
 			<div class="card-actions-ref">
-				<button class="btn-ref sm" type="button" hx-post="/actions/ssh/test" hx-vals={ fmt.Sprintf(`{"id":%q}`, editing.ID) } hx-swap="none">Test connection</button>
-				<span class="item-sub">Re-run handshake check against this profile.</span>
+				<span class="item-sub">Re-run handshake check against this saved profile.</span>
+				<button class="btn-ref sm" type="button" hx-post="/actions/ssh/test" hx-vals={ fmt.Sprintf(`{"id":%q}`, editing.ID) } hx-swap="none">
+					@shared.Icon("i-refresh", "ic ic-xs")
+					<span>Test connection</span>
+				</button>
 			</div>
 		}
 	</form>
