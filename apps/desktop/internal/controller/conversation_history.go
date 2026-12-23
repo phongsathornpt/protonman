@@ -263,11 +263,6 @@ func (c *controller) loadSessionHistory(sessionID string) {
 		c.mu.RUnlock()
 	}
 	params := c.sessionHistoryLoadParams(sessionID, workspace, additionalDirectories)
-	if isCLIAgent(agentID) {
-		if servers, _ := c.mcpServersForAgentSession(agentID, sessionID); len(servers) > 0 {
-			params["mcpServers"] = servers
-		}
-	}
 	if isProtonmanAgent(agentID) && len(folderMeta) > 0 {
 		meta, _ := params["_meta"].(map[string]any)
 		protonMeta, _ := meta["protonman"].(map[string]any)

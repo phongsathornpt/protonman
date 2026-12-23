@@ -556,18 +556,22 @@ func (c *controller) NewSession() {
 	c.mu.Unlock()
 	c.notify()
 	params := c.mcpNewSessionParams(workspace, sessionDirectories)
-	bridgeToken := ""
-	if isCLIAgent(targetAgentID) {
-		var servers []map[string]any
-		servers, bridgeToken = c.mcpServersForAgentSession(targetAgentID, "")
-		if len(servers) > 0 {
-			params["mcpServers"] = servers
-		}
-	}
 	if isProtonmanAgent(targetAgentID) && len(folderMeta) > 0 {
 		params["_meta"] = map[string]any{
 			"protonman": map[string]any{"folders": folderMeta},
 		}
+	}
+	if meshPrompt := c.buildMeshSystemPromptForAgent(targetAgentID); meshPrompt != "" {
+		meta, _ := params["_meta"].(map[string]any)
+		if meta == nil {
+			meta = map[string]any{}
+		}
+		meta["antigravity"] = map[string]any{
+			"systemPrompt": map[string]any{
+				"append": meshPrompt,
+			},
+		}
+		params["_meta"] = meta
 	}
 
 	c.spawn(func() {
@@ -628,11 +632,6 @@ func (c *controller) NewSession() {
 		}
 		if err == nil && strings.TrimSpace(result.SessionID) == "" {
 			err = errors.New("ACP returned an empty session ID")
-		}
-		if err == nil {
-			c.bindBridgeSession(bridgeToken, result.SessionID)
-		} else {
-			c.revokeBridgeToken(bridgeToken)
 		}
 
 		c.mu.Lock()

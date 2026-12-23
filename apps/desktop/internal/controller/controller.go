@@ -191,7 +191,8 @@ type controller struct {
 	questionWait            map[string]chan desktopstate.QuestionResponse
 	delegatedRuns           map[string]*delegatedSubagentRun
 	delegatedBySession      map[string]string
-	subagentBridge          *subagentMCPBridge
+	meshSched               *meshScheduler
+	meshCollectors          map[string]*meshTurnCollector
 	compactionSummaries     map[string]compactionSummaryState
 	servicesMu              sync.Mutex
 	terminals               map[string]*desktopTerminal
@@ -506,7 +507,6 @@ func (c *controller) Close() {
 	c.closed = true
 	c.lifecycleMu.Unlock()
 	c.closeClientTerminals()
-	c.closeSubagentBridge()
 	if c.userTerminals != nil {
 		c.userTerminals.CloseAll()
 	}

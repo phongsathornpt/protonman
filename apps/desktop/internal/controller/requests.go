@@ -26,23 +26,24 @@ type ACPAuthMethod struct {
 }
 
 type acpAgentFeatures struct {
-	AuthMethods                   []ACPAuthMethod
-	SupportsLoadSession           bool
-	SupportsAdditionalDirectories bool
-	SupportsSessionList           bool
-	SupportsSessionDelete         bool
-	SupportsSessionClose          bool
-	SupportsSessionResume         bool
-	SupportsSessionTitle          bool
-	SupportsSessionOptions        bool
-	SupportsSessionSystemPrompt   bool
-	SupportsAuthStatus            bool
-	SupportsLogout                bool
-	SupportsPromptImage           bool
-	SupportsPromptAudio           bool
-	SupportsPromptEmbeddedContext bool
-	SupportsMCPHTTP               bool
-	SupportsMCPSSE                bool
+	AuthMethods                           []ACPAuthMethod
+	SupportsLoadSession                   bool
+	SupportsAdditionalDirectories         bool
+	SupportsSessionList                   bool
+	SupportsSessionDelete                 bool
+	SupportsSessionClose                  bool
+	SupportsSessionResume                 bool
+	SupportsSessionTitle                  bool
+	SupportsSessionOptions                bool
+	SupportsSessionSystemPrompt           bool
+	SupportsAntigravitySystemPromptAppend bool
+	SupportsAuthStatus                    bool
+	SupportsLogout                        bool
+	SupportsPromptImage                   bool
+	SupportsPromptAudio                   bool
+	SupportsPromptEmbeddedContext         bool
+	SupportsMCPHTTP                       bool
+	SupportsMCPSSE                        bool
 }
 
 type initializeACPResponse struct {
@@ -76,29 +77,37 @@ type initializeACPResponse struct {
 			Status json.RawMessage `json:"status"`
 			Logout json.RawMessage `json:"logout"`
 		} `json:"auth"`
+		Meta struct {
+			Antigravity struct {
+				SystemPrompt struct {
+					Append bool `json:"append"`
+				} `json:"systemPrompt"`
+			} `json:"antigravity"`
+		} `json:"_meta"`
 	} `json:"agentCapabilities"`
 	AuthMethods []ACPAuthMethod `json:"authMethods"`
 }
 
 func (r initializeACPResponse) features() acpAgentFeatures {
 	return acpAgentFeatures{
-		AuthMethods:                   cloneACPAuthMethods(r.AuthMethods),
-		SupportsLoadSession:           r.AgentCapabilities.LoadSession,
-		SupportsAdditionalDirectories: acpCapabilityObjectAdvertised(r.AgentCapabilities.SessionCapabilities.AdditionalDirectories),
-		SupportsSessionList:           acpCapabilityObjectAdvertised(r.AgentCapabilities.SessionCapabilities.List),
-		SupportsSessionDelete:         acpCapabilityObjectAdvertised(r.AgentCapabilities.SessionCapabilities.Delete),
-		SupportsSessionClose:          acpCapabilityObjectAdvertised(r.AgentCapabilities.SessionCapabilities.Close),
-		SupportsSessionResume:         acpCapabilityObjectAdvertised(r.AgentCapabilities.SessionCapabilities.Resume),
-		SupportsSessionTitle:          acpCapabilityObjectAdvertised(r.AgentCapabilities.SessionCapabilities.Title),
-		SupportsSessionOptions:        acpCapabilityObjectAdvertised(r.AgentCapabilities.SessionCapabilities.Options),
-		SupportsSessionSystemPrompt:   acpCapabilityObjectAdvertised(r.AgentCapabilities.SessionCapabilities.SystemPrompt),
-		SupportsAuthStatus:            acpCapabilityObjectAdvertised(r.AgentCapabilities.Auth.Status),
-		SupportsLogout:                acpCapabilityObjectAdvertised(r.AgentCapabilities.Auth.Logout),
-		SupportsPromptImage:           r.AgentCapabilities.PromptCapabilities.Image,
-		SupportsPromptAudio:           r.AgentCapabilities.PromptCapabilities.Audio,
-		SupportsPromptEmbeddedContext: r.AgentCapabilities.PromptCapabilities.EmbeddedContext,
-		SupportsMCPHTTP:               r.AgentCapabilities.McpCapabilities.HTTP,
-		SupportsMCPSSE:                r.AgentCapabilities.McpCapabilities.SSE,
+		AuthMethods:                           cloneACPAuthMethods(r.AuthMethods),
+		SupportsLoadSession:                   r.AgentCapabilities.LoadSession,
+		SupportsAdditionalDirectories:         acpCapabilityObjectAdvertised(r.AgentCapabilities.SessionCapabilities.AdditionalDirectories),
+		SupportsSessionList:                   acpCapabilityObjectAdvertised(r.AgentCapabilities.SessionCapabilities.List),
+		SupportsSessionDelete:                 acpCapabilityObjectAdvertised(r.AgentCapabilities.SessionCapabilities.Delete),
+		SupportsSessionClose:                  acpCapabilityObjectAdvertised(r.AgentCapabilities.SessionCapabilities.Close),
+		SupportsSessionResume:                 acpCapabilityObjectAdvertised(r.AgentCapabilities.SessionCapabilities.Resume),
+		SupportsSessionTitle:                  acpCapabilityObjectAdvertised(r.AgentCapabilities.SessionCapabilities.Title),
+		SupportsSessionOptions:                acpCapabilityObjectAdvertised(r.AgentCapabilities.SessionCapabilities.Options),
+		SupportsSessionSystemPrompt:           acpCapabilityObjectAdvertised(r.AgentCapabilities.SessionCapabilities.SystemPrompt),
+		SupportsAntigravitySystemPromptAppend: r.AgentCapabilities.Meta.Antigravity.SystemPrompt.Append,
+		SupportsAuthStatus:                    acpCapabilityObjectAdvertised(r.AgentCapabilities.Auth.Status),
+		SupportsLogout:                        acpCapabilityObjectAdvertised(r.AgentCapabilities.Auth.Logout),
+		SupportsPromptImage:                   r.AgentCapabilities.PromptCapabilities.Image,
+		SupportsPromptAudio:                   r.AgentCapabilities.PromptCapabilities.Audio,
+		SupportsPromptEmbeddedContext:         r.AgentCapabilities.PromptCapabilities.EmbeddedContext,
+		SupportsMCPHTTP:                       r.AgentCapabilities.McpCapabilities.HTTP,
+		SupportsMCPSSE:                        r.AgentCapabilities.McpCapabilities.SSE,
 	}
 }
 

@@ -148,9 +148,6 @@ func (c *controller) SendExpandedPrompt(prompt ExpandedPrompt) string {
 	c.mu.Unlock()
 	c.notify()
 
-	if isCLIAgent(agentID) {
-		mcpServers, _ = c.mcpServersForAgentSession(agentID, sessionID)
-	}
 	c.spawn(func() { c.runPrompt(client, session, prompt, mcpServers) })
 	return ""
 }
@@ -231,6 +228,35 @@ func (c *controller) runPrompt(client *acpclient.Client, session desktopstate.Se
 				"text": fmt.Sprintf("[System note: %d attached image(s) could not be read and were omitted.]", unreadableImages),
 			})
 		}
+		var meshCol *meshTurnCollector
+		meshEnabled := isCLIAgent(session.AgentID) && c.meshDelegationEnabled()
+		if meshEnabled {
+			c.mu.RLock()
+			knownTargets := c.enabledMeshTargetsLocked()
+			c.mu.RUnlock()
+			if route, ok := ParseLeadingMentionRoute(prompt.DisplayText, knownTargets); ok {
+				target := c.resolveMeshTarget(route.Profile, route.Target)
+				if target != session.AgentID {
+					c.setStatus(fmt.Sprintf("Delegating %s → %s…", session.AgentID, target))
+					mc := MeshCall{
+						CallerAgentID:   session.AgentID,
+						CallerSessionID: session.ID,
+						TargetAgentID:   target,
+						Profile:         route.Profile,
+						Task:            route.Task,
+						Mutating:        route.Mutating,
+						Depth:           1,
+						Visited:         []string{session.AgentID},
+					}
+					res := c.executeMeshCall(c.context(), mc)
+					formatted := FormatDelegatedResultForParent(mc, res, defaultMaxResultBytes)
+					promptBlocks[0]["text"] = formatted + "\n\nUser request:\n" + route.Task
+					c.setStatus("Running · " + session.Title)
+				}
+			}
+			meshCol = c.startMeshTurnCollector(session.AgentID, session.ID)
+			defer c.stopMeshTurnCollector(session.AgentID, session.ID)
+		}
 		promptParams := map[string]any{
 			"sessionId": session.ID,
 			"prompt":    promptBlocks,
@@ -246,6 +272,47 @@ func (c *controller) runPrompt(client *acpclient.Client, session desktopstate.Se
 		})
 		if err == nil && reauthenticated {
 			c.refreshAuthStatusAfterReauth(session.AgentID, client)
+		}
+		if err == nil && meshEnabled && meshCol != nil {
+			for hop := 0; hop < defaultMaxHopsPerTurn && c.context().Err() == nil; hop++ {
+				turnText := meshCol.takeText()
+				parsed := ParseACPHandoffCalls(turnText)
+				if len(parsed) == 0 {
+					break
+				}
+				calls := make([]MeshCall, 0, len(parsed))
+				for i, p := range parsed {
+					target := c.resolveMeshTarget(p.Profile, p.Target)
+					callID := p.ID
+					if callID == "" {
+						callID = fmt.Sprintf("hop%d-%d", hop+1, i+1)
+					}
+					calls = append(calls, MeshCall{
+						CallID:          callID,
+						CallerAgentID:   session.AgentID,
+						CallerSessionID: session.ID,
+						TargetAgentID:   target,
+						Profile:         p.Profile,
+						Task:            p.Task,
+						Mutating:        p.Mutating,
+						Depth:           1,
+						Visited:         []string{session.AgentID},
+					})
+				}
+				c.setStatus(fmt.Sprintf("Routing %d ACP handoff(s) (hop %d/%d)…", len(calls), hop+1, defaultMaxHopsPerTurn))
+				blocks := c.executeMeshBatch(c.context(), calls)
+				if c.context().Err() != nil {
+					break
+				}
+				followUp := strings.Join(blocks, "\n\n") + "\n\nContinue using the delegated result(s) above as runtime evidence. Do not repeat completed delegations."
+				err = promptACPWithReauthentication(c.context(), client, profile, authMethods, map[string]any{
+					"sessionId": session.ID,
+					"prompt":    []map[string]any{{"type": "text", "text": followUp}},
+				}, &result, nil)
+				if err != nil {
+					break
+				}
+			}
 		}
 	}
 
@@ -300,6 +367,7 @@ func (c *controller) CancelPrompt() {
 		return
 	}
 	c.setStatus("Cancelling…")
+	c.cancelDelegatedRunsForSession(session.AgentID, sessionID)
 	c.spawn(func() {
 		callCtx, cancel := context.WithTimeout(c.context(), reconnectRequestTimeout)
 		defer cancel()

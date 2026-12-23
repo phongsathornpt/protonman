@@ -75,7 +75,7 @@ templ ProfilesTab(vm model.ViewModel) {
 								</div>
 								<div class="item-sub">
 									if activeRuntime != "protonman" {
-										{ "External root runtime via ACP. Subagent delegation uses Desktop's injected MCP bridge (depth 1) so this runtime can call Protonman profiles or other enabled runtimes." }
+										{ "External root runtime via pure ACP (no MCP). Subagent calls route through Desktop's hub router via @mention or <proton-acp-call> handoff (depth 1, max 3 hops/turn)." }
 									} else if activeProfile == "universal" {
 										Primary software engineering agent and orchestrator. Subagent profiles inherit Universal&apos;s active model unless routed to another ACP runtime or overridden below.
 									} else {
@@ -109,9 +109,9 @@ templ ProfilesTab(vm model.ViewModel) {
 								@profileRuntimeOptions(vm.Agents, activeRuntime, false)
 							</select>
 							if activeRuntime != "protonman" && !vm.ProfileSettings.SubagentsEnabled {
-								<small class="field-help tone-warn">Delegation is paused — this external runtime will not receive the subagent MCP bridge.</small>
+								<small class="field-help tone-warn">Delegation is paused — this external runtime will not route calls to other ACP runtimes.</small>
 							} else if activeRuntime != "protonman" {
-								<small class="field-help">New desktop sessions auto-inject the MCP subagent bridge so this runtime can delegate to Protonman or other enabled runtimes.</small>
+								<small class="field-help">{ "Pure ACP hub routing enabled: use @mention or <proton-acp-call> handoff (when supported) with no MCP server." }</small>
 							} else {
 								<small class="field-help">Used when starting new desktop sessions for this root profile.</small>
 							}

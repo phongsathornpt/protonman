@@ -349,7 +349,6 @@ func (c *controller) markDisconnected(client *acpclient.Client) {
 			c.snapshotCache = SnapshotCache{}
 			sessionIDs := c.sessionIDsForAgentLocked(agentID)
 			c.mu.Unlock()
-			c.revokeBridgeAgent(agentID)
 			c.closeAgentTerminals(sessionIDs)
 			c.notify()
 			return

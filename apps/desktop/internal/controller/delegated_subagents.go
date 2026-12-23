@@ -25,18 +25,21 @@ const (
 )
 
 type delegatedSubagentRequest struct {
-	SessionID       string `json:"sessionId"`
-	AgentID         string `json:"agentId"`
-	ParentID        string `json:"parentId,omitempty"`
-	Profile         string `json:"profile"`
-	Agent           string `json:"agent,omitempty"`
-	Runtime         string `json:"runtime"`
-	Task            string `json:"task"`
-	Context         string `json:"context,omitempty"`
-	Cwd             string `json:"cwd,omitempty"`
-	Mutating        bool   `json:"mutating"`
-	ReasoningEffort string `json:"reasoningEffort,omitempty"`
-	TimeoutMs       int64  `json:"timeoutMs,omitempty"`
+	SessionID       string   `json:"sessionId"`
+	AgentID         string   `json:"agentId"`
+	ParentID        string   `json:"parentId,omitempty"`
+	RootTurnID      string   `json:"rootTurnId,omitempty"`
+	Profile         string   `json:"profile"`
+	Agent           string   `json:"agent,omitempty"`
+	Runtime         string   `json:"runtime"`
+	Task            string   `json:"task"`
+	Context         string   `json:"context,omitempty"`
+	Cwd             string   `json:"cwd,omitempty"`
+	Mutating        bool     `json:"mutating"`
+	ReasoningEffort string   `json:"reasoningEffort,omitempty"`
+	TimeoutMs       int64    `json:"timeoutMs,omitempty"`
+	Depth           int      `json:"depth,omitempty"`
+	Visited         []string `json:"visited,omitempty"`
 }
 
 type delegatedSubagentEvidence struct {
@@ -56,6 +59,7 @@ type delegatedSubagentResponse struct {
 type delegatedSubagentRun struct {
 	mu              sync.Mutex
 	agentID         string
+	rootTurnID      string
 	parentAgentID   string
 	parentSessionID string
 	parentClient    *acpclient.Client
@@ -213,6 +217,7 @@ func (c *controller) executeDelegatedRun(ctx context.Context, callerAgentID stri
 
 	run := &delegatedSubagentRun{
 		agentID:         params.AgentID,
+		rootTurnID:      params.RootTurnID,
 		parentAgentID:   caller,
 		parentSessionID: params.SessionID,
 		parentClient:    parentClient,
@@ -239,7 +244,7 @@ func (c *controller) executeDelegatedRun(ctx context.Context, callerAgentID stri
 				ID:      params.AgentID,
 				Profile: params.Profile,
 				Task:    params.Task,
-				Summary: fmt.Sprintf("Running on %s…", targetProfile.DisplayName),
+				Summary: fmt.Sprintf("%s → %s · Running…", caller, targetProfile.DisplayName),
 				Status:  "running",
 			},
 		})
@@ -536,7 +541,7 @@ func (c *controller) handleDelegatedSessionUpdate(run *delegatedSubagentRun, pay
 			Subagent: desktopstate.SubagentState{
 				ID:      run.agentID,
 				Profile: run.profile,
-				Summary: fmt.Sprintf("%s · %s (%s)", run.targetAgentID, label, statusLabel),
+				Summary: fmt.Sprintf("%s → %s · %s (%s)", run.parentAgentID, run.targetAgentID, label, statusLabel),
 				Status:  "running",
 			},
 		})

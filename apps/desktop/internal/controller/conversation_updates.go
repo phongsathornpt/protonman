@@ -276,6 +276,9 @@ func (c *controller) handleACPEventFrom(source *acpclient.Client, event acpclien
 		return
 	}
 	if update.Kind == "user_message_chunk" || update.Kind == "agent_message_chunk" || update.Kind == "agent_thought_chunk" || update.Kind == "session_message_chunk" {
+		if update.Kind == "agent_message_chunk" {
+			c.recordMeshTurnTextLocked(agentID, payload.SessionID, timelineEvent.Item.Text)
+		}
 		c.appendMessageChunkLocked(payload.SessionID, update.Kind, timelineEvent)
 		c.mu.Unlock()
 		return
