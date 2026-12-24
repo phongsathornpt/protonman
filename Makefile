@@ -9,8 +9,10 @@ BINARY := $(BIN_DIR)/$(BIN_NAME)
 DESKTOP_BINARY := $(BIN_DIR)/protonman-desktop
 ifeq ($(shell uname -s),Linux)
 DESKTOP_BUILD_TAGS ?= desktop_wails,production,gtk3
+DESKTOP_TEST_TAGS ?= desktop_wails,gtk3
 else
 DESKTOP_BUILD_TAGS ?= desktop_wails,production
+DESKTOP_TEST_TAGS ?= desktop_wails
 endif
 DESKTOP_DATA_HOME ?= $(or $(XDG_DATA_HOME),$(HOME)/.local/share)
 DESKTOP_APP_ID := dev.protonman.desktop
@@ -132,18 +134,18 @@ test-architecture:
 
 ## test-architecture-desktop: Run architecture guards with the Wails v3.1 desktop client visible
 test-architecture-desktop: templ-generate
-	cd apps/desktop && $(DESKTOP_CGO_ENV) go test -tags desktop_wails ./test/architecture/...
+	cd apps/desktop && $(DESKTOP_CGO_ENV) go test -tags "$(DESKTOP_TEST_TAGS)" ./test/architecture/...
 
 ## test-desktop: Run the Wails v3.1 + Templ + HTMX v4 desktop tests
-test-desktop: templ-generate
-	cd apps/desktop && $(DESKTOP_CGO_ENV) go test -tags desktop_wails ./cmd/... ./internal/... ./test/...
+test-desktop: templ-generate native-term-macos
+	cd apps/desktop && $(DESKTOP_CGO_ENV) go test -tags "$(DESKTOP_TEST_TAGS)" ./cmd/... ./internal/... ./test/...
 
 ## test-race: Run all tests with race detector
-test-race:
+test-race: native-term-macos
 	cd packages/proton-sdk && go test -race ./...
 	cd packages/shared && go test -race ./...
 	cd apps/cli && go test -race ./...
-	cd apps/desktop && $(DESKTOP_CGO_ENV) go test -race -tags desktop_wails ./cmd/... ./internal/... ./test/architecture/...
+	cd apps/desktop && $(DESKTOP_CGO_ENV) go test -race -tags "$(DESKTOP_TEST_TAGS)" ./cmd/... ./internal/... ./test/architecture/...
 
 ## test-e2e: Run end-to-end tests
 test-e2e:
@@ -180,7 +182,7 @@ vet:
 
 ## vet-desktop: Run go vet linter for the Wails desktop module
 vet-desktop:
-	cd apps/desktop && $(DESKTOP_CGO_ENV) go vet -tags desktop_wails ./...
+	cd apps/desktop && $(DESKTOP_CGO_ENV) go vet -tags "$(DESKTOP_TEST_TAGS)" ./...
 
 ## lint: Check formatting and vet code
 lint: vet
