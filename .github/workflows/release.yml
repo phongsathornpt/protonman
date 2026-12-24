@@ -375,9 +375,7 @@ jobs:
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            libegl1 libgl1 libxkbcommon0 libxkbcommon-x11-0 \
-            libwayland-client0 libwayland-cursor0 libwayland-egl1 \
-            libx11-6 libx11-xcb1 libxcursor1 libxfixes3 libxrandr2 libxinerama1 libxi6 libxxf86vm1
+            libwebkit2gtk-4.1-0
       - name: Install published desktop release asset
         shell: bash
         env:
