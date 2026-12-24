@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"unicode"
@@ -344,7 +345,10 @@ func parseFrontmatterScalar(val string) (any, error) {
 
 	// Integer
 	if num, err := strconv.ParseInt(val, 10, 64); err == nil {
-		return int(num), nil
+		if num >= math.MinInt && num <= math.MaxInt {
+			return int(num), nil
+		}
+		return num, nil
 	}
 
 	// Fallback to raw string

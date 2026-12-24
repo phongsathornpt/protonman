@@ -25,6 +25,7 @@ import (
 	desktopstate "github.com/phongsathornpt/protonman/apps/desktop/internal/state"
 	"github.com/phongsathornpt/protonman/packages/shared/imageprep"
 	"github.com/phongsathornpt/protonman/packages/shared/pathutil"
+	"github.com/phongsathornpt/protonman/packages/shared/safeio"
 )
 
 const (
@@ -80,7 +81,7 @@ func attachmentFromPath(path string, source string) desktopstate.AttachmentState
 		attachment.Format = formatForMIME(snapshot.MIMEType, filepath.Ext(path))
 		return attachment
 	}
-	if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
+	if info, err := safeio.Stat(path); err == nil && info.Mode().IsRegular() {
 		attachment.SizeBytes = info.Size()
 	}
 	return attachment

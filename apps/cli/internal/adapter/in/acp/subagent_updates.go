@@ -52,6 +52,49 @@ func (s *Session) supportsCompactionUpdates() bool {
 	return s.clientSupportsCompaction
 }
 
+func (s *Session) setServerNotifier(notifier func(RPCNotification) error) {
+	s.subagentNotifyMu.Lock()
+	s.serverNotifier = notifier
+	s.subagentNotifyMu.Unlock()
+}
+
+func (s *Session) getServerNotifier() func(RPCNotification) error {
+	s.subagentNotifyMu.Lock()
+	defer s.subagentNotifyMu.Unlock()
+	return s.serverNotifier
+}
+
+// ensureSubagentNotifications keeps background subagent updates streaming for
+// the lifetime of the Session (stopped on Session.Close or server shutdown)
+// instead of canceling them when the launching session/prompt turn returns.
+func (s *Session) ensureSubagentNotifications(notifier func(RPCNotification) error) {
+	if notifier == nil || !s.agents.Available() || !s.supportsSubagentUpdates() {
+		return
+	}
+	s.subagentNotifyMu.Lock()
+	if s.subagentNotifyStop != nil {
+		s.subagentNotifyMu.Unlock()
+		return
+	}
+	subCtx, cancel := context.WithCancel(context.Background())
+	stopSub := s.startSubagentNotifications(subCtx, notifier)
+	s.subagentNotifyStop = func() {
+		cancel()
+		stopSub()
+	}
+	s.subagentNotifyMu.Unlock()
+}
+
+func (s *Session) stopSubagentNotifications() {
+	s.subagentNotifyMu.Lock()
+	stop := s.subagentNotifyStop
+	s.subagentNotifyStop = nil
+	s.subagentNotifyMu.Unlock()
+	if stop != nil {
+		stop()
+	}
+}
+
 func (s *Session) startSubagentNotifications(ctx context.Context, notifier func(RPCNotification) error) func() {
 	if notifier == nil || !s.agents.Available() || !s.supportsSubagentUpdates() {
 		return func() {}
@@ -109,6 +152,13 @@ func (s *Session) notifySubagentEvent(notifier func(RPCNotification) error, ev a
 		}
 		return s.notifyChildProgress(notifier, ev)
 	}
+	if ev.Kind == agent.EventAgentFailed {
+		if result, ok := s.agents.LookupResult(ev.AgentID); ok && result != nil && result.Err != nil {
+			if full := strings.TrimSpace(result.Err.Error()); full != "" {
+				summary = full
+			}
+		}
+	}
 	if err := notifySubagent(notifier, s.id, ev.AgentID, profile, task, state, summary); err != nil {
 		return err
 	}
@@ -124,6 +174,37 @@ func (s *Session) notifySubagentEvent(notifier func(RPCNotification) error, ev a
 	if ev.Kind == agent.EventAgentResultAvailable || ev.Kind == agent.EventAgentCompleted {
 		return s.ensureSubagentResultMessage(notifier, ev.AgentID)
 	}
+	if ev.Kind == agent.EventAgentFailed {
+		return s.ensureSubagentFailureMessage(notifier, ev.AgentID, summary)
+	}
+	return nil
+}
+
+func (s *Session) ensureSubagentFailureMessage(notifier func(RPCNotification) error, agentID, summary string) error {
+	reason := strings.TrimSpace(summary)
+	if reason == "" {
+		if result, ok := s.agents.LookupResult(agentID); ok && result != nil && result.Err != nil {
+			reason = strings.TrimSpace(result.Err.Error())
+		}
+	}
+	if reason == "" {
+		reason = "subagent failed without returning details"
+	}
+	s.mu.Lock()
+	sent := s.subagentResultMessages[agentID]
+	s.mu.Unlock()
+	if sent {
+		return nil
+	}
+	if err := s.emitInterSessionMessage(notifier, agentID, s.id, "Subagent failed: "+reason); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	if s.subagentResultMessages == nil {
+		s.subagentResultMessages = make(map[string]bool)
+	}
+	s.subagentResultMessages[agentID] = true
+	s.mu.Unlock()
 	return nil
 }
 

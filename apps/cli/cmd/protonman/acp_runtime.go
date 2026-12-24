@@ -2,8 +2,7 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
+	"crypto/subtle"
 	"fmt"
 	"strings"
 	"sync"
@@ -113,21 +112,32 @@ func acpSessionRuntimeOption(runtimeState *appRuntime) acp.Option {
 	})
 }
 
-func modelCacheFingerprint(provider modelconfig.Provider) string {
-	sum := sha256.Sum256([]byte(
-		strings.TrimSpace(provider.Type) + "\x00" +
-			strings.TrimSpace(provider.BaseURL) + "\x00" +
-			strings.TrimSpace(provider.APIKey),
-	))
-	return hex.EncodeToString(sum[:8])
+type modelCacheKey struct {
+	providerType string
+	baseURL      string
+	apiKey       string
+}
+
+func newModelCacheKey(provider modelconfig.Provider) modelCacheKey {
+	return modelCacheKey{
+		providerType: strings.TrimSpace(provider.Type),
+		baseURL:      strings.TrimSpace(provider.BaseURL),
+		apiKey:       strings.TrimSpace(provider.APIKey),
+	}
+}
+
+func (k modelCacheKey) equal(other modelCacheKey) bool {
+	return k.providerType == other.providerType &&
+		k.baseURL == other.baseURL &&
+		subtle.ConstantTimeCompare([]byte(k.apiKey), []byte(other.apiKey)) == 1
 }
 
 func acpSessionModelOptionsProvider(runtimeState *appRuntime) acp.SessionModelOptionsProvider {
 	var mu sync.Mutex
 	type cachedModels struct {
-		fingerprint string
-		options     []acp.SessionConfigSelectOption
-		fetchedAt   time.Time
+		key       modelCacheKey
+		options   []acp.SessionConfigSelectOption
+		fetchedAt time.Time
 	}
 	cache := make(map[string]cachedModels)
 	const cacheTTL = 5 * time.Minute
@@ -144,11 +154,11 @@ func acpSessionModelOptionsProvider(runtimeState *appRuntime) acp.SessionModelOp
 		provider, hasProvider := runtimeState.config.Providers[providerName]
 		runtimeState.configMu.RUnlock()
 
-		fingerprint := ""
+		var cacheKey modelCacheKey
 		if hasProvider {
-			fingerprint = modelCacheFingerprint(provider)
+			cacheKey = newModelCacheKey(provider)
 			mu.Lock()
-			if entry, ok := cache[providerName]; ok && entry.fingerprint == fingerprint && time.Since(entry.fetchedAt) < cacheTTL {
+			if entry, ok := cache[providerName]; ok && entry.key.equal(cacheKey) && time.Since(entry.fetchedAt) < cacheTTL {
 				cached := append([]acp.SessionConfigSelectOption(nil), entry.options...)
 				mu.Unlock()
 				return prependCurrentModelOption(cached, strings.TrimSpace(settings.Model)), nil
@@ -196,9 +206,9 @@ func acpSessionModelOptionsProvider(runtimeState *appRuntime) acp.SessionModelOp
 		if hasProvider && discoverErr == nil && len(options) > 0 {
 			mu.Lock()
 			cache[providerName] = cachedModels{
-				fingerprint: fingerprint,
-				options:     append([]acp.SessionConfigSelectOption(nil), options...),
-				fetchedAt:   time.Now(),
+				key:       cacheKey,
+				options:   append([]acp.SessionConfigSelectOption(nil), options...),
+				fetchedAt: time.Now(),
 			}
 			mu.Unlock()
 		}

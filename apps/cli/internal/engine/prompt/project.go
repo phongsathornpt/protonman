@@ -94,31 +94,12 @@ func openInstructionFile(ctx context.Context, policy *workspace.Workspace, path 
 		return nil, fmt.Errorf("resolve project instructions path: %w", err)
 	}
 	if policy == nil {
-		root, err := os.OpenRoot(filepath.Dir(abs))
-		if err != nil {
-			return nil, fmt.Errorf("open project instructions root: %w", err)
-		}
-		defer root.Close()
-		name := filepath.Base(abs)
-		linfo, err := root.Lstat(name)
+		file, _, err := safeio.OpenFile(abs, safeio.ReadOptions{
+			RejectSymlink:  true,
+			RequireRegular: true,
+		})
 		if err != nil {
 			return nil, err
-		}
-		if linfo.Mode()&os.ModeSymlink != 0 || !linfo.Mode().IsRegular() {
-			return nil, fmt.Errorf("refusing non-regular or symlinked project instructions %q", path)
-		}
-		file, err := root.Open(name)
-		if err != nil {
-			return nil, err
-		}
-		finfo, err := file.Stat()
-		if err != nil {
-			_ = file.Close()
-			return nil, err
-		}
-		if !finfo.Mode().IsRegular() || !os.SameFile(linfo, finfo) {
-			_ = file.Close()
-			return nil, fmt.Errorf("project instructions %q changed during open", path)
 		}
 		return file, nil
 	}

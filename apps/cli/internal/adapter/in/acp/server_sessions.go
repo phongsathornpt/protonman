@@ -338,6 +338,7 @@ func (s *Server) newSessionWithFolders(ctx context.Context, sessionID string, cw
 	}
 	sess.mcpServers = cloneMCPServerConfigs(mcpServers)
 	sess.resource = mcpResource
+	sess.setServerNotifier(s.notifyClient)
 	sess.setClientCapabilities(s.clientCapabilitiesSnapshot())
 	return sess, nil
 }

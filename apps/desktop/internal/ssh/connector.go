@@ -839,18 +839,35 @@ func dialViaProxyCommand(ctx context.Context, command string) (net.Conn, error) 
 		_ = stdin.Close()
 		return nil, fmt.Errorf("ProxyCommand stdout: %w", err)
 	}
+	stderrR, stderrW, err := os.Pipe()
+	if err != nil {
+		_ = stdin.Close()
+		_ = stdout.Close()
+		return nil, fmt.Errorf("ProxyCommand stderr: %w", err)
+	}
 	stderrLW := &limitedWriter{buf: &bytes.Buffer{}, limit: maxLogLineBytes}
-	cmd.Stderr = stderrLW
+	cmd.Stderr = stderrW
 	if err := cmd.Start(); err != nil {
 		_ = stdin.Close()
 		_ = stdout.Close()
+		_ = stderrR.Close()
+		_ = stderrW.Close()
 		return nil, fmt.Errorf("start ProxyCommand: %w", err)
 	}
+	_ = stderrW.Close()
+	stderrDone := make(chan struct{})
+	go func() {
+		defer close(stderrDone)
+		defer func() { _ = stderrR.Close() }()
+		_, _ = io.Copy(stderrLW, stderrR)
+	}()
 	return &proxyCommandConn{
-		cmd:    cmd,
-		stdin:  stdin,
-		stdout: stdout,
-		stderr: stderrLW,
+		cmd:          cmd,
+		stdin:        stdin,
+		stdout:       stdout,
+		stderr:       stderrLW,
+		stderrReader: stderrR,
+		stderrDone:   stderrDone,
 	}, nil
 }
 
@@ -881,16 +898,24 @@ func (w *limitedWriter) String() string {
 }
 
 type proxyCommandConn struct {
-	cmd    *exec.Cmd
-	stdin  io.WriteCloser
-	stdout io.ReadCloser
-	stderr *limitedWriter
-	once   sync.Once
+	cmd          *exec.Cmd
+	stdin        io.WriteCloser
+	stdout       io.ReadCloser
+	stderr       *limitedWriter
+	stderrReader *os.File
+	stderrDone   chan struct{}
+	once         sync.Once
 }
 
 func (c *proxyCommandConn) Read(p []byte) (int, error) {
 	n, err := c.stdout.Read(p)
 	if err != nil && errors.Is(err, io.EOF) && c.stderr != nil {
+		if c.stderrDone != nil {
+			select {
+			case <-c.stderrDone:
+			case <-time.After(2 * time.Second):
+			}
+		}
 		if msg := c.stderr.String(); msg != "" {
 			return n, fmt.Errorf("ProxyCommand closed: %s", msg)
 		}
@@ -906,6 +931,12 @@ func (c *proxyCommandConn) Close() error {
 		if c.cmd != nil && c.cmd.Process != nil {
 			_ = c.cmd.Process.Kill()
 			_ = c.cmd.Wait()
+		}
+		if c.stderrReader != nil {
+			_ = c.stderrReader.Close()
+		}
+		if c.stderrDone != nil {
+			<-c.stderrDone
 		}
 	})
 	return nil

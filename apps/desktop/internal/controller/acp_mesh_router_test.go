@@ -190,16 +190,16 @@ func TestPureACPMeshManyToManyEndToEnd(t *testing.T) {
 			Args: []string{"-test.run=TestHelperPureACPMeshPeer"},
 			Env:  []string{"GO_WANT_MESH_PEER_ROLE=" + role},
 		}
-		var started *acpclient.Client
+		var started atomic.Pointer[acpclient.Client]
 		cl, err := acpclient.StartCommand(ctx, spec, func(ev acpclient.Event) {
-			if started != nil {
-				c.handleACPEventFrom(started, ev)
+			if s := started.Load(); s != nil {
+				c.handleACPEventFrom(s, ev)
 			}
 		})
 		if err != nil {
 			t.Fatalf("start fake %s: %v", role, err)
 		}
-		started = cl
+		started.Store(cl)
 		c.attachAgentRequestHandlers(cl)
 		return cl
 	}
@@ -261,6 +261,79 @@ func TestPureACPMeshManyToManyEndToEnd(t *testing.T) {
 	}
 	if notified.Load() == 0 {
 		t.Fatal("expected state change notifications during mesh routing")
+	}
+}
+
+func TestSelfMentionDelegationEmitsNotice(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	c := &controller{
+		ctx: ctx,
+		state: desktopstate.State{
+			ActiveProjectID: "p1",
+			ActiveSessionID: "agy-root-1",
+			ActiveAgentID:   AntigravityAgentID,
+			Sessions: []desktopstate.SessionState{
+				{ID: "agy-root-1", AgentID: AntigravityAgentID, ProjectID: "p1", Workspace: "/work/repo", Title: "Root AGY"},
+			},
+		},
+		profileSettingsLoaded: true,
+		profileSettings: ProfileSettingsSnapshot{
+			SubagentsEnabled: true,
+			Profile:          "universal",
+			Runtime:          AntigravityAgentID,
+			Subagents: []SubagentProfileSnapshot{
+				{Profile: "agility", Runtime: AntigravityAgentID, Mutating: false},
+			},
+		},
+		cliAgents: map[string]*cliAgentRuntime{
+			AntigravityAgentID: {profile: ACPAgentProfile{ID: AntigravityAgentID, DisplayName: "Antigravity", Enabled: true}, installed: true, state: "connected"},
+		},
+		agentClients:         make(map[string]*acpclient.Client),
+		clientAgents:         make(map[*acpclient.Client]string),
+		agentFeatures:        make(map[string]acpAgentFeatures),
+		histories:            make(map[string]HistoryState),
+		messageSequence:      make(map[string]uint64),
+		messageStreams:       make(map[messageStreamKey]string),
+		messageStreamBuffers: make(map[messageStreamKey]*messageStreamBuffer),
+		timelineBytes:        make(map[string]int),
+	}
+
+	var started atomic.Pointer[acpclient.Client]
+	agyClient, err := acpclient.StartCommand(ctx, acpclient.CommandSpec{
+		Path: os.Args[0],
+		Args: []string{"-test.run=TestHelperPureACPMeshPeer"},
+		Env:  []string{"GO_WANT_MESH_PEER_ROLE=protonman"},
+	}, func(ev acpclient.Event) {
+		if s := started.Load(); s != nil {
+			c.handleACPEventFrom(s, ev)
+		}
+	})
+	if err != nil {
+		t.Fatalf("start fake agy: %v", err)
+	}
+	started.Store(agyClient)
+	defer agyClient.Close()
+	c.agentClients[AntigravityAgentID] = agyClient
+	c.clientAgents[agyClient] = AntigravityAgentID
+
+	c.runPrompt(agyClient, c.state.Sessions[0], ExpandedPrompt{
+		DisplayText: "@agility trace auth",
+		TurnPrompt:  "@agility trace auth",
+	}, nil)
+
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	found := false
+	for _, it := range c.state.Sessions[0].Timeline {
+		if it.Kind == desktopstate.TimelineStatus && it.Title == "Delegation skipped" && strings.Contains(it.Text, "@agility routes to antigravity") {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("expected Delegation skipped notice in timeline, got %+v", c.state.Sessions[0].Timeline)
 	}
 }
 

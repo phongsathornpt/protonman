@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -435,4 +437,142 @@ type subagentResultRunner struct{}
 
 func (subagentResultRunner) Run(context.Context, []domain.Message, applicationturn.Sink) (applicationturn.Result, error) {
 	return applicationturn.Result{Message: domain.Message{Role: domain.RoleAssistant, Content: "done"}}, nil
+}
+
+type subagentDelayedRunner struct {
+	release <-chan struct{}
+	err     error
+	text    string
+}
+
+func (r subagentDelayedRunner) Run(ctx context.Context, _ []domain.Message, _ applicationturn.Sink) (applicationturn.Result, error) {
+	select {
+	case <-r.release:
+	case <-ctx.Done():
+		return applicationturn.Result{}, ctx.Err()
+	}
+	if r.err != nil {
+		return applicationturn.Result{}, r.err
+	}
+	return applicationturn.Result{Message: domain.Message{Role: domain.RoleAssistant, Content: r.text}}, nil
+}
+
+func TestSubagentNotificationsOutliveParentPrompt(t *testing.T) {
+	release := make(chan struct{})
+	coord := agent.NewCoordinator(nil, nil, nil, nil, agent.WithRunnerFactory(func(agent.Profile, *toolcall.Service) (applicationturn.Runner, error) {
+		return subagentDelayedRunner{release: release, text: "delayed reply"}, nil
+	}))
+	defer coord.Close()
+
+	server := newTestServerWithRunner(t, permission.ModeAlwaysApprove, &streamingACPRunner{})
+	server.agents = app.NewAgents(coord)
+	sess := NewSession("parent-session", t.TempDir(), server.service, server.registry, &streamingACPRunner{}, nil, server.agents.ForSession("parent-session"))
+	sess.setClientSupportsSubagents(true)
+
+	var mu sync.Mutex
+	var notes []RPCNotification
+	gotReply := make(chan struct{}, 1)
+	foundReply := false
+	foundCompleted := false
+	notify := func(n RPCNotification) error {
+		mu.Lock()
+		notes = append(notes, n)
+		u := updateKind(t, n)
+		if u["sessionUpdate"] == "session_message_chunk" {
+			if content, ok := u["content"].(map[string]any); ok && strings.Contains(content["text"].(string), "delayed reply") {
+				foundReply = true
+			}
+		}
+		if u["sessionUpdate"] == "subagent_update" {
+			if st, ok := u["state"].(map[string]any); ok && st["state"] == "idle" && st["stopReason"] == "end_turn" {
+				foundCompleted = true
+			}
+		}
+		ready := foundReply && foundCompleted
+		mu.Unlock()
+		if ready {
+			select {
+			case gotReply <- struct{}{}:
+			default:
+			}
+		}
+		return nil
+	}
+	sess.setServerNotifier(notify)
+	defer sess.Close()
+
+	if _, err := sess.ExecutePrompt(context.Background(), []ContentBlock{{Type: BlockTypeText, Text: "go"}}, notify); err != nil {
+		t.Fatalf("ExecutePrompt: %v", err)
+	}
+	if _, err := coord.Spawn(context.Background(), agent.Request{
+		SessionID: "parent-session", ParentID: "turn-1", Profile: agent.ProfileAgility, Task: "late task",
+	}); err != nil {
+		t.Fatalf("Spawn: %v", err)
+	}
+	// Release subagent AFTER parent prompt has already returned.
+	close(release)
+
+	select {
+	case <-gotReply:
+	case <-time.After(2 * time.Second):
+		mu.Lock()
+		t.Fatalf("timed out waiting for subagent reply after parent prompt finished (foundCompleted=%v foundReply=%v notes=%d)", foundCompleted, foundReply, len(notes))
+		mu.Unlock()
+	}
+}
+
+func TestSubagentFailureEmitsParentBoundSessionMessage(t *testing.T) {
+	release := make(chan struct{})
+	close(release)
+	failErr := errors.New(`grounding unavailable: model "subq-savant-1.4-free" did not gather required workspace evidence`)
+	coord := agent.NewCoordinator(nil, nil, nil, nil, agent.WithRunnerFactory(func(agent.Profile, *toolcall.Service) (applicationturn.Runner, error) {
+		return subagentDelayedRunner{release: release, err: failErr}, nil
+	}))
+	defer coord.Close()
+
+	handle, err := coord.Spawn(context.Background(), agent.Request{
+		SessionID: "parent-session", ParentID: "turn-1", Profile: agent.ProfileAgility, Task: "say hi",
+	})
+	if err != nil {
+		t.Fatalf("Spawn: %v", err)
+	}
+	if _, err := coord.Wait(context.Background(), handle.ID, 2*time.Second); err != nil {
+		t.Fatalf("Wait: %v", err)
+	}
+
+	sess := &Session{id: "parent-session", cwd: "/workspace", agents: app.NewAgentsForSession(coord, "parent-session")}
+	var notes []RPCNotification
+	notify := func(n RPCNotification) error {
+		notes = append(notes, n)
+		return nil
+	}
+	ev := agent.Event{Kind: agent.EventAgentFailed, SessionID: "parent-session", AgentID: handle.ID, Profile: agent.ProfileAgility}
+	if err := sess.notifySubagentEvent(notify, ev); err != nil {
+		t.Fatalf("first notifySubagentEvent: %v", err)
+	}
+	if err := sess.notifySubagentEvent(notify, ev); err != nil {
+		t.Fatalf("second notifySubagentEvent: %v", err)
+	}
+	var chunks []string
+	foundErrorState := false
+	for _, n := range notes {
+		assertACPSchema(t, "SessionNotification", n.Params)
+		u := updateKind(t, n)
+		if u["sessionUpdate"] == "subagent_update" {
+			if st, ok := u["state"].(map[string]any); ok && st["stopReason"] == "error" {
+				foundErrorState = true
+			}
+		}
+		if u["sessionUpdate"] == "session_message_chunk" {
+			if content, ok := u["content"].(map[string]any); ok {
+				chunks = append(chunks, content["text"].(string))
+			}
+		}
+	}
+	if !foundErrorState {
+		t.Fatal("expected subagent_update with stopReason=error")
+	}
+	if len(chunks) != 1 || !strings.Contains(chunks[0], "grounding unavailable") || !strings.Contains(chunks[0], "workspace evidence") {
+		t.Fatalf("expected single failure message with full reason, got %#v", chunks)
+	}
 }

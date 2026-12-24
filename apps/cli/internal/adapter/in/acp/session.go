@@ -60,6 +60,10 @@ type Session struct {
 	subagentInitialMessages  map[string]bool
 	subagentResultMessages   map[string]bool
 
+	subagentNotifyMu   sync.Mutex
+	subagentNotifyStop func()
+	serverNotifier     func(RPCNotification) error
+
 	mu                sync.Mutex
 	messages          []domain.Message
 	active            bool
@@ -111,6 +115,7 @@ func (s *Session) matchMCPServers(configs []MCPServerConfig) error {
 
 // Close releases session-owned transports and other external resources.
 func (s *Session) Close() error {
+	s.stopSubagentNotifications()
 	s.mu.Lock()
 	resource := s.resource
 	s.resource = nil
@@ -244,8 +249,12 @@ func (s *Session) ExecutePrompt(
 	s.promptDone = promptDone
 	s.mu.Unlock()
 
-	stopSubagentNotifications := s.startSubagentNotifications(promptCtx, notifier)
-	defer stopSubagentNotifications()
+	if sn := s.getServerNotifier(); sn != nil {
+		s.ensureSubagentNotifications(sn)
+	} else {
+		stopSubagentNotifications := s.startSubagentNotifications(promptCtx, notifier)
+		defer stopSubagentNotifications()
+	}
 	defer func() {
 		s.mu.Lock()
 		s.active = false

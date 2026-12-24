@@ -9,9 +9,8 @@ import (
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/acpclient"
 	desktopstate "github.com/phongsathornpt/protonman/apps/desktop/internal/state"
 	"github.com/phongsathornpt/protonman/packages/shared/imageprep"
-	"io"
+	"github.com/phongsathornpt/protonman/packages/shared/safeio"
 	"log"
-	"os"
 	"slices"
 	"strings"
 	"time"
@@ -236,7 +235,11 @@ func (c *controller) runPrompt(client *acpclient.Client, session desktopstate.Se
 			c.mu.RUnlock()
 			if route, ok := ParseLeadingMentionRoute(prompt.DisplayText, knownTargets); ok {
 				target := c.resolveMeshTarget(route.Profile, route.Target)
-				if target != session.AgentID {
+				if target == session.AgentID {
+					c.appendSessionNotice(session.AgentID, session.ID, "Delegation skipped",
+						fmt.Sprintf("@%s routes to %s, which is already the active runtime. Select a different runtime in Settings → Agents → Profiles to delegate.", route.Profile, target),
+						"warning")
+				} else {
 					c.setStatus(fmt.Sprintf("Delegating %s → %s…", session.AgentID, target))
 					mc := MeshCall{
 						CallerAgentID:   session.AgentID,
@@ -357,6 +360,26 @@ func (c *controller) runPrompt(client *acpclient.Client, session desktopstate.Se
 	c.refreshSessionRuntime(session.ID, false, session.AgentID)
 }
 
+func (c *controller) appendSessionNotice(agentID, sessionID, title, text, status string) {
+	c.mu.Lock()
+	c.applyTimelineEventLocked(desktopstate.Event{
+		Kind:      desktopstate.EventTimelineAppended,
+		AgentID:   agentID,
+		SessionID: sessionID,
+		Item: desktopstate.TimelineItem{
+			Kind:   desktopstate.TimelineStatus,
+			ID:     c.nextTimelineIDLocked(sessionID, "notice"),
+			Title:  title,
+			Text:   text,
+			Status: status,
+		},
+	})
+	c.revision++
+	c.timelineRevision++
+	c.mu.Unlock()
+	c.notify()
+}
+
 func (c *controller) CancelPrompt() {
 	c.mu.RLock()
 	sessionID := c.state.ActiveSessionID
@@ -384,37 +407,8 @@ func (c *controller) CancelPrompt() {
 }
 
 func readBoundedPromptImage(imgPath string) ([]byte, error) {
-	info, err := os.Lstat(imgPath)
-	if err != nil {
-		return nil, err
-	}
-	if info.Mode()&os.ModeSymlink != 0 {
-		return nil, fmt.Errorf("refusing image symlink")
-	}
-	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("image path is not a regular file")
-	}
-	if info.Size() > imageprep.MaxSnapshotBytes {
-		return nil, fmt.Errorf("image exceeds %d bytes", imageprep.MaxSnapshotBytes)
-	}
-	f, err := os.Open(imgPath)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = f.Close() }()
-	opened, err := f.Stat()
-	if err != nil {
-		return nil, err
-	}
-	if !opened.Mode().IsRegular() || !os.SameFile(info, opened) {
-		return nil, fmt.Errorf("image changed during open")
-	}
-	data, err := io.ReadAll(io.LimitReader(f, imageprep.MaxSnapshotBytes+1))
-	if err != nil {
-		return nil, err
-	}
-	if int64(len(data)) > imageprep.MaxSnapshotBytes {
-		return nil, fmt.Errorf("image exceeds %d bytes", imageprep.MaxSnapshotBytes)
-	}
-	return data, nil
+	return safeio.ReadFileBounded(imgPath, imageprep.MaxSnapshotBytes, safeio.ReadOptions{
+		RejectSymlink:  true,
+		RequireRegular: true,
+	})
 }

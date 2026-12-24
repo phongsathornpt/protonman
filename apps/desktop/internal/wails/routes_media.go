@@ -14,6 +14,7 @@ import (
 	desktopstate "github.com/phongsathornpt/protonman/apps/desktop/internal/state"
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/wails/views"
 	"github.com/phongsathornpt/protonman/packages/shared/pathutil"
+	"github.com/phongsathornpt/protonman/packages/shared/safeio"
 )
 
 const maxAttachmentServeBytes = 12 << 20 // 12 MiB cap
@@ -128,24 +129,15 @@ func serveImageFile(w http.ResponseWriter, r *http.Request, path, mime string) {
 		http.Error(w, "unsupported media type", http.StatusUnsupportedMediaType)
 		return
 	}
-	cleanPath := filepath.Clean(path)
-	root, err := os.OpenRoot(filepath.Dir(cleanPath))
-	if err != nil {
-		http.NotFound(w, r)
-		return
-	}
-	defer root.Close()
-	f, err := root.Open(filepath.Base(cleanPath))
+	f, info, err := safeio.OpenFile(path, safeio.ReadOptions{
+		RejectSymlink:  true,
+		RequireRegular: true,
+	})
 	if err != nil {
 		http.NotFound(w, r)
 		return
 	}
 	defer f.Close()
-	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() {
-		http.NotFound(w, r)
-		return
-	}
 	if info.Size() > maxAttachmentServeBytes {
 		http.Error(w, "attachment too large", http.StatusRequestEntityTooLarge)
 		return

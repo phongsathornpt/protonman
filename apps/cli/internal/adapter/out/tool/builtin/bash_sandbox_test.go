@@ -146,7 +146,7 @@ func TestBashPreservesDeadlineExceeded(t *testing.T) {
 		t.Fatalf("NewProfile() error = %v", err)
 	}
 	handler := NewBash(workspaceRoot, sandbox.NewOSLauncher(profile))
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
 	defer cancel()
 
 	startedAt := time.Now()

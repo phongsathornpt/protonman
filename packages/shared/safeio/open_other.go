@@ -4,6 +4,6 @@ package safeio
 
 import "os"
 
-func openFileSafe(path string, _ bool) (*os.File, error) {
-	return os.Open(path)
+func openFileSafe(root *os.Root, name string, _ bool) (*os.File, error) {
+	return root.Open(name)
 }

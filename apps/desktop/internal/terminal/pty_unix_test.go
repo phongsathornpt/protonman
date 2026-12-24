@@ -4,6 +4,7 @@ package terminal
 
 import (
 	"bytes"
+	"math"
 	"os"
 	"strings"
 	"sync"
@@ -49,6 +50,9 @@ func TestPTYFactoryRunsInteractiveShell(t *testing.T) {
 	}
 	if err := proc.Resize(100, 30); err != nil {
 		t.Fatalf("Resize: %v", err)
+	}
+	if err := proc.Resize(-5, math.MaxInt); err != nil {
+		t.Fatalf("Resize clamp: %v", err)
 	}
 	waitDone := make(chan int, 1)
 	go func() {

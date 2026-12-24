@@ -4,6 +4,9 @@ package controller
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/acpclient"
@@ -170,4 +173,49 @@ func TestHandleAuthStatusNotificationRoutesCLIAgentAndDisconnectResetsAuth(t *te
 		t.Fatalf("markDisconnected left stale CLI auth state: %#v", rt)
 	}
 	c.mu.RUnlock()
+}
+
+func TestResolveCLIAgentExecutable(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX executable mode test")
+	}
+	home := t.TempDir()
+	binDir := filepath.Join(home, ".local", "bin")
+	if err := os.MkdirAll(binDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	targetDir := t.TempDir()
+	exePath := filepath.Join(targetDir, "fake-agent")
+	if err := os.WriteFile(exePath, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	nonExePath := filepath.Join(targetDir, "not-exe")
+	if err := os.WriteFile(nonExePath, []byte("text"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	linkPath := filepath.Join(binDir, "linked-agent")
+	if err := os.Symlink(exePath, linkPath); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", "")
+
+	if got, ok := resolveCLIAgentExecutable(exePath); !ok || got != exePath {
+		t.Fatalf("abs exe = (%q, %v), want (%q, true)", got, ok, exePath)
+	}
+	if _, ok := resolveCLIAgentExecutable(nonExePath); ok {
+		t.Fatal("non-executable file should not resolve")
+	}
+	if _, ok := resolveCLIAgentExecutable(targetDir); ok {
+		t.Fatal("directory should not resolve")
+	}
+	if _, ok := resolveCLIAgentExecutable("../fake-agent"); ok {
+		t.Fatal("traversal relative path without matching file should not resolve")
+	}
+	if _, ok := resolveCLIAgentExecutable("fake-agent\x00evil"); ok {
+		t.Fatal("NUL byte command should not resolve")
+	}
+	if got, ok := resolveCLIAgentExecutable("linked-agent"); !ok || got != linkPath {
+		t.Fatalf("candidate symlink = (%q, %v), want (%q, true)", got, ok, linkPath)
+	}
 }

@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"unicode"
 
@@ -307,6 +308,26 @@ func expandMentionsOnly(text string, workDir string) (ExpandedPrompt, error) {
 		return workspacepath.ResolveExistingRead(workDir, input)
 	}
 
+	var canonWorkDir string
+	var wsRoot *os.Root
+	ensureWorkspaceRoot := func() (*os.Root, string, error) {
+		if wsRoot != nil {
+			return wsRoot, canonWorkDir, nil
+		}
+		root, canon, openErr := workspacepath.OpenCanonicalRoot(workDir)
+		if openErr != nil {
+			return nil, "", openErr
+		}
+		canonWorkDir = canon
+		wsRoot = root
+		return wsRoot, canonWorkDir, nil
+	}
+	defer func() {
+		if wsRoot != nil {
+			_ = wsRoot.Close()
+		}
+	}()
+
 	for _, m := range tokens {
 		if agentName, ok := isAgentMention(m.token); ok {
 			mentionedAgents = append(mentionedAgents, agentName)
@@ -320,6 +341,14 @@ func expandMentionsOnly(text string, workDir string) (ExpandedPrompt, error) {
 			}
 			return ExpandedPrompt{}, fmt.Errorf("cannot access %s: %w", m.token, err)
 		}
+		root, rootDir, err := ensureWorkspaceRoot()
+		if err != nil {
+			return ExpandedPrompt{}, fmt.Errorf("cannot access %s: %w", m.token, err)
+		}
+		rootRel, err := filepath.Rel(rootDir, fullPath)
+		if err != nil || rootRel == ".." || strings.HasPrefix(rootRel, ".."+string(filepath.Separator)) {
+			return ExpandedPrompt{}, fmt.Errorf("cannot access %s: %w", m.token, workspacepath.ErrOutsideWorkspace)
+		}
 		relPath := filepath.Clean(m.token)
 		if filepath.IsAbs(relPath) {
 			if rel, relErr := filepath.Rel(workDir, fullPath); relErr == nil {
@@ -327,7 +356,7 @@ func expandMentionsOnly(text string, workDir string) (ExpandedPrompt, error) {
 			}
 		}
 
-		info, err := os.Stat(fullPath)
+		info, err := root.Stat(rootRel)
 		if err != nil {
 			if os.IsNotExist(err) {
 				return ExpandedPrompt{}, fmt.Errorf("file not found: %s", m.token)
@@ -338,7 +367,7 @@ func expandMentionsOnly(text string, workDir string) (ExpandedPrompt, error) {
 		mentionedFiles = append(mentionedFiles, relPath)
 
 		if info.IsDir() {
-			dirBlock, count, err := readDirectoryListing(fullPath, relPath)
+			dirBlock, count, err := readDirectoryListing(root, rootRel, relPath)
 			if err != nil {
 				return ExpandedPrompt{}, fmt.Errorf("read directory %s: %w", m.token, err)
 			}
@@ -356,7 +385,7 @@ func expandMentionsOnly(text string, workDir string) (ExpandedPrompt, error) {
 			continue
 		}
 
-		fileBlock, lineCount, err := readFileContentBounded(fullPath, relPath)
+		fileBlock, lineCount, err := readFileContentBounded(root, rootRel, relPath)
 		if err != nil {
 			return ExpandedPrompt{}, fmt.Errorf("read file %s: %w", m.token, err)
 		}
@@ -405,8 +434,8 @@ func expandMentionsOnly(text string, workDir string) (ExpandedPrompt, error) {
 
 // readFileContentBounded wraps a mentioned file in a <file> context block, bounded
 // by line count and byte budget.
-func readFileContentBounded(absPath, relPath string) (string, int, error) {
-	file, err := os.Open(absPath)
+func readFileContentBounded(root *os.Root, rootRel, relPath string) (string, int, error) {
+	file, err := root.Open(rootRel)
 	if err != nil {
 		return "", 0, err
 	}
@@ -453,11 +482,19 @@ func readFileContentBounded(absPath, relPath string) (string, int, error) {
 
 // readDirectoryListing wraps a mentioned directory in a <directory> context block,
 // bounded by entry count.
-func readDirectoryListing(absPath, relPath string) (string, int, error) {
-	entries, err := os.ReadDir(absPath)
+func readDirectoryListing(root *os.Root, rootRel, relPath string) (string, int, error) {
+	dir, err := root.Open(rootRel)
 	if err != nil {
 		return "", 0, err
 	}
+	defer func() { _ = dir.Close() }()
+	entries, err := dir.ReadDir(-1)
+	if err != nil {
+		return "", 0, err
+	}
+	sort.Slice(entries, func(i, j int) bool {
+		return entries[i].Name() < entries[j].Name()
+	})
 
 	var names []string
 	for _, entry := range entries {

@@ -5,6 +5,7 @@ package terminal
 import (
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -121,6 +122,11 @@ func (p *ptyProcess) Write(data []byte) (int, error) {
 }
 
 func (p *ptyProcess) Resize(cols, rows int) error {
+	cols = clamp(cols, runtimepolicy.TerminalMinCols, runtimepolicy.TerminalMaxCols, runtimepolicy.TerminalDefaultCols)
+	rows = clamp(rows, runtimepolicy.TerminalMinRows, runtimepolicy.TerminalMaxRows, runtimepolicy.TerminalDefaultRows)
+	if cols < 0 || cols > math.MaxUint16 || rows < 0 || rows > math.MaxUint16 {
+		return fmt.Errorf("terminal size out of range: %dx%d", cols, rows)
+	}
 	return pty.Setsize(p.file, &pty.Winsize{Cols: uint16(cols), Rows: uint16(rows)})
 }
 

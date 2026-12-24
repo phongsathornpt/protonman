@@ -160,26 +160,38 @@ func isValidCLIAgentID(id string) bool {
 
 func resolveCLIAgentExecutable(command string) (string, bool) {
 	command = strings.TrimSpace(command)
-	if command == "" {
+	if command == "" || strings.ContainsRune(command, 0) {
 		return "", false
 	}
 	if filepath.IsAbs(command) || strings.ContainsRune(command, os.PathSeparator) {
-		info, err := os.Stat(command)
-		if err == nil && !info.IsDir() && info.Mode()&0o111 != 0 {
-			return command, true
+		found, err := exec.LookPath(command)
+		if err == nil || errors.Is(err, exec.ErrDot) {
+			return found, true
 		}
 		return "", false
 	}
-	if found, err := exec.LookPath(command); err == nil {
+	base := filepath.Base(command)
+	if base != command || base == "." || base == ".." || strings.ContainsAny(command, `/\`) {
+		return "", false
+	}
+	if found, err := exec.LookPath(base); err == nil {
 		return found, true
 	}
 	home, _ := os.UserHomeDir()
-	candidates := candidateAgentBinDirs(home)
-	for _, dir := range candidates {
-		full := filepath.Join(dir, command)
-		info, err := os.Stat(full)
-		if err == nil && !info.IsDir() && info.Mode()&0o111 != 0 {
-			return full, true
+	for _, dir := range candidateAgentBinDirs(home) {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		for _, entry := range entries {
+			if entry.Name() != base {
+				continue
+			}
+			full := filepath.Join(dir, entry.Name())
+			info, statErr := os.Stat(full)
+			if statErr == nil && !info.IsDir() && info.Mode()&0o111 != 0 {
+				return full, true
+			}
 		}
 	}
 	return "", false

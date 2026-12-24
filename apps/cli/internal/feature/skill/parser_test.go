@@ -195,3 +195,17 @@ Style rules that require human judgment.
 		t.Errorf("got emoji %v, want 🎨", openclaw["emoji"])
 	}
 }
+
+func TestParseFrontmatterScalarIntegers(t *testing.T) {
+	v, err := parseFrontmatterScalar("42")
+	if err != nil || v != 42 {
+		t.Fatalf("parseFrontmatterScalar(42) = (%T:%v, %v), want int(42)", v, v, err)
+	}
+	big, err := parseFrontmatterScalar("99999999999999999999")
+	if err != nil {
+		t.Fatalf("overflow parse err = %v", err)
+	}
+	if s, ok := big.(string); !ok || s != "99999999999999999999" {
+		t.Fatalf("overflow scalar = (%T:%v), want raw string", big, big)
+	}
+}

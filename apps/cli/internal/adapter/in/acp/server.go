@@ -189,6 +189,7 @@ func (s *Server) Serve(ctx context.Context, input io.Reader, output io.Writer) e
 	s.reverse = reverse
 	s.mu.Unlock()
 	defer func() {
+		s.stopSessionSubagentNotifications()
 		broker.close()
 		qBroker.close()
 		reverse.close()
@@ -325,6 +326,30 @@ func (s *Server) Serve(ctx context.Context, input io.Reader, output io.Writer) e
 		return fmt.Errorf("read ACP input: %w", scanErr)
 	}
 	return nil
+}
+
+// notifyClient writes an unsolicited session/update notification while Serve
+// holds an active output stream. Returns nil once the server begins teardown.
+func (s *Server) notifyClient(notification RPCNotification) error {
+	s.mu.Lock()
+	output := s.output
+	s.mu.Unlock()
+	if output == nil {
+		return nil
+	}
+	return WriteJSON(output, &s.writeMu, notification)
+}
+
+func (s *Server) stopSessionSubagentNotifications() {
+	s.mu.Lock()
+	sessions := make([]*Session, 0, len(s.sessions))
+	for _, sess := range s.sessions {
+		sessions = append(sessions, sess)
+	}
+	s.mu.Unlock()
+	for _, sess := range sessions {
+		sess.stopSubagentNotifications()
+	}
 }
 
 func watchInputCancellation(ctx context.Context, input io.Reader) func() {
