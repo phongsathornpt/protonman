@@ -1,0 +1,203 @@
+package settings
+
+import (
+	"net/url"
+
+	"github.com/phongsathornpt/protonman/apps/desktop/internal/wails/views/model"
+	"github.com/phongsathornpt/protonman/apps/desktop/internal/wails/views/projects"
+	"github.com/phongsathornpt/protonman/apps/desktop/internal/wails/views/shared"
+)
+
+templ UnifiedSettingsModal(vm model.ViewModel) {
+	<div class="modal-scrim modal-scrim-anim" role="dialog" aria-modal="true" aria-label="Settings">
+		<button id="modalBackdrop" class="modal-backdrop" type="button" aria-label="Close settings" hx-post="/modals/close" hx-swap="none"></button>
+		<div class="modal-card modal-settings-ref">
+			@SettingsModalNav(vm)
+			<section class="modal-main-ref">
+				if vm.Modal == "project" && vm.ModalProject != nil {
+					@projects.ProjectSettingsPane(vm)
+				} else {
+					<header class="pane-header-ref">
+						<div class="pane-title-group">
+							<span class="pane-title-ic" aria-hidden="true">
+								@shared.Icon(model.SettingsTabIcon(vm.SettingsTab), "ic ic-sm")
+							</span>
+							<div>
+								<h1>{ model.SettingsTabLabel(vm.SettingsTab) }</h1>
+								<p>{ model.SettingsTabDesc(vm.SettingsTab) }</p>
+							</div>
+						</div>
+						<div class="pane-header-actions">
+							if vm.SettingsDetailKind == "" {
+								<span class="pane-esc-hint" aria-hidden="true"><kbd class="kbd-cap">Esc</kbd></span>
+							}
+							<button id="btnCloseModal" class="mini-icon modal-close-btn" type="button" aria-label="Close settings" hx-post="/modals/close" hx-swap="none">
+								@shared.Icon("i-close", "ic ic-sm")
+							</button>
+						</div>
+					</header>
+					if vm.SettingsTab == "permissions" {
+						@PermissionsSubTabs(vm)
+					} else if vm.SettingsTab == "agents" && vm.SettingsDetailKind == "" {
+						@AgentsSubTabs(vm)
+					}
+					<div class="pane-scroll-ref">
+						@shared.ModalStatusBanners(vm.ModalError, vm.ModalNotice)
+						switch vm.SettingsTab {
+							case "general":
+								@GeneralTab(vm)
+							case "agents":
+								@AgentsTab(vm)
+							case "auth":
+								<div id="settings-auth-host">
+									@AuthTab(vm)
+								</div>
+							case "providers":
+								@ProvidersTab(vm)
+							case "mcp":
+								@MCPTab(vm)
+							case "permissions":
+								@PermissionsTab(vm)
+							case "remote":
+								@RemoteTab(vm)
+							case "about":
+								@AboutTab(vm)
+							default:
+								@GeneralTab(vm)
+						}
+					</div>
+					if vm.SettingsTab == "permissions" {
+						<footer class="bottom-dock-ref">
+							<span class="footer-status-ref">
+								@shared.Icon("i-shield", "ic ic-xs")
+								<span>Applies to new local tool calls. Deny &gt; Ask &gt; Allow.</span>
+							</span>
+							<div class="perm-actions">
+								<button class="btn-ref" type="button" hx-post="/actions/settings/permissions/refresh" hx-swap="none">
+									@shared.Icon("i-refresh", "ic ic-xs")
+									<span>Refresh</span>
+								</button>
+								<button class="btn-ref primary" type="submit" form="permForm" disabled?={ vm.PermissionSettings.Saving || vm.PermissionSettings.Unsupported }>Save permissions</button>
+							</div>
+						</footer>
+					} else if vm.SettingsTab == "agents" && vm.SettingsDetailKind == "" && model.NonEmpty(vm.AgentsSubTab, "runtimes") == "profiles" {
+						<footer class="bottom-dock-ref">
+							<span class="footer-status-ref">
+								@shared.Icon("i-sliders", "ic ic-xs")
+								<span>Delegation &amp; overrides apply to future spawns; root profile applies to new sessions.</span>
+							</span>
+							<div class="perm-actions">
+								<button class="btn-ref" type="button" hx-post="/actions/settings/profiles/refresh" hx-swap="none" disabled?={ vm.ProfileSettings.Disconnected }>
+									@shared.Icon("i-refresh", "ic ic-xs")
+									<span>Refresh</span>
+								</button>
+								<button class="btn-ref primary" type="submit" form="profilesForm" disabled?={ vm.ProfileSettings.Saving || vm.ProfileSettings.Unsupported || vm.ProfileSettings.Disconnected }>Save profiles</button>
+							</div>
+						</footer>
+					} else if vm.SettingsDetailKind != "" && vm.SettingsTab == "providers" {
+						<footer class="bottom-dock-ref">
+							<span class="footer-status-ref">Profiles apply immediately to new turns.</span>
+							<div class="perm-actions">
+								<button class="btn-ref" type="button" hx-post="/modals/settings/providers/list" hx-swap="none">Cancel</button>
+								<button class="btn-ref" type="submit" form="providerDetailForm">Save</button>
+								<button class="btn-ref primary" type="submit" form="providerDetailForm" name="activate" value="true">Save &amp; Activate</button>
+							</div>
+						</footer>
+					} else if vm.SettingsDetailKind != "" && vm.SettingsTab == "mcp" {
+						<footer class="bottom-dock-ref">
+							<span class="footer-status-ref">Changes reconnect the MCP server on save.</span>
+							<div class="perm-actions">
+								<button class="btn-ref" type="button" hx-post="/modals/settings/mcp/list" hx-swap="none">Cancel</button>
+								<button class="btn-ref primary" type="submit" form="mcpDetailForm">Save integration</button>
+							</div>
+						</footer>
+					} else if vm.SettingsDetailKind != "" && vm.SettingsTab == "agents" {
+						<footer class="bottom-dock-ref">
+							<span class="footer-status-ref">Lazy-start stays off by default to keep memory usage low.</span>
+							<div class="perm-actions">
+								<button class="btn-ref" type="button" hx-post="/modals/settings/agents/list" hx-swap="none">Cancel</button>
+								<button class="btn-ref primary" type="submit" form="agentDetailForm">Save changes</button>
+							</div>
+						</footer>
+					} else if vm.SettingsDetailKind != "" && vm.SettingsTab == "remote" {
+						<footer class="bottom-dock-ref">
+							<span class="footer-status-ref">Profiles never store passwords or passphrases.</span>
+							<div class="perm-actions">
+								<button class="btn-ref" type="button" hx-post="/modals/settings/remote/list" hx-swap="none">Cancel</button>
+								<button class="btn-ref primary" type="submit" form="remoteDetailForm">Save connection</button>
+							</div>
+						</footer>
+					}
+				}
+			</section>
+		</div>
+	</div>
+}
+
+templ SettingsModalNav(vm model.ViewModel) {
+	<aside id="settings-modal-nav" class="modal-nav-ref" aria-label="Settings navigation">
+		<div class="modal-nav-title-ref">
+			<span class="modal-nav-brand-ic" aria-hidden="true">
+				@shared.Icon("i-settings", "ic ic-sm")
+			</span>
+			<span>Settings</span>
+		</div>
+		for _, group := range model.SettingsNavGroups() {
+			if group.Label != "" {
+				<div class="nav-group-label">{ group.Label }</div>
+			}
+			for _, tab := range group.Tabs {
+				{{ badge, badgeTone := model.SettingsTabBadge(vm, tab) }}
+				<button
+					class={ "modal-nav-item-ref", templ.KV("active", vm.Modal == "settings" && vm.SettingsTab == tab) }
+					type="button"
+					if vm.Modal == "settings" && vm.SettingsTab == tab {
+						aria-current="page"
+					}
+					hx-get={ "/modals/settings/" + tab }
+					hx-swap="none"
+				>
+					@shared.Icon(model.SettingsTabIcon(tab), "ic ic-xs nav-item-ic")
+					<span class="nav-item-trunc">{ model.SettingsTabLabel(tab) }</span>
+					if badge != "" {
+						<span class={ "nav-badge-ref", badgeTone }>{ badge }</span>
+					}
+				</button>
+			}
+		}
+		if model.HasAnyProjects(vm.Hosts) {
+			<div class="nav-group-label">Projects</div>
+			for _, h := range vm.Hosts {
+				for _, p := range h.Projects {
+					<button
+						class={ "modal-nav-item-ref", templ.KV("active", vm.Modal == "project" && vm.ModalProject != nil && p.ID == vm.ModalProject.ID) }
+						type="button"
+						if vm.Modal == "project" && vm.ModalProject != nil && p.ID == vm.ModalProject.ID {
+							aria-current="page"
+						}
+						hx-get={ "/modals/project?id=" + url.QueryEscape(p.ID) }
+						hx-swap="none"
+					>
+						@shared.Icon("i-folder", "ic ic-xs nav-item-ic")
+						<span class="nav-item-trunc">{ p.Name }</span>
+						@shared.HostTag(h.Name, len(vm.Hosts) > 1)
+					</button>
+				}
+			}
+		}
+		<div class="nav-spacer"></div>
+		<div class="nav-divider"></div>
+		<button
+			class={ "modal-nav-item-ref", templ.KV("active", vm.Modal == "settings" && vm.SettingsTab == "about") }
+			type="button"
+			if vm.Modal == "settings" && vm.SettingsTab == "about" {
+				aria-current="page"
+			}
+			hx-get="/modals/settings/about"
+			hx-swap="none"
+		>
+			@shared.Icon("i-info", "ic ic-xs nav-item-ic")
+			<span class="nav-item-trunc">About</span>
+		</button>
+	</aside>
+}

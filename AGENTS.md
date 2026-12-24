@@ -39,39 +39,29 @@ When changing Protonman:
 ## Repository Shape
 
 ```text
-cmd/protonman/                     composition root and CLI mode selection
-cmd/protonman-desktop-wails/       Wails v3.1 desktop composition root (`-tags desktop_wails`)
-internal/adapter/in/            inbound adapters
-  acp/                          ACP JSON-RPC/stdin-stdout adapter
-  headless/                     non-interactive CLI adapter
-  tui/                          Bubble Tea presentation layer
-  desktop/controller/           framework-neutral ACP desktop controller
-  desktop/wails/                Wails v3.1 + Templ + HTMX v4 desktop frontend (`-tags desktop_wails`; drives the CLI over ACP)
-internal/adapter/out/           driven infrastructure adapters
-  acpclient/                    ACP client used by the desktop frontend
-  config/                       layered JSON configuration loading and persistence
-  memoryfs/                     file-backed memory repository
-  model/                        provider discovery and SDK adaptation
-  sessionfs/                    file-backed session repository
-  tool/
-    agent/                      subagent lifecycle tools and capability registry
-    builtin/                    workspace coding tools
-    mcp/                        external MCP discovery and handlers
-    skill/                      skill activation tool
-    todo/                       session-bound task tools
-    web/                        web fetch adapter
-internal/app/                   application use-case boundaries (including `Memories`)
-internal/base/                  leaf utilities with zero internal dependencies
-internal/core/                  pure domain contracts and policies (including memory and model selection)
-internal/engine/                prompt, tool-call, and turn orchestration
-internal/feature/               agent, desktop, imageprep, memory, project, skill, and todo features
-internal/platform/              checkpoint, sandbox, and telemetry infrastructure
-pkg/                              reusable internal/first-party and external/vendored modules
-  proton-sdk/                     provider-neutral model SDK
-  proton-sdk/provider/            OpenAI-compatible and Anthropic protocol implementations
-test/architecture/              dependency and structure guards
-test/e2e/                       binary/provider/TUI integration tests
-test/unit/                      application/domain unit tests
+go.work                                4-module Go workspace (apps/cli, apps/desktop, packages/proton-sdk, packages/shared)
+apps/cli/                              CLI Go module (TUI, headless, ACP server)
+  cmd/protonman/                       composition root and CLI mode selection
+  internal/adapter/in/                 acp/, headless/, tui/
+  internal/adapter/out/                config/, memoryfs/, model/, sessionfs/, tool/, update/
+  internal/app/                        application use-case boundaries (including `Memories`)
+  internal/base/                       leaf utilities with zero internal dependencies
+  internal/core/                       pure domain contracts and policies
+  internal/engine/                     prompt, tool-call, and turn orchestration
+  internal/feature/                    agent, memory, project, skill, and todo features
+  internal/platform/                   checkpoint, sandbox, and telemetry infrastructure
+  test/                                architecture/, e2e/, unit/
+apps/desktop/                          Wails v3.1 + Templ + HTMX v4 desktop Go module (`-tags desktop_wails`)
+  cmd/protonman-desktop-wails/         desktop composition root
+  internal/                            acpclient/, controller/, preferences/, runtimepolicy/, ssh/, sshconnection/, sshservice/, state/, terminal/, terminalservice/, wails/
+  native/macos/ProtonTermBridge/       SwiftTerm native NSView bridge
+  build/, packaging/, wails.yaml
+  test/                                architecture/, e2e/
+packages/
+  proton-sdk/                          standalone provider-neutral model SDK Go module
+  shared/                              cross-app Go module (appdirs, buildinfo, envconfig, failure, fsutil, goroutine, historicaltool, imageprep, pathutil, safeio, secretredact, strutil, userprefs, userstores, workspacepath)
+tests/
+  install/                             offline install.sh integration test
 ```
 
 ## Clean Architecture Boundaries
@@ -124,19 +114,15 @@ Important application boundaries:
 
 Inbound adapters must not call config persistence, provider discovery, session
 filesystem stores, or coordinator methods directly. This rule covers the
-build-tag gated Wails desktop adapter as well (`test/architecture/desktop_wails_contract_test.go`
+build-tag gated Wails desktop module as well (`apps/desktop/test/architecture/desktop_contract_test.go`
 enforces it).
 
-### `pkg/*`
+### `packages/*`
 
-`pkg/` stores both internal/first-party reusable modules (such as `pkg/proton-sdk`)
-and external/vendored or forked modules (including patched upstream Go modules
-with their own `go.mod`, wired through `replace` in the root `go.mod`).
+`packages/` stores standalone Go modules shared across the workspace:
 
-Keep each external/vendored module in its own subdirectory with its upstream
-`LICENSE` and patch notes (e.g., `PATCHES.md`). First-party modules under `pkg/`
-must remain independent from CLI internals (`pkg/proton-sdk` must not import
-`internal/*` or `cmd/*`, enforced by `test/architecture/dependency_test.go`).
+- `packages/proton-sdk/`: provider-neutral model SDK (`domain`, `port`, `usecase`, `provider/{openai,anthropic}`). Must not import `apps/*` or `packages/shared` (enforced by `apps/cli/test/architecture/dependency_test.go`).
+- `packages/shared/`: cross-app helpers and preference stores shared by `apps/cli` and `apps/desktop` (`appdirs`, `buildinfo`, `envconfig`, `failure`, `fsutil`, `goroutine`, `historicaltool`, `imageprep`, `pathutil`, `safeio`, `secretredact`, `strutil`, `userprefs`, `userstores`, `workspacepath`). Must stay independent of `packages/proton-sdk`.
 
 ### Composition Root
 
@@ -163,28 +149,27 @@ config.Load
   -> TUI | headless | ACP | desktop (desktop drives the CLI over ACP)
 ```
 
-## Agent Model: Dota-Style Attributes
+## Agent Model: Built-In Agents and Profile Specs
 
-Canonical profile identifiers are:
+`internal/core/agentcatalog` currently defines OpenCode-style built-in agents:
+
+- `universal` (primary, alias `build`, mutating, default reasoning `medium`)
+- `general` (subagent, mutating, default reasoning `medium`)
+- `explore` (subagent, read-only, default reasoning `medium`)
+
+The Dota-style profile specs in `internal/core/agentprofile` and
+`internal/feature/agent/profile_spec.go` remain the underlying execution policy
+layer and hidden compatibility agents (`Hidden: true`) so existing and saved
+sessions continue resolving:
 
 | Profile | TUI | Role | Mutating | Default reasoning |
 | --- | --- | --- | --- | --- |
 | `universal` | `UNI` | primary software engineer and orchestrator | yes | medium |
-| `strength` | `STR` | substantial implementation, fixes, refactors | yes | medium |
-| `agility` | `AGI` | fast bounded read-only exploration/tracing | no | medium |
-| `intelligence` | `INT` | deep reasoning, architecture, difficult/high-risk engineering | yes | high |
+| `strength` | `STR` | substantial implementation, fixes, refactors (hidden compat) | yes | medium |
+| `agility` | `AGI` | fast bounded read-only exploration/tracing (hidden compat) | no | medium |
+| `intelligence` | `INT` | deep reasoning, architecture, difficult/high-risk engineering (hidden compat) | yes | high |
 
-`Universal` owns the user's goal. `Strength` builds. `Agility` moves quickly
-through evidence. `Intelligence` reasons deeply.
-
-Only `strength`, `agility`, and `intelligence` are valid delegated profiles.
 `universal` is the primary/root profile and cannot be spawned as a child.
-
-Legacy profile identifiers are no longer accepted. Only `universal`, `strength`,
-`agility`, and `intelligence` are valid profile names. Persisted user/project
-configuration using removed identifiers must be updated rather than normalized at
-runtime.
-
 Profile policy is centralized in `internal/feature/agent/profile_spec.go`; avoid
 scattering profile-specific permissions, reasoning defaults, or descriptions.
 
@@ -284,7 +269,7 @@ waiting writer. Preserve this fairness property when touching scheduler code.
 
 System prompt composition lives in `internal/engine/prompt` and is capability-driven.
 Do not maintain separate large root prompts per provider or agent mode. The managed
-prompt currently uses Prompt ABI v16 and deterministic cache-aware section ordering;
+prompt currently uses Prompt ABI v17 and deterministic cache-aware section ordering;
 `docs/system-prompt.md` is the source of truth for prompt topology and prefix-cache
 invariants.
 
@@ -436,7 +421,7 @@ created checkpoint while deterministically pruning older records.
 
 ## Configuration and Runtime State
 
-User filesystem layout is centralized in `internal/platform/appdirs`:
+User filesystem layout is centralized in `packages/shared/appdirs`:
 
 ```text
 ~/.protonman/
@@ -566,7 +551,7 @@ failure. First determine whether the remote side may already have changed state.
 - middleware composition
 - stream collection and history helpers
 
-Provider protocol implementations live under `pkg/proton-sdk/provider/*`.
+Provider protocol implementations live under `packages/proton-sdk/provider/*`.
 
 `internal/adapter/out/model` adapts configured providers and remote model
 catalog metadata into the SDK interface. Keep provider-specific wire behavior in
@@ -773,7 +758,7 @@ Run architecture tests whenever moving packages, adding cross-layer imports, or
 introducing a new application boundary:
 
 ```sh
-go test ./test/architecture
+make test-architecture
 ```
 
 High-risk changes should usually add regression coverage at the boundary where
@@ -792,14 +777,14 @@ the bug was observable. Examples:
 `make test-desktop` and `make test-architecture-desktop` are the gate for the Wails
 frontend. Because that subsystem is build-tag gated, `make lint` and `make test`
 (untagged `go vet ./...` and `go test ./...`) do **not** cover it. Always run
-both tagged targets after touching `internal/adapter/in/desktop/**` (and run
+both tagged targets after touching `apps/desktop/**` (and run
 `make templ-generate` after editing `.templ` files).
 
 For editor-level diagnostics, note that `gopls check` does not accept a `-tags`
 flag; pass build flags through the environment:
 
 ```sh
-GOFLAGS=-tags=desktop_wails gopls check -severity=error $(find internal/adapter/in/desktop -name '*.go')
+GOFLAGS=-tags=desktop_wails gopls check -severity=error $(find apps/desktop -name '*.go')
 ```
 
 ## Change Placement Guide
@@ -817,11 +802,11 @@ When implementing a change, place it according to ownership:
 | permission execution pipeline | `internal/engine/toolcall` + `internal/core/permission` |
 | user/project JSON persistence | `internal/adapter/out/config`, exposed via `internal/app` |
 | terminal interaction/rendering | `internal/adapter/in/tui` |
-| desktop frontend/rendering | `internal/adapter/in/desktop/wails` (`-tags desktop_wails`) |
+| desktop frontend/rendering | `apps/desktop/internal/wails` (`-tags desktop_wails`) |
 | desktop presentation state | `internal/feature/desktop` |
 | ACP client for the desktop frontend | `internal/adapter/out/acpclient` |
 | provider model discovery/adaptation | `internal/adapter/out/model` |
-| provider wire protocol | `pkg/proton-sdk/provider/*` |
+| provider wire protocol | `packages/proton-sdk/provider/*` |
 | reusable internal or external/vendored/forked modules | `pkg/*` |
 | session persistence | `internal/adapter/out/sessionfs` |
 | memory persistence and use cases | `internal/adapter/out/memoryfs` + `internal/feature/memory`, exposed via `internal/app.Memories` |
@@ -926,8 +911,8 @@ Before declaring a task complete, verify the relevant subset of:
 
 For common investigations, begin here:
 
-- startup/wiring: `cmd/protonman/bootstrap.go` (desktop: `cmd/protonman-desktop-wails/main.go`)
-- architecture guardrails: `test/architecture/dependency_test.go` (desktop: `test/architecture/desktop_wails_contract_test.go`)
+- startup/wiring: `apps/cli/cmd/protonman/bootstrap.go` (desktop: `apps/desktop/cmd/protonman-desktop-wails/main.go`)
+- architecture guardrails: `apps/cli/test/architecture/dependency_test.go` (desktop: `apps/desktop/test/architecture/desktop_contract_test.go`)
 - tool contracts: `internal/core/tool/`
 - default tools: `internal/adapter/out/tool/builtin/registry.go`
 - tool execution: `internal/engine/toolcall/service.go`
@@ -938,13 +923,13 @@ For common investigations, begin here:
 - subagent publication: `internal/adapter/out/tool/agent/capability_registry.go`
 - configuration: `internal/adapter/out/config/`
 - TUI commands/state: `internal/adapter/in/tui/`
-- desktop frontend: `internal/adapter/in/desktop/wails/`, `internal/adapter/in/desktop/controller/`, `internal/feature/desktop/` (`-tags desktop_wails`)
+- desktop frontend: `apps/desktop/internal/wails/`, `apps/desktop/internal/controller/`, `apps/desktop/internal/state/` (`-tags desktop_wails`)
 - sessions: `internal/core/session/`, `internal/adapter/out/sessionfs/`
 - memory: `internal/core/memory/`, `internal/feature/memory/`, `internal/adapter/out/memoryfs/`
 - tasks: `internal/feature/todo/`, `internal/adapter/out/tool/todo/`
 - MCP: `internal/adapter/out/tool/mcp/`
 - model adaptation: `internal/adapter/out/model/`
-- provider SDK: `pkg/proton-sdk/`, `pkg/proton-sdk/provider/`
+- provider SDK: `packages/proton-sdk/`, `packages/proton-sdk/provider/`
 
 When uncertain, follow evidence from these ownership points outward instead of
 adding a shortcut across layers.

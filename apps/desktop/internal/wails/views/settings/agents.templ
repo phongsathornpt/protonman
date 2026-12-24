@@ -1,0 +1,463 @@
+package settings
+
+import (
+	"fmt"
+	"net/url"
+
+	"github.com/phongsathornpt/protonman/apps/desktop/internal/wails/views/model"
+	"github.com/phongsathornpt/protonman/apps/desktop/internal/wails/views/shared"
+)
+
+templ AgentsSubTabs(vm model.ViewModel) {
+	{{ activeSub := model.NonEmpty(vm.AgentsSubTab, "runtimes") }}
+	{{ counts := model.AgentCounts(vm.Agents) }}
+	{{ installedCount := 0 }}
+	for _, a := range vm.Agents {
+		if a.Installed || a.IsProtonman {
+			{{ installedCount++ }}
+		}
+	}
+	<div class="subtabs-ref" role="tablist" aria-label="Agent sections">
+		<button
+			id="agents-tab-runtimes"
+			type="button"
+			class={ "subtab-ref", templ.KV("active", activeSub == "runtimes") }
+			role="tab"
+			aria-selected={ shared.BoolStr(activeSub == "runtimes") }
+			aria-controls="agents-panel-runtimes"
+			tabindex={ func() string { if activeSub == "runtimes" { return "0" }; return "-1" }() }
+			hx-get="/modals/settings/agents?sub=runtimes"
+			hx-swap="none"
+		>
+			@shared.Icon("i-cpu", "ic ic-xs")
+			<span>Runtimes</span>
+			if counts.Failed > 0 {
+				<span class="subtab-count-ref danger">{ fmt.Sprintf("%d!", counts.Failed+counts.AuthNeeded) }</span>
+			} else if counts.AuthNeeded > 0 {
+				<span class="subtab-count-ref warn">{ fmt.Sprintf("%d!", counts.AuthNeeded) }</span>
+			} else {
+				<span class="subtab-count-ref">{ fmt.Sprintf("%d", installedCount) }</span>
+			}
+		</button>
+		<button
+			id="agents-tab-profiles"
+			type="button"
+			class={ "subtab-ref", templ.KV("active", activeSub == "profiles") }
+			role="tab"
+			aria-selected={ shared.BoolStr(activeSub == "profiles") }
+			aria-controls="agents-panel-profiles"
+			tabindex={ func() string { if activeSub == "profiles" { return "0" }; return "-1" }() }
+			hx-get="/modals/settings/agents?sub=profiles"
+			hx-swap="none"
+		>
+			@shared.Icon("i-sliders", "ic ic-xs")
+			<span>Profiles</span>
+			if vm.ProfileSettings.Loaded && !vm.ProfileSettings.SubagentsEnabled {
+				<span class="subtab-count-ref">off</span>
+			} else {
+				<span class="subtab-count-ref">{ fmt.Sprintf("%d", len(vm.ProfileSettings.Subagents)+1) }</span>
+			}
+		</button>
+	</div>
+}
+
+templ AgentsTab(vm model.ViewModel) {
+	{{ activeSub := model.NonEmpty(vm.AgentsSubTab, "runtimes") }}
+	if vm.SettingsDetailKind != "" {
+		@agentDetailView(vm)
+	} else if activeSub == "profiles" {
+		<div id="agents-panel-profiles" role="tabpanel" aria-labelledby="agents-tab-profiles">
+			@ProfilesTab(vm)
+		</div>
+	} else {
+		@AgentRuntimesPanel(vm)
+	}
+}
+
+templ AgentRuntimesPanel(vm model.ViewModel) {
+	{{ counts := model.AgentCounts(vm.Agents) }}
+	{{ installedAgents, missingAgents := splitAgentsByInstall(vm.Agents) }}
+	<div id="agents-panel-runtimes" role="tabpanel" aria-labelledby="agents-tab-runtimes">
+		<div class="toolbar-row-ref">
+			<div class="summary-meta-ref summary-pills-row">
+				if counts.Connected > 0 {
+					<span class="summary-pill"><span class="dot dot-ok" aria-hidden="true"></span><span class="tabular-num">{ fmt.Sprintf("%d connected", counts.Connected) }</span></span>
+				}
+				if counts.Ready > 0 {
+					<span class="summary-pill"><span class="dot dot-off" aria-hidden="true"></span><span class="tabular-num">{ fmt.Sprintf("%d ready", counts.Ready) }</span></span>
+				}
+				if counts.Starting > 0 {
+					<span class="summary-pill warn"><span class="step-spin agent-spin" aria-hidden="true"></span><span class="tabular-num">{ fmt.Sprintf("%d starting", counts.Starting) }</span></span>
+				}
+				if counts.AuthNeeded > 0 {
+					<span class="summary-pill warn"><span class="dot dot-warn" aria-hidden="true"></span><span class="tabular-num">{ fmt.Sprintf("%d sign in needed", counts.AuthNeeded) }</span></span>
+				}
+				if counts.Failed > 0 {
+					<span class="summary-pill danger"><span class="dot dot-err" aria-hidden="true"></span><span class="tabular-num">{ fmt.Sprintf("%d failed", counts.Failed) }</span></span>
+				}
+				if counts.Missing > 0 {
+					<span class="summary-pill muted"><span class="tabular-num">{ fmt.Sprintf("%d not installed", counts.Missing) }</span></span>
+				}
+				if counts.Connected == 0 && counts.Ready == 0 && counts.Starting == 0 && counts.AuthNeeded == 0 && counts.Failed == 0 && counts.Missing == 0 {
+					<span class="tabular-num">{ fmt.Sprintf("%d configured", len(vm.Agents)) }</span>
+				}
+			</div>
+			<div class="perm-actions">
+				<button class="btn-ref" type="button" hx-post="/actions/agents/recheck" hx-swap="none" title="Re-scan PATH and user bin folders">
+					@shared.Icon("i-refresh", "ic ic-xs")
+					<span>Re-check</span>
+				</button>
+				<button class="btn-ref primary" type="button" hx-get="/modals/settings/agents/detail?mode=new" hx-swap="none">
+					@shared.Icon("i-plus", "ic ic-xs")
+					<span>Add custom agent</span>
+				</button>
+			</div>
+		</div>
+		if len(installedAgents) > 0 {
+			if len(missingAgents) > 0 {
+				<div class="section-label-ref">Installed Runtimes</div>
+			}
+			<div class="row-list-ref">
+				for _, a := range installedAgents {
+					@agentRuntimeCard(a)
+				}
+			</div>
+		}
+		if len(missingAgents) > 0 {
+			<div class="settings-section-head section-gap">
+				<div class="section-label-ref">Available to Install</div>
+				<span class="item-sub">Install an adapter, then click Re-check</span>
+			</div>
+			<div class="row-list-ref">
+				for _, a := range missingAgents {
+					@agentRuntimeCard(a)
+				}
+			</div>
+		}
+	</div>
+}
+
+templ agentRuntimeCard(a model.AgentView) {
+	<article class={ "row-card-ref", "agent-card-ref", templ.KV("active", a.State == "connected"), templ.KV("warn", a.State == "auth_required"), templ.KV("failed", a.State == "failed"), templ.KV("is-disabled", !a.Enabled && !a.IsProtonman) }>
+		<div class="row-top-ref row-align-center">
+			<div class="row-id-ref">
+				<span class={ "brand-badge", model.AgentToneClass(a.ID), templ.KV("ok", a.State == "connected"), templ.KV("warn", a.State == "auth_required" || a.State == "starting"), templ.KV("danger", a.State == "failed") }>
+					@shared.Icon(a.Icon, "ic ic-sm")
+				</span>
+				<div class="item-main">
+					<div class="row-title-ref">
+						<span>{ a.DisplayName }</span>
+						<span class="chip-ref subtle">{ a.TransportLabel }</span>
+						@shared.AgentStatusChip(a.State, a.StateLabel)
+					</div>
+					<div class="item-sub mono-sub">
+						if a.ResolvedPath != "" {
+							{ a.ResolvedPath }
+						} else if !a.Installed {
+							{ fmt.Sprintf("%s not found in PATH", a.Command) }
+						} else {
+							{ a.Command }
+						}
+					</div>
+				</div>
+			</div>
+			<div class="perm-actions row-actions-end">
+				if a.Enabled && !a.IsProtonman {
+					if a.State == "connected" {
+						<button class="btn-ref sm" type="button" hx-post="/actions/agents/disconnect" hx-vals={ fmt.Sprintf(`{"agentId":%q}`, a.ID) } hx-swap="none">Disconnect</button>
+					} else if a.State == "auth_required" {
+						<button class="btn-ref sm primary" type="button" hx-get={ "/modals/settings/agents/detail?mode=edit&id=" + url.QueryEscape(a.ID) } hx-swap="none">Sign in</button>
+					} else if a.Installed {
+						<button class="btn-ref sm primary" type="button" disabled?={ a.State == "starting" } hx-post="/actions/agents/connect" hx-vals={ fmt.Sprintf(`{"agentId":%q}`, a.ID) } hx-swap="none">
+							if a.State == "starting" {
+								Starting…
+							} else if a.State == "failed" {
+								Retry
+							} else {
+								Connect
+							}
+						</button>
+					}
+				}
+				<button
+					class="btn-ref sm"
+					type="button"
+					hx-get={ "/modals/settings/agents/detail?mode=edit&id=" + url.QueryEscape(a.ID) }
+					hx-swap="none"
+				>
+					Configure
+				</button>
+				if !a.IsProtonman {
+					@shared.SwitchToggle(
+						a.Enabled,
+						fmt.Sprintf("Enable %s", a.DisplayName),
+						"/actions/agents/toggle",
+						fmt.Sprintf(`{"agentId":%q,"enabled":%q}`, a.ID, shared.BoolStr(!a.Enabled)),
+						false,
+					)
+				}
+			</div>
+		</div>
+		if !a.Installed && a.InstallCmd != "" {
+			@shared.CopyCmdBar(a.InstallCmd, "Install official ACP adapter")
+		}
+		if a.Error != "" {
+			<div class="row-err-ref" role="alert">
+				@shared.Icon("i-alert-circle", "ic ic-xs")
+				<span>{ a.Error }</span>
+			</div>
+		}
+	</article>
+}
+
+func splitAgentsByInstall(items []model.AgentView) (installed, missing []model.AgentView) {
+	for _, a := range items {
+		if a.Installed || a.IsProtonman {
+			installed = append(installed, a)
+		} else {
+			missing = append(missing, a)
+		}
+	}
+	return installed, missing
+}
+
+templ agentDetailView(vm model.ViewModel) {
+	{{ editing := model.FindAgent(vm.Agents, vm.SettingsDetailID) }}
+	{{ isEdit := vm.SettingsDetailKind == "edit" && editing != nil }}
+	if isEdit {
+		@shared.DetailCrumb("All agents", "/modals/settings/agents/list", editing.DisplayName, editing.StateLabel, model.AgentStatusChipTone(editing.State))
+	} else {
+		@shared.DetailCrumb("All agents", "/modals/settings/agents/list", "New custom agent", "Not saved", "")
+	}
+	if isEdit {
+		<div id="agent-detail-live">
+			@AgentDetailLive(editing)
+		</div>
+	}
+	{{ draft := vm.FormDrafts.Agent }}
+	{{ valID := "" }}
+	{{ valDisplayName := "" }}
+	{{ valCommand := "" }}
+	{{ valArgs := "" }}
+	{{ valEnv := "" }}
+	{{ valAutoStart := false }}
+	if isEdit {
+		{{ valID = editing.ID }}
+		{{ valDisplayName = editing.DisplayName }}
+		{{ valCommand = editing.Command }}
+		{{ valArgs = editing.Args }}
+		{{ valEnv = editing.Env }}
+		{{ valAutoStart = editing.AutoStart }}
+	}
+	if draft != nil {
+		{{ valID = draft.ID }}
+		{{ valDisplayName = draft.DisplayName }}
+		{{ valCommand = draft.Command }}
+		{{ valArgs = draft.Args }}
+		{{ valEnv = draft.Env }}
+		{{ valAutoStart = draft.AutoStart }}
+	}
+	<form id="agentDetailForm" class="ref-card section-gap" hx-post="/actions/agents/save" hx-swap="none" data-dirty?={ draft != nil }>
+		<div class="card-head-ref">
+			<span>Runtime &amp; Command</span>
+			<span class="item-sub">* Required</span>
+		</div>
+		<div class="card-body-ref">
+			<div class="form-grid">
+				if isEdit {
+					<input type="hidden" name="id" value={ editing.ID }/>
+					<input type="hidden" name="enabled" value={ shared.BoolStr(editing.Enabled) }/>
+					<input type="hidden" name="preferredAuthMethod" value={ editing.PreferredAuthMethod }/>
+				} else {
+					<label class="field">
+						<span>Agent ID *</span>
+						<input class="q-input mono-sub" type="text" name="id" value={ valID } placeholder="my-agent" pattern="[a-z0-9_-]+" autocapitalize="off" autocorrect="off" spellcheck="false" required/>
+						<small class="field-help">Lowercase letters, numbers, dashes, underscores.</small>
+					</label>
+					<input type="hidden" name="enabled" value="true"/>
+				}
+				<label class="field">
+					<span>Display name *</span>
+					<input class="q-input" type="text" name="displayName" value={ valDisplayName } placeholder="My ACP Agent" readonly?={ isEdit && !editing.Custom } required/>
+				</label>
+				<label class="field field-wide">
+					<span>Executable command *</span>
+					if isEdit {
+						<input class="q-input mono-sub" type="text" name="command" value={ valCommand } placeholder={ model.NonEmpty(editing.ResolvedPath, "/path/to/agent") } readonly?={ editing.IsProtonman } autocapitalize="off" autocorrect="off" spellcheck="false" required/>
+					} else {
+						<input class="q-input mono-sub" type="text" name="command" value={ valCommand } placeholder="my-agent-acp" autocapitalize="off" autocorrect="off" spellcheck="false" required/>
+					}
+					if isEdit && editing.ResolvedPath != "" {
+						<small class="field-help mono-sub">{ "Resolved: " + editing.ResolvedPath }</small>
+					}
+				</label>
+				<label class="field">
+					<span>Arguments (one per line)</span>
+					<textarea class="q-textarea mono-sub" name="args" rows="3" placeholder="--acp" readonly?={ isEdit && editing.IsProtonman } autocapitalize="off" autocorrect="off" spellcheck="false">{ valArgs }</textarea>
+				</label>
+				<label class="field">
+					<span>Environment variables</span>
+					<textarea class="q-textarea mono-sub" name="env" rows="3" placeholder="ANTHROPIC_API_KEY" readonly?={ isEdit && editing.IsProtonman } autocapitalize="off" autocorrect="off" spellcheck="false">{ valEnv }</textarea>
+					<small class="field-help">Prefer variable names (passthrough from your shell) instead of pasting secrets.</small>
+				</label>
+			</div>
+		</div>
+		if !isEdit || !editing.IsProtonman {
+			<label class="kv-row check-row">
+				<div>
+					<strong>Auto-start on launch</strong>
+					<small>Keep off to save memory; the agent starts automatically when selected.</small>
+				</div>
+				@shared.SwitchCheckbox("autoStart", "true", valAutoStart)
+			</label>
+		}
+	</form>
+	if isEdit && !editing.IsProtonman {
+		if editing.Custom {
+			@shared.DangerZone(
+				"Removing this custom agent disconnects it and deletes its saved command configuration.",
+				"Remove agent",
+				"/actions/agents/reset",
+				fmt.Sprintf(`{"id":%q}`, editing.ID),
+				fmt.Sprintf("Remove custom agent %q permanently?", editing.DisplayName),
+			)
+		} else {
+			@shared.DangerZone(
+				"Restores the default command, arguments, and clears saved authentication preference.",
+				"Reset to default",
+				"/actions/agents/reset",
+				fmt.Sprintf(`{"id":%q}`, editing.ID),
+				fmt.Sprintf("Reset %q to built-in defaults?", editing.DisplayName),
+			)
+		}
+	}
+}
+
+templ AgentDetailLive(editing *model.AgentView) {
+	if editing != nil {
+		<div class="status-grid-ref agent-kpi-grid">
+			<div class={ "kpi-cell", model.AgentStatusChipTone(editing.State) }>
+				<small>Status</small>
+				<strong>{ editing.StateLabel }</strong>
+			</div>
+			<div class="kpi-cell">
+				<small>Protocol</small>
+				<strong class="tabular-num">
+					if editing.ProtocolVersion > 0 {
+						{ fmt.Sprintf("ACP v%d", editing.ProtocolVersion) }
+					} else {
+						ACP v1
+					}
+				</strong>
+			</div>
+			<div class="kpi-cell">
+				<small>Version</small>
+				<strong class="tabular-num mono-val">{ model.NonEmpty(editing.Version, "—") }</strong>
+			</div>
+			<div class={ "kpi-cell", templ.KV("accent", editing.AuthBusy), templ.KV("ok", !editing.AuthBusy && (editing.AuthState == "signed_in" || editing.AuthState == "authenticated")), templ.KV("warn", !editing.AuthBusy && editing.AuthState == "unauthenticated") }>
+				<small>Auth</small>
+				<strong class="cap-text">
+					if editing.AuthBusy {
+						Signing in…
+					} else {
+						{ model.HumanizeState(editing.AuthState, "—") }
+					}
+				</strong>
+			</div>
+		</div>
+		if !editing.Installed && editing.InstallCmd != "" {
+			<div class="section-gap">
+				@shared.CopyCmdBar(editing.InstallCmd, "Install official ACP adapter, then click Re-check")
+			</div>
+		}
+		if len(editing.AuthMethods) > 0 || editing.LogoutSupported {
+			<div class="section-label-ref section-gap">Authentication</div>
+			<div class="ref-card">
+				<div class="card-body-ref">
+					if editing.AuthBusy && editing.AuthProgress != "" {
+						<div class="sb-notice modal-status-banner auth-progress-banner" role="status" aria-live="polite">
+							<span class="step-spin agent-spin" aria-hidden="true"></span>
+							<span>{ editing.AuthProgress }</span>
+						</div>
+					}
+					if editing.AuthError != "" {
+						<div class="sb-notice err modal-status-banner" role="alert">
+							@shared.Icon("i-alert-circle", "ic ic-xs")
+							<span>{ editing.AuthError }</span>
+						</div>
+					}
+					if len(editing.AuthMethods) > 0 {
+						<div class="agent-auth-list">
+							for _, m := range editing.AuthMethods {
+								{{ isMethodBusy := editing.AuthBusy && editing.AuthBusyMethodID == m.ID }}
+								<div class="agent-auth-row">
+									<div class="kv-leading-group">
+										<span class="kv-icon-tile" aria-hidden="true">@shared.Icon("i-key", "ic ic-xs")</span>
+										<div class="item-main">
+											<div class="row-title-ref">
+												<span>{ m.Name }</span>
+												if editing.PreferredAuthMethod == m.ID {
+													<span class="chip-ref ok">Preferred</span>
+												}
+											</div>
+											if m.Description != "" {
+												<div class="item-sub">{ m.Description }</div>
+											}
+										</div>
+									</div>
+									<button
+										class="btn-ref sm primary btn-auth-method"
+										type="button"
+										disabled?={ editing.AuthBusy }
+										if isMethodBusy {
+											aria-busy="true"
+										}
+										hx-post="/actions/agents/auth"
+										hx-vals={ fmt.Sprintf(`{"agentId":%q,"methodId":%q,"remember":"true"}`, editing.ID, m.ID) }
+										hx-swap="none"
+									>
+										if isMethodBusy {
+											<span class="step-spin agent-spin" aria-hidden="true"></span>
+											<span>Signing in…</span>
+										} else {
+											<span>Sign in</span>
+										}
+									</button>
+								</div>
+							}
+						</div>
+					}
+				</div>
+				if editing.LogoutSupported {
+					<div class="card-actions-ref">
+						<span class="item-sub">Sign out from the agent runtime.</span>
+						<button
+							class="btn-ref sm danger"
+							type="button"
+							disabled?={ editing.AuthBusy }
+							hx-post="/actions/agents/logout"
+							hx-vals={ fmt.Sprintf(`{"agentId":%q}`, editing.ID) }
+							hx-swap="none"
+						>
+							Sign out
+						</button>
+					</div>
+				}
+			</div>
+		}
+		if caps := model.AgentCapabilityLabels(editing.Capabilities); len(caps) > 0 {
+			<div class="settings-section-head section-gap">
+				<div class="section-label-ref">Advertised Capabilities</div>
+				<span class="chip-ref subtle tabular-num">{ fmt.Sprintf("%d", len(caps)) }</span>
+			</div>
+			<div class="cap-chip-grid">
+				for _, capLabel := range caps {
+					<span class="chip-ref ok">
+						@shared.Icon("i-check", "ic ic-xs")
+						<span>{ capLabel }</span>
+					</span>
+				}
+			</div>
+		}
+	}
+}

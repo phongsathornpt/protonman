@@ -1,0 +1,628 @@
+package workspace
+
+import (
+	"fmt"
+	"net/url"
+
+	"github.com/phongsathornpt/protonman/apps/desktop/internal/wails/views/model"
+	"github.com/phongsathornpt/protonman/apps/desktop/internal/wails/views/shared"
+)
+
+templ HomeBody(vm model.ViewModel) {
+	<div class="home-inner">
+		<div class="home-hero">
+			<div class="home-hero-text">
+				<h1>Home Overview</h1>
+				if vm.Host.State == "online" && vm.ActiveProj != nil {
+					<p>{ "New conversations open in " + vm.Host.Name + " / " + vm.ActiveProj.Name + "." }</p>
+				} else if model.SSHHostMenuEnabled {
+					<p>Manage local and SSH workspaces and recent conversations.</p>
+				} else {
+					<p>Manage local workspaces and recent conversations.</p>
+				}
+			</div>
+			<div class="home-actions">
+				if model.SSHHostMenuEnabled {
+					<button
+						class="btn-ref"
+						type="button"
+						hx-get="/modals/settings/remote"
+						hx-swap="none"
+					>
+						Manage SSH
+					</button>
+				}
+				<button
+					class="btn-ref primary"
+					type="button"
+					disabled?={ !model.CanStartSession(vm) }
+					hx-post="/actions/session/new"
+					hx-swap="none"
+				>
+					@shared.Icon("i-plus", "ic ic-xs")
+					<span>New Conversation</span>
+				</button>
+			</div>
+		</div>
+		if len(vm.Agents) > 1 {
+			<section class="home-agents-section" aria-label="CLI Agents">
+				<div class="section-head">
+					<span>Agents</span>
+					<span class="section-head-right">
+						<span class="home-count tabular-num">{ model.ReadyAgentSummary(vm.Agents) }</span>
+						<button class="home-inline-link" type="button" hx-get="/modals/settings/agents" hx-swap="none">
+							@shared.Icon("i-settings", "ic ic-xs")
+							<span>Manage agents</span>
+						</button>
+					</span>
+				</div>
+				<div class="home-agents-strip">
+					for _, a := range vm.Agents {
+						if !a.Enabled && !a.IsProtonman {
+							<button
+								class="card agent-strip-card muted"
+								type="button"
+								hx-get={ "/modals/settings/agents/detail?mode=edit&id=" + url.QueryEscape(a.ID) }
+								hx-swap="none"
+							>
+								<span class="card-top">
+									@shared.AgentMark(a.ID, a.DisplayName, "")
+									<span class="card-top-name">{ a.DisplayName }</span>
+								</span>
+								<span class="card-sub">
+									if !a.Installed {
+										Not installed
+									} else {
+										Disabled
+									}
+								</span>
+								<span class="card-meta">Set up →</span>
+							</button>
+						} else if a.State == "auth_required" {
+							<button
+								class="card agent-strip-card warn"
+								type="button"
+								hx-get={ "/modals/settings/agents/detail?mode=edit&id=" + url.QueryEscape(a.ID) }
+								hx-swap="none"
+							>
+								<span class="card-top">
+									@shared.AgentMark(a.ID, a.DisplayName, "")
+									<span class="card-top-name">{ a.DisplayName }</span>
+								</span>
+								<span class="card-sub">{ a.TransportLabel }</span>
+								<span class="card-meta card-meta-warn">Sign in needed</span>
+							</button>
+						} else {
+							<button
+								class={ "card", "agent-strip-card", templ.KV("current", vm.SelectedAgentID == a.ID) }
+								type="button"
+								aria-pressed={ shared.BoolStr(vm.SelectedAgentID == a.ID) }
+								hx-post="/actions/agents/select"
+								hx-vals={ fmt.Sprintf(`{"agentId":%q}`, a.ID) }
+								hx-swap="none"
+							>
+								<span class="card-top">
+									@shared.AgentMark(a.ID, a.DisplayName, "")
+									<span class="card-top-name">{ a.DisplayName }</span>
+									<span class={ "dot", "card-dot-end", model.AgentDotClass(a.State) } aria-hidden="true"></span>
+								</span>
+								<span class="card-sub">{ a.TransportLabel }</span>
+								<span class="card-meta">{ a.StateLabel }</span>
+							</button>
+						}
+					}
+				</div>
+			</section>
+		}
+		<div class="home-top-grid" data-single-col?={ !model.SSHHostMenuEnabled }>
+			if model.SSHHostMenuEnabled {
+				<section class="home-hosts-col">
+					<div class="section-head"><span>Hosts</span><span class="home-count">{ fmt.Sprintf("%d configured", len(vm.Hosts)) }</span></div>
+					<div class="home-hosts-list">
+						for _, h := range vm.Hosts {
+							<button
+								class={ "card", templ.KV("current", h.ID == vm.Host.ID) }
+								type="button"
+								if h.ID == vm.Host.ID {
+									aria-current="true"
+								}
+								if h.State == "error" && h.ErrorText != "" {
+									title={ h.ErrorText }
+								} else {
+									title={ h.Target }
+								}
+								hx-post="/actions/host/select"
+								hx-vals={ fmt.Sprintf(`{"hostId":%q}`, h.ID) }
+								hx-swap="none"
+							>
+								<span class="card-top">
+									<span class={ "dot", model.DotClass(h.State) } aria-hidden="true"></span>
+									<span class="card-top-name">{ h.Name }</span>
+								</span>
+								<span class="card-sub" title={ h.Target }>{ h.Target }</span>
+								<span class={ "card-meta", templ.KV("card-meta-err", h.State == "error") }>{ model.HostMeta(h) }</span>
+							</button>
+						}
+					</div>
+				</section>
+			}
+			<section class="home-projects-col">
+				<div class="section-head">
+					<span>{ "Projects on " + vm.Host.Name }</span>
+					<span class="section-head-right">
+						<span class="home-count">{ fmt.Sprintf("%d", len(vm.Host.Projects)) }</span>
+						if vm.Host.Remote && vm.Host.State == "online" && len(vm.Host.Projects) > 0 {
+							<button class="home-inline-link" type="button" hx-get={ "/modals/remote-picker?agent=" + url.QueryEscape(vm.Host.ID) + "&path=/" } hx-swap="none">
+								@shared.Icon("i-plus", "ic ic-xs")
+								<span>Add project</span>
+							</button>
+						}
+					</span>
+				</div>
+				if len(vm.Host.Projects) == 0 {
+					<div class="home-empty">
+						<span>{ "No projects on " + vm.Host.Name + " yet." }</span>
+						if vm.Host.Remote && vm.Host.State == "online" {
+							<button class="btn-ref primary sm" type="button" hx-get={ "/modals/remote-picker?agent=" + url.QueryEscape(vm.Host.ID) + "&path=/" } hx-swap="none">Add project</button>
+						} else if vm.Host.Remote {
+							<button class="btn-ref sm" type="button" hx-get="/modals/settings/remote" hx-swap="none">Manage SSH</button>
+						}
+					</div>
+				} else {
+					<div class="card-grid">
+						for _, p := range vm.Host.Projects {
+							<button
+								class="card"
+								type="button"
+								hx-post="/actions/project/toggle"
+								hx-vals={ fmt.Sprintf(`{"projectId":%q,"open":true}`, p.ID) }
+								hx-swap="none"
+							>
+								<span class="card-top">
+									@shared.Icon("i-folder", "ic ic-xs")
+									<span class="card-top-name">{ p.Name }</span>
+								</span>
+								<span class="card-sub" title={ p.Path }>{ p.Path }</span>
+								<span class="card-meta">{ model.Plural(p.TotalSessions, "session", "sessions") }</span>
+							</button>
+						}
+					</div>
+				}
+			</section>
+		</div>
+		<section>
+			<div class="section-head"><span>Recent sessions across hosts</span><span class="home-count">{ fmt.Sprintf("%d", len(vm.Recent)) }</span></div>
+			if len(vm.Recent) == 0 {
+				<div class="home-empty">
+					<span>No recent conversations yet.</span>
+					if vm.Host.State == "online" && vm.ActiveProj != nil {
+						<button class="btn-ref primary sm" type="button" hx-post="/actions/session/new" hx-swap="none">New Conversation</button>
+					}
+				</div>
+			} else {
+				<div class="recent-list">
+					for _, r := range vm.Recent {
+						<button
+							class="recent-row"
+							type="button"
+							hx-post="/actions/session/select"
+							hx-vals={ fmt.Sprintf(`{"hostId":%q,"projectId":%q,"sessionId":%q}`, r.HostID, r.ProjectID, r.Session.ID) }
+							hx-swap="none"
+						>
+							if r.Session.Running {
+								<span class="dot dot-ok" aria-label="Running"></span>
+							} else {
+								<span class="dot dot-off" aria-hidden="true"></span>
+							}
+							<span class="sess-title" title={ r.Session.Title }>{ r.Session.Title }</span>
+							@shared.AgentChip(r.Session.AgentID, r.HostName)
+							<span class="recent-badge" title={ r.ProjectName }>{ r.ProjectName }</span>
+							<span class="sess-time">{ r.Session.Time }</span>
+						</button>
+					}
+				</div>
+			}
+		</section>
+	</div>
+}
+
+templ Workspace(vm model.ViewModel) {
+	if vm.View == "home" {
+		<div class="home-body" id="home-body">
+			@HomeBody(vm)
+		</div>
+	} else {
+		@GoalStrip(vm)
+		<div class="session-drop-scope" id="session-drop-scope" data-file-drop-target>
+			<div class="drop-pane-tint" aria-hidden="true"></div>
+			<div class="scroll-region">
+				<div class="session-body" id="timeline">
+					@TimelineContent(vm)
+				</div>
+				<div class="fade-bottom" id="tlFade" hidden></div>
+				<button class="jump-btn" id="jumpToBottom" type="button" hidden title="Jump to bottom" aria-label="Jump to bottom">
+					<span class="jump-label">Latest</span>
+					@shared.Icon("i-chev-down", "ic ic-sm")
+				</button>
+			</div>
+			<div id="inbox-dock">
+				@InboxCards(vm)
+			</div>
+			<div class="composer-wrap" id="composer-wrap">
+				<form class="composer-ref" id="composerForm" hx-post="/actions/prompt/send" hx-swap="none">
+					<div id="composer-suggest" class="composer-suggest-host" hidden></div>
+					<div class="composer-drop-overlay" aria-hidden="true">
+						<span>Drop images to attach</span>
+					</div>
+					@ComposerError(vm)
+					@DraftAttachmentsRow(vm)
+					<div class="composer-input-wrap" hx-morph-skip-children>
+						<textarea id="composerInput" name="prompt" placeholder="Ask anything… (/ commands, @ files or agents)" aria-label="Prompt composer" aria-controls="composer-suggest" aria-autocomplete="list"></textarea>
+					</div>
+					<div class="composer-ref-bar">
+						@ComposerControls(vm)
+						@ComposerSubmit(vm)
+					</div>
+				</form>
+				@ComposerBusyHint(vm)
+			</div>
+			<div class="sr-only" id="copyLiveStatus" aria-live="polite"></div>
+		</div>
+	}
+}
+
+templ ComposerError(vm model.ViewModel) {
+	if vm.DraftError != "" {
+		<div id="composer-error" class="composer-error" role="alert">
+			@shared.Icon("i-warn", "ic ic-xs")
+			<span>{ vm.DraftError }</span>
+		</div>
+	} else {
+		<div id="composer-error" hidden></div>
+	}
+}
+
+templ ComposerSuggestMenu(trigger string, heading string, emptyMsg string, items []model.ComposerSuggestItem) {
+	<div class="composer-suggest-card" data-suggest-open="true" data-suggest-trigger={ trigger } role="listbox" aria-label={ heading }>
+		<div class="comp-popover-head">
+			<span class="comp-popover-eyebrow">{ heading }</span>
+			<span class="comp-popover-badge">Tab / Enter</span>
+		</div>
+		if len(items) == 0 {
+			<div class="comp-pop-empty">{ emptyMsg }</div>
+		} else {
+			<div class="comp-popover-list">
+				for idx, item := range items {
+					<button
+						type="button"
+						role="option"
+						aria-selected={ shared.BoolStr(idx == 0) }
+						class={ "comp-pop-item comp-suggest-item", templ.KV("selected", idx == 0) }
+						data-suggest-insert={ item.InsertValue }
+					>
+						@shared.Icon(item.Icon, "ic ic-xs comp-pop-lead-ic")
+						<span class="comp-pop-text">
+							<span class={ "comp-pop-name", templ.KV("mono", item.Kind == "file" || item.Kind == "dir" || item.Kind == "command") }>{ item.Label }</span>
+							if item.Description != "" {
+								<span class="comp-pop-sub">{ item.Description }</span>
+							}
+						</span>
+						if item.Hint != "" {
+							<span class="comp-suggest-hint">{ item.Hint }</span>
+						} else if item.Badge != "" {
+							<span class="comp-popover-badge">{ item.Badge }</span>
+						}
+					</button>
+				}
+			</div>
+		}
+	</div>
+}
+
+templ DraftAttachmentsRow(vm model.ViewModel) {
+	if len(vm.DraftAttachments) > 0 {
+		<div class="draft-attachments" id="composer-attachments">
+			for _, att := range vm.DraftAttachments {
+				<div class="draft-chip">
+					<img src={ "/assets/draft-attachment?id=" + url.QueryEscape(att.ID) } alt={ att.Name } loading="lazy" decoding="async"/>
+					<button
+						class="draft-chip-remove"
+						type="button"
+						title={ "Remove " + att.Name }
+						aria-label={ "Remove " + att.Name }
+						hx-post="/actions/composer/attach-remove"
+						hx-vals={ fmt.Sprintf(`{"id":%q}`, att.ID) }
+						hx-swap="none"
+					>
+						@shared.Icon("i-close", "ic ic-xs")
+					</button>
+				</div>
+			}
+		</div>
+	} else {
+		<div id="composer-attachments" hidden></div>
+	}
+}
+
+templ ComposerControls(vm model.ViewModel) {
+	{{ curReasoning := model.NormalizeReasoningValue(vm.Runtime.Reasoning) }}
+	{{ curPerm := model.PermissionModeMeta(vm.Runtime.PermissionMode) }}
+	{{ modelOpts := model.ComposerModelOptions(vm.Runtime.Model, vm.Runtime.AvailableModels) }}
+	{{ modelTitle := model.ComposerModelTooltip(vm.Runtime.Provider, vm.Runtime.Model) }}
+	{{ reasoningLabel := model.ReasoningLabel(curReasoning) }}
+	{{ enabledAgents := model.EnabledAgents(vm.Agents) }}
+	{{ activeAgent := vm.ActiveAgent }}
+	{{ canAttachImage := activeAgent == nil || activeAgent.IsProtonman || activeAgent.Capabilities.Images }}
+	{{ isThirdParty := activeAgent != nil && !activeAgent.IsProtonman }}
+	{{ showModelChip := !isThirdParty || len(modelOpts) > 0 }}
+	{{ showReasoningChip := !isThirdParty || curReasoning != "auto" }}
+	{{ canSwitchAgent := len(enabledAgents) > 1 && vm.ActiveSession == nil }}
+	<div class="composer-ref-controls" id="composer-controls">
+		<button
+			class="comp-plus"
+			type="button"
+			disabled?={ !canAttachImage }
+			if canAttachImage {
+				title="Attach images"
+			} else {
+				title="This agent does not advertise image attachment support"
+			}
+			aria-label="Attachments"
+			hx-post="/actions/composer/attach-pick"
+			hx-swap="none"
+		>
+			@shared.Icon("i-plus", "ic ic-xs")
+		</button>
+		<span class="comp-sep" aria-hidden="true"></span>
+		if len(enabledAgents) > 1 && activeAgent != nil {
+			if canSwitchAgent {
+				<div class={ "comp-menu-wrap", templ.KV("open", vm.ComposerMenu == "agent") }>
+					<button
+						id="btnAgentTrigger"
+						class={ "comp-chip comp-chip-agent", model.AgentToneClass(activeAgent.ID), templ.KV("open", vm.ComposerMenu == "agent") }
+						type="button"
+						aria-label={ "Agent: " + activeAgent.DisplayName }
+						aria-haspopup="menu"
+						aria-expanded={ shared.BoolStr(vm.ComposerMenu == "agent") }
+						hx-post="/actions/composer/menu"
+						hx-vals='{"name":"agent"}'
+						hx-swap="none"
+					>
+						@shared.Icon(activeAgent.Icon, "ic ic-xs")
+						<span class="comp-chip-label">{ activeAgent.ShortCode }</span>
+						@shared.Icon("i-chev-down", "ic ic-xs comp-caret")
+					</button>
+					if vm.ComposerMenu == "agent" {
+						<div class="comp-popover" role="menu" aria-label="Select ACP agent">
+							<div class="comp-popover-head">
+								<span class="comp-popover-eyebrow">ACP Agent</span>
+							</div>
+							<div class="comp-popover-list">
+								for _, a := range enabledAgents {
+									<button
+										class={ "comp-pop-item", templ.KV("selected", activeAgent.ID == a.ID) }
+										type="button"
+										role="menuitemradio"
+										aria-checked={ shared.BoolStr(activeAgent.ID == a.ID) }
+										hx-post="/actions/agents/select"
+										hx-vals={ fmt.Sprintf(`{"agentId":%q}`, a.ID) }
+										hx-swap="none"
+									>
+										@shared.AgentMark(a.ID, a.DisplayName, "")
+										<span class="comp-pop-text">
+											<span class="comp-pop-name">{ a.DisplayName }</span>
+											<span class="comp-pop-sub">{ a.StateLabel }</span>
+										</span>
+										<span class="comp-pop-check end" aria-hidden="true">
+											if activeAgent.ID == a.ID {
+												@shared.Icon("i-check", "ic ic-xs")
+											}
+										</span>
+									</button>
+								}
+							</div>
+							<div class="pop-div"></div>
+							<button class="comp-pop-item" type="button" role="menuitem" hx-get="/modals/settings/agents" hx-swap="none">
+								@shared.Icon("i-settings", "ic ic-xs comp-pop-lead-ic")
+								<span class="comp-pop-text"><span class="comp-pop-name">Manage agents…</span></span>
+							</button>
+						</div>
+					}
+				</div>
+			} else {
+				<span class={ "comp-chip comp-chip-agent readonly", model.AgentToneClass(activeAgent.ID) } title={ "Session bound to " + activeAgent.DisplayName } aria-label={ "Active agent: " + activeAgent.DisplayName }>
+					@shared.Icon(activeAgent.Icon, "ic ic-xs")
+					<span class="comp-chip-label">{ activeAgent.ShortCode }</span>
+				</span>
+			}
+		}
+		if showModelChip {
+			<div class={ "comp-menu-wrap", templ.KV("open", vm.ComposerMenu == "model") }>
+			<button
+				id="btnModelTrigger"
+				class={ "comp-chip comp-chip-model", templ.KV("open", vm.ComposerMenu == "model") }
+				type="button"
+				disabled?={ vm.SessionBusy }
+				if vm.SessionBusy {
+					title="Wait for the active turn to finish to switch model"
+				} else {
+					title={ modelTitle }
+				}
+				aria-label={ "Model: " + model.ComposerModelLabel(vm.Runtime.Model) }
+				aria-haspopup="menu"
+				aria-expanded={ shared.BoolStr(vm.ComposerMenu == "model") }
+				hx-post="/actions/composer/menu"
+				hx-vals='{"name":"model"}'
+				hx-swap="none"
+			>
+				@shared.Icon("i-spark", "ic ic-xs comp-spark")
+				<span class="comp-chip-label">{ model.ComposerModelLabel(vm.Runtime.Model) }</span>
+				@shared.Icon("i-chev-down", "ic ic-xs comp-caret")
+			</button>
+			if vm.ComposerMenu == "model" {
+				<div class="comp-popover comp-popover-model" role="menu" aria-label="Select model">
+					<div class="comp-popover-head">
+						<span class="comp-popover-eyebrow">Model</span>
+						if vm.Runtime.Provider != "" {
+							<span class="comp-popover-badge">{ vm.Runtime.Provider }</span>
+						}
+					</div>
+					if len(modelOpts) == 0 {
+						<div class="comp-pop-empty">No models available for this provider.</div>
+					} else {
+						<div class="comp-popover-list">
+							for _, m := range modelOpts {
+								<button
+									class={ "comp-pop-item", templ.KV("selected", m == vm.Runtime.Model) }
+									type="button"
+									role="menuitemradio"
+									aria-checked={ shared.BoolStr(m == vm.Runtime.Model) }
+									title={ m }
+									hx-post="/actions/runtime/model"
+									hx-vals={ fmt.Sprintf(`{"provider":%q,"model":%q}`, vm.Runtime.Provider, m) }
+									hx-swap="none"
+								>
+									<span class="comp-pop-check" aria-hidden="true">
+										if m == vm.Runtime.Model {
+											@shared.Icon("i-check", "ic ic-xs")
+										}
+									</span>
+									<span class="comp-pop-text">
+										<span class="comp-pop-name mono">{ m }</span>
+									</span>
+								</button>
+							}
+						</div>
+					}
+				</div>
+			}
+		</div>
+		}
+		if showReasoningChip {
+			<div class={ "comp-menu-wrap", templ.KV("open", vm.ComposerMenu == "reasoning") }>
+			<button
+				id="btnReasoningTrigger"
+				class={ "comp-chip comp-chip-level", templ.KV("open", vm.ComposerMenu == "reasoning") }
+				type="button"
+				disabled?={ vm.SessionBusy }
+				if vm.SessionBusy {
+					title="Wait for the active turn to finish to change reasoning level"
+				} else {
+					title={ "Reasoning level: " + reasoningLabel }
+				}
+				aria-label={ "Reasoning level: " + reasoningLabel }
+				aria-haspopup="menu"
+				aria-expanded={ shared.BoolStr(vm.ComposerMenu == "reasoning") }
+				hx-post="/actions/composer/menu"
+				hx-vals='{"name":"reasoning"}'
+				hx-swap="none"
+			>
+				@shared.Icon("i-sliders", "ic ic-xs comp-ic-muted")
+				<span class="comp-chip-label">{ reasoningLabel }</span>
+				@shared.Icon("i-chev-down", "ic ic-xs comp-caret")
+			</button>
+			if vm.ComposerMenu == "reasoning" {
+				<div class="comp-popover" role="menu" aria-label="Select reasoning level">
+					<div class="comp-popover-head">
+						<span class="comp-popover-eyebrow">Reasoning level</span>
+					</div>
+					<div class="comp-popover-list">
+						for _, opt := range model.ReasoningOptions(curReasoning) {
+							<button
+								class={ "comp-pop-item", templ.KV("selected", curReasoning == opt.Value) }
+								type="button"
+								role="menuitemradio"
+								aria-checked={ shared.BoolStr(curReasoning == opt.Value) }
+								hx-post="/actions/runtime/reasoning"
+								hx-vals={ fmt.Sprintf(`{"reasoning":%q}`, opt.Value) }
+								hx-swap="none"
+							>
+								<span class="comp-pop-check" aria-hidden="true">
+									if curReasoning == opt.Value {
+										@shared.Icon("i-check", "ic ic-xs")
+									}
+								</span>
+								<span class="comp-pop-text">
+									<span class="comp-pop-name">{ opt.Label }</span>
+									<span class="comp-pop-sub">{ opt.Desc }</span>
+								</span>
+							</button>
+						}
+					</div>
+				</div>
+			}
+		</div>
+		}
+		<div class={ "comp-menu-wrap", templ.KV("open", vm.ComposerMenu == "permission") }>
+			<button
+				id="btnPermissionTrigger"
+				class={ "comp-chip comp-chip-perm", curPerm.Tone, templ.KV("open", vm.ComposerMenu == "permission") }
+				type="button"
+				title={ "Permissions: " + curPerm.Label + " — " + curPerm.Desc }
+				aria-label={ "Permission mode: " + curPerm.Label }
+				aria-haspopup="menu"
+				aria-expanded={ shared.BoolStr(vm.ComposerMenu == "permission") }
+				hx-post="/actions/composer/menu"
+				hx-vals='{"name":"permission"}'
+				hx-swap="none"
+			>
+				@shared.Icon(curPerm.Icon, "ic ic-xs comp-perm-ic")
+				<span class="comp-chip-label">{ curPerm.Label }</span>
+				@shared.Icon("i-chev-down", "ic ic-xs comp-caret")
+			</button>
+			if vm.ComposerMenu == "permission" {
+				<div class="comp-popover" role="menu" aria-label="Select permission mode">
+					<div class="comp-popover-head">
+						<span class="comp-popover-eyebrow">Permissions</span>
+					</div>
+					<div class="comp-popover-list">
+						for _, opt := range model.PermissionModeOptions() {
+							<button
+								class={ "comp-pop-item", templ.KV("selected", curPerm.Value == opt.Value), templ.KV("warn-tone", opt.Value == "always-approve") }
+								type="button"
+								role="menuitemradio"
+								aria-checked={ shared.BoolStr(curPerm.Value == opt.Value) }
+								hx-post="/actions/runtime/permission-mode"
+								hx-vals={ fmt.Sprintf(`{"mode":%q}`, opt.Value) }
+								hx-swap="none"
+							>
+								@shared.Icon(opt.Icon, "ic ic-xs comp-pop-lead-ic")
+								<span class="comp-pop-text">
+									<span class="comp-pop-name">{ opt.Label }</span>
+									<span class="comp-pop-sub">{ opt.Desc }</span>
+								</span>
+								<span class="comp-pop-check end" aria-hidden="true">
+									if curPerm.Value == opt.Value {
+										@shared.Icon("i-check", "ic ic-xs")
+									}
+								</span>
+							</button>
+						}
+					</div>
+				</div>
+			}
+		</div>
+	</div>
+}
+
+templ ComposerSubmit(vm model.ViewModel) {
+	<div class="composer-submit-group" id="composer-submit">
+		if vm.SessionBusy {
+			<button class="round-action stop" type="button" title="Stop active turn" aria-label="Stop" hx-post="/actions/prompt/cancel" hx-swap="none">
+				@shared.Icon("i-stop", "ic ic-xs")
+			</button>
+		} else {
+			<button class="round-action send" type="submit" title="Send prompt" aria-label="Send">
+				@shared.Icon("i-send", "ic ic-xs")
+			</button>
+		}
+	</div>
+}
+
+templ ComposerBusyHint(vm model.ViewModel) {
+	if vm.SessionBusy {
+		<div class="composer-busy-hint" id="composer-busy-hint"><span class="dot dot-ok"></span> Use Stop to cancel the active turn</div>
+	} else {
+		<div id="composer-busy-hint" hidden></div>
+	}
+}

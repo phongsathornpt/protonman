@@ -12,7 +12,13 @@
   "runtime": {},
   "skills": {
     "active": [
+      "architect-reviewer",
       "caveman",
+      "golang-code-style",
+      "golang-design-patterns",
+      "golang-error-handling",
+      "golang-performance",
+      "golang-pro",
       "grill-me",
       "htmx",
       "ui-designer",

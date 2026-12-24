@@ -5,42 +5,31 @@ stable application and domain contracts; concrete protocol, persistence, provide
 terminal, and operating-system details remain at the edges.
 
 ```text
-cmd/protonman/                    composition root and mode selection
-        |
-        +--> internal/adapter/in/           driving adapters
-        |      acp/                          ACP JSON-RPC over stdio
-        |      headless/                     non-interactive CLI
-        |      tui/                          Bubble Tea TUI
-        |      desktop/controller/          framework-neutral ACP desktop controller
-        |      desktop/wails/               Wails v3.1 + Templ + HTMX v4 desktop frontend
-        |
-        +--> internal/app/                  application use-case ports
-        |
-        +--> internal/engine/               orchestration
-        |      prompt/                       capability-driven system prompt
-        |      toolcall/                     tool execution boundary
-        |      turn/                         model/tool state machine
-        |
-        +--> internal/core/                 domain contracts and policies
-        |      conversation/                 retention/history policy
-        |      modelprofile/                 model capability policy
-        |      permission/                   authorization policy
-        |      session/                      session aggregate and repository port
-        |      tool/                         tool contracts and metadata
-        |      workspace/                    workspace safety and mutation policy
-        |
-        +--> internal/feature/              cohesive domain features
-        |      agent/ project/ skill/ todo/
-        |
-        +--> internal/adapter/out/          driven adapters
-        |      config/ model/ sessionfs/ tool/
-        |
-        +--> internal/platform/             OS/runtime infrastructure
-               checkpoint/ sandbox/ telemetry/
-
-internal/base/                    dependency-free internal leaf utilities
-pkg/                              reusable internal/first-party and external/vendored modules
-  proton-sdk/                     provider-neutral model SDK
+go.work                             4-module Go workspace (apps/cli, apps/desktop, packages/proton-sdk, packages/shared)
+apps/
+  cli/                              CLI Go module (TUI, headless, ACP server)
+    cmd/protonman/                  composition root and mode selection
+    internal/
+      adapter/in/                   acp/, headless/, tui/
+      adapter/out/                  config/, memoryfs/, model/, sessionfs/, tool/, update/
+      app/                          application use-case ports
+      base/                         dependency-free internal leaf utilities
+      core/                         domain contracts and policies
+      engine/                       prompt/, toolcall/, turn/
+      feature/                      agent/, memory/, project/, skill/, todo/
+      platform/                     checkpoint/, sandbox/, telemetry/
+    test/                           architecture/, e2e/, unit/
+  desktop/                          Wails v3.1 + Templ + HTMX v4 desktop Go module
+    cmd/protonman-desktop-wails/    desktop composition root (`-tags desktop_wails`)
+    internal/                       acpclient/, controller/, preferences/, runtimepolicy/, ssh/, sshconnection/, sshservice/, state/, terminal/, terminalservice/, wails/
+    native/macos/ProtonTermBridge/  SwiftTerm native NSView bridge
+    build/, packaging/, wails.yaml
+    test/                           architecture/, e2e/
+packages/
+  proton-sdk/                       standalone provider-neutral model SDK Go module
+  shared/                           cross-app Go module (appdirs, buildinfo, envconfig, failure, fsutil, goroutine, historicaltool, imageprep, pathutil, safeio, secretredact, strutil, userprefs, userstores, workspacepath)
+tests/
+  install/                          offline install.sh integration test
 ```
 
 ## 1. Composition Root (`cmd/protonman/`)
@@ -86,8 +75,7 @@ activity, while composer/footer regions own input and interaction context.
 
 The `internal/adapter/in/tui/runtime` root is intentionally a thin orchestration shell.
 Pure catalog/filtering/projection/policy logic belongs in focused runtime subpackages or in
-the owning `view/*` package. Current examples include `modelcatalog`, `modelpicker`,
-`modelsetup`, `provider`, `permissionpolicy`, `permissionbridge`, `reasoningpolicy`, `projectconfig`, `keyboardpolicy`, `paneutil`, `transientnotice`, `transcriptutil`, `cmdpolicy`, and `conversation`.
+the owning `view/*` package. Current examples include `catalogcache`, `clipboardimage`, `cmdpolicy`, `composer`, `convstate`, `crash`, `diagnostic`, `execparse`, `keyboardpolicy`, `mentionexpand`, `modelpicker`, `modelsetup`, `panes`, `paneutil`, `permissionbridge`, `permissionpolicy`, `provider`, `questionbridge`, `reasoningpolicy`, `transcriptutil`, `transientnotice`, `turn`, and `workspaceio`.
 A runtime subpackage must not import the root `runtime` package; dependencies flow from the
 root shell into focused helpers, never back upward. This keeps Bubble Tea wiring from
 becoming a package-wide dependency magnet.
@@ -110,7 +98,7 @@ Important boundaries include:
 - `Providers`: user provider configuration mutations and persistence.
 - `Projects`: project discovery, trust, and project settings.
 - `Sessions`: persisted session discovery/load/delete operations.
-- `appdirs/`: canonical Protonman filesystem namespace resolution.
+- Canonical filesystem namespace resolution lives in `packages/shared/appdirs`.
 
 ## 4. Engine (`internal/engine/`)
 

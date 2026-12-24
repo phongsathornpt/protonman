@@ -1,0 +1,190 @@
+package settings
+
+import (
+	"fmt"
+	"net/url"
+
+	"github.com/phongsathornpt/protonman/apps/desktop/internal/wails/views/model"
+	"github.com/phongsathornpt/protonman/apps/desktop/internal/wails/views/shared"
+)
+
+templ ProvidersTab(vm model.ViewModel) {
+	if vm.SettingsDetailKind != "" {
+		@providerDetailView(vm)
+	} else {
+		<div class="toolbar-row-ref">
+			<div class="summary-meta-ref summary-pills-row">
+				<span class="summary-pill"><span class="tabular-num">{ fmt.Sprintf("%d configured", len(vm.Providers.Items)) }</span></span>
+				if vm.Providers.ActiveProvider != "" {
+					<span class="chip-ref accent">@shared.Icon("i-spark", "ic ic-xs")<span>{ vm.Providers.ActiveProvider }</span></span>
+				}
+			</div>
+			<div class="perm-actions">
+				<button class="btn-ref" type="button" hx-post="/actions/settings/provider/refresh" hx-swap="none">
+					@shared.Icon("i-refresh", "ic ic-xs")
+					<span>Refresh</span>
+				</button>
+				if len(vm.Providers.Items) > 0 {
+					<button class="btn-ref primary" type="button" hx-get="/modals/settings/providers/detail?mode=new" hx-swap="none">@shared.Icon("i-plus", "ic ic-xs")<span>Add provider</span></button>
+				}
+			</div>
+		</div>
+		if vm.Providers.Error != "" {
+			<div class="sb-notice err modal-status-banner" role="alert">
+				@shared.Icon("i-alert-circle", "ic ic-xs")
+				<span>{ vm.Providers.Error }</span>
+			</div>
+		}
+		if len(vm.Providers.Items) == 0 {
+			@shared.EmptyCard(
+				"i-spark",
+				"No custom providers yet",
+				"Connect an OpenAI-compatible or Anthropic endpoint to choose models for Universal and delegated subagents.",
+				"Add provider",
+				"/modals/settings/providers/detail?mode=new",
+			)
+		} else {
+			<div class="row-list-ref">
+				for _, p := range vm.Providers.Items {
+					<article class={ "row-card-ref", templ.KV("active", p.IsActive) }>
+						<div class="row-top-ref row-align-center">
+							<div class="row-id-ref">
+								<span class={ "brand-badge", templ.KV("ok", p.IsActive), templ.KV("accent", !p.IsActive && p.IsConfigured) }>
+									@shared.Icon("i-spark", "ic ic-sm")
+								</span>
+								<div class="item-main">
+									<div class="row-title-ref">
+										<span>{ p.Name }</span>
+										<span class="chip-ref subtle mono-chip">{ p.Protocol }</span>
+										if p.IsActive {
+											<span class="chip-ref ok">@shared.Icon("i-check", "ic ic-xs") Active</span>
+										} else if p.IsConfigured {
+											<span class="chip-ref">Configured</span>
+										}
+										if p.RequiresKey && !p.HasKey {
+											<span class="chip-ref warn">@shared.Icon("i-warn", "ic ic-xs") Key missing</span>
+										}
+									</div>
+									<div class="item-sub mono-sub">{ p.BaseURL }</div>
+									if p.DefaultModel != "" {
+										<div class="item-sub meta-kv-inline">
+											<span>Default model</span>
+											<code class="inline-code-pill">{ p.DefaultModel }</code>
+										</div>
+									}
+								</div>
+							</div>
+							<div class="perm-actions">
+								<button
+									class="btn-ref sm"
+									type="button"
+									hx-get={ "/modals/settings/providers/detail?mode=edit&id=" + url.QueryEscape(p.ID) }
+									hx-swap="none"
+								>
+									Edit
+								</button>
+							</div>
+						</div>
+					</article>
+				}
+			</div>
+		}
+	}
+}
+
+templ providerDetailView(vm model.ViewModel) {
+	{{ editing := model.FindProvider(vm.Providers.Items, vm.SettingsDetailID) }}
+	{{ isEdit := vm.SettingsDetailKind == "edit" && editing != nil }}
+	{{ draft := vm.FormDrafts.Provider }}
+	{{ valName := "" }}
+	{{ valType := "openai-compatible" }}
+	{{ valBaseURL := "" }}
+	{{ valDefaultModel := "" }}
+	if isEdit {
+		{{ valName = editing.ID }}
+		{{ valType = editing.Protocol }}
+		{{ valBaseURL = editing.BaseURL }}
+		{{ valDefaultModel = editing.DefaultModel }}
+	}
+	if draft != nil {
+		{{ valName = draft.ProviderName }}
+		if draft.ProviderType != "" {
+			{{ valType = draft.ProviderType }}
+		}
+		{{ valBaseURL = draft.BaseURL }}
+		{{ valDefaultModel = draft.DefaultModel }}
+	}
+	if isEdit {
+		if editing.IsActive {
+			@shared.DetailCrumb("All providers", "/modals/settings/providers/list", editing.Name, "Active", "ok")
+		} else if editing.HasKey {
+			@shared.DetailCrumb("All providers", "/modals/settings/providers/list", editing.Name, "Key set", "ok")
+		} else {
+			@shared.DetailCrumb("All providers", "/modals/settings/providers/list", editing.Name, "", "")
+		}
+	} else {
+		@shared.DetailCrumb("All providers", "/modals/settings/providers/list", "New provider", "Not saved", "")
+	}
+	<form id="providerDetailForm" class="ref-card" hx-post="/actions/settings/provider" hx-swap="none" data-dirty?={ draft != nil }>
+		<div class="card-head-ref">
+			<span>Provider details</span>
+			<span class="item-sub">* Required</span>
+		</div>
+		<div class="card-body-ref">
+			<div class="form-grid">
+				<label class="field">
+					<span>Provider name *</span>
+					<input class="q-input" type="text" name="providerName" value={ valName } placeholder="e.g. my-gateway" autocapitalize="off" autocorrect="off" spellcheck="false" required/>
+					<small class="field-help">Used as the identifier in session model selection.</small>
+				</label>
+				<label class="field">
+					<span>Protocol *</span>
+					<select class="q-input" name="providerType">
+						<option value="openai-compatible" selected?={ valType != "anthropic" }>openai-compatible</option>
+						<option value="anthropic" selected?={ valType == "anthropic" }>anthropic</option>
+					</select>
+					<small class="field-help">Choose the API wire format exposed by this endpoint.</small>
+				</label>
+				<label class="field field-wide">
+					<span>Base URL *</span>
+					<input class="q-input mono-sub" type="url" name="baseURL" value={ valBaseURL } placeholder="https://api.example.com/v1" autocapitalize="off" autocorrect="off" spellcheck="false" required/>
+				</label>
+				<div class="field">
+					<label for="providerApiKey">API key</label>
+					<div class="secret-wrap">
+						if isEdit && editing.HasKey {
+							<input id="providerApiKey" class="q-input mono-sub" type="password" name="apiKey" placeholder="Leave blank to keep existing key" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"/>
+						} else {
+							<input id="providerApiKey" class="q-input mono-sub" type="password" name="apiKey" placeholder="Enter API key" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"/>
+						}
+						<button class="eye-btn-ref" type="button" data-toggle-secret="providerApiKey" data-secret-label="API key" aria-label="Show API key" aria-pressed="false">
+							@shared.Icon("i-eye", "ic ic-xs ic-eye-show")
+							@shared.Icon("i-eye-off", "ic ic-xs ic-eye-hide")
+						</button>
+					</div>
+					if draft != nil {
+						<small class="field-help tone-warn">Re-enter API key if you were updating it (not retained after error).</small>
+					} else if isEdit && editing.HasKey {
+						<small class="field-help tone-success">A key is already stored. Leave blank to keep it.</small>
+					} else {
+						<small class="field-help">Stored securely in the runtime configuration.</small>
+					}
+				</div>
+				<label class="field">
+					<span>Default model</span>
+					<input class="q-input mono-sub" type="text" name="defaultModel" value={ valDefaultModel } placeholder="gpt-4.1" autocapitalize="off" autocorrect="off" spellcheck="false"/>
+					<small class="field-help">Optional fallback model for new turns.</small>
+				</label>
+			</div>
+		</div>
+	</form>
+	if isEdit {
+		@shared.DangerZone(
+			"Removes this provider configuration. Sessions using it must pick another model.",
+			"Delete provider",
+			"/actions/settings/provider/delete",
+			fmt.Sprintf(`{"name":%q}`, editing.ID),
+			fmt.Sprintf("Delete provider %q permanently?", editing.Name),
+		)
+	}
+}

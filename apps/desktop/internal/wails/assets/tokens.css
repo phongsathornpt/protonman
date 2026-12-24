@@ -1,0 +1,125 @@
+/* Catppuccin WCAG AA design tokens ported from artifacts/sidebar-remote-ref.html.
+ * No backdrop-filter blur or heavy compositor layers by default (memory-first P0).
+ */
+:root,
+[data-theme="mocha"] {
+  color-scheme: dark;
+  --page-bg: #0b0c13;
+  --surface-lowest: #10111a;
+  --surface: #141520;
+  --surface-low: #181926;
+  --surface-container: #1b1d2b;
+  --surface-high: #232537;
+  --surface-highest: #2c2f44;
+  --outline: #45475a;
+  --outline-control: #6c7086;
+  --outline-var: #2b2d3e;
+  --fg: #cdd6f4;
+  --muted: #adb4cf;
+  --faint: #8f96b0;
+  --primary: #cba6f7;
+  --primary-container: rgba(203, 166, 247, 0.14);
+  --on-primary: #11111b;
+  --on-primary-container: #e3ccff;
+  --success: #a6e3a1;
+  --success-container: rgba(166, 227, 161, 0.12);
+  --warn: #f9e2af;
+  --warn-container: rgba(249, 226, 175, 0.12);
+  --danger: #f38ba8;
+  --danger-container: rgba(243, 139, 168, 0.13);
+  --scrim: rgba(8, 8, 16, 0.72);
+  --shadow-popover: 0 12px 28px rgba(0, 0, 0, 0.42);
+  --r-sm: 6px;
+  --r-md: 8px;
+  --r-lg: 12px;
+  --r-xl: 16px;
+  --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "IBM Plex Sans", "Sukhumvit Set", "Noto Sans Thai", "Helvetica Neue", Arial, sans-serif;
+  --mono: "JetBrains Mono", "SF Mono", ui-monospace, Menlo, Monaco, Consolas, monospace;
+}
+
+[data-theme="latte"] {
+  color-scheme: light;
+  --page-bg: #dce0e8;
+  --surface-lowest: #ffffff;
+  --surface: #eff1f5;
+  --surface-low: #f6f7fa;
+  --surface-container: #ffffff;
+  --surface-high: #e6e9ef;
+  --surface-highest: #dce0e8;
+  --outline: #9ca0b0;
+  --outline-control: #7c7f93;
+  --outline-var: #d4d7e0;
+  --fg: #2c2f45;
+  --muted: #454860;
+  --faint: #595e75;
+  --primary: #6d28d9;
+  --primary-container: rgba(109, 40, 217, 0.10);
+  --on-primary: #ffffff;
+  --on-primary-container: #5b21b6;
+  --success: #176627;
+  --success-container: rgba(23, 102, 39, 0.11);
+  --warn: #8a4f00;
+  --warn-container: rgba(154, 87, 0, 0.11);
+  --danger: #b4233c;
+  --danger-container: rgba(180, 35, 60, 0.10);
+  --scrim: rgba(18, 20, 34, 0.40);
+  --shadow-popover: 0 12px 28px rgba(44, 47, 69, 0.16);
+}
+
+[data-theme="frappe"] {
+  color-scheme: dark;
+  --page-bg: #1e202c;
+  --surface-lowest: #232634;
+  --surface: #292c3c;
+  --surface-low: #2d3142;
+  --surface-container: #303446;
+  --surface-high: #3b3f54;
+  --surface-highest: #454a63;
+  --outline: #626880;
+  --outline-control: #838ba7;
+  --outline-var: #414559;
+  --fg: #c6d0f5;
+  --muted: #b8c1e0;
+  --faint: #a8b0d0;
+  --primary: #ca9ee6;
+  --primary-container: rgba(202, 158, 230, 0.14);
+  --on-primary: #232634;
+  --on-primary-container: #e8d3f6;
+  --success: #a6d189;
+  --success-container: rgba(166, 209, 137, 0.14);
+  --warn: #e5c890;
+  --warn-container: rgba(229, 200, 144, 0.14);
+  --danger: #f29ca0;
+  --danger-container: rgba(242, 156, 160, 0.14);
+  --scrim: rgba(18, 20, 30, 0.68);
+  --shadow-popover: 0 12px 28px rgba(0, 0, 0, 0.36);
+}
+
+[data-theme="macchiato"] {
+  color-scheme: dark;
+  --page-bg: #141621;
+  --surface-lowest: #181926;
+  --surface: #1e2030;
+  --surface-low: #212436;
+  --surface-container: #24273a;
+  --surface-high: #30344a;
+  --surface-highest: #3b405a;
+  --outline: #5b6078;
+  --outline-control: #6e738d;
+  --outline-var: #363a4f;
+  --fg: #cad3f5;
+  --muted: #b4bcd9;
+  --faint: #9ca4c0;
+  --primary: #c6a0f6;
+  --primary-container: rgba(198, 160, 246, 0.14);
+  --on-primary: #181926;
+  --on-primary-container: #e4cffc;
+  --success: #a6da95;
+  --success-container: rgba(166, 218, 149, 0.14);
+  --warn: #eed49f;
+  --warn-container: rgba(238, 212, 159, 0.14);
+  --danger: #ed8796;
+  --danger-container: rgba(237, 135, 150, 0.14);
+  --scrim: rgba(12, 14, 22, 0.70);
+  --shadow-popover: 0 12px 28px rgba(0, 0, 0, 0.40);
+}

@@ -1,0 +1,384 @@
+package settings
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/phongsathornpt/protonman/apps/desktop/internal/wails/views/model"
+	"github.com/phongsathornpt/protonman/apps/desktop/internal/wails/views/shared"
+)
+
+templ ProfilesTab(vm model.ViewModel) {
+	{{ activeProfile := model.NonEmpty(vm.ProfileSettings.Profile, "universal") }}
+	{{ activeRuntime := model.NonEmpty(vm.ProfileSettings.Runtime, "protonman") }}
+	{{ activeEffort := model.NonEmpty(vm.ProfileSettings.ReasoningEffort, "auto") }}
+	{{ overrideCount := model.ProfileOverrideCount(vm.ProfileSettings.Subagents) }}
+	{{ rootCode, rootName, rootTone, rootMutating := profileBadgeMeta(activeProfile) }}
+	{{ readOnly := vm.ProfileSettings.Unsupported || vm.ProfileSettings.Disconnected }}
+	if vm.ProfileSettings.Disconnected {
+		@shared.WarnBanner("Local Protonman runtime is disconnected. Connect to load and edit agent profiles.")
+	} else if vm.ProfileSettings.Unsupported {
+		@shared.WarnBanner("Connected runtime does not support editing agent profiles. Changes are read-only.")
+	}
+	if vm.ProfileSettings.Error != "" {
+		<div class="sb-notice err modal-status-banner" role="alert">
+			@shared.Icon("i-alert-circle", "ic ic-xs")
+			<span>{ vm.ProfileSettings.Error }</span>
+		</div>
+	}
+	<form id="profilesForm" hx-post="/actions/settings/profiles" hx-swap="none">
+		<fieldset class="perm-fieldset" disabled?={ readOnly }>
+			<div class="policy-strip">
+				<div class="kpi-cell accent">
+					<small>Root profile</small>
+					<strong class="mono-val">{ rootCode }</strong>
+				</div>
+				<div class="kpi-cell">
+					<small>Root runtime</small>
+					<strong>{ profileRuntimeLabel(vm.Agents, activeRuntime) }</strong>
+				</div>
+				<div class={ "kpi-cell", templ.KV("ok", vm.ProfileSettings.SubagentsEnabled), templ.KV("warn", !vm.ProfileSettings.SubagentsEnabled) }>
+					<small>Delegation</small>
+					<strong>
+						if vm.ProfileSettings.SubagentsEnabled {
+							Enabled
+						} else {
+							Paused
+						}
+					</strong>
+				</div>
+				<div class="kpi-cell">
+					<small>Custom overrides</small>
+					<strong class="tabular-num">{ fmt.Sprintf("%d / %d", overrideCount, len(vm.ProfileSettings.Subagents)) }</strong>
+				</div>
+			</div>
+			<div class="section-label-ref">Root Orchestrator</div>
+			<div class="ref-card profile-root-card">
+				<div class="card-body-ref">
+					<div class="row-top-ref row-align-center">
+						<div class="row-id-ref">
+							<span class={ "profile-code-badge", rootTone } aria-hidden="true">{ rootCode }</span>
+							<div class="item-main">
+								<div class="row-title-ref">
+									<span>{ rootName }</span>
+									if activeProfile == "universal" {
+										<span class="chip-ref subtle">Primary</span>
+									} else {
+										<span class="chip-ref warn">Compat root</span>
+									}
+									if rootMutating {
+										<span class="chip-ref ok">Mutating</span>
+									} else {
+										<span class="chip-ref subtle">Read-only</span>
+									}
+									<span class="chip-ref accent mono-chip">{ "runtime: " + activeRuntime }</span>
+								</div>
+								<div class="item-sub">
+									if activeRuntime != "protonman" {
+										{ "External root runtime via pure ACP (no MCP). Subagent calls route through Desktop's hub router via @mention or <proton-acp-call> handoff (depth 1, max 3 hops/turn)." }
+									} else if activeProfile == "universal" {
+										Primary software engineering agent and orchestrator. Subagent profiles inherit Universal&apos;s active model unless routed to another ACP runtime or overridden below.
+									} else {
+										Selected as default root profile for new CLI sessions. Universal remains the standard primary orchestrator.
+									}
+								</div>
+							</div>
+						</div>
+					</div>
+					<div class="profile-override-grid section-gap">
+						<label class="field">
+							<span>Active root profile</span>
+							<select class="q-input" name="profile">
+								for _, opt := range []struct {
+									id    string
+									label string
+								}{
+									{"universal", "Universal (UNI)"},
+									{"strength", "Strength (STR)"},
+									{"agility", "Agility (AGI)"},
+									{"intelligence", "Intelligence (INT)"},
+								} {
+									<option value={ opt.id } selected?={ activeProfile == opt.id }>{ opt.label }</option>
+								}
+							</select>
+							<small class="field-help">Saved to user config for new CLI sessions.</small>
+						</label>
+						<label class="field">
+							<span>Root ACP runtime</span>
+							<select class="q-input" name="runtime">
+								@profileRuntimeOptions(vm.Agents, activeRuntime, false)
+							</select>
+							if activeRuntime != "protonman" && !vm.ProfileSettings.SubagentsEnabled {
+								<small class="field-help tone-warn">Delegation is paused — this external runtime will not route calls to other ACP runtimes.</small>
+							} else if activeRuntime != "protonman" {
+								<small class="field-help">{ "Pure ACP hub routing enabled: use @mention or <proton-acp-call> handoff (when supported) with no MCP server." }</small>
+							} else {
+								<small class="field-help">Used when starting new desktop sessions for this root profile.</small>
+							}
+						</label>
+						<label class="field field-wide">
+							<span>Global reasoning effort</span>
+							<select class="q-input" name="reasoningEffort">
+								for _, opt := range model.ReasoningOptions(activeEffort) {
+									if opt.Value == "auto" {
+										<option value="auto" selected?={ activeEffort == "auto" }>Auto — No global override; use each profile&apos;s default</option>
+									} else {
+										<option value={ opt.Value } selected?={ activeEffort == opt.Value }>{ opt.Label + " — " + opt.Desc }</option>
+									}
+								}
+							</select>
+							<small class="field-help">Inherited by subagents set to Auto.</small>
+						</label>
+					</div>
+				</div>
+				<label class="kv-row check-row">
+					<div>
+						<strong>Enable subagent delegation</strong>
+						<small>Allows Universal to spawn STR, AGI, and INT subagents (including external ACP runtimes). Disabling stops new spawns only and never cancels running children.</small>
+					</div>
+					@shared.SwitchCheckbox("subagentsEnabled", "true", vm.ProfileSettings.SubagentsEnabled)
+				</label>
+			</div>
+			<div class="ref-card section-gap">
+				<div class="card-head-ref">
+					<span>How overrides resolve</span>
+					<span class="item-sub">Bound at spawn time</span>
+				</div>
+				<div class="card-body-ref">
+					<div class="prec-steps">
+						<div class="prec-step prec-route"><strong class="tone-accent">1. ACP runtime route</strong><small>External agent (e.g. agy) or Protonman</small></div>
+						<span class="prec-arrow" aria-hidden="true">@shared.Icon("i-chev-right", "ic ic-xs")</span>
+						<div class="prec-step prec-ask"><strong class="tone-warn">2. Profile override</strong><small>Provider/model (Protonman) &amp; reasoning</small></div>
+						<span class="prec-arrow" aria-hidden="true">@shared.Icon("i-chev-right", "ic ic-xs")</span>
+						<div class="prec-step prec-allow"><strong class="tone-success">3. Defaults</strong><small>Universal model; policy reasoning (INT: high)</small></div>
+					</div>
+				</div>
+			</div>
+			<div class="settings-section-head section-gap">
+				<div class="section-label-ref">Delegated Subagent Profiles</div>
+				<span class="item-sub">
+					if !vm.ProfileSettings.SubagentsEnabled {
+						Delegation paused — overrides remain editable for later
+					} else {
+						Assign an ACP runtime per profile, or customize Protonman model/reasoning
+					}
+				</span>
+			</div>
+			<div class="row-list-ref">
+				for _, sp := range vm.ProfileSettings.Subagents {
+					{{ code, _, badgeCls, _ := profileBadgeMeta(sp.Profile) }}
+					if sp.ShortLabel != "" {
+						{{ code = sp.ShortLabel }}
+					}
+					{{ selectedRuntime := model.NonEmpty(sp.Runtime, "protonman") }}
+					{{ isExternal := selectedRuntime != "protonman" }}
+					{{ extAgent := model.FindAgent(vm.Agents, selectedRuntime) }}
+					{{ extMissing := isExternal && extAgent == nil }}
+					{{ extUnavailable := isExternal && extAgent != nil && (!extAgent.Enabled || !extAgent.Installed || extAgent.State == "auth_required") }}
+					{{ subEffort := model.NonEmpty(sp.ReasoningEffort, "auto") }}
+					{{ hasModelOverride := !isExternal && sp.Provider != "" && sp.Model != "" }}
+					{{ hasReasoningOverride := subEffort != "auto" }}
+					{{ selectedProv, hasSelectedProv := findProviderByID(vm.Providers.Items, sp.Provider) }}
+					{{ missingProvider := !isExternal && sp.Provider != "" && !hasSelectedProv }}
+					{{ missingKey := hasSelectedProv && selectedProv.RequiresKey && !selectedProv.HasKey }}
+					{{ listID := "profileModels-" + sp.Profile }}
+					<datalist id={ listID }>
+						for _, m := range profileModelSuggestionsFor(vm, sp.Provider) {
+							<option value={ m }></option>
+						}
+					</datalist>
+					<article class={ "row-card-ref", "profile-card-ref", templ.KV("active", (isExternal || hasModelOverride || hasReasoningOverride) && vm.ProfileSettings.SubagentsEnabled && !missingProvider && !extMissing), templ.KV("failed", missingProvider || extMissing), templ.KV("warn", extUnavailable), templ.KV("is-disabled", !vm.ProfileSettings.SubagentsEnabled) }>
+						<div class="row-top-ref row-align-center">
+							<div class="row-id-ref">
+								<span class={ "profile-code-badge", badgeCls } aria-hidden="true">{ code }</span>
+								<div class="item-main">
+									<div class="row-title-ref">
+										<span class="cap-text">{ sp.Profile }</span>
+										if sp.Mutating {
+											<span class="chip-ref warn">Mutating</span>
+										} else {
+											<span class="chip-ref ok">Read-only</span>
+										}
+										<span class="chip-ref subtle mono-chip">{ "default: " + model.NonEmpty(sp.DefaultReasoning, "medium") }</span>
+										if extMissing {
+											<span class="chip-ref danger">@shared.Icon("i-alert-circle", "ic ic-xs") Runtime missing</span>
+										} else if isExternal {
+											<span class="chip-ref accent">@shared.Icon("i-cpu", "ic ic-xs")<span>{ "ACP: " + profileRuntimeLabel(vm.Agents, selectedRuntime) }</span></span>
+										}
+										if missingProvider {
+											<span class="chip-ref danger">@shared.Icon("i-alert-circle", "ic ic-xs") Provider missing</span>
+										} else if hasModelOverride {
+											<span class="chip-ref accent">@shared.Icon("i-spark", "ic ic-xs") Custom model</span>
+										}
+										if hasReasoningOverride {
+											<span class="chip-ref accent">{ "Reasoning: " + model.ReasoningLabel(subEffort) }</span>
+										}
+										if !isExternal && !hasModelOverride && !hasReasoningOverride && !missingProvider {
+											<span class="chip-ref subtle">Inherits Universal</span>
+										}
+									</div>
+									<div class="item-sub">{ sp.Description }</div>
+								</div>
+							</div>
+						</div>
+						<div class="profile-override-grid" data-profile-card={ sp.Profile }>
+							<label class="field">
+								<span>ACP runtime</span>
+								<select class="q-input" name={ "runtime_" + sp.Profile } data-profile-runtime={ sp.Profile }>
+									@profileRuntimeOptions(vm.Agents, selectedRuntime, true)
+								</select>
+								if extMissing {
+									<small class="field-help tone-danger">Runtime not found in Agents — pick another or Protonman.</small>
+								} else if extAgent != nil && !extAgent.Installed {
+									<small class="field-help tone-warn">Not installed yet — install in Agents → Runtimes.</small>
+								} else if extAgent != nil && !extAgent.Enabled {
+									<small class="field-help tone-warn">Runtime is disabled — enable it in Agents → Runtimes.</small>
+								} else if extAgent != nil && extAgent.State == "auth_required" {
+									<small class="field-help tone-warn">Sign in required in Agents → Runtimes before delegation.</small>
+								}
+							</label>
+							<label class="field">
+								<span>Reasoning effort</span>
+								<select class="q-input" name={ "reasoning_" + sp.Profile }>
+									for _, opt := range model.ReasoningOptions(subEffort) {
+										if opt.Value == "auto" {
+											<option value="auto" selected?={ subEffort == "auto" }>Auto (inherit)</option>
+										} else {
+											<option value={ opt.Value } selected?={ subEffort == opt.Value }>{ opt.Label }</option>
+										}
+									}
+								</select>
+							</label>
+							<label class="field" data-profile-llm-field={ sp.Profile } hidden?={ isExternal }>
+								<span>Provider override</span>
+								<select class="q-input" name={ "provider_" + sp.Profile } disabled?={ isExternal }>
+									<option value="" selected?={ sp.Provider == "" }>Inherit Universal</option>
+									if missingProvider {
+										<option value={ sp.Provider } selected>{ sp.Provider + " (missing)" }</option>
+									}
+									for _, p := range vm.Providers.Items {
+										<option value={ p.ID } selected?={ strings.EqualFold(sp.Provider, p.ID) }>{ fmt.Sprintf("%s (%s)", p.Name, p.ID) }</option>
+									}
+								</select>
+								if missingProvider {
+									<small class="field-help tone-danger">Provider not configured — pick another or Inherit Universal.</small>
+								} else if missingKey {
+									<small class="field-help tone-warn">Selected provider has no API key configured.</small>
+								}
+							</label>
+							<label class="field" data-profile-llm-field={ sp.Profile } hidden?={ isExternal }>
+								<span>Model override</span>
+								<input
+									class="q-input mono-sub"
+									type="text"
+									name={ "model_" + sp.Profile }
+									value={ sp.Model }
+									list={ listID }
+									placeholder="Inherit Universal"
+									autocomplete="off"
+									autocapitalize="off"
+									autocorrect="off"
+									spellcheck="false"
+									disabled?={ isExternal }
+								/>
+							</label>
+							<div class="profile-ext-note field-wide" data-profile-ext-note={ sp.Profile } hidden?={ !isExternal }>
+								@shared.Icon("i-cpu", "ic ic-xs")
+								<span>
+									Delegated over ACP protocol (<code class="inline-code-pill">session/new</code> → <code class="inline-code-pill">session/prompt</code>). Model and authentication are managed by the selected runtime.
+									if !sp.Mutating {
+										{ " Mutating tool permission requests are auto-denied for this read-only profile." }
+									}
+								</span>
+							</div>
+						</div>
+					</article>
+				}
+			</div>
+			<p class="field-help profile-provenance-note">Saves to ~/.protonman/config.json. Trusted project .protonman/config.json files can override these settings.</p>
+		</fieldset>
+	</form>
+}
+
+templ profileRuntimeOptions(agents []model.AgentView, selected string, forSubagent bool) {
+	if !hasAgentOption(agents, "protonman") {
+		<option value="protonman" selected?={ selected == "" || selected == "protonman" }>Protonman (built-in)</option>
+	}
+	if selected != "" && selected != "protonman" && !hasAgentOption(agents, selected) {
+		<option value={ selected } selected>{ selected + " (missing)" }</option>
+	}
+	for _, a := range agents {
+		{{ label := a.DisplayName }}
+		if a.IsProtonman {
+			{{ label = a.DisplayName + " (built-in)" }}
+		} else if !a.Installed {
+			{{ label = a.DisplayName + " · not installed" }}
+		} else if !a.Enabled {
+			{{ label = a.DisplayName + " · disabled" }}
+		} else if a.State == "auth_required" {
+			{{ label = a.DisplayName + " · sign in needed" }}
+		} else if a.State == "connected" {
+			{{ label = a.DisplayName + " · connected" }}
+		} else {
+			{{ label = a.DisplayName + " · ready" }}
+		}
+		if forSubagent && a.IsProtonman {
+			<option value="protonman" selected?={ selected == "" || selected == "protonman" }>{ label }</option>
+		} else {
+			<option value={ a.ID } selected?={ strings.EqualFold(selected, a.ID) }>{ label }</option>
+		}
+	}
+}
+
+func profileBadgeMeta(profile string) (code, name, tone string, mutating bool) {
+	switch strings.ToLower(strings.TrimSpace(profile)) {
+	case "strength":
+		return "STR", "Strength", "str", true
+	case "agility":
+		return "AGI", "Agility", "agi", false
+	case "intelligence":
+		return "INT", "Intelligence", "int", true
+	default:
+		return "UNI", "Universal", "uni", true
+	}
+}
+
+func profileRuntimeLabel(agents []model.AgentView, id string) string {
+	id = strings.ToLower(strings.TrimSpace(id))
+	if id == "" || id == "protonman" {
+		return "Protonman"
+	}
+	if a := model.FindAgent(agents, id); a != nil && a.DisplayName != "" {
+		return a.DisplayName
+	}
+	return id
+}
+
+func hasAgentOption(items []model.AgentView, id string) bool {
+	for _, a := range items {
+		if strings.EqualFold(a.ID, id) {
+			return true
+		}
+	}
+	return false
+}
+
+func findProviderByID(items []model.ProviderItemView, id string) (model.ProviderItemView, bool) {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return model.ProviderItemView{}, false
+	}
+	for _, p := range items {
+		if strings.EqualFold(p.ID, id) {
+			return p, true
+		}
+	}
+	return model.ProviderItemView{}, false
+}
+
+func profileModelSuggestionsFor(vm model.ViewModel, providerID string) []string {
+	if prov, ok := findProviderByID(vm.Providers.Items, providerID); ok {
+		return model.ComposerModelOptions(prov.DefaultModel, prov.Models)
+	}
+	return model.ComposerModelOptions(vm.Runtime.Model, vm.Runtime.AvailableModels)
+}

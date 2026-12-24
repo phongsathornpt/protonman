@@ -28,7 +28,7 @@ cli_runtime=$3
 output_dmg=$4
 
 script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-icon_path=${PROTONMAN_APP_ICON:-"$script_dir/../packaging/macos/AppIcon.icns"}
+icon_path=${PROTONMAN_APP_ICON:-"$script_dir/../apps/desktop/packaging/macos/AppIcon.icns"}
 
 printf '%s\n' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z][0-9A-Za-z.-]*)?$' ||
 	die "invalid version: $version"
@@ -120,8 +120,7 @@ mkdir -p "$dmg_root"
 cp -R "$app" "$dmg_root/Protonman.app"
 ln -s /Applications "$dmg_root/Applications"
 
-mkdir -p "$(dirname -- "$output_dmg")"
-rm -f "$output_dmg"
+tmp_dmg="$work/output.dmg"
 hdiutil create \
 	-volname "Protonman" \
 	-srcfolder "$dmg_root" \
@@ -129,12 +128,12 @@ hdiutil create \
 	-fs HFS+ \
 	-format UDZO \
 	-imagekey zlib-level=9 \
-	"$output_dmg" >/dev/null
-hdiutil verify "$output_dmg" >/dev/null
+	"$tmp_dmg" >/dev/null
+hdiutil verify "$tmp_dmg" >/dev/null
 
 mount_dir="$work/mount"
 mkdir -p "$mount_dir"
-hdiutil attach -nobrowse -readonly -mountpoint "$mount_dir" "$output_dmg" >/dev/null
+hdiutil attach -nobrowse -readonly -mountpoint "$mount_dir" "$tmp_dmg" >/dev/null
 mounted="$mount_dir"
 
 [ -d "$mount_dir/Protonman.app" ] || die "DMG missing Protonman.app"
@@ -157,4 +156,6 @@ actual_runtime=$("$mount_dir/Protonman.app/Contents/MacOS/libexec/protonman" --v
 
 hdiutil detach "$mount_dir" >/dev/null
 mounted=""
+mkdir -p "$(dirname -- "$output_dmg")"
+mv -f "$tmp_dmg" "$output_dmg"
 printf 'Created %s\n' "$output_dmg"

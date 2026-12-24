@@ -22,7 +22,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-go@v7
         with:
-          go-version-file: go.mod
+          go-version-file: apps/cli/go.mod
           cache: true
       - name: Validate release tag
         shell: bash
@@ -37,7 +37,7 @@ jobs:
       - name: Test
         run: make test
       - name: Test installer
-        run: ./test/install/install_test.sh
+        run: ./tests/install/install_test.sh
 
   verify-desktop:
     runs-on: macos-latest
@@ -48,7 +48,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-go@v7
         with:
-          go-version-file: go.mod
+          go-version-file: apps/cli/go.mod
           cache: true
       - name: Install Templ CLI
         run: go install github.com/a-h/templ/cmd/templ@v0.3.1070
@@ -76,7 +76,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-go@v7
         with:
-          go-version-file: go.mod
+          go-version-file: apps/cli/go.mod
           cache: true
       - name: Build CLI artifact
         shell: bash
@@ -91,11 +91,11 @@ jobs:
           binary="protonman"
 
           mkdir -p "dist/$package"
-          CGO_ENABLED=0 GOOS="$GOOS" GOARCH="$GOARCH" go build \
+          (cd apps/cli && CGO_ENABLED=0 GOOS="$GOOS" GOARCH="$GOARCH" go build \
             -trimpath \
-            -ldflags "-s -w -X github.com/phongsathornpt/protonman/internal/base/buildinfo.version=$version" \
-            -o "dist/$package/$binary" \
-            ./cmd/protonman
+            -ldflags "-s -w -X github.com/phongsathornpt/protonman/packages/shared/buildinfo.version=$version" \
+            -o "../../dist/$package/$binary" \
+            ./cmd/protonman)
 
           if [[ "$GOOS" == "linux" && "$GOARCH" == "amd64" ]]; then
             test "$("dist/$package/$binary" --version)" = "Protonman $plain_version"
@@ -140,7 +140,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-go@v7
         with:
-          go-version-file: go.mod
+          go-version-file: apps/cli/go.mod
           cache: true
       - name: Install Linux desktop dependencies
         if: matrix.goos == 'linux'
@@ -156,6 +156,10 @@ jobs:
       - name: Generate Templ views
         shell: bash
         run: make templ-generate
+      - name: Build macOS SwiftTerm native bridge
+        if: matrix.goos == 'darwin'
+        shell: bash
+        run: make native-term-macos
       - name: Build desktop artifact
         shell: bash
         env:
@@ -169,28 +173,36 @@ jobs:
 
           mkdir -p "dist/$package/libexec"
 
-          CGO_ENABLED=0 GOOS="$GOOS" GOARCH="$GOARCH" go build \
+          (cd apps/cli && CGO_ENABLED=0 GOOS="$GOOS" GOARCH="$GOARCH" go build \
             -trimpath \
-            -ldflags "-s -w -X github.com/phongsathornpt/protonman/internal/base/buildinfo.version=$version" \
-            -o "dist/$package/libexec/protonman" \
-            ./cmd/protonman
+            -ldflags "-s -w -X github.com/phongsathornpt/protonman/packages/shared/buildinfo.version=$version" \
+            -o "../../dist/$package/libexec/protonman" \
+            ./cmd/protonman)
 
           desktop_tags="desktop_wails,production"
+          cgo_ldflags="${CGO_LDFLAGS:-}"
           if [[ "$GOOS" == "linux" ]]; then
             desktop_tags="desktop_wails,production,gtk3"
+          elif [[ "$GOOS" == "darwin" ]]; then
+            swift_runtime_ldflags="$(swiftc -print-target-info 2>/dev/null | sed -n 's/^[[:space:]]*"\([^"]*\/swift\/macosx\)".*/-L\1/p' | sort -u | tr '\n' ' ' | sed 's/[[:space:]]*$//')"
+            if [[ -z "$swift_runtime_ldflags" ]]; then
+              echo "failed to resolve Swift macOS runtime library path via swiftc" >&2
+              exit 1
+            fi
+            cgo_ldflags="${cgo_ldflags:+$cgo_ldflags }${swift_runtime_ldflags}"
           fi
-          CGO_ENABLED=1 GOOS="$GOOS" GOARCH="$GOARCH" go build \
+          (cd apps/desktop && CGO_ENABLED=1 CGO_LDFLAGS="$cgo_ldflags" GOOS="$GOOS" GOARCH="$GOARCH" go build \
             -tags "$desktop_tags" \
             -trimpath \
-            -ldflags "-s -w -X github.com/phongsathornpt/protonman/internal/base/buildinfo.version=$version" \
-            -o "dist/$package/protonman-desktop" \
-            ./cmd/protonman-desktop-wails
+            -ldflags "-s -w -X github.com/phongsathornpt/protonman/packages/shared/buildinfo.version=$version" \
+            -o "../../dist/$package/protonman-desktop" \
+            ./cmd/protonman-desktop-wails)
 
           test "$("dist/$package/libexec/protonman" --version)" = "Protonman $plain_version"
           test "$("dist/$package/protonman-desktop" --version)" = "Protonman Desktop $plain_version"
           if [[ "$GOOS" == "linux" ]]; then
-            cp packaging/linux/dev.protonman.desktop "dist/$package/"
-            cp packaging/linux/dev.protonman.desktop.svg "dist/$package/"
+            cp apps/desktop/packaging/linux/dev.protonman.desktop "dist/$package/"
+            cp apps/desktop/packaging/linux/dev.protonman.desktop.svg "dist/$package/"
             (cd "dist/$package" && tar -czf "../${package}.tar.gz" \
               protonman-desktop libexec \
               dev.protonman.desktop dev.protonman.desktop.svg)
@@ -405,7 +417,7 @@ jobs:
           test "$actual" = "$expected"
           tar -xzf "$work/$archive" -C "$work/extracted"
           test "$("$work/extracted/libexec/protonman" --version)" = "Protonman $plain_version"
-          test "$("$work/extracted/run.sh" --version)" = "Protonman Desktop $plain_version"
+          test "$("$work/extracted/protonman-desktop" --version)" = "Protonman Desktop $plain_version"
 
       - name: Install published Linux desktop through installer
         if: matrix.goos == 'linux'
