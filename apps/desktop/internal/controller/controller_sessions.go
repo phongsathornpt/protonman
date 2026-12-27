@@ -5,9 +5,11 @@ package controller
 import (
 	"context"
 	"errors"
-	desktopstate "github.com/phongsathornpt/protonman/apps/desktop/internal/state"
 	"slices"
 	"strings"
+
+	desktopstate "github.com/phongsathornpt/protonman/apps/desktop/internal/state"
+	"github.com/phongsathornpt/protonman/apps/desktop/internal/worktree"
 )
 
 func (c *controller) selectSession(sessionID string) {
@@ -142,6 +144,9 @@ func (c *controller) DeleteSession(sessionID string, agentIDs ...string) {
 	var (
 		targetProjectID string
 		storageKey      string
+		wtPath          string
+		wtRepoRoot      string
+		wtBaseDir       string
 	)
 	if session, ok := SessionByID(c.state, sessionID, targetAgentID); ok {
 		targetAgentID = session.AgentID
@@ -150,6 +155,11 @@ func (c *controller) DeleteSession(sessionID string, agentIDs ...string) {
 		}
 		targetProjectID = session.ProjectID
 		storageKey = desktopSessionStorageKey(c.state, session.Ref())
+		wtPath = strings.TrimSpace(session.WorktreePath)
+		wtBaseDir = c.worktreeBaseDir
+		if proj, hasProj := projectByID(c.state, targetProjectID); hasProj && len(proj.Folders) > 0 {
+			wtRepoRoot = strings.TrimSpace(proj.Folders[0].Path)
+		}
 	}
 	if storageKey == "" {
 		c.mu.Unlock()
@@ -182,6 +192,11 @@ func (c *controller) DeleteSession(sessionID string, agentIDs ...string) {
 
 	if c.preferences != nil {
 		_ = c.preferences.RemoveSession(c.ctx, storageKey)
+	}
+	if wtPath != "" {
+		rmCtx, cancel := context.WithTimeout(c.context(), reconnectRequestTimeout)
+		_ = worktree.Remove(rmCtx, wtBaseDir, wtRepoRoot, wtPath)
+		cancel()
 	}
 
 	c.mu.Lock()
@@ -443,6 +458,19 @@ func (c *controller) SetFilterMode(mode string) {
 	c.notify()
 }
 
+func (c *controller) SetExpandedProjects(ids []string) {
+	if c.preferences != nil {
+		_ = c.preferences.SetExpandedProjects(c.ctx, ids)
+	}
+	cloned := slices.Clone(ids)
+	c.mu.Lock()
+	c.expandedProjects = cloned
+	c.expandedProjectsSet = true
+	c.revision++
+	c.mu.Unlock()
+	c.notify()
+}
+
 type acpConfigOption struct {
 	ID           string `json:"id"`
 	Name         string `json:"name"`
@@ -495,23 +523,51 @@ func extractModelsFromACP(options []acpConfigOption, modelsResult *acpModelsResu
 }
 
 func (c *controller) NewSession() {
+	c.NewSessionInProject("", "")
+}
+
+// NewSessionInProject creates a new session targeting an optional project ID
+// and agent ID. When omitted, it falls back to the active project and selected
+// agent (preserving remote SSH host ownership when the project is remote).
+func (c *controller) NewSessionInProject(requestedProjectID, requestedAgentID string) {
+	c.newSessionInProject(requestedProjectID, requestedAgentID, false)
+}
+
+// NewSessionInWorktree creates a new session backed by an isolated branch-based
+// Git worktree under ~/.protonman/worktrees so parallel agents do not collide.
+func (c *controller) NewSessionInWorktree(requestedProjectID, requestedAgentID string) {
+	c.newSessionInProject(requestedProjectID, requestedAgentID, true)
+}
+
+func (c *controller) newSessionInProject(requestedProjectID, requestedAgentID string, useWorktree bool) {
 	c.mu.Lock()
-	projectID := c.state.ActiveProjectID
+	projectID := strings.TrimSpace(requestedProjectID)
+	if projectID == "" {
+		projectID = c.state.ActiveProjectID
+	}
 	project, hasProject := projectByID(c.state, projectID)
+	if projectID == UnscopedProjectID {
+		hasProject = false
+	}
 	project.Folders = slices.Clone(project.Folders)
+	explicitAgentID := normalizeAgentID(requestedAgentID)
 	targetAgentID := ProtonmanAgentID
 	if hasProject {
 		if remoteID, remote := projectIsRemote(project); remote {
 			targetAgentID = remoteID
+		} else if explicitAgentID != "" {
+			targetAgentID = explicitAgentID
 		} else if c.selectedAgentID != "" {
 			targetAgentID = c.selectedAgentID
 		}
 	} else if isSSHAgent(c.state.ActiveAgentID) {
 		targetAgentID = strings.TrimSpace(c.state.ActiveAgentID)
+	} else if explicitAgentID != "" {
+		targetAgentID = explicitAgentID
 	} else if c.selectedAgentID != "" {
 		targetAgentID = c.selectedAgentID
 	}
-	if targetAgentID == ProtonmanAgentID && c.profileSettings.Runtime != "" && c.profileSettings.Runtime != ProtonmanAgentID {
+	if targetAgentID == ProtonmanAgentID && explicitAgentID == "" && c.profileSettings.Runtime != "" && c.profileSettings.Runtime != ProtonmanAgentID {
 		rtID := normalizeAgentID(c.profileSettings.Runtime)
 		if rt := c.cliAgents[rtID]; rt != nil && rt.profile.Enabled && rt.state == "connected" && c.clientForAgentLocked(rtID) != nil {
 			targetAgentID = rtID
@@ -524,6 +580,8 @@ func (c *controller) NewSession() {
 		return
 	}
 	candidates := workspaceCandidates(c.state, projectID)
+	startActiveProjectID := c.state.ActiveProjectID
+	wtBaseDir := c.worktreeBaseDir
 	c.mu.Unlock()
 
 	workspace, err := newSessionWorkspaceForAgent(targetAgentID, project, hasProject)
@@ -535,11 +593,37 @@ func (c *controller) NewSession() {
 		c.notify()
 		return
 	}
+	groupWorkspace := workspace
+	var wtInfo *worktree.Info
+	if useWorktree {
+		if isSSHAgent(targetAgentID) {
+			c.setStatus("Worktree unavailable \u00b7 remote SSH sessions are not supported")
+			return
+		}
+		wtCtx, wtCancel := context.WithTimeout(c.context(), reconnectRequestTimeout)
+		info, wtErr := worktree.Create(wtCtx, wtBaseDir, workspace, targetAgentID)
+		wtCancel()
+		if wtErr != nil {
+			c.setStatus("Worktree unavailable \u00b7 " + compactError(wtErr))
+			return
+		}
+		wtInfo = &info
+		workspace = info.Path
+		groupWorkspace = info.RepoRoot
+	}
 	requestedAdditionalDirectories := additionalDirectories(candidates, workspace)
+	if wtInfo != nil {
+		requestedAdditionalDirectories = nil
+	}
 
 	c.mu.Lock()
-	if c.clientForAgentLocked(targetAgentID) != client || !c.agentConnectedLocked(targetAgentID, client) || c.creatingSession || c.state.ActiveProjectID != projectID {
+	if c.clientForAgentLocked(targetAgentID) != client || !c.agentConnectedLocked(targetAgentID, client) || c.creatingSession || c.state.ActiveProjectID != startActiveProjectID {
 		c.mu.Unlock()
+		if wtInfo != nil {
+			rmCtx, cancel := context.WithTimeout(c.context(), reconnectRequestTimeout)
+			_ = worktree.Remove(rmCtx, wtBaseDir, wtInfo.RepoRoot, wtInfo.Path)
+			cancel()
+		}
 		return
 	}
 	c.creatingSession = true
@@ -640,6 +724,11 @@ func (c *controller) NewSession() {
 			return
 		}
 		if err != nil {
+			if wtInfo != nil {
+				rmCtx, cancel := context.WithTimeout(c.context(), reconnectRequestTimeout)
+				_ = worktree.Remove(rmCtx, wtBaseDir, wtInfo.RepoRoot, wtInfo.Path)
+				cancel()
+			}
 			if c.markAgentAuthRequiredLocked(targetAgentID, err) {
 				c.status = "Sign in required for " + profile.DisplayName
 				c.snapshotCache = SnapshotCache{}
@@ -651,8 +740,13 @@ func (c *controller) NewSession() {
 			return
 		}
 		agentID := targetAgentID
-		c.state = addLocalSession(c.state, result.SessionID, workspace, agentID)
+		c.state = addLocalSession(c.state, result.SessionID, groupWorkspace, agentID)
 		if sess := desktopstateSessionPointer(&c.state, result.SessionID, agentID); sess != nil {
+			if wtInfo != nil {
+				sess.Workspace = wtInfo.Path
+				sess.WorktreePath = wtInfo.Path
+				sess.WorktreeBranch = wtInfo.Branch
+			}
 			applySessionSetupLocked(c, sess, result.ConfigOptions, result.Models, result.Modes)
 			if sess.Runtime.Model == "" && c.agentDefaultModels[agentID] != "" {
 				sess.Runtime.Model = c.agentDefaultModels[agentID]
@@ -663,11 +757,15 @@ func (c *controller) NewSession() {
 		}
 		c.state.ActiveSessionID = result.SessionID
 		c.state.ActiveAgentID = agentID
-		c.state.ActiveProjectID = projectIDForAgent(agentID, workspace, result.SessionID)
+		c.state.ActiveProjectID = projectIDForAgent(agentID, groupWorkspace, result.SessionID)
 		storageKey := desktopSessionStorageKey(c.state, desktopstate.SessionRef{AgentID: agentID, SessionID: result.SessionID})
 		c.histories[storageKey] = HistoryStateLoaded
 		c.clearMessageStreamsLocked(result.SessionID, agentID)
-		c.status = "Session created"
+		if wtInfo != nil {
+			c.status = "Session created in worktree " + wtInfo.Branch
+		} else {
+			c.status = "Session created"
+		}
 		if len(requestedAdditionalDirectories) > 0 && !features.SupportsAdditionalDirectories {
 			c.status = "Session created \u00b7 agent uses the primary folder only"
 		}

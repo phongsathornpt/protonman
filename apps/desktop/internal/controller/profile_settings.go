@@ -7,8 +7,6 @@ import (
 	"errors"
 	"strings"
 	"time"
-
-	"github.com/phongsathornpt/protonman/apps/desktop/internal/acpclient"
 )
 
 const (
@@ -337,7 +335,7 @@ func (c *controller) SaveProfileSettings(settings ProfileSettingsSnapshot) error
 	return c.saveProfileSettingsWithClient(client, settings)
 }
 
-func (c *controller) saveProfileSettingsWithClient(client *acpclient.Client, settings ProfileSettingsSnapshot) error {
+func (c *controller) saveProfileSettingsWithClient(client agentTransport, settings ProfileSettingsSnapshot) error {
 	ctx, cancel := context.WithTimeout(c.context(), profileSettingsTimeout)
 	defer cancel()
 	var wire profileSettingsWire

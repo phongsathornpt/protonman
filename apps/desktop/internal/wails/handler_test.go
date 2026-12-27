@@ -56,6 +56,9 @@ type fakeController struct {
 	allModelsRefreshed int
 	savedProject       *userstores.ProjectWorkspaceSettings
 	removedProjects    []string
+	expandedSaved      [][]string
+	newSessionCalls    [][2]string
+	worktreeCalls      [][2]string
 	projRefreshes      int
 	sshProfiles        []sshconnection.Profile
 	sshConfigHosts     []sshconnection.ConfigHostEntry
@@ -123,6 +126,18 @@ func (f *fakeController) SelectProject(projectID string) {
 
 func (f *fakeController) NewSession() {}
 
+func (f *fakeController) NewSessionInProject(projectID, agentID string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.newSessionCalls = append(f.newSessionCalls, [2]string{projectID, agentID})
+}
+
+func (f *fakeController) NewSessionInWorktree(projectID, agentID string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.worktreeCalls = append(f.worktreeCalls, [2]string{projectID, agentID})
+}
+
 func (f *fakeController) SetTheme(theme string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -134,6 +149,15 @@ func (f *fakeController) SetFilterMode(mode string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.snap.FilterMode = mode
+}
+
+func (f *fakeController) SetExpandedProjects(ids []string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	cp := append([]string(nil), ids...)
+	f.expandedSaved = append(f.expandedSaved, cp)
+	f.snap.ExpandedProjects = cp
+	f.snap.ExpandedProjectsSet = true
 }
 
 func (f *fakeController) TogglePinSession(sessionID string, agentIDs ...string) {
@@ -2173,6 +2197,9 @@ func TestComposerSuggestSlashAndMention(t *testing.T) {
 			t.Fatalf("slash suggest missing %q: %.500s", want, slashBody)
 		}
 	}
+	if !strings.Contains(slashBody, `title="Switch mode"`) {
+		t.Fatalf("slash suggest missing description title attribute: %.500s", slashBody)
+	}
 	if strings.Contains(slashBody, `data-suggest-insert="/new "`) {
 		t.Fatalf("slash suggest did not filter out /new: %.500s", slashBody)
 	}
@@ -2239,6 +2266,25 @@ func TestComposerSuggestSlashAndMention(t *testing.T) {
 	if !strings.Contains(css, ".composer-suggest-card") || !strings.Contains(css, ".composer-error") {
 		t.Fatal("app.css missing composer suggest/error styles")
 	}
+	assertCSSRule := func(selector string, props ...string) {
+		t.Helper()
+		start := strings.Index(css, selector)
+		if start < 0 {
+			t.Fatalf("app.css missing rule %q", selector)
+		}
+		block := css[start:]
+		if end := strings.Index(block, "}"); end >= 0 {
+			block = block[:end]
+		}
+		for _, prop := range props {
+			if !strings.Contains(block, prop) {
+				t.Fatalf("app.css rule %q missing %q: %s", selector, prop, block)
+			}
+		}
+	}
+	assertCSSRule(".comp-pop-group-label {", "flex-shrink: 0;")
+	assertCSSRule(".comp-pop-item {", "flex-shrink: 0;")
+	assertCSSRule(".comp-suggest-item .comp-pop-sub {", "overflow: hidden;", "text-overflow: ellipsis;", "white-space: nowrap;")
 	if strings.Contains(css, "backdrop-filter") {
 		t.Fatal("app.css must not use backdrop-filter")
 	}
@@ -2741,5 +2787,50 @@ func TestDraftAttachmentsIsolatedPerSessionAndPickerErrorsSurfaced(t *testing.T)
 	h.ServeHTTP(badRec, badReq)
 	if badRec.Code != http.StatusBadRequest {
 		t.Fatalf("malformed form status = %d, want 400", badRec.Code)
+	}
+}
+
+func TestWorktreeSessionActionAndBranchChipRendering(t *testing.T) {
+	ctrl := newFakeController()
+	ctrl.snap.State.Sessions[0].WorktreeBranch = "protonman/codex-abc123"
+	ui := newUIState("mocha")
+	ui.view = "session"
+	h := newHandler(ctrl, ui)
+
+	// Full page includes sidebar worktree action button and topbar branch chip.
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	body := rec.Body.String()
+	for _, want := range []string{
+		`proj-worktree-add`,
+		`&#34;worktree&#34;:&#34;true&#34;`,
+		`crumb-worktree`,
+		`protonman/codex-abc123`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("rendered shell missing %q", want)
+		}
+	}
+
+	// Posting worktree=true dispatches to NewSessionInWorktree.
+	form := strings.NewReader("projectId=p1&worktree=true")
+	postReq := httptest.NewRequest(http.MethodPost, "/actions/session/new", form)
+	postReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	postRec := httptest.NewRecorder()
+	h.ServeHTTP(postRec, postReq)
+	if postRec.Code != http.StatusOK {
+		t.Fatalf("worktree new session status = %d, want 200", postRec.Code)
+	}
+	ctrl.mu.Lock()
+	wtCalls := len(ctrl.worktreeCalls)
+	newCalls := len(ctrl.newSessionCalls)
+	var firstWT [2]string
+	if wtCalls > 0 {
+		firstWT = ctrl.worktreeCalls[0]
+	}
+	ctrl.mu.Unlock()
+	if wtCalls != 1 || newCalls != 0 || firstWT[0] != "p1" {
+		t.Fatalf("worktreeCalls=%v newSessionCalls=%d, want 1 call for p1", ctrl.worktreeCalls, newCalls)
 	}
 }

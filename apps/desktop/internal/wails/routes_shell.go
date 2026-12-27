@@ -91,6 +91,23 @@ func registerShellRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiState
 		renderComponent(w, r, http.StatusOK, views.PartialResponse(ui.buildViewModelNoTimeline(ctrl), false))
 	})
 
+	mux.HandleFunc("POST /actions/pinned/collapse", func(w http.ResponseWriter, r *http.Request) {
+		ui.mu.Lock()
+		ui.pinnedCollapsed = !ui.pinnedCollapsed
+		ui.mu.Unlock()
+		renderComponent(w, r, http.StatusOK, views.PartialResponse(ui.buildViewModelNoTimeline(ctrl), false))
+	})
+
+	mux.HandleFunc("POST /actions/filter/clear", func(w http.ResponseWriter, r *http.Request) {
+		ui.mu.Lock()
+		ui.filterMode = "all"
+		ui.agentFilter = ""
+		ui.filterOpen = false
+		ui.mu.Unlock()
+		ctrl.SetFilterMode("all")
+		renderComponent(w, r, http.StatusOK, views.PartialResponse(ui.buildViewModelNoTimeline(ctrl), false))
+	})
+
 	mux.HandleFunc("POST /actions/filter/toggle", func(w http.ResponseWriter, r *http.Request) {
 		ui.mu.Lock()
 		ui.filterOpen = !ui.filterOpen
@@ -172,8 +189,23 @@ func registerShellRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiState
 	})
 
 	mux.HandleFunc("POST /actions/sessions/show-all", func(w http.ResponseWriter, r *http.Request) {
+		if !parseFormOrBadRequest(w, r) {
+			return
+		}
+		projID := strings.TrimSpace(r.FormValue("projectId"))
 		ui.mu.Lock()
-		ui.showAllSessions = !ui.showAllSessions
+		if projID != "" {
+			if ui.showAllProjIDs == nil {
+				ui.showAllProjIDs = make(map[string]bool)
+			}
+			if ui.showAllProjIDs[projID] {
+				delete(ui.showAllProjIDs, projID)
+			} else {
+				ui.showAllProjIDs[projID] = true
+			}
+		} else {
+			ui.showAllSessions = !ui.showAllSessions
+		}
 		ui.mu.Unlock()
 		renderComponent(w, r, http.StatusOK, views.PartialResponse(ui.buildViewModelNoTimeline(ctrl), false))
 	})

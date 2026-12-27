@@ -4,94 +4,18 @@ package wailsdesktop
 
 import (
 	"fmt"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/controller"
 	desktopstate "github.com/phongsathornpt/protonman/apps/desktop/internal/state"
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/wails/views/model"
 	"github.com/phongsathornpt/protonman/packages/shared/appdirs"
 	"github.com/phongsathornpt/protonman/packages/shared/buildinfo"
 	"github.com/phongsathornpt/protonman/packages/shared/userstores"
-	"path/filepath"
-	"sort"
-	"strings"
-	"time"
 )
-
-func buildHosts(snapshot controller.Snapshot) []model.HostItem {
-	localState := "online"
-	if snapshot.Connection != controller.ConnectionConnected && snapshot.Connection != "" {
-		localState = "offline"
-	}
-	hosts := make([]model.HostItem, 0, 1+len(snapshot.SSHConnections))
-	hosts = append(hosts, model.HostItem{
-		ID:      controller.ProtonmanAgentID,
-		Name:    "This Mac",
-		Target:  "local runtime",
-		State:   localState,
-		Latency: string(snapshot.Connection),
-		Remote:  false,
-	})
-	for _, conn := range snapshot.SSHConnections {
-		st := "offline"
-		switch strings.ToLower(strings.TrimSpace(conn.State)) {
-		case "connected":
-			st = "online"
-		case "failed":
-			st = "error"
-		}
-		name := strings.TrimSpace(conn.Profile.Name)
-		if name == "" {
-			name = conn.Profile.Host
-		}
-		latency := ""
-		if conn.LatencyMs > 0 {
-			latency = fmt.Sprintf("%dms", conn.LatencyMs)
-		} else {
-			latency = st
-		}
-		hosts = append(hosts, model.HostItem{
-			ID:        "ssh:" + strings.TrimSpace(conn.Profile.ID),
-			Name:      name,
-			Target:    conn.Profile.Target(),
-			State:     st,
-			Latency:   latency,
-			ErrorText: strings.TrimSpace(conn.Error),
-			Remote:    true,
-		})
-	}
-	return hosts
-}
-
-func projectBelongsToHost(project desktopstate.ProjectState, host model.HostItem) bool {
-	if !host.Remote {
-		if strings.HasPrefix(strings.TrimSpace(project.DefaultAgentID), "ssh:") {
-			return false
-		}
-		for _, id := range project.AgentIDs {
-			if strings.HasPrefix(strings.TrimSpace(id), "ssh:") {
-				return false
-			}
-		}
-		return true
-	}
-	if strings.TrimSpace(project.DefaultAgentID) == host.ID {
-		return true
-	}
-	for _, id := range project.AgentIDs {
-		if strings.TrimSpace(id) == host.ID {
-			return true
-		}
-	}
-	return false
-}
-
-func projectDisplayPath(project desktopstate.ProjectState) string {
-	for _, folder := range project.Folders {
-		if p := strings.TrimSpace(folder.Path); p != "" {
-			return p
-		}
-	}
-	return "No workspace folder"
-}
 
 func relativeActivity(at time.Time, now time.Time) string {
 	if at.IsZero() {
@@ -119,49 +43,12 @@ func snapshotToViewModel(snap controller.Snapshot, ui *uiState, now time.Time) m
 	return buildViewModelFromSnapshot(snap, uvs, now, true)
 }
 
-func resolveExpandedProjID(snap controller.Snapshot, hostID, expandedProjID string, projectCollapsed bool) string {
-	if projectCollapsed {
-		return ""
-	}
-	hosts := buildHosts(snap)
-	activeHost := hosts[0]
-	wantedHost := strings.TrimSpace(hostID)
-	if wantedHost == "" {
-		wantedHost = strings.TrimSpace(snap.State.ActiveAgentID)
-	}
-	for _, h := range hosts {
-		if h.ID == wantedHost {
-			activeHost = h
-			break
-		}
-	}
-	var projIDs []string
-	for _, p := range snap.State.Projects {
-		if projectBelongsToHost(p, activeHost) {
-			projIDs = append(projIDs, p.ID)
-		}
-	}
-	if expanded := strings.TrimSpace(expandedProjID); expanded != "" {
-		for _, id := range projIDs {
-			if id == expanded {
-				return id
-			}
-		}
-	}
-	for _, id := range projIDs {
-		if id == snap.State.ActiveProjectID {
-			return id
-		}
-	}
-	if len(projIDs) > 0 {
-		return projIDs[0]
-	}
-	return ""
-}
-
 func buildViewModelFromSnapshot(snap controller.Snapshot, ui uiViewSnapshot, now time.Time, includeTimeline bool) model.ViewModel {
 	hosts := buildHosts(snap)
 	sessionsByProj := make(map[string][]model.SessionItem, len(snap.State.Projects))
+	projAgents := make(map[string]map[string]struct{}, len(snap.State.Projects))
+	projAgentCounts := make(map[string]map[string]int, len(snap.State.Projects))
+	projHasRunning := make(map[string]bool, len(snap.State.Projects))
 	allRecent := make([]model.RecentEntry, 0, len(snap.State.Sessions))
 	projNames := make(map[string]string, len(snap.State.Projects))
 	hostNames := make(map[string]string, len(hosts))
@@ -200,6 +87,7 @@ func buildViewModelFromSnapshot(snap controller.Snapshot, ui uiViewSnapshot, now
 
 	q := strings.ToLower(strings.TrimSpace(ui.query))
 	var matches []model.RecentEntry
+	var candidatePinned []model.RecentEntry
 	for _, sess := range sortedSessions {
 		storageKey := desktopstate.SessionRefStorageKey(sess.Ref())
 		_, pinned := pinnedSet[storageKey]
@@ -259,16 +147,54 @@ func buildViewModelFromSnapshot(snap controller.Snapshot, ui uiViewSnapshot, now
 			strings.Contains(strings.ToLower(hName), q)) {
 			matches = append(matches, entry)
 		}
+		agentKey := strings.ToLower(agentID)
+		if projAgents[sess.ProjectID] == nil {
+			projAgents[sess.ProjectID] = make(map[string]struct{})
+		}
+		projAgents[sess.ProjectID][agentKey] = struct{}{}
+		if projAgentCounts[sess.ProjectID] == nil {
+			projAgentCounts[sess.ProjectID] = make(map[string]int)
+		}
+		projAgentCounts[sess.ProjectID][agentKey]++
+		if isRunning {
+			projHasRunning[sess.ProjectID] = true
+		}
 		if filterMode == "pinned" && !pinned {
 			continue
 		}
 		if filterMode == "running" && !isRunning {
 			continue
 		}
-		if agentFilter != "" && strings.ToLower(agentID) != agentFilter {
+		if agentFilter != "" && agentKey != agentFilter {
 			continue
 		}
+		if pinned {
+			candidatePinned = append(candidatePinned, entry)
+		}
 		sessionsByProj[sess.ProjectID] = append(sessionsByProj[sess.ProjectID], item)
+	}
+
+	pinnedProjIDs := make(map[string]bool, 3+len(ui.expandedProjIDs))
+	if id := strings.TrimSpace(snap.State.ActiveProjectID); id != "" {
+		pinnedProjIDs[id] = true
+	}
+	if id := strings.TrimSpace(ui.expandedProjID); id != "" {
+		pinnedProjIDs[id] = true
+	}
+	for id, open := range ui.expandedProjIDs {
+		if open {
+			pinnedProjIDs[id] = true
+		}
+	}
+	if snap.State.ActiveSessionID != "" {
+		for _, s := range snap.State.Sessions {
+			if s.ID == snap.State.ActiveSessionID && (snap.State.ActiveAgentID == "" || s.AgentID == snap.State.ActiveAgentID) {
+				if id := strings.TrimSpace(s.ProjectID); id != "" {
+					pinnedProjIDs[id] = true
+				}
+				break
+			}
+		}
 	}
 
 	for i := range hosts {
@@ -276,10 +202,18 @@ func buildViewModelFromSnapshot(snap controller.Snapshot, ui uiViewSnapshot, now
 			if !projectBelongsToHost(p, hosts[i]) {
 				continue
 			}
+			isUnscoped := p.ID == controller.UnscopedProjectID
+			if agentFilter != "" && !hosts[i].Remote && !pinnedProjIDs[p.ID] && projAgentCounts[p.ID][agentFilter] == 0 {
+				continue
+			}
 			name := projNames[p.ID]
+			if isUnscoped {
+				name = controller.UnscopedProjectName
+			}
 			allProjSessions := sessionsByProj[p.ID]
+			projShowAll := ui.showAllSessions || ui.showAllProjIDs[p.ID]
 			limit := defaultVisibleSessions
-			if ui.showAllSessions {
+			if projShowAll {
 				limit = maxVisibleSessionsCap
 			}
 			shown := allProjSessions
@@ -308,13 +242,25 @@ func buildViewModelFromSnapshot(snap controller.Snapshot, ui uiViewSnapshot, now
 				ID:            p.ID,
 				WorkspaceKey:  p.WorkspaceKey,
 				Name:          name,
+				DisplayName:   name,
 				Path:          projectDisplayPath(p),
 				Folders:       allProjFolders,
 				FolderDetails: folderDetails,
+				AgentIDs:      orderedProjectAgentIDs(projAgents[p.ID], agents),
+				HasRunning:    projHasRunning[p.ID],
+				IsUnscoped:    isUnscoped,
+				ShowAll:       projShowAll,
 				Sessions:      shown,
 				TotalSessions: len(allProjSessions),
 			})
 		}
+		disambiguateProjectDisplayNames(hosts[i].Projects)
+		sort.SliceStable(hosts[i].Projects, func(a, b int) bool {
+			if hosts[i].Projects[a].IsUnscoped != hosts[i].Projects[b].IsUnscoped {
+				return !hosts[i].Projects[a].IsUnscoped
+			}
+			return false
+		})
 	}
 
 	activeHost := hosts[0]
@@ -335,10 +281,9 @@ func buildViewModelFromSnapshot(snap controller.Snapshot, ui uiViewSnapshot, now
 		switcherOpen = false
 	}
 
-	expandedID := strings.TrimSpace(ui.expandedProjID)
-	if ui.projectCollapsed {
-		expandedID = ""
-	}
+	expandedID, expandedIDs, activeProjSet := resolveSidebarExpandedProjects(snap, ui, &activeHost)
+	pinnedEntries := buildSidebarPinnedEntries(candidatePinned, activeHost, activeProjSet)
+
 	var activeProj *model.ProjectItem
 	if expandedID != "" {
 		for i := range activeHost.Projects {
@@ -352,18 +297,12 @@ func buildViewModelFromSnapshot(snap controller.Snapshot, ui uiViewSnapshot, now
 		for i := range activeHost.Projects {
 			if activeHost.Projects[i].ID == snap.State.ActiveProjectID {
 				activeProj = &activeHost.Projects[i]
-				if !ui.projectCollapsed {
-					expandedID = activeProj.ID
-				}
 				break
 			}
 		}
 	}
 	if activeProj == nil && len(activeHost.Projects) > 0 {
 		activeProj = &activeHost.Projects[0]
-		if !ui.projectCollapsed && expandedID == "" {
-			expandedID = activeProj.ID
-		}
 	}
 
 	var activeSess *model.SessionItem
@@ -374,6 +313,7 @@ func buildViewModelFromSnapshot(snap controller.Snapshot, ui uiViewSnapshot, now
 	var runtimeVM model.RuntimeView
 	totalTimeline := 0
 	busy := false
+	canSteer := false
 	if snap.State.ActiveSessionID != "" {
 		for i := range snap.State.Sessions {
 			s := snap.State.Sessions[i]
@@ -389,12 +329,21 @@ func buildViewModelFromSnapshot(snap controller.Snapshot, ui uiViewSnapshot, now
 			if agentID == "" {
 				agentID = controller.ProtonmanAgentID
 			}
+			if busy && s.Status == desktopstate.TaskRunning {
+				for _, ag := range snap.CLIAgents {
+					if ag.ID == agentID && ag.Features.SupportsSessionSteer {
+						canSteer = true
+						break
+					}
+				}
+			}
 			activeSess = &model.SessionItem{
-				ID:      s.ID,
-				AgentID: agentID,
-				Title:   title,
-				Time:    relativeActivity(s.LastActivityAt, now),
-				Running: busy,
+				ID:             s.ID,
+				AgentID:        agentID,
+				Title:          title,
+				Time:           relativeActivity(s.LastActivityAt, now),
+				Running:        busy,
+				WorktreeBranch: s.WorktreeBranch,
 			}
 			runtimeVM = model.RuntimeView{
 				Provider:        s.Runtime.Provider,
@@ -777,6 +726,7 @@ func buildViewModelFromSnapshot(snap controller.Snapshot, ui uiViewSnapshot, now
 
 	var (
 		modalProject           *model.ProjectItem
+		modalProjectRuntimes   []model.ProjectRuntimeItem
 		modalProjectHostID     string
 		modalProjectHostName   string
 		modalProjectHostRemote bool
@@ -796,6 +746,9 @@ func buildViewModelFromSnapshot(snap controller.Snapshot, ui uiViewSnapshot, now
 					break findModalProj
 				}
 			}
+		}
+		if modalProject != nil {
+			modalProjectRuntimes = buildProjectRuntimes(modalProject, modalProjectHostID, modalProjectHostName, modalProjectHostRemote, modalProjectHostOnline, agents, projAgentCounts[modalProject.ID])
 		}
 	}
 
@@ -1001,10 +954,13 @@ func buildViewModelFromSnapshot(snap controller.Snapshot, ui uiViewSnapshot, now
 		Host:                    activeHost,
 		Hosts:                   hosts,
 		ExpandedProjID:          expandedID,
+		ExpandedProjIDs:         expandedIDs,
 		ActiveProj:              activeProj,
 		ActiveSession:           activeSess,
 		SidebarCollapsed:        ui.sidebarCollapsed,
 		ProjectsCollapsed:       ui.projectsCollapsed,
+		PinnedCollapsed:         ui.pinnedCollapsed,
+		PinnedSessions:          pinnedEntries,
 		RightBarOpen:            ui.rightBarOpen,
 		RightBarTab:             ui.rightBarTab,
 		RightBarExpanded:        ui.rightBarExpanded,
@@ -1012,13 +968,16 @@ func buildViewModelFromSnapshot(snap controller.Snapshot, ui uiViewSnapshot, now
 		ComposerMenu:            composerMenu,
 		SwitcherOpen:            switcherOpen,
 		SessionMenuID:           ui.sessionMenuID,
+		SessionMenuScope:        ui.sessionMenuScope,
 		ConfirmDeleteID:         ui.confirmDeleteID,
 		RenamingSessionID:       ui.renamingSessionID,
+		RenamingSessionScope:    ui.renamingSessionScope,
 		FilterMode:              filterMode,
 		AgentFilter:             agentFilter,
 		FilterOpen:              ui.filterOpen,
 		SearchOpen:              ui.searchOpen,
 		ShowAllSessions:         ui.showAllSessions,
+		ShowAllProjIDs:          ui.showAllProjIDs,
 		Query:                   ui.query,
 		Recent:                  allRecent,
 		SearchMatches:           matches,
@@ -1026,6 +985,10 @@ func buildViewModelFromSnapshot(snap controller.Snapshot, ui uiViewSnapshot, now
 		TotalTimelineItems:      totalTimeline,
 		Subagents:               subViews,
 		SessionBusy:             busy,
+		CanSteer:                canSteer,
+		SessionsLoading:         snap.SessionsLoading,
+		CreatingSession:         snap.CreatingSession,
+		HistoryLoading:          snap.HistoryState == controller.HistoryStateLoading,
 		Runtime:                 runtimeVM,
 		DraftAttachments:        draftAttViews,
 		DraftError:              ui.draftError,
@@ -1044,6 +1007,7 @@ func buildViewModelFromSnapshot(snap controller.Snapshot, ui uiViewSnapshot, now
 		PermSubTab:              normalizePermSubTab(ui.permSubTab),
 		AgentsSubTab:            normalizeAgentsSubTab(ui.agentsSubTab),
 		ModalProject:            modalProject,
+		ModalProjectRuntimes:    modalProjectRuntimes,
 		ModalProjectHostID:      modalProjectHostID,
 		ModalProjectHostName:    modalProjectHostName,
 		ModalProjectHostRemote:  modalProjectHostRemote,

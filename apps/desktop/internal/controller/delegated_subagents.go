@@ -7,12 +7,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/acpclient"
 	desktopstate "github.com/phongsathornpt/protonman/apps/desktop/internal/state"
+	"github.com/phongsathornpt/protonman/packages/shared/workspacepath"
 )
 
 const (
@@ -62,9 +66,9 @@ type delegatedSubagentRun struct {
 	rootTurnID      string
 	parentAgentID   string
 	parentSessionID string
-	parentClient    *acpclient.Client
+	parentClient    agentTransport
 	targetAgentID   string
-	childClient     *acpclient.Client
+	childClient     agentTransport
 	childSessionID  string
 	profile         string
 	mutating        bool
@@ -123,7 +127,7 @@ func (c *controller) handleSubagentCancelNotification(params json.RawMessage) {
 	}
 }
 
-func (c *controller) handleSubagentDelegateRequest(source *acpclient.Client, ctx context.Context, request acpclient.Request) (any, error) {
+func (c *controller) handleSubagentDelegateRequest(source agentTransport, ctx context.Context, request acpclient.Request) (any, error) {
 	var params delegatedSubagentRequest
 	if err := json.Unmarshal(request.Params, &params); err != nil {
 		return nil, fmt.Errorf("decode %s: %w", methodSubagentDelegate, err)
@@ -154,7 +158,7 @@ func (c *controller) handleSubagentDelegateRequest(source *acpclient.Client, ctx
 	return c.executeDelegatedRun(ctx, ProtonmanAgentID, parentClient, params), nil
 }
 
-func (c *controller) executeDelegatedRun(ctx context.Context, callerAgentID string, parentClient *acpclient.Client, params delegatedSubagentRequest) delegatedSubagentResponse {
+func (c *controller) executeDelegatedRun(ctx context.Context, callerAgentID string, parentClient agentTransport, params delegatedSubagentRequest) delegatedSubagentResponse {
 	caller := normalizeAgentID(callerAgentID)
 	if caller == "" {
 		caller = ProtonmanAgentID
@@ -191,13 +195,12 @@ func (c *controller) executeDelegatedRun(ctx context.Context, callerAgentID stri
 		return delegatedSubagentResponse{Status: "failed", Error: err.Error()}
 	}
 
+	// Resolve file references only against the owning Desktop session.
+	// A caller-supplied cwd alone does not authorize local filesystem probes.
+	sessionRoot, protected := c.delegatedWorkspace(caller, params.SessionID)
 	cwd := strings.TrimSpace(params.Cwd)
-	if cwd == "" {
-		c.mu.RLock()
-		if sess, ok := SessionByID(c.state, params.SessionID, caller); ok {
-			cwd = strings.TrimSpace(sess.Workspace)
-		}
-		c.mu.RUnlock()
+	if cwd == "" || (params.Runtime == AntigravityAgentID && filepath.IsAbs(sessionRoot)) {
+		cwd = sessionRoot
 	}
 
 	// Delegated child sessions intentionally receive zero MCP servers for
@@ -271,7 +274,7 @@ func (c *controller) executeDelegatedRun(ctx context.Context, callerAgentID stri
 		}
 	}()
 
-	promptText := buildDelegatedPromptText(params)
+	promptText := buildDelegatedPromptText(params, sessionRoot, protected)
 	promptParams := map[string]any{
 		"sessionId": childSessionID,
 		"prompt":    []map[string]any{{"type": "text", "text": promptText}},
@@ -349,7 +352,7 @@ func (c *controller) executeDelegatedRun(ctx context.Context, callerAgentID stri
 // applyDelegatedSessionOptions sends best-effort ACP configOptions for model
 // and reasoning effort to a newly created delegated child session. Unsupported
 // options or runtimes without session/set_config_option continue normally.
-func (c *controller) applyDelegatedSessionOptions(ctx context.Context, client *acpclient.Client, sessionID, profile, runtimeID, requestedEffort string) {
+func (c *controller) applyDelegatedSessionOptions(ctx context.Context, client agentTransport, sessionID, profile, runtimeID, requestedEffort string) {
 	if c == nil || client == nil || sessionID == "" {
 		return
 	}
@@ -414,7 +417,7 @@ func firstSummaryLine(finalText, errText, targetName, status string) string {
 	return fmt.Sprintf("%s · %s", targetName, src)
 }
 
-func (c *controller) ensureDelegatedRuntimeClient(ctx context.Context, runtimeID string) (*acpclient.Client, ACPAgentProfile, acpAgentFeatures, error) {
+func (c *controller) ensureDelegatedRuntimeClient(ctx context.Context, runtimeID string) (agentTransport, ACPAgentProfile, acpAgentFeatures, error) {
 	if runtimeID == ProtonmanAgentID {
 		c.mu.RLock()
 		client := c.client
@@ -605,13 +608,26 @@ func (c *controller) handleDelegatedSessionUpdate(run *delegatedSubagentRun, pay
 	}
 }
 
-func buildDelegatedPromptText(params delegatedSubagentRequest) string {
+func (c *controller) delegatedWorkspace(caller, sessionID string) (string, []string) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	session, found := SessionByID(c.state, sessionID, caller)
+	if !found {
+		return "", nil
+	}
+	return strings.TrimSpace(session.Workspace), slices.Clone(c.permissionSettings.ProtectedPaths)
+}
+
+func buildDelegatedPromptText(params delegatedSubagentRequest, sessionRoot string, protected []string) string {
 	var b strings.Builder
 	if !params.Mutating {
 		b.WriteString(fmt.Sprintf("[Delegated Profile: %s — Read-Only Investigation]\n", strings.ToUpper(params.Profile)))
 		b.WriteString("Perform read-only exploration and analysis. Do NOT edit files, create files, or run mutating shell commands.\n\n")
 	} else {
 		b.WriteString(fmt.Sprintf("[Delegated Profile: %s]\n\n", strings.ToUpper(params.Profile)))
+	}
+	if params.Runtime == AntigravityAgentID && filepath.IsAbs(sessionRoot) {
+		appendAntigravityReadPaths(&b, params, sessionRoot, protected)
 	}
 	b.WriteString("Task: ")
 	b.WriteString(params.Task)
@@ -681,5 +697,51 @@ func rejectPermissionOptionResponse(options []desktopstate.PermissionOption) map
 		"outcome": map[string]any{
 			"outcome": "cancelled",
 		},
+	}
+}
+
+// ACP sends a text task, not the arguments of Antigravity's internal tools.
+// Supply explicit read_file arguments without rewriting examples or commands.
+var delegatedPathToken = regexp.MustCompile("\x60[^\x60\n]+\x60|\"[^\"\n]+\"|'[^'\n]+'|[^[:space:]\x60\"']+")
+
+func appendAntigravityReadPaths(b *strings.Builder, params delegatedSubagentRequest, sessionRoot string, protected []string) {
+	root, canonical, err := workspacepath.OpenCanonicalRoot(sessionRoot)
+	if err != nil {
+		return
+	}
+	defer root.Close()
+	const maxCandidates = 128
+	seen := make(map[string]bool)
+	for _, text := range []string{params.Task, params.Context} {
+		for _, token := range delegatedPathToken.FindAllString(text, 512) {
+			name := strings.Trim(token, "[](){}<>,:;!?\"'`")
+			name = strings.TrimSuffix(name, ".")
+			if !strings.ContainsAny(name, "./") && name == token && name == strings.ToLower(name) {
+				continue
+			}
+			if name == "" || seen[name] || !filepath.IsLocal(name) || strings.Contains(name, "://") {
+				continue
+			}
+			if len(seen) >= maxCandidates {
+				return
+			}
+			seen[name] = true
+			if slices.Contains(strings.Split(filepath.ToSlash(name), "/"), "..") || isClientProtectedRel(filepath.Clean(name), protected) {
+				continue
+			}
+			info, err := root.Stat(name)
+			if err != nil || !info.Mode().IsRegular() {
+				continue
+			}
+			abs, err := workspacepath.ResolveExistingRead(canonical, name)
+			if err != nil {
+				continue
+			}
+			rel, err := filepath.Rel(canonical, abs)
+			if err != nil || isClientProtectedRel(rel, protected) {
+				continue
+			}
+			fmt.Fprintf(b, "For read_file of %q use the absolute path %q.\n", name, abs)
+		}
 	}
 }

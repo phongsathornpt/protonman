@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/phongsathornpt/protonman/apps/desktop/internal/acpclient"
 	desktopstate "github.com/phongsathornpt/protonman/apps/desktop/internal/state"
 )
 
@@ -140,7 +139,7 @@ func (c *controller) RefreshAgentModels(agentID string) {
 	c.notify()
 }
 
-func (c *controller) probeAgentModelsWithClient(client *acpclient.Client, features acpAgentFeatures, cwd string) ([]string, error) {
+func (c *controller) probeAgentModelsWithClient(client agentTransport, features acpAgentFeatures, cwd string) ([]string, error) {
 	if client == nil {
 		return nil, errors.New("ACP client is unavailable")
 	}

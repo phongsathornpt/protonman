@@ -92,7 +92,7 @@ func (c *controller) handleACPEvent(event acpclient.Event) {
 	c.handleACPEventFrom(nil, event)
 }
 
-func (c *controller) handleACPEventFrom(source *acpclient.Client, event acpclient.Event) {
+func (c *controller) handleACPEventFrom(source agentTransport, event acpclient.Event) {
 	agentID := ProtonmanAgentID
 	switch event.Method {
 	case "auth/status_update":

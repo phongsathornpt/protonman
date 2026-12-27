@@ -35,6 +35,7 @@ type acpAgentFeatures struct {
 	SupportsSessionResume                 bool
 	SupportsSessionTitle                  bool
 	SupportsSessionOptions                bool
+	SupportsSessionSteer                  bool
 	SupportsSessionSystemPrompt           bool
 	SupportsAntigravitySystemPromptAppend bool
 	SupportsAuthStatus                    bool
@@ -71,6 +72,7 @@ type initializeACPResponse struct {
 			Resume                json.RawMessage `json:"resume"`
 			Title                 json.RawMessage `json:"title"`
 			Options               json.RawMessage `json:"options"`
+			Steer                 json.RawMessage `json:"steer"`
 			SystemPrompt          json.RawMessage `json:"systemPrompt"`
 		} `json:"sessionCapabilities"`
 		Auth struct {
@@ -99,6 +101,7 @@ func (r initializeACPResponse) features() acpAgentFeatures {
 		SupportsSessionResume:                 acpCapabilityObjectAdvertised(r.AgentCapabilities.SessionCapabilities.Resume),
 		SupportsSessionTitle:                  acpCapabilityObjectAdvertised(r.AgentCapabilities.SessionCapabilities.Title),
 		SupportsSessionOptions:                acpCapabilityObjectAdvertised(r.AgentCapabilities.SessionCapabilities.Options),
+		SupportsSessionSteer:                  acpCapabilityObjectAdvertised(r.AgentCapabilities.SessionCapabilities.Steer),
 		SupportsSessionSystemPrompt:           acpCapabilityObjectAdvertised(r.AgentCapabilities.SessionCapabilities.SystemPrompt),
 		SupportsAntigravitySystemPromptAppend: r.AgentCapabilities.Meta.Antigravity.SystemPrompt.Append,
 		SupportsAuthStatus:                    acpCapabilityObjectAdvertised(r.AgentCapabilities.Auth.Status),

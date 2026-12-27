@@ -51,6 +51,13 @@ templ Topbar(vm model.ViewModel) {
 						<span class="crumb-sep" aria-hidden="true">·</span>
 						<span class="crumb-proj" title={ vm.ActiveProj.Path }>{ vm.ActiveProj.Name }</span>
 					}
+					if vm.ActiveSession != nil && vm.ActiveSession.WorktreeBranch != "" {
+						<span class="crumb-sep" aria-hidden="true">·</span>
+						<span class="crumb-worktree" title={ "Isolated Git worktree: " + vm.ActiveSession.WorktreeBranch }>
+							@shared.Icon("i-git", "ic ic-xs")
+							<span>{ vm.ActiveSession.WorktreeBranch }</span>
+						</span>
+					}
 				</div>
 			</div>
 		}

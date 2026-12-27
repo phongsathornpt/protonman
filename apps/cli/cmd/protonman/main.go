@@ -153,6 +153,9 @@ func run(ctx context.Context, args []string) error {
 		}
 	}
 	if headlessPrompt != "" {
+		if runtimeState.coordinator != nil {
+			runtimeState.coordinator.SetExternalExecutor(newCodexExternalExecutor())
+		}
 		return runHeadless(ctx, headlessInvocation{
 			service:       runtimeState.service,
 			registry:      runtimeState.registry,
@@ -168,6 +171,9 @@ func run(ctx context.Context, args []string) error {
 	}
 	if !stdinIsTerminal() || !stdoutIsTerminal() {
 		return fmt.Errorf("refusing to start the TUI without a terminal; use -p, --headless, or --acp")
+	}
+	if runtimeState.coordinator != nil {
+		runtimeState.coordinator.SetExternalExecutor(newCodexExternalExecutor())
 	}
 
 	bubbleUI, uiErr := tui.NewBubbleTea(

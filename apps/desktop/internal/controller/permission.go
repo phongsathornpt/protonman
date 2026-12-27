@@ -35,7 +35,7 @@ func (c *controller) handlePermissionRequest(ctx context.Context, request acpcli
 	return c.handlePermissionRequestFrom(nil, ctx, request)
 }
 
-func (c *controller) handlePermissionRequestFrom(source *acpclient.Client, ctx context.Context, request acpclient.Request) (any, error) {
+func (c *controller) handlePermissionRequestFrom(source agentTransport, ctx context.Context, request acpclient.Request) (any, error) {
 	agentID := ProtonmanAgentID
 	if request.Method != requestPermissionMethod {
 		return nil, fmt.Errorf("%w: %s", acpclient.ErrMethodNotHandled, request.Method)

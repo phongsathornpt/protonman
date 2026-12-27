@@ -10,22 +10,32 @@ import (
 	"sync/atomic"
 
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/acpclient"
+	"github.com/phongsathornpt/protonman/apps/desktop/internal/codexbridge"
 	"strings"
 )
 
 func (c *controller) superviseCLIAgent(agentCtx context.Context, agentID string, gen uint64, profile ACPAgentProfile) {
-	var startedClient atomic.Pointer[acpclient.Client]
+	var startedClient atomic.Pointer[agentTransport]
 	spec := CommandSpecForACPAgent(profile)
-	client, err := acpclient.StartCommand(agentCtx, spec, func(event acpclient.Event) {
+	onEvent := func(event acpclient.Event) {
 		if current := startedClient.Load(); current != nil {
-			c.handleACPEventFrom(current, event)
+			c.handleACPEventFrom(*current, event)
 		}
-	})
+	}
+	var (
+		client agentTransport
+		err    error
+	)
+	if usesNativeCodexAppServer(profile) {
+		client, err = codexbridge.Start(agentCtx, spec, onEvent)
+	} else {
+		client, err = acpclient.StartCommand(agentCtx, spec, onEvent)
+	}
 	if err != nil {
 		c.setCLIAgentFailure(agentID, gen, err)
 		return
 	}
-	startedClient.Store(client)
+	startedClient.Store(&client)
 
 	features, version, protocolVersion, err := initializeACPWithInfo(agentCtx, client, initializeExternalACPParams())
 	if err != nil {
@@ -102,7 +112,7 @@ func (c *controller) setCLIAgentFailure(agentID string, gen uint64, err error) {
 	c.notify()
 }
 
-func (c *controller) attachAgentRequestHandlers(client *acpclient.Client) {
+func (c *controller) attachAgentRequestHandlers(client agentTransport) {
 	client.SetRequestHandler(func(requestCtx context.Context, request acpclient.Request) (any, error) {
 		switch request.Method {
 		case requestPermissionMethod:
@@ -175,7 +185,7 @@ func (c *controller) DismissAgentAuthPrompt(agentID string) {
 	c.notify()
 }
 
-func (c *controller) queryAgentAuthStatus(agentID string, client *acpclient.Client) error {
+func (c *controller) queryAgentAuthStatus(agentID string, client agentTransport) error {
 	if client == nil {
 		return nil
 	}
@@ -335,7 +345,7 @@ func (c *controller) AuthenticateAgent(agentID, methodID string, remember bool) 
 	})
 }
 
-func (c *controller) runTerminalAuthForProfile(client *acpclient.Client, agentID string, profile ACPAgentProfile, method ACPAuthMethod) error {
+func (c *controller) runTerminalAuthForProfile(client agentTransport, agentID string, profile ACPAgentProfile, method ACPAuthMethod) error {
 	if !supportsTerminalAuthentication() {
 		return errors.New("terminal authentication is not available on this platform")
 	}

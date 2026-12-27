@@ -10,7 +10,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/phongsathornpt/protonman/apps/desktop/internal/acpclient"
 	desktopstate "github.com/phongsathornpt/protonman/apps/desktop/internal/state"
 )
 
@@ -207,7 +206,7 @@ func refreshIntervalFor(kind sessionRefreshKind) time.Duration {
 	}
 }
 
-func (c *controller) beginSessionRefresh(sessionID string, force bool, kind sessionRefreshKind, source *acpclient.Client, agentIDs ...string) (*acpclient.Client, *sessionRefreshTracker, string, string, bool) {
+func (c *controller) beginSessionRefresh(sessionID string, force bool, kind sessionRefreshKind, source agentTransport, agentIDs ...string) (agentTransport, *sessionRefreshTracker, string, string, bool) {
 	sessionID = strings.TrimSpace(sessionID)
 	if sessionID == "" {
 		return nil, nil, "", "", false
@@ -276,7 +275,7 @@ func (c *controller) refreshSessionContext(sessionID string, force bool, agentID
 	c.refreshSessionContextFrom(nil, sessionID, force, agentIDs...)
 }
 
-func (c *controller) refreshSessionContextFrom(source *acpclient.Client, sessionID string, force bool, agentIDs ...string) {
+func (c *controller) refreshSessionContextFrom(source agentTransport, sessionID string, force bool, agentIDs ...string) {
 	sessionID = strings.TrimSpace(sessionID)
 	client, tracker, trackerKey, agentID, ok := c.beginSessionRefresh(sessionID, force, contextRefreshKind, source, agentIDs...)
 	if !ok {
@@ -302,7 +301,7 @@ func (c *controller) refreshSessionMemory(sessionID string, force bool, agentIDs
 	c.refreshSessionMemoryFrom(nil, sessionID, force, agentIDs...)
 }
 
-func (c *controller) refreshSessionMemoryFrom(source *acpclient.Client, sessionID string, force bool, agentIDs ...string) {
+func (c *controller) refreshSessionMemoryFrom(source agentTransport, sessionID string, force bool, agentIDs ...string) {
 	sessionID = strings.TrimSpace(sessionID)
 	client, tracker, trackerKey, agentID, ok := c.beginSessionRefresh(sessionID, force, memoryRefreshKind, source, agentIDs...)
 	if !ok {
@@ -396,7 +395,7 @@ func (c *controller) refreshSessionSkills(sessionID string, force bool, agentIDs
 	c.refreshSessionSkillsFrom(nil, sessionID, force, agentIDs...)
 }
 
-func (c *controller) refreshSessionSkillsFrom(source *acpclient.Client, sessionID string, force bool, agentIDs ...string) {
+func (c *controller) refreshSessionSkillsFrom(source agentTransport, sessionID string, force bool, agentIDs ...string) {
 	sessionID = strings.TrimSpace(sessionID)
 	client, tracker, trackerKey, agentID, ok := c.beginSessionRefresh(sessionID, force, skillsRefreshKind, source, agentIDs...)
 	if !ok {
@@ -429,7 +428,7 @@ func (c *controller) RefreshActiveSession(force bool) {
 	c.refreshSessionSkills(sessionID, force, agentID)
 }
 
-func (c *controller) callInspector(client *acpclient.Client, method string, params any, result any) error {
+func (c *controller) callInspector(client agentTransport, method string, params any, result any) error {
 	callCtx, cancel := context.WithTimeout(c.context(), inspectorRequestTimeout)
 	defer cancel()
 	return client.Call(callCtx, method, params, result)
@@ -485,7 +484,7 @@ func projectSessionRuntime(result sessionRuntimeResult) desktopstate.RuntimeSett
 	}
 }
 
-func (c *controller) applySessionContext(client *acpclient.Client, result sessionContextResult, agentID string) bool {
+func (c *controller) applySessionContext(client agentTransport, result sessionContextResult, agentID string) bool {
 	sessionID := strings.TrimSpace(result.SessionID)
 	if client == nil || sessionID == "" {
 		return false
@@ -511,7 +510,7 @@ func (c *controller) applySessionContext(client *acpclient.Client, result sessio
 	return true
 }
 
-func (c *controller) applySessionMemory(client *acpclient.Client, result sessionMemoryResult, agentID string) bool {
+func (c *controller) applySessionMemory(client agentTransport, result sessionMemoryResult, agentID string) bool {
 	sessionID := strings.TrimSpace(result.SessionID)
 	if client == nil || sessionID == "" {
 		return false
@@ -537,7 +536,7 @@ func (c *controller) applySessionMemory(client *acpclient.Client, result session
 	return true
 }
 
-func (c *controller) applySessionRuntime(client *acpclient.Client, result sessionRuntimeResult, agentID string) bool {
+func (c *controller) applySessionRuntime(client agentTransport, result sessionRuntimeResult, agentID string) bool {
 	sessionID := strings.TrimSpace(result.SessionID)
 	if client == nil || sessionID == "" {
 		return false
@@ -610,7 +609,7 @@ func cleanModelList(models []string) []string {
 	return out
 }
 
-func (c *controller) applySessionSkills(client *acpclient.Client, result sessionSkillsResult, agentID string) bool {
+func (c *controller) applySessionSkills(client agentTransport, result sessionSkillsResult, agentID string) bool {
 	sessionID := strings.TrimSpace(result.SessionID)
 	if client == nil || sessionID == "" {
 		return false

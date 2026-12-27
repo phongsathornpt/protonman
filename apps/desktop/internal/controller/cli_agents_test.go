@@ -239,3 +239,65 @@ func TestApplyEnvACPAgentsRespectsExplicitEnabledFalse(t *testing.T) {
 		t.Fatalf("omitted enabled should default to true: %#v", enabled)
 	}
 }
+
+func TestBuiltInCodexUsesNativeAppServerAndPreservesLegacyAdapter(t *testing.T) {
+	c := newTestController()
+	c.mu.Lock()
+	c.ensureCLIAgentsLocked()
+	rt := c.cliAgents[CodexAgentID]
+	c.mu.Unlock()
+	if rt == nil {
+		t.Fatal("codex runtime missing from built-in catalog")
+	}
+	if rt.profile.Transport != "native" || rt.profile.Command != "codex" {
+		t.Fatalf("expected native codex default, got %+v", rt.profile)
+	}
+	if !usesNativeCodexAppServer(rt.profile) {
+		t.Fatal("expected built-in codex profile to dispatch via codexbridge")
+	}
+	legacy := ACPAgentProfile{ID: CodexAgentID, Transport: "adapter", Command: "codex-acp"}
+	if usesNativeCodexAppServer(legacy) {
+		t.Fatal("legacy codex-acp profile must continue using standard ACP transport")
+	}
+	customNative := ACPAgentProfile{ID: CodexAgentID, Transport: "custom", Command: "/opt/homebrew/bin/codex", Args: []string{"app-server", "--listen", "stdio://"}}
+	if !usesNativeCodexAppServer(customNative) {
+		t.Fatal("explicit codex app-server profile should dispatch via codexbridge")
+	}
+
+	// Auth progress notifications update authProgress without clobbering authState.
+	client := &acpclient.Client{}
+	c.mu.Lock()
+	c.ensureClientRegistryLocked()
+	c.registerAgentClientLocked(CodexAgentID, acpAgentFeatures{SupportsAuthStatus: true}, client, "")
+	rt.authState = "unauthenticated"
+	rt.authBusy = true
+	rt.authProgress = "Starting…"
+	c.mu.Unlock()
+	c.handleAuthStatusNotificationFrom(client, json.RawMessage(`{"progress":"Enter code ABCD-1234 at https://auth.openai.com/device"}`))
+	c.mu.RLock()
+	gotState, gotProgress := rt.authState, rt.authProgress
+	c.mu.RUnlock()
+	if gotState != "unauthenticated" || gotProgress != "Enter code ABCD-1234 at https://auth.openai.com/device" {
+		t.Fatalf("unexpected auth progress update: state=%q progress=%q", gotState, gotProgress)
+	}
+
+	// applyAgentConfigsLocked keeps Codex Transport aligned with codex-acp vs codex app-server.
+	c.mu.Lock()
+	c.applyAgentConfigsLocked([]preferences.ACPAgentConfig{{ID: CodexAgentID, Command: "codex-acp", Enabled: true}})
+	legacyTransport := rt.profile.Transport
+	c.applyAgentConfigsLocked([]preferences.ACPAgentConfig{{ID: CodexAgentID, Command: "codex", Args: []string{"app-server", "--listen", "stdio://"}, Enabled: true}})
+	nativeTransport := rt.profile.Transport
+	c.mu.Unlock()
+	if legacyTransport != "adapter" || nativeTransport != "native" {
+		t.Fatalf("transport sync mismatch: legacy=%q native=%q", legacyTransport, nativeTransport)
+	}
+
+	// initializeACPResponse parses sessionCapabilities.steer.
+	var initResp initializeACPResponse
+	if err := json.Unmarshal([]byte(`{"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"steer":{}}}}`), &initResp); err != nil {
+		t.Fatal(err)
+	}
+	if !initResp.features().SupportsSessionSteer {
+		t.Fatal("expected SupportsSessionSteer=true when steer capability is advertised")
+	}
+}

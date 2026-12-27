@@ -133,30 +133,46 @@ templ TimelineContent(vm model.ViewModel) {
 			</button>
 		}
 		if len(vm.Timeline) == 0 && len(vm.Permissions) == 0 && len(vm.Questions) == 0 {
-			<div class="tl-empty">
-				<span class="tl-empty-mark">@shared.Icon("i-spark", "ic ic-md")</span>
-				if vm.ActiveSession != nil {
-					<h1>{ vm.ActiveSession.Title }</h1>
-					<p>{ "No messages loaded yet. Ask anything below, or type " }<code>/</code>{ " for commands and " }<code>{ "@" }</code>{ " for files or agents." }</p>
-				} else {
-					<h1>New Conversation</h1>
-					<p>{ "Ask anything below to start a new conversation, or type " }<code>/</code>{ " for commands and " }<code>{ "@" }</code>{ " for files or agents." }</p>
-				}
-				<div class="starter-row">
-					<button class="starter-chip" type="button" data-starter="Explain the structure of this repository">
-						@shared.Icon("i-file", "ic ic-xs")
-						<span>Explain repository</span>
-					</button>
-					<button class="starter-chip" type="button" data-starter="Review git diff and highlight risky changes">
-						@shared.Icon("i-git", "ic ic-xs")
-						<span>Review git diff</span>
-					</button>
-					<button class="starter-chip" type="button" data-starter="Run tests and diagnose any failures">
-						@shared.Icon("i-terminal", "ic ic-xs")
-						<span>Run tests</span>
-					</button>
+			if vm.HistoryLoading {
+				<div class="tl-loading-skel" role="status" aria-label="Loading conversation history">
+					<div class="tl-loading-head">
+						<span class="tb-spinner" aria-hidden="true"></span>
+						<span class="shimmer">Loading conversation…</span>
+					</div>
+					<div class="tl-skel-msg user"><span class="sb-skel-bar w-56"></span></div>
+					<div class="tl-skel-msg">
+						<span class="sb-skel-bar w-82"></span>
+						<span class="sb-skel-bar w-68"></span>
+						<span class="sb-skel-bar w-48"></span>
+					</div>
+					<div class="tl-skel-msg user"><span class="sb-skel-bar w-48"></span></div>
 				</div>
-			</div>
+			} else {
+				<div class="tl-empty">
+					<span class="tl-empty-mark">@shared.Icon("i-spark", "ic ic-md")</span>
+					if vm.ActiveSession != nil {
+						<h1>{ vm.ActiveSession.Title }</h1>
+						<p>{ "No messages loaded yet. Ask anything below, or type " }<code>/</code>{ " for commands and " }<code>{ "@" }</code>{ " for files or agents." }</p>
+					} else {
+						<h1>New Conversation</h1>
+						<p>{ "Ask anything below to start a new conversation, or type " }<code>/</code>{ " for commands and " }<code>{ "@" }</code>{ " for files or agents." }</p>
+					}
+					<div class="starter-row">
+						<button class="starter-chip" type="button" data-starter="Explain the structure of this repository">
+							@shared.Icon("i-file", "ic ic-xs")
+							<span>Explain repository</span>
+						</button>
+						<button class="starter-chip" type="button" data-starter="Review git diff and highlight risky changes">
+							@shared.Icon("i-git", "ic ic-xs")
+							<span>Review git diff</span>
+						</button>
+						<button class="starter-chip" type="button" data-starter="Run tests and diagnose any failures">
+							@shared.Icon("i-terminal", "ic ic-xs")
+							<span>Run tests</span>
+						</button>
+					</div>
+				</div>
+			}
 		} else {
 			for idx, item := range vm.Timeline {
 				switch item.Kind {

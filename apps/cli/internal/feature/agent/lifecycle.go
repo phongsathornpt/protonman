@@ -143,7 +143,12 @@ func (c *Coordinator) Spawn(ctx context.Context, req Request) (Handle, error) {
 	}
 
 	queuedAt := time.Now()
+	// The child outlives the caller. Copy only its authorized tools and
+	// workspace onto the coordinator-owned context, never the caller deadline.
 	runCtx, runCancel := context.WithCancel(c.rootCtx)
+	if scope, ok := ctx.Value(childWorkspaceKey{}).(childWorkspace); ok {
+		runCtx = WithChildWorkspace(runCtx, scope.ws, scope.registry)
+	}
 	queuedEvent := LifecycleEvent{
 		Kind: LifecycleAgentQueued, Version: 1, At: queuedAt, SessionID: req.SessionID, ParentID: req.ParentID,
 		AgentID: id, Profile: req.Profile, Agent: req.Agent, Description: req.Description, Depth: req.Depth, Task: req.Task, TaskID: req.TaskID, DependsOn: append([]string(nil), req.DependsOn...), Optional: req.Optional, Provider: providerName, Model: modelID, ResumedFrom: req.ResumedFrom,

@@ -327,11 +327,11 @@ func (c *controller) sessionHistoryLoadParams(sessionID, workspace string, addit
 	return params
 }
 
-func (c *controller) finishSessionHistoryLoad(client *acpclient.Client, sessionID string, loadErr error) {
+func (c *controller) finishSessionHistoryLoad(client agentTransport, sessionID string, loadErr error) {
 	c.finishSessionHistoryLoadRequest(client, sessionID, nil, loadErr, nil, nil, nil)
 }
 
-func (c *controller) finishSessionHistoryLoadRequest(client *acpclient.Client, sessionID string, request *sessionHistoryLoad, loadErr error, configOptions []acpConfigOption, modelsResult *acpModelsResult, modes *acpModeState) {
+func (c *controller) finishSessionHistoryLoadRequest(client agentTransport, sessionID string, request *sessionHistoryLoad, loadErr error, configOptions []acpConfigOption, modelsResult *acpModelsResult, modes *acpModeState) {
 	c.mu.Lock()
 	agentID := c.state.ActiveAgentID
 	storageKey := desktopSessionStorageKeyForID(c.state, sessionID, agentID)
@@ -418,7 +418,7 @@ func (c *controller) finishSessionHistoryLoadRequest(client *acpclient.Client, s
 	}
 }
 
-func (c *controller) resumeKnownSessions(client *acpclient.Client) {
+func (c *controller) resumeKnownSessions(client agentTransport) {
 	if !c.supportsSessionResume() {
 		return
 	}

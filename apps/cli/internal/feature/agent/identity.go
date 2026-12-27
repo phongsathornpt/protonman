@@ -3,6 +3,9 @@ package agent
 import (
 	"context"
 	"strings"
+
+	"github.com/phongsathornpt/protonman/apps/cli/internal/core/tool"
+	"github.com/phongsathornpt/protonman/apps/cli/internal/core/workspace"
 )
 
 // AgentRef is the stable identity of one subagent within its owning session.
@@ -58,4 +61,26 @@ func TurnRefFromContext(ctx context.Context) TurnRef {
 // SessionIDFromContext returns the owning session identifier, when present.
 func SessionIDFromContext(ctx context.Context) string {
 	return TurnRefFromContext(ctx).SessionID
+}
+
+type childWorkspaceKey struct{}
+
+type childWorkspace struct {
+	ws       *workspace.Workspace
+	registry tool.Registry
+}
+
+// WithChildWorkspace binds the authorized workspace and its tools as one unit.
+// Only the runtime assembling the session supplies these capabilities.
+func WithChildWorkspace(ctx context.Context, ws *workspace.Workspace, registry tool.Registry) context.Context {
+	return context.WithValue(ctx, childWorkspaceKey{}, childWorkspace{ws: ws, registry: registry})
+}
+
+func (c *Coordinator) executionWorkspace(ctx context.Context) childWorkspace {
+	if scope, ok := ctx.Value(childWorkspaceKey{}).(childWorkspace); ok {
+		return scope
+	}
+	c.agentsMu.RLock()
+	defer c.agentsMu.RUnlock()
+	return childWorkspace{ws: c.workspace, registry: c.parentRegistry}
 }

@@ -64,7 +64,7 @@ type pendingElicitation struct {
 	itemID    string
 }
 
-func (c *controller) handleQuestionRequestFrom(source *acpclient.Client, ctx context.Context, request acpclient.Request) (any, error) {
+func (c *controller) handleQuestionRequestFrom(source agentTransport, ctx context.Context, request acpclient.Request) (any, error) {
 	agentID := ProtonmanAgentID
 	if request.Method != requestQuestionMethod && request.Method != legacyRequestQuestionMethod {
 		return nil, fmt.Errorf("%w: %s", acpclient.ErrMethodNotHandled, request.Method)
@@ -95,7 +95,7 @@ func (c *controller) handleQuestionRequestFrom(source *acpclient.Client, ctx con
 	return c.promptQuestionsInternal(agentID, source, ctx, string(request.ID), params.SessionID, questions)
 }
 
-func (c *controller) handleElicitationRequestFrom(source *acpclient.Client, ctx context.Context, request acpclient.Request) (any, error) {
+func (c *controller) handleElicitationRequestFrom(source agentTransport, ctx context.Context, request acpclient.Request) (any, error) {
 	agentID := ProtonmanAgentID
 	if request.Method != methodElicitationCreate {
 		return nil, fmt.Errorf("%w: %s", acpclient.ErrMethodNotHandled, request.Method)
@@ -289,7 +289,7 @@ func (c *controller) handleElicitationRequestFrom(source *acpclient.Client, ctx 
 	}, nil
 }
 
-func (c *controller) promptQuestionsInternal(agentID string, source *acpclient.Client, ctx context.Context, requestID, sessionID string, questions []desktopstate.QuestionItemState) (desktopstate.QuestionResponse, error) {
+func (c *controller) promptQuestionsInternal(agentID string, source agentTransport, ctx context.Context, requestID, sessionID string, questions []desktopstate.QuestionItemState) (desktopstate.QuestionResponse, error) {
 	if strings.TrimSpace(requestID) == "" {
 		return desktopstate.QuestionResponse{}, errors.New("question request must include an ID")
 	}
@@ -478,7 +478,7 @@ func coerceElicitationValue(value string, prop elicitationProperty) any {
 	}
 }
 
-func (c *controller) handleElicitationCompleteNotificationFrom(source *acpclient.Client, params json.RawMessage) {
+func (c *controller) handleElicitationCompleteNotificationFrom(source agentTransport, params json.RawMessage) {
 	if source != nil && !c.currentClientIs(source) {
 		return
 	}

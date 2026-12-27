@@ -56,6 +56,37 @@ func (c *controller) loadProjectSettings() {
 	c.notify()
 }
 
+func (c *controller) matchingProjectSettingsKeyLocked(project desktopstate.ProjectState) string {
+	if len(c.projectSettingsValues) == 0 {
+		return ""
+	}
+	if _, ok := c.projectSettingsValues[project.ID]; ok {
+		return project.ID
+	}
+	if wsKey := strings.TrimSpace(project.WorkspaceKey); wsKey != "" {
+		if _, ok := c.projectSettingsValues[wsKey]; ok {
+			return wsKey
+		}
+	}
+	if _, remote := projectIsRemote(project); remote || project.ID == UnscopedProjectID {
+		return ""
+	}
+	for _, folder := range project.Folders {
+		p := strings.TrimSpace(folder.Path)
+		if p == "" {
+			continue
+		}
+		for _, candidate := range []string{sessionWorkspaceKey(p), sessionWorkspaceKey(canonicalWorkspacePath(p))} {
+			if candidate != "" {
+				if _, ok := c.projectSettingsValues[candidate]; ok {
+					return candidate
+				}
+			}
+		}
+	}
+	return ""
+}
+
 // applyProjectSettingsLocked overlays persisted project names and folder lists
 // onto projects derived from the ACP session list. The caller must hold c.mu.
 func (c *controller) applyProjectSettingsLocked() {
@@ -64,15 +95,18 @@ func (c *controller) applyProjectSettingsLocked() {
 	}
 	for index := range c.state.Projects {
 		project := &c.state.Projects[index]
-		saved, ok := c.projectSettingsValues[project.ID]
-		if !ok {
+		matchedKey := c.matchingProjectSettingsKeyLocked(*project)
+		if matchedKey == "" {
 			continue
 		}
+		saved := c.projectSettingsValues[matchedKey]
 		if name := strings.TrimSpace(saved.Name); name != "" {
 			project.Name = name
 		}
-		if project.WorkspaceKey == "" {
-			project.WorkspaceKey = firstNonEmpty(saved.WorkspaceKey, project.ID)
+		if isConcreteWorkspaceKey(matchedKey) && !isConcreteWorkspaceKey(project.WorkspaceKey) {
+			project.WorkspaceKey = matchedKey
+		} else if project.WorkspaceKey == "" {
+			project.WorkspaceKey = firstNonEmpty(saved.WorkspaceKey, matchedKey, project.ID)
 		}
 		if len(saved.Folders) == 0 {
 			continue
@@ -160,12 +194,37 @@ func (c *controller) SaveProjectSettings(settings userstores.ProjectWorkspaceSet
 	if projectID == "" {
 		projectID = strings.TrimSpace(c.state.ActiveProjectID)
 	}
+	if projectID == UnscopedProjectID {
+		c.mu.RUnlock()
+		err := errors.New("unscoped sessions do not have configurable project folders")
+		c.setProjectSettingsError(err)
+		return err
+	}
 	project, hasProject := projectByID(c.state, projectID)
+	if !hasProject {
+		for _, p := range c.state.Projects {
+			if strings.TrimSpace(p.WorkspaceKey) == projectID {
+				project = p
+				hasProject = true
+				break
+			}
+		}
+	}
+	saveKey := projectID
+	if hasProject {
+		if _, remote := projectIsRemote(project); !remote {
+			if matched := c.matchingProjectSettingsKeyLocked(project); matched != "" {
+				saveKey = matched
+			} else if isConcreteWorkspaceKey(project.WorkspaceKey) {
+				saveKey = strings.TrimSpace(project.WorkspaceKey)
+			}
+		}
+	}
 	existing := userstores.CloneProjectSettings(c.projectSettingsValues)
 	c.mu.RUnlock()
 
-	settings.WorkspaceKey = projectID
-	normalized, err := userstores.NormalizeProjectWorkspaceSettings(projectID, settings)
+	settings.WorkspaceKey = saveKey
+	normalized, err := userstores.NormalizeProjectWorkspaceSettings(saveKey, settings)
 	if err != nil {
 		return err
 	}
@@ -190,7 +249,7 @@ func (c *controller) SaveProjectSettings(settings userstores.ProjectWorkspaceSet
 		c.setProjectSettingsError(err)
 		return err
 	}
-	existing[projectID] = normalized
+	existing[saveKey] = normalized
 	ctx, cancel := context.WithTimeout(c.context(), projectSettingsTimeout)
 	defer cancel()
 	if err := service.Save(ctx, existing); err != nil {
@@ -234,8 +293,13 @@ func (c *controller) RemoveProject(workspaceKey string) error {
 		}
 	}
 	targetID := key
-	if hasProject && strings.TrimSpace(project.ID) != "" {
-		targetID = project.ID
+	var matchedKey, projectWSKey string
+	if hasProject {
+		if strings.TrimSpace(project.ID) != "" {
+			targetID = project.ID
+		}
+		projectWSKey = strings.TrimSpace(project.WorkspaceKey)
+		matchedKey = c.matchingProjectSettingsKeyLocked(project)
 	}
 	existing := userstores.CloneProjectSettings(c.projectSettingsValues)
 	c.mu.RUnlock()
@@ -263,6 +327,12 @@ func (c *controller) RemoveProject(workspaceKey string) error {
 	}
 	delete(existing, targetID)
 	delete(existing, key)
+	if matchedKey != "" {
+		delete(existing, matchedKey)
+	}
+	if projectWSKey != "" {
+		delete(existing, projectWSKey)
+	}
 	ctx, cancel := context.WithTimeout(c.context(), projectSettingsTimeout)
 	defer cancel()
 	if err := service.Save(ctx, existing); err != nil {

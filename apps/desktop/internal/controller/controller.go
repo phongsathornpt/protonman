@@ -5,7 +5,6 @@ package controller
 import (
 	"context"
 	"errors"
-	"github.com/phongsathornpt/protonman/apps/desktop/internal/acpclient"
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/preferences"
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/sshservice"
 	desktopstate "github.com/phongsathornpt/protonman/apps/desktop/internal/state"
@@ -69,6 +68,8 @@ type Snapshot struct {
 	AuthError                     string
 	Revision                      uint64
 	PinnedSessions                []string
+	ExpandedProjects              []string
+	ExpandedProjectsSet           bool
 	CustomTitles                  map[string]string
 	FilterMode                    string
 	Theme                         string
@@ -134,13 +135,13 @@ type controller struct {
 	mu           sync.RWMutex
 	state        desktopstate.State
 	profile      ACPAgentProfile
-	client       *acpclient.Client
+	client       agentTransport
 	features     acpAgentFeatures
 	connection   ConnectionPhase
 	// Multi-client registry: the local CLI agent plus one ACP client per
 	// active SSH remote connection, keyed by agent identity.
-	agentClients     map[string]*acpclient.Client
-	clientAgents     map[*acpclient.Client]string
+	agentClients     map[string]agentTransport
+	clientAgents     map[agentTransport]string
 	agentFeatures    map[string]acpAgentFeatures
 	agentConnections map[string]string
 	cliAgents        map[string]*cliAgentRuntime
@@ -165,10 +166,13 @@ type controller struct {
 	profileSettingsError          string
 	sshConnections                *sshservice.SSHConnections
 	rightBarStates                map[string]preferences.DesktopRightBarState
+	worktreeBaseDir               string
 	userTerminals                 *terminalservice.Terminals
 	terminalActive                map[string]string
 	terminalError                 string
 	pinnedSessions                []string
+	expandedProjects              []string
+	expandedProjectsSet           bool
 	customTitles                  map[string]string
 	agentDefaultModels            map[string]string
 	agentAvailableModels          map[string][]string
@@ -279,8 +283,8 @@ func New(parent context.Context, onChange func(), integrations userstores.MCPInt
 		preferences:             prefs,
 		permissionSettings:      defaultPermissionSettingsSnapshot(),
 		profileSettings:         defaultProfileSettingsSnapshot(),
-		agentClients:            make(map[string]*acpclient.Client),
-		clientAgents:            make(map[*acpclient.Client]string),
+		agentClients:            make(map[string]agentTransport),
+		clientAgents:            make(map[agentTransport]string),
 		agentFeatures:           make(map[string]acpAgentFeatures),
 		agentConnections:        make(map[string]string),
 		cliAgents:               make(map[string]*cliAgentRuntime),
@@ -411,6 +415,8 @@ func (c *controller) loadPreferences() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.pinnedSessions = slices.Clone(state.PinnedSessions)
+	c.expandedProjects = slices.Clone(state.ExpandedProjects)
+	c.expandedProjectsSet = state.ExpandedProjectsSet
 	c.customTitles = cloneCustomTitles(state.CustomTitles)
 	if len(state.AgentDefaultModels) > 0 {
 		c.agentDefaultModels = make(map[string]string, len(state.AgentDefaultModels))
@@ -527,7 +533,7 @@ func (c *controller) Close() {
 	}
 
 	c.mu.Lock()
-	clients := make([]*acpclient.Client, 0, 1+len(c.agentClients))
+	clients := make([]agentTransport, 0, 1+len(c.agentClients))
 	if c.client != nil {
 		clients = append(clients, c.client)
 	}
@@ -538,7 +544,7 @@ func (c *controller) Close() {
 	}
 	var closeSessions bool
 	var sessionIDs []string
-	var localClient *acpclient.Client
+	var localClient agentTransport
 	if c.features.SupportsSessionClose && c.client != nil && c.connection == ConnectionConnected {
 		closeSessions = true
 		localClient = c.client
@@ -678,6 +684,8 @@ func (c *controller) Snapshot() Snapshot {
 		AuthError:                     c.authError,
 		Revision:                      c.revision,
 		PinnedSessions:                slices.Clone(c.pinnedSessions),
+		ExpandedProjects:              slices.Clone(c.expandedProjects),
+		ExpandedProjectsSet:           c.expandedProjectsSet,
 		CustomTitles:                  cloneCustomTitles(c.customTitles),
 		FilterMode:                    c.filterMode,
 		Theme:                         c.theme,

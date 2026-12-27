@@ -825,7 +825,7 @@ func desktopHistoryRetentionSoakCycle(t *testing.T) uint64 {
 func TestFinishSessionHistoryDiscardsFailedAndStaleEvents(t *testing.T) {
 	for _, test := range []struct {
 		name       string
-		client     *acpclient.Client
+		client     agentTransport
 		loadErr    error
 		wantStatus string
 	}{

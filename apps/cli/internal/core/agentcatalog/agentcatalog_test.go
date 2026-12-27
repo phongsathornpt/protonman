@@ -48,7 +48,7 @@ func TestDefaultCatalogBuiltinsAndAliases(t *testing.T) {
 		t.Fatal("explore should allow read")
 	}
 	subagents := catalog.Subagents()
-	want := []string{"explore", "general"}
+	want := []string{"agility", "explore", "general", "intelligence", "strength"}
 	if len(subagents) != len(want) {
 		t.Fatalf("subagents = %+v, want %v", subagents, want)
 	}
@@ -57,8 +57,10 @@ func TestDefaultCatalogBuiltinsAndAliases(t *testing.T) {
 			t.Fatalf("subagents[%d] = %q, want %q", i, subagents[i].ID, id)
 		}
 	}
-	if legacy, ok := catalog.Get("agility"); !ok || !legacy.Hidden || legacy.SpawnableAsSubagent() == false {
-		t.Fatalf("legacy agility = %+v ok=%v", legacy, ok)
+	for alias, id := range map[string]string{"AGI": "agility", "INT": "intelligence", "STR": "strength"} {
+		if def, ok := catalog.Get(alias); !ok || def.ID != id {
+			t.Fatalf("%s resolved to %q, want %q", alias, def.ID, id)
+		}
 	}
 }
 

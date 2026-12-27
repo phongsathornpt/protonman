@@ -15,7 +15,6 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/phongsathornpt/protonman/apps/desktop/internal/acpclient"
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/preferences"
 )
 
@@ -120,14 +119,25 @@ func builtInCLIAgentCatalog() []ACPAgentProfile {
 			ID:          CodexAgentID,
 			DisplayName: "Codex",
 			Kind:        "cli",
-			Transport:   "adapter",
-			Command:     "codex-acp",
-			Args:        []string{},
-			InstallCmd:  "npm install -g @agentclientprotocol/codex-acp",
+			Transport:   "native",
+			Command:     "codex",
+			Args:        []string{"app-server", "--listen", "stdio://"},
+			InstallCmd:  "npm install -g @openai/codex",
 			Enabled:     false,
 			AutoStart:   false,
 		},
 	}
+}
+
+func usesNativeCodexAppServer(profile ACPAgentProfile) bool {
+	if normalizeAgentID(profile.ID) != CodexAgentID {
+		return false
+	}
+	base := strings.ToLower(filepath.Base(strings.TrimSpace(profile.Command)))
+	if base == "codex-acp" {
+		return false
+	}
+	return profile.Transport == "native" || (base == "codex" && slices.Contains(profile.Args, "app-server"))
 }
 
 func isProtonmanAgent(agentID string) bool {
@@ -291,6 +301,14 @@ func (c *controller) applyAgentConfigsLocked(configs []preferences.ACPAgentConfi
 			}
 			if name := strings.TrimSpace(cfg.DisplayName); name != "" && rt.profile.Custom {
 				rt.profile.DisplayName = name
+			}
+			if id == CodexAgentID {
+				base := strings.ToLower(filepath.Base(strings.TrimSpace(rt.profile.Command)))
+				if base == "codex-acp" {
+					rt.profile.Transport = "adapter"
+				} else if base == "codex" && slices.Contains(rt.profile.Args, "app-server") {
+					rt.profile.Transport = "native"
+				}
 			}
 			rt.resolvedPath, rt.installed = resolveCLIAgentExecutable(rt.profile.Command)
 			if !rt.installed {
@@ -517,7 +535,7 @@ func (c *controller) SetAgentEnabled(agentID string, enabled bool) error {
 	}
 	rt.profile.Enabled = enabled
 	var cancel context.CancelFunc
-	var staleClient *acpclient.Client
+	var staleClient agentTransport
 	if !enabled {
 		cancel = rt.cancel
 		rt.cancel = nil
@@ -679,7 +697,7 @@ func (c *controller) SaveAgentConfig(cfg preferences.ACPAgentConfig) error {
 	rt, exists := c.cliAgents[id]
 	restart := false
 	var prevCancel context.CancelFunc
-	var prevClient *acpclient.Client
+	var prevClient agentTransport
 	if !exists {
 		name := strings.TrimSpace(cfg.DisplayName)
 		if name == "" {
@@ -713,6 +731,14 @@ func (c *controller) SaveAgentConfig(cfg preferences.ACPAgentConfig) error {
 			rt.profile.AutoStart = cfg.AutoStart
 			if rt.profile.Custom && strings.TrimSpace(cfg.DisplayName) != "" {
 				rt.profile.DisplayName = strings.TrimSpace(cfg.DisplayName)
+			}
+			if id == CodexAgentID {
+				base := strings.ToLower(filepath.Base(strings.TrimSpace(rt.profile.Command)))
+				if base == "codex-acp" {
+					rt.profile.Transport = "adapter"
+				} else if base == "codex" && slices.Contains(rt.profile.Args, "app-server") {
+					rt.profile.Transport = "native"
+				}
 			}
 			rt.resolvedPath, rt.installed = resolveCLIAgentExecutable(rt.profile.Command)
 			changedTransport := oldCmd != rt.profile.Command || !slices.Equal(oldArgs, rt.profile.Args) || !slices.Equal(oldEnv, rt.profile.Env)

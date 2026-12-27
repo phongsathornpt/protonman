@@ -138,6 +138,44 @@ templ ProjectSettingsPane(vm model.ViewModel) {
 				</div>
 			</div>
 		</form>
+		if len(vm.ModalProjectRuntimes) > 0 {
+			<div class="toolbar-row-ref section-gap">
+				<div class="settings-section-head section-head-flush">
+					<div class="section-label-ref">Runtimes</div>
+					<span class="chip-ref subtle tabular-num">{ fmt.Sprintf("%d", len(vm.ModalProjectRuntimes)) }</span>
+				</div>
+			</div>
+			<div class="ref-card proj-runtimes-card">
+				for _, rt := range vm.ModalProjectRuntimes {
+					<div class="kv-row proj-runtime-row" data-project-runtime={ rt.ID }>
+						<div class="kv-leading-group">
+							@shared.AgentMark(rt.ID, rt.DisplayName, "")
+							<div class="kv-copy-main">
+								<strong>{ rt.DisplayName }</strong>
+								<small class="item-sub">
+									if rt.SessionCount > 0 {
+										{ model.Plural(rt.SessionCount, "session", "sessions") }
+									} else {
+										No sessions yet
+									}
+								</small>
+							</div>
+						</div>
+						<div class="proj-runtime-meta">
+							if rt.IsProtonman {
+								<span class="chip-ref subtle">Full folder access</span>
+							} else if rt.SupportsAdditionalDirectories {
+								<span class="chip-ref subtle">Extra dirs</span>
+							} else {
+								<span class="chip-ref subtle">Primary folder only</span>
+							}
+							@shared.AgentStatusChip(rt.State, rt.StateLabel)
+						</div>
+					</div>
+				}
+			</div>
+			<p class="proj-runtime-note">Additional folders and read_only / read_write access apply in full to Protonman. Other ACP agents may use only the primary folder.</p>
+		}
 	</div>
 	<footer class="bottom-dock-ref">
 		<div class="perm-actions">

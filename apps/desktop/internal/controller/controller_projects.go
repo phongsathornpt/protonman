@@ -6,12 +6,19 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	desktopstate "github.com/phongsathornpt/protonman/apps/desktop/internal/state"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
+
+	desktopstate "github.com/phongsathornpt/protonman/apps/desktop/internal/state"
+)
+
+const (
+	// UnscopedProjectID groups local sessions that carry no workspace directory.
+	UnscopedProjectID   = "project:unscoped"
+	UnscopedProjectName = "General / Unscoped"
 )
 
 func projectSessions(current desktopstate.State, agentID string, remoteSessions []acpSession, defaultWorkspace string) desktopstate.State {
@@ -21,7 +28,7 @@ func projectSessions(current desktopstate.State, agentID string, remoteSessions 
 			previous[session.ID] = session
 		}
 	}
-	sessions := make([]desktopstate.SessionState, 0, len(remoteSessions)+len(current.Sessions))
+	sessions := make([]desktopstate.SessionState, 0, max(len(remoteSessions), len(current.Sessions)))
 	for _, session := range current.Sessions {
 		if session.AgentID != agentID && !(session.AgentID == "" && agentID == ProtonmanAgentID) {
 			sessions = append(sessions, session)
@@ -50,20 +57,21 @@ func projectSessions(current desktopstate.State, agentID string, remoteSessions 
 		if session.Workspace == "" {
 			session.Workspace = previousWorkspace
 		}
-		if session.Workspace == "" {
-			if proj, ok := projectByID(current, remote.WorkspaceKey); ok && len(proj.Folders) > 0 {
+		if session.Workspace == "" && remote.WorkspaceKey != "" {
+			if proj, ok := findLocalProjectForWorkspaceKey(current.Projects, remote.WorkspaceKey); ok && len(proj.Folders) > 0 {
 				session.Workspace = proj.Folders[0].Path
 			}
 		}
 		if session.Workspace == "" && defaultWorkspace != "" {
 			wsKey := sessionWorkspaceKey(defaultWorkspace)
+			canonWSKey := sessionWorkspaceKey(canonicalWorkspacePath(defaultWorkspace))
 			remoteKey := strings.TrimSpace(remote.WorkspaceKey)
 			if remoteKey == "" {
 				if parts := strings.Split(remote.ID, "-"); len(parts) >= 2 && len(parts[1]) == 16 && isHexString(parts[1]) {
 					remoteKey = parts[1]
 				}
 			}
-			if remoteKey == "" || remoteKey == wsKey || remoteKey == "workspace:"+defaultWorkspace {
+			if (remoteKey == "" && isProtonmanAgent(agentID)) || remoteKey == wsKey || remoteKey == canonWSKey || remoteKey == "workspace:"+defaultWorkspace {
 				session.Workspace = defaultWorkspace
 			}
 		}
@@ -75,7 +83,7 @@ func projectSessions(current desktopstate.State, agentID string, remoteSessions 
 		if session.WorkspaceKey == "" {
 			session.WorkspaceKey = previousWorkspaceKey
 		}
-		if session.WorkspaceKey == "" {
+		if session.WorkspaceKey == "" && session.Workspace != "" {
 			session.WorkspaceKey = workspaceKey(session.Workspace, remote.ID)
 		}
 		previousWorkspaceName := session.WorkspaceName
@@ -83,13 +91,15 @@ func projectSessions(current desktopstate.State, agentID string, remoteSessions 
 		if session.WorkspaceName == "" {
 			session.WorkspaceName = previousWorkspaceName
 		}
-		if session.WorkspaceName == "" {
-			session.WorkspaceName = workspaceName(session.Workspace, remote.ID)
-		}
 		if isSSHAgent(agentID) {
 			session.ProjectID = projectIDForAgent(agentID, session.Workspace, remote.ID)
 		} else {
-			session.ProjectID = session.WorkspaceKey
+			session.ProjectID = localProjectID(session.Workspace, session.WorkspaceKey)
+		}
+		if session.ProjectID == UnscopedProjectID {
+			session.WorkspaceName = UnscopedProjectName
+		} else if session.WorkspaceName == "" {
+			session.WorkspaceName = workspaceName(session.Workspace, remote.ID)
 		}
 		if session.Status == "" {
 			session.Status = desktopstate.TaskIdle
@@ -122,42 +132,97 @@ func deriveProjects(sessions []desktopstate.SessionState) []desktopstate.Project
 func deriveProjectsPreserving(previous []desktopstate.ProjectState, sessions []desktopstate.SessionState) []desktopstate.ProjectState {
 	projects := make([]desktopstate.ProjectState, 0)
 	projectIndex := make(map[string]int)
+	sessionLocalIDs := make(map[string]bool)
+	for _, session := range sessions {
+		if !isSSHAgent(session.AgentID) && strings.HasPrefix(session.ProjectID, "workspace:") {
+			sessionLocalIDs[session.ProjectID] = true
+		}
+	}
+	mergeProject := func(dst *desktopstate.ProjectState, src desktopstate.ProjectState) {
+		if dst.Name == "" {
+			dst.Name = src.Name
+		}
+		if isConcreteWorkspaceKey(src.WorkspaceKey) && !isConcreteWorkspaceKey(dst.WorkspaceKey) {
+			dst.WorkspaceKey = src.WorkspaceKey
+		} else if dst.WorkspaceKey == "" {
+			dst.WorkspaceKey = src.WorkspaceKey
+		}
+		for _, folder := range src.Folders {
+			addUniqueProjectFolder(dst, folder)
+		}
+		for _, agentID := range src.AgentIDs {
+			if agentID != "" && !slices.Contains(dst.AgentIDs, agentID) {
+				dst.AgentIDs = append(dst.AgentIDs, agentID)
+			}
+		}
+		if dst.DefaultAgentID == "" {
+			dst.DefaultAgentID = src.DefaultAgentID
+		}
+	}
 	for _, project := range previous {
-		projectIndex[project.ID] = len(projects)
+		targetID := project.ID
+		if _, remote := projectIsRemote(project); !remote && project.ID != UnscopedProjectID {
+			if primaryPath := primaryProjectFolderPath(project); primaryPath != "" {
+				canonID := "workspace:" + canonicalWorkspacePath(primaryPath)
+				if project.ID != canonID && (isLegacyHexWorkspaceKey(project.ID) || strings.HasPrefix(project.ID, "session:") || sessionLocalIDs[canonID]) {
+					targetID = canonID
+					if isConcreteWorkspaceKey(project.ID) && !isConcreteWorkspaceKey(project.WorkspaceKey) {
+						project.WorkspaceKey = project.ID
+					}
+					project.ID = targetID
+				}
+			}
+		}
+		if existingIdx, ok := projectIndex[targetID]; ok {
+			mergeProject(&projects[existingIdx], project)
+			continue
+		}
+		projectIndex[targetID] = len(projects)
 		projects = append(projects, project)
 	}
 	for _, session := range sessions {
 		index, ok := projectIndex[session.ProjectID]
 		if !ok {
+			name := session.WorkspaceName
+			wsKey := firstNonEmpty(session.WorkspaceKey, session.ProjectID)
+			if session.ProjectID == UnscopedProjectID {
+				name = UnscopedProjectName
+				wsKey = UnscopedProjectID
+			}
 			projects = append(projects, desktopstate.ProjectState{
 				ID:             session.ProjectID,
-				Name:           session.WorkspaceName,
-				WorkspaceKey:   firstNonEmpty(session.WorkspaceKey, session.ProjectID),
+				Name:           name,
+				WorkspaceKey:   wsKey,
 				DefaultAgentID: session.AgentID,
 			})
 			index = len(projects) - 1
 			projectIndex[session.ProjectID] = index
 		}
 		project := &projects[index]
-		if project.Name == "" {
-			project.Name = session.WorkspaceName
-		}
-		if project.WorkspaceKey == "" {
-			project.WorkspaceKey = firstNonEmpty(session.WorkspaceKey, session.ProjectID)
-		}
-		if session.Workspace != "" && !slices.ContainsFunc(project.Folders, func(folder desktopstate.ProjectFolder) bool {
-			return folder.Path == session.Workspace
-		}) {
-			primary := len(project.Folders) == 0
-			label := "Folder"
-			if primary {
-				label = "Workspace"
+		if project.ID == UnscopedProjectID {
+			project.Name = UnscopedProjectName
+			project.WorkspaceKey = UnscopedProjectID
+		} else {
+			if project.Name == "" {
+				project.Name = session.WorkspaceName
 			}
-			project.Folders = append(project.Folders, desktopstate.ProjectFolder{
-				Path:    session.Workspace,
-				Primary: primary,
-				Label:   label,
-			})
+			if isConcreteWorkspaceKey(session.WorkspaceKey) && !isConcreteWorkspaceKey(project.WorkspaceKey) {
+				project.WorkspaceKey = session.WorkspaceKey
+			} else if project.WorkspaceKey == "" {
+				project.WorkspaceKey = firstNonEmpty(session.WorkspaceKey, session.ProjectID)
+			}
+			if session.Workspace != "" {
+				primary := len(project.Folders) == 0
+				label := "Folder"
+				if primary {
+					label = "Workspace"
+				}
+				addUniqueProjectFolder(project, desktopstate.ProjectFolder{
+					Path:    session.Workspace,
+					Primary: primary,
+					Label:   label,
+				})
+			}
 		}
 		if session.AgentID != "" && !slices.Contains(project.AgentIDs, session.AgentID) {
 			project.AgentIDs = append(project.AgentIDs, session.AgentID)
@@ -177,6 +242,14 @@ func deriveProjectsPreserving(previous []desktopstate.ProjectState, sessions []d
 		slices.Sort(projects[index].AgentIDs)
 	}
 	slices.SortFunc(projects, func(left, right desktopstate.ProjectState) int {
+		leftUnscoped := left.ID == UnscopedProjectID
+		rightUnscoped := right.ID == UnscopedProjectID
+		if leftUnscoped != rightUnscoped {
+			if leftUnscoped {
+				return 1
+			}
+			return -1
+		}
 		if compared := strings.Compare(left.Name, right.Name); compared != 0 {
 			return compared
 		}
@@ -193,14 +266,24 @@ func addLocalSession(state desktopstate.State, sessionID, workspace, agentID str
 		}
 	}
 	workspace = strings.TrimSpace(workspace)
+	projectID := localProjectID(workspace, "")
+	if isSSHAgent(agentID) {
+		projectID = projectIDForAgent(agentID, workspace, sessionID)
+	}
+	wsName := workspaceName(workspace, sessionID)
+	wsKey := workspaceKey(workspace, sessionID)
+	if projectID == UnscopedProjectID {
+		wsName = UnscopedProjectName
+		wsKey = UnscopedProjectID
+	}
 	next.Sessions = append(next.Sessions, desktopstate.SessionState{
 		ID:             sessionID,
 		AgentID:        agentID,
-		ProjectID:      projectIDForAgent(agentID, workspace, sessionID),
+		ProjectID:      projectID,
 		Title:          "Session " + shortID(sessionID),
 		Workspace:      workspace,
-		WorkspaceKey:   workspaceKey(workspace, sessionID),
-		WorkspaceName:  workspaceName(workspace, sessionID),
+		WorkspaceKey:   wsKey,
+		WorkspaceName:  wsName,
 		LastActivityAt: time.Now().UTC(),
 		Status:         desktopstate.TaskIdle,
 	})
@@ -326,6 +409,98 @@ func canonicalWorkspacePath(path string) string {
 		return filepath.Clean(resolved)
 	}
 	return filepath.Clean(path)
+}
+
+func localProjectID(workspace, sessionWSKey string) string {
+	if ws := strings.TrimSpace(workspace); ws != "" {
+		return "workspace:" + canonicalWorkspacePath(ws)
+	}
+	if key := strings.TrimSpace(sessionWSKey); key != "" && !strings.HasPrefix(key, "session:") {
+		return key
+	}
+	return UnscopedProjectID
+}
+
+func isLegacyHexWorkspaceKey(key string) bool {
+	return len(key) == 16 && isHexString(key)
+}
+
+func isConcreteWorkspaceKey(key string) bool {
+	key = strings.TrimSpace(key)
+	return key != "" && !strings.HasPrefix(key, "workspace:") && !strings.HasPrefix(key, "session:") && key != UnscopedProjectID
+}
+
+func primaryProjectFolderPath(project desktopstate.ProjectState) string {
+	for _, folder := range project.Folders {
+		if folder.Primary && strings.TrimSpace(folder.Path) != "" {
+			return strings.TrimSpace(folder.Path)
+		}
+	}
+	for _, folder := range project.Folders {
+		if strings.TrimSpace(folder.Path) != "" {
+			return strings.TrimSpace(folder.Path)
+		}
+	}
+	return ""
+}
+
+func addUniqueProjectFolder(project *desktopstate.ProjectState, folder desktopstate.ProjectFolder) {
+	clean := strings.TrimSpace(folder.Path)
+	if clean == "" {
+		return
+	}
+	canon := canonicalWorkspacePath(clean)
+	if slices.ContainsFunc(project.Folders, func(existing desktopstate.ProjectFolder) bool {
+		return existing.Path == clean || canonicalWorkspacePath(existing.Path) == canon
+	}) {
+		return
+	}
+	if len(project.Folders) == 0 {
+		folder.Primary = true
+		if folder.Label == "" {
+			folder.Label = "Workspace"
+		}
+	} else {
+		folder.Primary = false
+		if folder.Label == "" {
+			folder.Label = "Folder"
+		}
+	}
+	folder.Path = clean
+	project.Folders = append(project.Folders, folder)
+}
+
+func findLocalProjectForWorkspaceKey(projects []desktopstate.ProjectState, key string) (desktopstate.ProjectState, bool) {
+	key = strings.TrimSpace(key)
+	if key == "" {
+		return desktopstate.ProjectState{}, false
+	}
+	for _, project := range projects {
+		if _, remote := projectIsRemote(project); remote {
+			continue
+		}
+		if project.ID == key || strings.TrimSpace(project.WorkspaceKey) == key {
+			return project, true
+		}
+	}
+	if !isLegacyHexWorkspaceKey(key) {
+		return desktopstate.ProjectState{}, false
+	}
+	for _, project := range projects {
+		if _, remote := projectIsRemote(project); remote {
+			continue
+		}
+		for _, folder := range project.Folders {
+			p := strings.TrimSpace(folder.Path)
+			if p == "" {
+				continue
+			}
+			if sessionWorkspaceKey(p) == key || sessionWorkspaceKey(canonicalWorkspacePath(p)) == key {
+				return project, true
+			}
+		}
+	}
+	return desktopstate.ProjectState{}, false
 }
 
 func workspaceKey(workspace, sessionID string) string {

@@ -8,6 +8,7 @@ import (
 
 	"github.com/phongsathornpt/protonman/apps/cli/internal/core/agentcatalog"
 	"github.com/phongsathornpt/protonman/apps/cli/internal/core/tool"
+	"github.com/phongsathornpt/protonman/apps/cli/internal/core/workspace"
 	"github.com/phongsathornpt/protonman/apps/cli/internal/feature/agent"
 )
 
@@ -19,6 +20,8 @@ type openCodeSubagentHandler struct {
 	coordinator *agent.Coordinator
 	catalog     *agentcatalog.Catalog
 	parentID    string
+	workspace   *workspace.Workspace
+	registry    tool.Registry
 }
 
 // NewSubagent creates the OpenCode-style subagent tool with built-in agents.
@@ -41,6 +44,11 @@ func NewSubagentWithCatalog(coordinator *agent.Coordinator, catalog *agentcatalo
 		parentID = parentIDs[0]
 	}
 	return openCodeSubagentHandler{coordinator: coordinator, catalog: catalog, parentID: parentID}
+}
+
+// NewSessionSubagent keeps delegated calls on the invoking session's tools.
+func NewSessionSubagent(coordinator *agent.Coordinator, catalog *agentcatalog.Catalog, ws *workspace.Workspace, registry tool.Registry) tool.Handler {
+	return openCodeSubagentHandler{coordinator: coordinator, catalog: catalog, workspace: ws, registry: registry}
 }
 
 func (h openCodeSubagentHandler) Definition() tool.Definition {
@@ -66,6 +74,12 @@ func (h openCodeSubagentHandler) description() string {
 			for _, def := range subs {
 				b.WriteString("\n")
 				b.WriteString(def.Explain())
+				for _, alias := range def.Aliases {
+					// An explicit project agent ID takes precedence over an alias.
+					if target, ok := h.catalog.Get(alias); ok && target.ID == def.ID {
+						b.WriteString(" (alias: " + alias + ")")
+					}
+				}
 			}
 		}
 	}
@@ -165,6 +179,9 @@ func (h openCodeSubagentHandler) Execute(ctx context.Context, call tool.Call) (t
 		if _, err := agentcatalog.ParseModelRef(input.Model); err != nil {
 			return tool.Result{}, tool.NewToolError(tool.ErrorCodeInvalidArguments, err.Error())
 		}
+	}
+	if h.workspace != nil {
+		ctx = agent.WithChildWorkspace(ctx, h.workspace, h.registry)
 	}
 	turnRef := agent.TurnRefFromContext(ctx)
 	if turnRef.SessionID == "" {

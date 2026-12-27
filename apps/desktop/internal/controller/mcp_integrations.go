@@ -9,7 +9,6 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/phongsathornpt/protonman/apps/desktop/internal/acpclient"
 	desktopstate "github.com/phongsathornpt/protonman/apps/desktop/internal/state"
 	"github.com/phongsathornpt/protonman/packages/shared/userstores"
 )
@@ -148,7 +147,7 @@ func (c *controller) ReconnectMCP() {
 		c.setMCPStatus("MCP integrations saved · waiting for ACP")
 		return
 	}
-	clients := []*acpclient.Client{client}
+	clients := []agentTransport{client}
 	c.mcpReconnect = true
 	c.status = "Reconnecting ACP with MCP integrations…"
 	c.revision++

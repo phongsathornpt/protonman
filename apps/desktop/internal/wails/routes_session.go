@@ -34,12 +34,17 @@ func registerSessionRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSta
 			return
 		}
 		sessID := strings.TrimSpace(r.FormValue("sessionId"))
+		scope := strings.TrimSpace(r.FormValue("scope"))
+		if scope != "pinned" {
+			scope = ""
+		}
 		ui.mu.Lock()
-		if ui.sessionMenuID == sessID {
+		if ui.sessionMenuID == sessID && ui.sessionMenuScope == scope {
 			ui.closePopoversLocked()
 		} else {
 			ui.closePopoversLocked()
 			ui.sessionMenuID = sessID
+			ui.sessionMenuScope = scope
 		}
 		ui.mu.Unlock()
 		renderComponent(w, r, http.StatusOK, views.PartialResponse(ui.buildViewModelNoTimeline(ctrl), false))
@@ -50,9 +55,14 @@ func registerSessionRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSta
 			return
 		}
 		sessID := strings.TrimSpace(r.FormValue("sessionId"))
+		scope := strings.TrimSpace(r.FormValue("scope"))
+		if scope != "pinned" {
+			scope = ""
+		}
 		ui.mu.Lock()
 		ui.closePopoversLocked()
 		ui.renamingSessionID = sessID
+		ui.renamingSessionScope = scope
 		ui.mu.Unlock()
 		renderComponent(w, r, http.StatusOK, views.PartialResponse(ui.buildViewModelNoTimeline(ctrl), false))
 	})
@@ -60,6 +70,7 @@ func registerSessionRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSta
 	mux.HandleFunc("POST /actions/session/rename-cancel", func(w http.ResponseWriter, r *http.Request) {
 		ui.mu.Lock()
 		ui.renamingSessionID = ""
+		ui.renamingSessionScope = ""
 		ui.mu.Unlock()
 		renderComponent(w, r, http.StatusOK, views.PartialResponse(ui.buildViewModelNoTimeline(ctrl), false))
 	})
@@ -80,6 +91,7 @@ func registerSessionRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSta
 		}
 		ui.mu.Lock()
 		ui.renamingSessionID = ""
+		ui.renamingSessionScope = ""
 		ui.closePopoversLocked()
 		ui.mu.Unlock()
 		renderComponent(w, r, http.StatusOK, views.PartialResponse(ui.buildViewModelNoTimeline(ctrl), false))
@@ -137,6 +149,9 @@ func registerSessionRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSta
 		if agentID == "" {
 			agentID = controller.ProtonmanAgentID
 		}
+		snap := ctrl.Snapshot()
+		var persistIDs []string
+		shouldPersist := false
 		ui.mu.Lock()
 		if strings.HasPrefix(agentID, "ssh:") {
 			ui.hostID = agentID
@@ -146,8 +161,16 @@ func registerSessionRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSta
 			ui.hostID = controller.ProtonmanAgentID
 		}
 		if projID != "" {
+			ui.ensureExpandedInitLocked(snap)
+			if !ui.expandedProjIDs[projID] {
+				ui.expandedProjIDs[projID] = true
+				shouldPersist = true
+			}
 			ui.expandedProjID = projID
 			ui.projectCollapsed = false
+			if shouldPersist {
+				persistIDs = ui.expandedIDsListLocked()
+			}
 		}
 		ui.view = "session"
 		ui.closePopoversLocked()
@@ -156,16 +179,51 @@ func registerSessionRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSta
 		ui.setDraftErrorLocked(draftKeyFor(agentID, sessID), "")
 		ui.timelineLimit = defaultTimelinePageSize
 		ui.mu.Unlock()
+		if shouldPersist {
+			ctrl.SetExpandedProjects(persistIDs)
+		}
 		ctrl.SelectSessionForAgent(agentID, sessID)
 		renderComponent(w, r, http.StatusOK, views.PartialResponse(ui.buildViewModel(ctrl), true))
 	})
 
 	mux.HandleFunc("POST /actions/session/new", func(w http.ResponseWriter, r *http.Request) {
+		if !parseFormOrBadRequest(w, r) {
+			return
+		}
+		reqProjectID := strings.TrimSpace(r.FormValue("projectId"))
+		reqAgentID := strings.ToLower(strings.TrimSpace(r.FormValue("agentId")))
 		snap := ctrl.Snapshot()
-		selID := strings.ToLower(strings.TrimSpace(snap.SelectedAgentID))
-		if selID != "" && selID != controller.ProtonmanAgentID {
+		isRemoteProject := false
+		if reqProjectID != "" {
+			for _, p := range snap.State.Projects {
+				if p.ID != reqProjectID {
+					continue
+				}
+				if strings.HasPrefix(strings.TrimSpace(p.DefaultAgentID), "ssh:") {
+					isRemoteProject = true
+				}
+				for _, aid := range p.AgentIDs {
+					if strings.HasPrefix(strings.TrimSpace(aid), "ssh:") {
+						isRemoteProject = true
+					}
+				}
+				break
+			}
+		}
+		targetAgentID := reqAgentID
+		if targetAgentID == "" && !isRemoteProject {
+			ui.mu.Lock()
+			filterAgent := strings.ToLower(strings.TrimSpace(ui.agentFilter))
+			ui.mu.Unlock()
+			if filterAgent != "" {
+				targetAgentID = filterAgent
+			} else {
+				targetAgentID = strings.ToLower(strings.TrimSpace(snap.SelectedAgentID))
+			}
+		}
+		if !isRemoteProject && targetAgentID != "" && targetAgentID != controller.ProtonmanAgentID {
 			for _, a := range snap.CLIAgents {
-				if a.ID == selID && a.State != "connected" && a.State != "auth_required" {
+				if a.ID == targetAgentID && a.State != "connected" && a.State != "auth_required" {
 					ui.mu.Lock()
 					ui.closePopoversLocked()
 					ui.setDraftErrorLocked(ui.activeDraftKeyLocked(snap), a.DisplayName+" is not connected yet ("+model.AgentStateLabel(a.State)+").")
@@ -175,13 +233,34 @@ func registerSessionRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSta
 				}
 			}
 		}
+		var persistIDs []string
+		shouldPersist := false
 		ui.mu.Lock()
 		ui.view = "session"
+		if reqProjectID != "" {
+			ui.ensureExpandedInitLocked(snap)
+			if !ui.expandedProjIDs[reqProjectID] {
+				ui.expandedProjIDs[reqProjectID] = true
+				shouldPersist = true
+			}
+			ui.expandedProjID = reqProjectID
+			ui.projectCollapsed = false
+			if shouldPersist {
+				persistIDs = ui.expandedIDsListLocked()
+			}
+		}
 		ui.closePopoversLocked()
 		ui.setDraftErrorLocked(newDraftKey, "")
 		ui.timelineLimit = defaultTimelinePageSize
 		ui.mu.Unlock()
-		ctrl.NewSession()
+		if shouldPersist {
+			ctrl.SetExpandedProjects(persistIDs)
+		}
+		if strings.EqualFold(strings.TrimSpace(r.FormValue("worktree")), "true") {
+			ctrl.NewSessionInWorktree(reqProjectID, targetAgentID)
+		} else {
+			ctrl.NewSessionInProject(reqProjectID, targetAgentID)
+		}
 		renderComponent(w, r, http.StatusOK, views.PartialResponse(ui.buildViewModel(ctrl), true))
 	})
 

@@ -95,7 +95,7 @@ func TestDesktopClientFileSystemReverseHandlers(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name   string
-		source *acpclient.Client
+		source agentTransport
 		sessID string
 		target string
 	}{

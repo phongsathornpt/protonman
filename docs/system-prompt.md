@@ -117,7 +117,7 @@ Prefer specialized children when the work can be bounded cleanly and isolation m
 - **general** for multi-step implementation and research work;
 - **explore** for read-only repository search across many files, directories, or naming conventions;
 - custom configured definitions whose mode allows subagent execution and whose description matches the task;
-- hidden legacy profiles (`strength`, `agility`, `intelligence`) remain valid compatibility routes.
+- `strength` (`str`) for implementation and refactoring, `agility` (`agi`) for focused read-only tracing, and `intelligence` (`int`) for deep debugging and architecture.
 
 Independent bounded work may run concurrently. A bounded investigation should have one active owner: once investigation is delegated, Universal should continue only independent parent work rather than repeating the same exploration. Re-investigation is justified only when returned evidence is stale, conflicting, insufficient, or integration/verification requires fresh evidence.
 
@@ -161,7 +161,7 @@ Cache- and routing-sensitive behavior is covered primarily in `internal/engine/p
 - the canonical prompt has no model-guidance section and contains no model-family-specific behavioral guidance;
 - model-profile resolution cannot act as a natural-language prompt-policy channel;
 - root/subagent identities and capability-conditioned contracts remain behaviorally correct;
-- delegation routing distinguishes local work, `explore` read-only search, `general` multi-step work, and hidden legacy compatibility profiles (`strength`, `agility`, `intelligence`);
+- delegation routing distinguishes local work, `explore` read-only search, `general` multi-step work, and specialist profiles (`strength`, `agility`, `intelligence`);
 - delegation preserves background-first result delivery, wait/cancel suppression, and depth-limit semantics;
 - the turn engine publishes the managed prompt as the model-facing system message;
 - forced-synthesis rounds preserve the prior system prompt prefix while clearing published tools;
