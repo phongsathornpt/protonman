@@ -365,7 +365,72 @@
     enqueueTermInput(e.target.getAttribute("data-term-id"), text);
   });
 
+  var searchResultIndex = 0;
+  var lastSearchKey = "";
+
+  function getSearchResultOptions() {
+    var box = document.getElementById("sb-search-results");
+    if (!box) return [];
+    return Array.prototype.slice.call(box.querySelectorAll("[data-search-result='true']"));
+  }
+
+  function setSearchResultIndex(idx) {
+    var opts = getSearchResultOptions();
+    var inp = document.getElementById("sbSearchInput");
+    if (opts.length === 0) {
+      searchResultIndex = 0;
+      if (inp) inp.removeAttribute("aria-activedescendant");
+      return;
+    }
+    searchResultIndex = ((idx % opts.length) + opts.length) % opts.length;
+    opts.forEach(function (opt, i) {
+      var active = i === searchResultIndex;
+      opt.classList.toggle("selected", active);
+      opt.setAttribute("aria-selected", active ? "true" : "false");
+    });
+    var activeOpt = opts[searchResultIndex];
+    if (inp && activeOpt && activeOpt.id) {
+      inp.setAttribute("aria-activedescendant", activeOpt.id);
+    }
+    if (activeOpt && typeof activeOpt.scrollIntoView === "function") {
+      activeOpt.scrollIntoView({ block: "nearest" });
+    }
+  }
+
   document.addEventListener("keydown", function (e) {
+    // Sidebar search keyboard navigation (IME-safe).
+    if (e.target && e.target.id === "sbSearchInput") {
+      if (e.isComposing || e.keyCode === 229) return;
+      var srOpts = getSearchResultOptions();
+      if (srOpts.length > 0) {
+        if (e.key === "ArrowDown") {
+          e.preventDefault();
+          setSearchResultIndex(searchResultIndex + 1);
+          return;
+        }
+        if (e.key === "ArrowUp") {
+          e.preventDefault();
+          setSearchResultIndex(searchResultIndex - 1);
+          return;
+        }
+        if (e.key === "Home") {
+          e.preventDefault();
+          setSearchResultIndex(0);
+          return;
+        }
+        if (e.key === "End") {
+          e.preventDefault();
+          setSearchResultIndex(srOpts.length - 1);
+          return;
+        }
+        if (e.key === "Enter" && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey) {
+          e.preventDefault();
+          var targetOpt = srOpts[searchResultIndex] || srOpts[0];
+          if (targetOpt) targetOpt.click();
+          return;
+        }
+      }
+    }
     // Direct keystroke forwarding when terminal screen has focus.
     if (e.target && e.target.classList && e.target.classList.contains("term-screen-full")) {
       if (e.target.getAttribute("data-term-running") !== "true") return;
@@ -693,12 +758,12 @@
   }
 
   // Lightweight sidebar splitter (200px - 380px, viewport-clamped, persisted via localStorage).
-  var SIDEBAR_DEFAULT_W = 244;
+  var SIDEBAR_DEFAULT_W = 260;
   var SIDEBAR_STORAGE_KEY = "protonman.sidebar.width";
 
   function clampSidebarWidth(raw) {
-    var viewportMax = Math.max(200, Math.min(380, (window.innerWidth || 1280) - 360));
-    return Math.round(Math.max(200, Math.min(viewportMax, raw)));
+    var viewportMax = Math.max(220, Math.min(380, (window.innerWidth || 1280) - 360));
+    return Math.round(Math.max(220, Math.min(viewportMax, raw)));
   }
 
   function applySidebarWidth(raw, persist) {
@@ -711,7 +776,7 @@
 
   try {
     var savedW = parseInt(window.localStorage.getItem(SIDEBAR_STORAGE_KEY) || "", 10);
-    if (!isNaN(savedW) && savedW >= 200) applySidebarWidth(savedW, false);
+    if (!isNaN(savedW) && savedW >= 220) applySidebarWidth(savedW, false);
   } catch (_) {}
 
   var RIGHTBAR_STORAGE_KEY = "protonman.rightbarWidth";
@@ -1748,6 +1813,19 @@
     if (inp && inp.dataset.autofocus === "true") {
       inp.focus();
       inp.dataset.autofocus = "";
+    }
+    var srBox = document.getElementById("sb-search-results");
+    if (srBox) {
+      var opts = getSearchResultOptions();
+      var sig = opts.map(function (o) { return o.getAttribute("hx-vals") || o.id; }).join("|");
+      if (sig !== lastSearchKey || searchResultIndex >= opts.length) {
+        lastSearchKey = sig;
+        searchResultIndex = 0;
+      }
+      setSearchResultIndex(searchResultIndex);
+    } else {
+      lastSearchKey = "";
+      searchResultIndex = 0;
     }
     var renameInp = document.getElementById("sessRenameInput");
     if (renameInp && renameInp.dataset.autofocus === "true") {

@@ -10,12 +10,13 @@ import (
 const SSHHostMenuEnabled = false
 
 type SessionItem struct {
-	ID      string
-	AgentID string
-	Title   string
-	Time    string
-	Running bool
-	Pinned  bool
+	ID             string
+	AgentID        string
+	Title          string
+	Time           string
+	WorktreeBranch string
+	Running        bool
+	Pinned         bool
 }
 
 type ProjectFolderView struct {
@@ -30,11 +31,28 @@ type ProjectItem struct {
 	ID            string
 	WorkspaceKey  string
 	Name          string
+	DisplayName   string
 	Path          string
 	Folders       []string
 	FolderDetails []ProjectFolderView
+	AgentIDs      []string
+	HasRunning    bool
+	IsUnscoped    bool
+	Expanded      bool
+	ShowAll       bool
 	Sessions      []SessionItem
 	TotalSessions int
+}
+
+type ProjectRuntimeItem struct {
+	ID                            string
+	DisplayName                   string
+	ShortCode                     string
+	State                         string
+	StateLabel                    string
+	SupportsAdditionalDirectories bool
+	IsProtonman                   bool
+	SessionCount                  int
 }
 
 type HostItem struct {
@@ -592,10 +610,13 @@ type ViewModel struct {
 	Host                    HostItem
 	Hosts                   []HostItem
 	ExpandedProjID          string
+	ExpandedProjIDs         []string
 	ActiveProj              *ProjectItem
 	ActiveSession           *SessionItem
 	SidebarCollapsed        bool
 	ProjectsCollapsed       bool
+	PinnedCollapsed         bool
+	PinnedSessions          []RecentEntry
 	RightBarOpen            bool
 	RightBarTab             string // "overview" | "terminal"
 	RightBarExpanded        bool
@@ -603,13 +624,16 @@ type ViewModel struct {
 	ComposerMenu            string // "" | "model" | "reasoning" | "permission"
 	SwitcherOpen            bool
 	SessionMenuID           string
+	SessionMenuScope        string // "" | "pinned"
 	ConfirmDeleteID         string
 	RenamingSessionID       string
+	RenamingSessionScope    string // "" | "pinned"
 	FilterMode              string // "all" | "pinned" | "running"
 	AgentFilter             string // "" | agent id
 	FilterOpen              bool
 	SearchOpen              bool
 	ShowAllSessions         bool
+	ShowAllProjIDs          map[string]bool
 	Query                   string
 	Recent                  []RecentEntry
 	SearchMatches           []RecentEntry
@@ -617,6 +641,10 @@ type ViewModel struct {
 	TotalTimelineItems      int
 	Subagents               []SubagentView
 	SessionBusy             bool
+	CanSteer                bool
+	SessionsLoading         bool
+	CreatingSession         bool
+	HistoryLoading          bool
 	Runtime                 RuntimeView
 	DraftAttachments        []AttachmentView
 	DraftError              string
@@ -635,6 +663,7 @@ type ViewModel struct {
 	PermSubTab              string // "policy" | "rules" | "safety"
 	AgentsSubTab            string // "runtimes" | "profiles"
 	ModalProject            *ProjectItem
+	ModalProjectRuntimes    []ProjectRuntimeItem
 	ModalProjectHostID      string
 	ModalProjectHostName    string
 	ModalProjectHostRemote  bool

@@ -5,6 +5,8 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -30,8 +32,8 @@ func TestDelegatedSubagentGuardsAndIsolation(t *testing.T) {
 				state:     "missing",
 			},
 		},
-		agentClients:  make(map[string]*acpclient.Client),
-		clientAgents:  make(map[*acpclient.Client]string),
+		agentClients:  make(map[string]agentTransport),
+		clientAgents:  make(map[agentTransport]string),
 		agentFeatures: make(map[string]acpAgentFeatures),
 	}
 
@@ -132,5 +134,62 @@ func TestDelegatedSubagentGuardsAndIsolation(t *testing.T) {
 	})
 	if err == nil || !strings.Contains(err.Error(), "nested subagent delegation") {
 		t.Fatalf("expected nested delegation rejection, got %v", err)
+	}
+}
+
+func TestAntigravityDelegatedReadPaths(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "dir with space"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"go.work", "dir with space/go.mod", "blocked.txt"} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte("private content"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	outside := filepath.Join(t.TempDir(), "outside.txt")
+	if err := os.WriteFile(outside, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(root, "link.txt")); err != nil {
+		t.Fatal(err)
+	}
+	c := &controller{state: desktopstate.State{ActiveSessionID: "other", Sessions: []desktopstate.SessionState{
+		{ID: "other", Workspace: t.TempDir()}, {ID: "parent", Workspace: root},
+	}}}
+	c.permissionSettings.ProtectedPaths = []string{"blocked.txt"}
+	params := delegatedSubagentRequest{Profile: "strength", Runtime: AntigravityAgentID, SessionID: "parent", Cwd: "/",
+		Task:    "Read go.work, then `dir with space/go.mod`. Do not use shell.",
+		Context: "go.work blocked.txt link.txt ../outside.txt /tmp/file.txt https://example.org/a.txt"}
+	cwd, protected := c.delegatedWorkspace(ProtonmanAgentID, params.SessionID)
+	if cwd != root {
+		t.Fatalf("selected cwd = %q, want %q", cwd, root)
+	}
+	canonical, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, profile := range []string{"agility", "intelligence", "strength", "agi", "int", "str", "custom"} {
+		t.Run(profile, func(t *testing.T) {
+			req := params
+			req.Profile = profile
+			req.Mutating = profile != "agility" && profile != "agi"
+			got := buildDelegatedPromptText(req, cwd, protected)
+			for _, want := range []string{req.Task, req.Context, filepath.Join(canonical, "go.work"), filepath.Join(canonical, "dir with space/go.mod")} {
+				if !strings.Contains(got, want) {
+					t.Fatalf("missing %q in %s", want, got)
+				}
+			}
+			if strings.Count(got, "For read_file") != 2 || strings.Contains(got, "private content") {
+				t.Fatalf("unexpected path expansion: %s", got)
+			}
+			if strings.Contains(got, "Read-Only Investigation") != !req.Mutating {
+				t.Fatalf("unexpected read-only policy: %s", got)
+			}
+			req.Runtime = ProtonmanAgentID
+			if strings.Contains(buildDelegatedPromptText(req, cwd, protected), "For read_file") {
+				t.Fatal("unexpected expansion for Protonman")
+			}
+		})
 	}
 }

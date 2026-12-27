@@ -237,7 +237,7 @@ type terminalCreateParams struct {
 	OutputByteLimit *uint64 `json:"outputByteLimit"`
 }
 
-func (c *controller) handleTerminalCreateRequest(source *acpclient.Client, ctx context.Context, request acpclient.Request) (any, error) {
+func (c *controller) handleTerminalCreateRequest(source agentTransport, ctx context.Context, request acpclient.Request) (any, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -342,7 +342,7 @@ type terminalRefParams struct {
 	TerminalID string `json:"terminalId"`
 }
 
-func (c *controller) lookupTerminal(source *acpclient.Client, params terminalRefParams) (*desktopTerminal, error) {
+func (c *controller) lookupTerminal(source agentTransport, params terminalRefParams) (*desktopTerminal, error) {
 	if strings.TrimSpace(params.SessionID) == "" || strings.TrimSpace(params.TerminalID) == "" {
 		return nil, errors.New("terminal request requires sessionId and terminalId")
 	}
@@ -359,7 +359,7 @@ func (c *controller) lookupTerminal(source *acpclient.Client, params terminalRef
 	return terminal, nil
 }
 
-func (c *controller) handleTerminalOutputRequest(source *acpclient.Client, ctx context.Context, request acpclient.Request) (any, error) {
+func (c *controller) handleTerminalOutputRequest(source agentTransport, ctx context.Context, request acpclient.Request) (any, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -392,7 +392,7 @@ func (c *controller) handleTerminalOutputRequest(source *acpclient.Client, ctx c
 	return result, nil
 }
 
-func (c *controller) handleTerminalWaitForExitRequest(source *acpclient.Client, ctx context.Context, request acpclient.Request) (any, error) {
+func (c *controller) handleTerminalWaitForExitRequest(source agentTransport, ctx context.Context, request acpclient.Request) (any, error) {
 	var params terminalRefParams
 	if err := json.Unmarshal(request.Params, &params); err != nil {
 		return nil, fmt.Errorf("decode terminal/wait_for_exit: %w", err)
@@ -418,7 +418,7 @@ func (c *controller) handleTerminalWaitForExitRequest(source *acpclient.Client, 
 	return result, nil
 }
 
-func (c *controller) handleTerminalKillRequest(source *acpclient.Client, ctx context.Context, request acpclient.Request) (any, error) {
+func (c *controller) handleTerminalKillRequest(source agentTransport, ctx context.Context, request acpclient.Request) (any, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -434,7 +434,7 @@ func (c *controller) handleTerminalKillRequest(source *acpclient.Client, ctx con
 	return map[string]any{}, nil
 }
 
-func (c *controller) handleTerminalReleaseRequest(source *acpclient.Client, ctx context.Context, request acpclient.Request) (any, error) {
+func (c *controller) handleTerminalReleaseRequest(source agentTransport, ctx context.Context, request acpclient.Request) (any, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}

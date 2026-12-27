@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
-	"github.com/phongsathornpt/protonman/apps/desktop/internal/acpclient"
 	desktopstate "github.com/phongsathornpt/protonman/apps/desktop/internal/state"
 	"github.com/phongsathornpt/protonman/packages/shared/imageprep"
 	"github.com/phongsathornpt/protonman/packages/shared/safeio"
@@ -104,6 +103,37 @@ func (c *controller) SendExpandedPrompt(prompt ExpandedPrompt) string {
 			busy = false
 		}
 	}
+	if ok && busy && session.Status == desktopstate.TaskRunning && client != nil && connected && !historyLoading && c.featuresForAgentLocked(agentID).SupportsSessionSteer {
+		if current := desktopstateSessionPointer(&c.state, sessionID, agentID); current != nil {
+			current.LastActivityAt = time.Now().UTC()
+		}
+		attachments := append([]desktopstate.AttachmentState(nil), prompt.Attachments...)
+		if len(attachments) == 0 && len(prompt.ImagePaths) > 0 {
+			attachments = PromptAttachmentsFromPaths(prompt.ImagePaths)
+		}
+		for index := range attachments {
+			if attachments[index].SessionID == "" {
+				attachments[index].SessionID = sessionID
+			}
+		}
+		c.applyTimelineEventLocked(desktopstate.Event{
+			Kind:      desktopstate.EventTimelineAppended,
+			AgentID:   agentID,
+			SessionID: sessionID,
+			Item: desktopstate.TimelineItem{
+				Kind:        desktopstate.TimelineUser,
+				ID:          c.nextTimelineIDLocked(sessionID, "steer"),
+				Text:        prompt.DisplayText,
+				Attachments: attachments,
+			},
+		})
+		c.status = "Steering · " + session.Title
+		c.revision++
+		c.mu.Unlock()
+		c.notify()
+		c.spawn(func() { c.steerPrompt(client, session, prompt) })
+		return ""
+	}
 	if !ok || client == nil || !connected || busy || historyLoading || workspace == "" {
 		reason := "the ACP runtime is unavailable"
 		if client == nil {
@@ -151,7 +181,33 @@ func (c *controller) SendExpandedPrompt(prompt ExpandedPrompt) string {
 	return ""
 }
 
-func (c *controller) runPrompt(client *acpclient.Client, session desktopstate.SessionState, prompt ExpandedPrompt, mcpServers []map[string]any) {
+func (c *controller) steerPrompt(client agentTransport, session desktopstate.SessionState, prompt ExpandedPrompt) {
+	blocks := []map[string]any{
+		{"type": "text", "text": prompt.TurnPrompt},
+	}
+	for _, imgPath := range prompt.ImagePaths {
+		imgBytes, readErr := readBoundedPromptImage(imgPath)
+		if readErr != nil {
+			continue
+		}
+		blocks = append(blocks, map[string]any{
+			"type":     "image",
+			"mimeType": detectImageMIME(imgPath),
+			"data":     base64.StdEncoding.EncodeToString(imgBytes),
+		})
+	}
+	callCtx, cancel := context.WithTimeout(c.context(), reconnectRequestTimeout)
+	defer cancel()
+	if err := client.Call(callCtx, "session/steer", map[string]any{
+		"sessionId": session.ID,
+		"prompt":    blocks,
+	}, nil); err != nil && c.context().Err() == nil {
+		c.appendSessionNotice(session.AgentID, session.ID, "Steer not applied", compactError(err), "warning")
+		c.setStatus("Running · " + session.Title)
+	}
+}
+
+func (c *controller) runPrompt(client agentTransport, session desktopstate.SessionState, prompt ExpandedPrompt, mcpServers []map[string]any) {
 	defer c.lockSessionForAgent(session.AgentID)()
 	params := map[string]any{"sessionId": session.ID, "cwd": session.Workspace}
 	c.mu.RLock()

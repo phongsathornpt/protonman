@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -110,9 +111,12 @@ type uiState struct {
 	view                      string
 	hostID                    string
 	expandedProjID            string
+	expandedProjIDs           map[string]bool
+	expandedInit              bool
 	projectCollapsed          bool
 	sidebarCollapsed          bool
 	projectsCollapsed         bool
+	pinnedCollapsed           bool
 	rightBarOpen              bool
 	rightBarTab               string
 	rightBarExpanded          bool
@@ -126,13 +130,16 @@ type uiState struct {
 	composerMenu              string // "" | "model" | "reasoning" | "permission"
 	switcherOpen              bool
 	sessionMenuID             string
+	sessionMenuScope          string
 	confirmDeleteID           string
 	renamingSessionID         string
+	renamingSessionScope      string
 	filterMode                string
 	agentFilter               string
 	filterOpen                bool
 	searchOpen                bool
 	showAllSessions           bool
+	showAllProjIDs            map[string]bool
 	query                     string
 	timelineLimit             int
 	modal                     string
@@ -298,7 +305,51 @@ func (u *uiState) closePopoversLocked() {
 	u.termMenuOpen = false
 	u.composerMenu = ""
 	u.sessionMenuID = ""
+	u.sessionMenuScope = ""
 	u.confirmDeleteID = ""
+}
+
+func (u *uiState) ensureExpandedInitLocked(snap controller.Snapshot) {
+	if u.expandedInit {
+		return
+	}
+	u.expandedProjIDs = make(map[string]bool)
+	if u.expandedProjID != "" && !u.projectCollapsed {
+		u.expandedProjIDs[u.expandedProjID] = true
+		u.expandedInit = true
+		return
+	}
+	if u.projectCollapsed {
+		u.expandedInit = true
+		return
+	}
+	if snap.ExpandedProjectsSet {
+		for _, id := range snap.ExpandedProjects {
+			if trimmed := strings.TrimSpace(id); trimmed != "" {
+				u.expandedProjIDs[trimmed] = true
+			}
+		}
+		u.expandedInit = true
+		return
+	}
+	if initial := resolveExpandedProjID(snap, u.hostID, u.expandedProjID, false); initial != "" {
+		u.expandedProjIDs[initial] = true
+	}
+	u.expandedInit = true
+}
+
+func (u *uiState) expandedIDsListLocked() []string {
+	if len(u.expandedProjIDs) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(u.expandedProjIDs))
+	for id, open := range u.expandedProjIDs {
+		if open {
+			out = append(out, id)
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 func (u *uiState) resetSyncDigestsLocked() {
@@ -320,9 +371,12 @@ type uiViewSnapshot struct {
 	view                    string
 	hostID                  string
 	expandedProjID          string
+	expandedProjIDs         map[string]bool
+	expandedInit            bool
 	projectCollapsed        bool
 	sidebarCollapsed        bool
 	projectsCollapsed       bool
+	pinnedCollapsed         bool
 	rightBarOpen            bool
 	rightBarTab             string
 	rightBarExpanded        bool
@@ -332,13 +386,16 @@ type uiViewSnapshot struct {
 	composerMenu            string
 	switcherOpen            bool
 	sessionMenuID           string
+	sessionMenuScope        string
 	confirmDeleteID         string
 	renamingSessionID       string
+	renamingSessionScope    string
 	filterMode              string
 	agentFilter             string
 	filterOpen              bool
 	searchOpen              bool
 	showAllSessions         bool
+	showAllProjIDs          map[string]bool
 	query                   string
 	timelineLimit           int
 	modal                   string
@@ -389,14 +446,35 @@ func (u *uiState) viewSnapshotLocked(snap controller.Snapshot) uiViewSnapshot {
 		draftAtts = append([]desktopstate.AttachmentState(nil), items...)
 	}
 	draftErr := u.draftErrorBySession[key]
+	var expandedCopy map[string]bool
+	if len(u.expandedProjIDs) > 0 {
+		expandedCopy = make(map[string]bool, len(u.expandedProjIDs))
+		for k, v := range u.expandedProjIDs {
+			if v {
+				expandedCopy[k] = true
+			}
+		}
+	}
+	var showAllCopy map[string]bool
+	if len(u.showAllProjIDs) > 0 {
+		showAllCopy = make(map[string]bool, len(u.showAllProjIDs))
+		for k, v := range u.showAllProjIDs {
+			if v {
+				showAllCopy[k] = true
+			}
+		}
+	}
 	return uiViewSnapshot{
 		theme:                   u.theme,
 		view:                    u.view,
 		hostID:                  u.hostID,
 		expandedProjID:          u.expandedProjID,
+		expandedProjIDs:         expandedCopy,
+		expandedInit:            u.expandedInit,
 		projectCollapsed:        u.projectCollapsed,
 		sidebarCollapsed:        u.sidebarCollapsed,
 		projectsCollapsed:       u.projectsCollapsed,
+		pinnedCollapsed:         u.pinnedCollapsed,
 		rightBarOpen:            u.rightBarOpen,
 		rightBarTab:             u.rightBarTab,
 		rightBarExpanded:        u.rightBarExpanded,
@@ -406,13 +484,16 @@ func (u *uiState) viewSnapshotLocked(snap controller.Snapshot) uiViewSnapshot {
 		composerMenu:            u.composerMenu,
 		switcherOpen:            u.switcherOpen,
 		sessionMenuID:           u.sessionMenuID,
+		sessionMenuScope:        u.sessionMenuScope,
 		confirmDeleteID:         u.confirmDeleteID,
 		renamingSessionID:       u.renamingSessionID,
+		renamingSessionScope:    u.renamingSessionScope,
 		filterMode:              u.filterMode,
 		agentFilter:             u.agentFilter,
 		filterOpen:              u.filterOpen,
 		searchOpen:              u.searchOpen,
 		showAllSessions:         u.showAllSessions,
+		showAllProjIDs:          showAllCopy,
 		query:                   u.query,
 		timelineLimit:           u.timelineLimit,
 		modal:                   u.modal,

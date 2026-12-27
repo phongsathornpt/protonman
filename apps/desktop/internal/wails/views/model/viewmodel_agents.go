@@ -143,28 +143,60 @@ func EnabledAgents(items []AgentView) []AgentView {
 }
 
 func ReadyAgentSummary(items []AgentView) string {
+	label, _ := AgentHealthSummary(items)
+	return label
+}
+
+func AgentHealthSummary(items []AgentView) (label, tone string) {
 	ready := 0
 	enabled := 0
 	authNeed := 0
+	failed := 0
+	starting := 0
 	for _, a := range items {
 		if !a.Enabled {
 			continue
 		}
 		enabled++
-		if a.State == "connected" || a.State == "idle" {
+		switch a.State {
+		case "connected", "idle":
 			ready++
-		}
-		if a.State == "auth_required" {
+		case "auth_required":
 			authNeed++
+		case "failed":
+			failed++
+		case "starting":
+			starting++
 		}
+	}
+	if failed > 0 {
+		return fmt.Sprintf("%d error", failed), "danger"
 	}
 	if authNeed > 0 {
-		return fmt.Sprintf("%d needs sign-in", authNeed)
+		return fmt.Sprintf("%d needs sign-in", authNeed), "warn"
 	}
 	if enabled <= 1 {
-		return "Local runtime"
+		return "Local runtime", "ok"
 	}
-	return fmt.Sprintf("%d of %d agents ready", ready, enabled)
+	if starting > 0 {
+		return fmt.Sprintf("%d/%d starting", ready, enabled), "warn"
+	}
+	return fmt.Sprintf("%d/%d ready", ready, enabled), "ok"
+}
+
+func HasActiveSidebarFilter(vm ViewModel) bool {
+	return (vm.FilterMode != "" && vm.FilterMode != "all") || strings.TrimSpace(vm.AgentFilter) != ""
+}
+
+func ActiveSidebarFilterCount(vm ViewModel) int {
+	n := 0
+	if vm.FilterMode != "" && vm.FilterMode != "all" {
+		n++
+	}
+	if strings.TrimSpace(vm.AgentFilter) != "" {
+		n++
+	}
+	return n
 }
 
 func AgentCapabilityLabels(c AgentCapabilitiesView) []string {

@@ -6,6 +6,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/phongsathornpt/protonman/apps/cli/internal/core/workspace"
 )
 
 type stubExternalExecutor struct {
@@ -67,7 +69,12 @@ func TestCoordinatorExternalRuntimeExecutionAndFailClosed(t *testing.T) {
 	}
 	coord := NewCoordinator(nil, nil, nil, nil, WithRuntimeResolver(resolver), WithExternalExecutor(exec))
 	defer coord.Close()
-	handle, err = coord.Spawn(context.Background(), Request{
+	project, err := workspace.New(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := WithChildWorkspace(t.Context(), project, nil)
+	handle, err = coord.Spawn(ctx, Request{
 		SessionID: "s1",
 		Profile:   ProfileAgility,
 		Task:      "find entrypoint",
@@ -87,5 +94,8 @@ func TestCoordinatorExternalRuntimeExecutionAndFailClosed(t *testing.T) {
 	}
 	if len(exec.calls) != 1 {
 		t.Fatalf("expected 1 external call, got %d", len(exec.calls))
+	}
+	if got := exec.calls[0].Cwd; got != project.Root() {
+		t.Fatalf("external cwd = %q, want session workspace %q", got, project.Root())
 	}
 }

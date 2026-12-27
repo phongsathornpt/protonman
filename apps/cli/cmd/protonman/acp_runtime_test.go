@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -20,6 +22,8 @@ import (
 	"github.com/phongsathornpt/protonman/apps/cli/internal/core/workspace"
 	"github.com/phongsathornpt/protonman/apps/cli/internal/engine/toolcall"
 	"github.com/phongsathornpt/protonman/apps/cli/internal/engine/turn"
+	"github.com/phongsathornpt/protonman/apps/cli/internal/feature/agent"
+	"github.com/phongsathornpt/protonman/apps/cli/internal/platform/sandbox"
 	"github.com/phongsathornpt/protonman/packages/proton-sdk/domain"
 )
 
@@ -310,6 +314,74 @@ func TestACPSessionModelOptionsProviderInvalidatesOnConfigChange(t *testing.T) {
 	for _, opt := range opts {
 		if opt.Value == "model-v2" {
 			t.Fatalf("deleted provider returned stale cached model %q", opt.Value)
+		}
+	}
+}
+
+type sessionReadRunner struct{ service *toolcall.Service }
+
+func (r sessionReadRunner) Run(ctx context.Context, _ []domain.Message, _ turn.Sink) (turn.Result, error) {
+	call, err := tool.NewCall("read-marker", "read", json.RawMessage(`{"path":"marker.txt"}`))
+	if err != nil {
+		return turn.Result{}, err
+	}
+	result, err := r.service.Call(ctx, call)
+	if err != nil {
+		return turn.Result{}, err
+	}
+	return turn.Result{Message: domain.Message{Role: domain.RoleAssistant, Content: result.Output}, Rounds: 1}, nil
+}
+
+func TestACPSessionSubagentWorkspace(t *testing.T) {
+	t.Setenv("PROTONMAN_HOME", t.TempDir())
+	startup, err := workspace.New(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	coord := agent.NewCoordinator(nil, nil, startup, nil,
+		agent.WithPermissionMode(permission.ModeAlwaysApprove),
+		agent.WithRunnerFactory(func(_ agent.Profile, service *toolcall.Service) (turn.Runner, error) {
+			return sessionReadRunner{service}, nil
+		}))
+	defer coord.Close()
+	rt := &appRuntime{coordinator: coord, sessionsRoot: t.TempDir()}
+	rt.config.Sandbox = sandbox.NameOff
+	// Build both registries before spawning to catch a shared last-selected root.
+	registries := map[string]tool.Registry{}
+	for _, id := range []string{"project-one", "project-two"} {
+		root := t.TempDir()
+		if err := os.WriteFile(filepath.Join(root, "marker.txt"), []byte(id), 0600); err != nil {
+			t.Fatal(err)
+		}
+		registry, err := rt.registryForACPSession(id, root, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		registries[id] = registry
+	}
+	for id, registry := range registries {
+		handler, ok := registry.Lookup(tool.NameSubagent)
+		if !ok {
+			t.Fatal("missing subagent tool")
+		}
+		ctx := agent.WithTurnRef(t.Context(), agent.TurnRef{SessionID: id, TurnID: "test"})
+		call, err := tool.NewCall("delegate", tool.NameSubagent, json.RawMessage(`{"agent":"agi","description":"Read marker file","prompt":"Read marker.txt"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := handler.Execute(ctx, call)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var child struct {
+			ID string `json:"sessionID"`
+		}
+		if err := json.Unmarshal(result.StructuredOutput, &child); err != nil {
+			t.Fatal(err)
+		}
+		done, err := coord.Wait(ctx, child.ID, 5*time.Second)
+		if err != nil || done.Result == nil || !strings.Contains(done.Result.Conclusion, id) {
+			t.Fatalf("%s child read: %+v, err=%v", id, done.Result, err)
 		}
 	}
 }

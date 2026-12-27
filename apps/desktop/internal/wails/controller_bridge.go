@@ -3,13 +3,14 @@
 package wailsdesktop
 
 import (
+	"sync"
+	"time"
+
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/controller"
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/preferences"
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/sshconnection"
 	desktopstate "github.com/phongsathornpt/protonman/apps/desktop/internal/state"
 	"github.com/phongsathornpt/protonman/packages/shared/userstores"
-	"sync"
-	"time"
 )
 
 const (
@@ -29,8 +30,11 @@ type runtimeController interface {
 	SelectSessionForAgent(agentID, sessionID string)
 	SelectProject(projectID string)
 	NewSession()
+	NewSessionInProject(projectID, agentID string)
+	NewSessionInWorktree(projectID, agentID string)
 	SetTheme(theme string)
 	SetFilterMode(mode string)
+	SetExpandedProjects(ids []string)
 	TogglePinSession(sessionID string, agentIDs ...string)
 	DeleteSessionAsync(sessionID string, agentIDs ...string)
 	RenameSession(sessionID, newTitle string, agentIDs ...string)

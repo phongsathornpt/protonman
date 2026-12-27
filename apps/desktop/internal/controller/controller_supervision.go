@@ -107,11 +107,11 @@ func (c *controller) superviseProtonman() {
 	}
 }
 
-func (c *controller) refreshSessions(client *acpclient.Client) error {
+func (c *controller) refreshSessions(client agentTransport) error {
 	return c.refreshSessionsForAgent(client, ProtonmanAgentID)
 }
 
-func (c *controller) refreshSessionsForAgent(client *acpclient.Client, agentID string) error {
+func (c *controller) refreshSessionsForAgent(client agentTransport, agentID string) error {
 	c.mu.RLock()
 	supported := c.supportsSessionListForAgentLocked(agentID)
 	c.mu.RUnlock()
@@ -296,7 +296,7 @@ func (c *controller) setFeatures(features acpAgentFeatures) {
 	c.mu.Unlock()
 }
 
-func (c *controller) setClient(client *acpclient.Client) {
+func (c *controller) setClient(client agentTransport) {
 	c.mu.Lock()
 	c.client = client
 	c.registerAgentClientLocked(ProtonmanAgentID, c.features, client, "")
@@ -323,7 +323,7 @@ func (c *controller) setClient(client *acpclient.Client) {
 	}
 }
 
-func (c *controller) markDisconnected(client *acpclient.Client) {
+func (c *controller) markDisconnected(client agentTransport) {
 	c.mu.Lock()
 	if c.client != client {
 		// CLI and SSH remote agents share the same disconnect path without
@@ -438,7 +438,7 @@ func initializeExternalACPParams() map[string]any {
 	return params
 }
 
-func initializeACP(ctx context.Context, client *acpclient.Client) (acpAgentFeatures, error) {
+func initializeACP(ctx context.Context, client agentTransport) (acpAgentFeatures, error) {
 	return initializeACPWithParams(ctx, client, initializeACPParams())
 }
 
@@ -457,16 +457,16 @@ func initializeRemoteACPParams() map[string]any {
 	return params
 }
 
-func initializeRemoteACP(ctx context.Context, client *acpclient.Client) (acpAgentFeatures, error) {
+func initializeRemoteACP(ctx context.Context, client agentTransport) (acpAgentFeatures, error) {
 	return initializeACPWithParams(ctx, client, initializeRemoteACPParams())
 }
 
-func initializeACPWithParams(ctx context.Context, client *acpclient.Client, params map[string]any) (acpAgentFeatures, error) {
+func initializeACPWithParams(ctx context.Context, client agentTransport, params map[string]any) (acpAgentFeatures, error) {
 	features, _, _, err := initializeACPWithInfo(ctx, client, params)
 	return features, err
 }
 
-func initializeACPWithInfo(ctx context.Context, client *acpclient.Client, params map[string]any) (acpAgentFeatures, string, int, error) {
+func initializeACPWithInfo(ctx context.Context, client agentTransport, params map[string]any) (acpAgentFeatures, string, int, error) {
 	callCtx, cancel := context.WithTimeout(ctx, reconnectRequestTimeout)
 	defer cancel()
 	var result initializeACPResponse
@@ -618,11 +618,11 @@ func shortID(id string) string {
 	return string(runes[:8])
 }
 
-func (c *controller) isCurrentClient(client *acpclient.Client) bool {
+func (c *controller) isCurrentClient(client agentTransport) bool {
 	return c.agentIDForClientLocked(client) != ""
 }
 
-func (c *controller) clientCurrentCompat(agentID string, client *acpclient.Client) bool {
+func (c *controller) clientCurrentCompat(agentID string, client agentTransport) bool {
 	if client == nil {
 		return false
 	}

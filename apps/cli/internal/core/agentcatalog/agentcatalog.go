@@ -261,9 +261,7 @@ func (d Definition) Explain() string {
 	return "- " + d.ID + ": " + description
 }
 
-// BuiltinDefinitions returns OpenCode-style built-in agents. Legacy
-// Protonman profiles remain resolvable as hidden compatibility agents while
-// callers migrate to general/explore.
+// BuiltinDefinitions returns the primary agent and built-in subagents.
 func BuiltinDefinitions() []Definition {
 	strengthSpec, _ := agentprofile.SpecForProfile(agentprofile.ProfileStrength)
 	agilitySpec, _ := agentprofile.SpecForProfile(agentprofile.ProfileAgility)
@@ -300,14 +298,12 @@ func BuiltinDefinitions() []Definition {
 			AllowedKinds:      append([]tool.Kind(nil), agilitySpec.AllowedKinds...),
 			GroundingEvidence: agilitySpec.GroundingEvidence,
 		},
-		// Hidden legacy profile agents keep existing and saved sessions working
-		// during migration without appearing in Available subagents.
 		{
 			ID:                string(agentprofile.ProfileStrength),
 			Name:              "Strength",
 			Description:       strengthSpec.Description,
 			Mode:              ModeSubagent,
-			Hidden:            true,
+			Aliases:           []string{"str"},
 			ReasoningEffort:   strengthSpec.Reasoning,
 			Mutating:          true,
 			AllowedKinds:      append([]tool.Kind(nil), strengthSpec.AllowedKinds...),
@@ -318,7 +314,7 @@ func BuiltinDefinitions() []Definition {
 			Name:              "Agility",
 			Description:       agilitySpec.Description,
 			Mode:              ModeSubagent,
-			Hidden:            true,
+			Aliases:           []string{"agi"},
 			ReasoningEffort:   agilitySpec.Reasoning,
 			Mutating:          false,
 			AllowedKinds:      append([]tool.Kind(nil), agilitySpec.AllowedKinds...),
@@ -329,7 +325,7 @@ func BuiltinDefinitions() []Definition {
 			Name:              "Intelligence",
 			Description:       intelligenceSpec.Description,
 			Mode:              ModeSubagent,
-			Hidden:            true,
+			Aliases:           []string{"int"},
 			ReasoningEffort:   intelligenceSpec.Reasoning,
 			Mutating:          true,
 			AllowedKinds:      append([]tool.Kind(nil), intelligenceSpec.AllowedKinds...),

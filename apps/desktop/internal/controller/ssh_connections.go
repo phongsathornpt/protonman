@@ -318,7 +318,7 @@ func (c *controller) OpenSSHRemoteSession(id string) error {
 	return nil
 }
 
-func (c *controller) openOrSelectRemoteSession(client *acpclient.Client, agentID string, profile sshconnection.Profile, features acpAgentFeatures) error {
+func (c *controller) openOrSelectRemoteSession(client agentTransport, agentID string, profile sshconnection.Profile, features acpAgentFeatures) error {
 	c.mu.Lock()
 	for _, session := range c.state.Sessions {
 		if session.AgentID != agentID || session.Workspace != profile.RemoteWorkspace {

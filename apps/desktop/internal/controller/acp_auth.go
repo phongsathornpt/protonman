@@ -11,8 +11,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-
-	"github.com/phongsathornpt/protonman/apps/desktop/internal/acpclient"
 )
 
 const (
@@ -32,6 +30,7 @@ type ACPAuthAccount struct {
 type acpAuthStatus struct {
 	State    string           `json:"state"`
 	Accounts []ACPAuthAccount `json:"accounts,omitempty"`
+	Progress string           `json:"progress,omitempty"`
 }
 
 func (m ACPAuthMethod) normalizedType() string {
@@ -114,7 +113,7 @@ func (c *controller) applyCLIAgentAuthStatusLocked(agentID string, status acpAut
 	return true
 }
 
-func (c *controller) currentClientIs(client *acpclient.Client) bool {
+func (c *controller) currentClientIs(client agentTransport) bool {
 	if client == nil {
 		return false
 	}
@@ -124,16 +123,20 @@ func (c *controller) currentClientIs(client *acpclient.Client) bool {
 	return current
 }
 
-func (c *controller) handleAuthStatusNotificationFrom(source *acpclient.Client, params json.RawMessage) {
+func (c *controller) handleAuthStatusNotificationFrom(source agentTransport, params json.RawMessage) {
 	var status acpAuthStatus
 	if decodeACPNotificationParams(params, &status) != nil {
 		return
 	}
-	if strings.TrimSpace(status.State) == "" {
+	progress := strings.TrimSpace(status.Progress)
+	hasState := strings.TrimSpace(status.State) != ""
+	if !hasState && progress == "" {
 		return
 	}
 	if source == nil {
-		c.applyAuthStatus(status)
+		if hasState {
+			c.applyAuthStatus(status)
+		}
 		return
 	}
 	c.mu.Lock()
@@ -143,10 +146,15 @@ func (c *controller) handleAuthStatusNotificationFrom(source *acpclient.Client, 
 		return
 	}
 	if agentID == ProtonmanAgentID {
-		status.State = normalizeAuthState(status.State)
-		c.authSeq++
-		c.authState = status.State
-		c.authAccounts = append([]ACPAuthAccount(nil), status.Accounts...)
+		if progress != "" && c.authBusy {
+			c.authProgress = progress
+		}
+		if hasState {
+			status.State = normalizeAuthState(status.State)
+			c.authSeq++
+			c.authState = status.State
+			c.authAccounts = append([]ACPAuthAccount(nil), status.Accounts...)
+		}
 		c.revision++
 		c.mu.Unlock()
 		c.notify()
@@ -156,14 +164,25 @@ func (c *controller) handleAuthStatusNotificationFrom(source *acpclient.Client, 
 		c.mu.Unlock()
 		return
 	}
-	updated := c.applyCLIAgentAuthStatusLocked(agentID, status)
+	updated := false
+	if progress != "" {
+		if rt := c.cliAgents[agentID]; rt != nil && rt.authBusy {
+			rt.authProgress = progress
+			c.revision++
+			c.snapshotCache = SnapshotCache{}
+			updated = true
+		}
+	}
+	if hasState && c.applyCLIAgentAuthStatusLocked(agentID, status) {
+		updated = true
+	}
 	c.mu.Unlock()
 	if updated {
 		c.notify()
 	}
 }
 
-func (c *controller) fetchAuthStatus(client *acpclient.Client) (acpAuthStatus, error) {
+func (c *controller) fetchAuthStatus(client agentTransport) (acpAuthStatus, error) {
 	callCtx, cancel := context.WithTimeout(c.context(), reconnectRequestTimeout)
 	defer cancel()
 	var status acpAuthStatus
@@ -173,7 +192,7 @@ func (c *controller) fetchAuthStatus(client *acpclient.Client) (acpAuthStatus, e
 	return status, nil
 }
 
-func (c *controller) queryAuthStatus(client *acpclient.Client) error {
+func (c *controller) queryAuthStatus(client agentTransport) error {
 	if client == nil || !c.supportsAuthStatus() {
 		return nil
 	}
@@ -204,7 +223,7 @@ func (c *controller) queryAuthStatus(client *acpclient.Client) error {
 	return nil
 }
 
-func (c *controller) refreshAuthStatusAfterReauth(agentID string, client *acpclient.Client) {
+func (c *controller) refreshAuthStatusAfterReauth(agentID string, client agentTransport) {
 	if client == nil {
 		return
 	}
@@ -340,7 +359,7 @@ func (c *controller) Authenticate(methodID string) {
 	})
 }
 
-func (c *controller) runTerminalAuthentication(client *acpclient.Client, method ACPAuthMethod) error {
+func (c *controller) runTerminalAuthentication(client agentTransport, method ACPAuthMethod) error {
 	if !supportsTerminalAuthentication() {
 		return errors.New("terminal authentication is not available on this platform")
 	}
@@ -366,7 +385,7 @@ func (c *controller) runTerminalAuthentication(client *acpclient.Client, method 
 	return nil
 }
 
-func (c *controller) finishAuthSuccess(client *acpclient.Client, status string) {
+func (c *controller) finishAuthSuccess(client agentTransport, status string) {
 	c.mu.Lock()
 	if c.client != client {
 		c.mu.Unlock()
@@ -397,7 +416,7 @@ func (c *controller) finishAuthSuccess(client *acpclient.Client, status string) 
 	})
 }
 
-func (c *controller) finishAuthFailure(client *acpclient.Client, message string) {
+func (c *controller) finishAuthFailure(client agentTransport, message string) {
 	c.mu.Lock()
 	if c.client != client {
 		c.mu.Unlock()

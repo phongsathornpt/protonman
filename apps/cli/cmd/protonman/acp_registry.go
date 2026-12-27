@@ -149,7 +149,6 @@ func (r *appRuntime) registryForACPSessionFolders(sessionID, cwd string, folders
 			webtool.NewWebFetch(sandboxProfile.Network, webtool.WithWebFetchTimeout(webFetchTimeout)),
 			todotool.NewTodoForSession(todoStore, sessionID),
 			skilltool.NewActivateSkill(r.skills, ws),
-			agenttool.NewSubagentWithCatalog(r.coordinator, buildAgentCatalog(agentDefinitions)),
 			agenttool.NewWaitTool(r.coordinator),
 			agenttool.NewCancelTool(r.coordinator),
 		),
@@ -157,7 +156,11 @@ func (r *appRuntime) registryForACPSessionFolders(sessionID, cwd string, folders
 	if err != nil {
 		return nil, fmt.Errorf("create ACP session tool registry: %w", err)
 	}
-	return agenttool.NewCapabilityRegistry(baseRegistry, r.coordinator), nil
+	registry := agenttool.NewCapabilityRegistry(baseRegistry, r.coordinator)
+	if err := baseRegistry.Register(agenttool.NewSessionSubagent(r.coordinator, buildAgentCatalog(agentDefinitions), ws, registry)); err != nil {
+		return nil, fmt.Errorf("register ACP session subagent: %w", err)
+	}
+	return registry, nil
 }
 
 func sameWorkspaceRoot(ws *workspace.Workspace, cwd string) bool {

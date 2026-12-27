@@ -38,14 +38,17 @@ type RemoteDirList struct {
 }
 
 // projectIDForAgent scopes remote SSH projects by agentID so identical paths on
-// different machines never collide. Local projects keep the legacy workspaceKey.
+// different machines never collide. Local projects use the canonical workspace
+// path or UnscopedProjectID when no workspace directory is available.
 func projectIDForAgent(agentID, workspace, sessionID string) string {
-	key := workspaceKey(workspace, sessionID)
 	agentID = strings.TrimSpace(agentID)
 	if isSSHAgent(agentID) {
-		return agentID + ":" + key
+		return agentID + ":" + workspaceKey(workspace, sessionID)
 	}
-	return key
+	if strings.TrimSpace(workspace) == "" {
+		return UnscopedProjectID
+	}
+	return workspaceKey(workspace, sessionID)
 }
 
 // folderAccessMeta builds _meta.protonman.folders entries carrying per-folder

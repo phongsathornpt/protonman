@@ -278,6 +278,8 @@ type SessionState struct {
 	ProjectID             string
 	Title                 string
 	Workspace             string
+	WorktreePath          string
+	WorktreeBranch        string
 	AdditionalDirectories []string
 	WorkspaceKey          string
 	WorkspaceName         string
@@ -617,6 +619,8 @@ func cloneSessionMetadata(sessions []SessionState, activeSessionID, activeAgentI
 			ProjectID:        session.ProjectID,
 			Title:            session.Title,
 			Workspace:        session.Workspace,
+			WorktreePath:     session.WorktreePath,
+			WorktreeBranch:   session.WorktreeBranch,
 			WorkspaceKey:     session.WorkspaceKey,
 			WorkspaceName:    session.WorkspaceName,
 			LastActivityAt:   session.LastActivityAt,

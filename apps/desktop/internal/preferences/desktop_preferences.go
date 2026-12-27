@@ -33,6 +33,7 @@ type DesktopRightBarState struct {
 const (
 	maxPersistedRightBarSessions = 128
 	maxPersistedExpandedTools    = 64
+	maxPersistedExpandedProjects = 64
 	maxPersistedIDBytes          = 128
 )
 
@@ -103,6 +104,8 @@ type ACPAgentConfig struct {
 // custom session titles, active sidebar filter mode, and CLI ACP agent configs.
 type DesktopPreferencesState struct {
 	PinnedSessions       []string                        `json:"pinnedSessions,omitempty"`
+	ExpandedProjects     []string                        `json:"expandedProjects,omitempty"`
+	ExpandedProjectsSet  bool                            `json:"expandedProjectsSet,omitempty"`
 	CustomTitles         map[string]string               `json:"customTitles,omitempty"`
 	FilterMode           string                          `json:"filterMode,omitempty"`
 	Theme                string                          `json:"theme,omitempty"`
@@ -111,6 +114,29 @@ type DesktopPreferencesState struct {
 	AgentProfileModels   map[string]string               `json:"agentProfileModels,omitempty"`
 	ACPAgents            []ACPAgentConfig                `json:"acpAgents,omitempty"`
 	RightBar             map[string]DesktopRightBarState `json:"rightBar,omitempty"`
+}
+
+func normalizeExpandedProjects(ids []string) []string {
+	if len(ids) == 0 {
+		return nil
+	}
+	out := make([]string, 0, min(len(ids), maxPersistedExpandedProjects))
+	seen := make(map[string]struct{}, cap(out))
+	for _, raw := range ids {
+		id := strings.TrimSpace(raw)
+		if id == "" || len(id) > maxPersistedIDBytes {
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		out = append(out, id)
+		if len(out) >= maxPersistedExpandedProjects {
+			break
+		}
+	}
+	return out
 }
 
 // DesktopPreferencesRepository is the outbound port for persisting desktop preferences.
@@ -174,6 +200,7 @@ func (p *DesktopPreferences) Load(ctx context.Context) (DesktopPreferencesState,
 	if state.FilterMode == "" {
 		state.FilterMode = "all"
 	}
+	state.ExpandedProjects = normalizeExpandedProjects(state.ExpandedProjects)
 	if state.RightBar == nil {
 		state.RightBar = make(map[string]DesktopRightBarState)
 	} else {
@@ -264,6 +291,21 @@ func (p *DesktopPreferences) SetCustomTitle(ctx context.Context, sessionID, titl
 	} else {
 		p.state.CustomTitles[sessionID] = title
 	}
+	p.mu.Unlock()
+
+	return p.save(ctx)
+}
+
+// SetExpandedProjects persists the set of expanded sidebar project IDs.
+func (p *DesktopPreferences) SetExpandedProjects(ctx context.Context, ids []string) error {
+	if p == nil {
+		return nil
+	}
+	normalized := normalizeExpandedProjects(ids)
+
+	p.mu.Lock()
+	p.state.ExpandedProjects = normalized
+	p.state.ExpandedProjectsSet = true
 	p.mu.Unlock()
 
 	return p.save(ctx)
@@ -484,6 +526,8 @@ func (p *DesktopPreferences) SetACPAgents(ctx context.Context, agents []ACPAgent
 func (p *DesktopPreferences) cloneStateLocked() DesktopPreferencesState {
 	cloned := DesktopPreferencesState{
 		PinnedSessions:       append([]string(nil), p.state.PinnedSessions...),
+		ExpandedProjects:     normalizeExpandedProjects(p.state.ExpandedProjects),
+		ExpandedProjectsSet:  p.state.ExpandedProjectsSet,
 		CustomTitles:         make(map[string]string, len(p.state.CustomTitles)),
 		FilterMode:           p.state.FilterMode,
 		Theme:                p.state.Theme,

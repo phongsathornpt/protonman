@@ -171,8 +171,8 @@ func TestPureACPMeshManyToManyEndToEnd(t *testing.T) {
 			AntigravityAgentID: {profile: ACPAgentProfile{ID: AntigravityAgentID, DisplayName: "Antigravity", Enabled: true}, installed: true, state: "connected"},
 			ClaudeAgentID:      {profile: ACPAgentProfile{ID: ClaudeAgentID, DisplayName: "Claude Code", Enabled: true}, installed: true, state: "connected"},
 		},
-		agentClients: make(map[string]*acpclient.Client),
-		clientAgents: make(map[*acpclient.Client]string),
+		agentClients: make(map[string]agentTransport),
+		clientAgents: make(map[agentTransport]string),
 		agentFeatures: map[string]acpAgentFeatures{
 			AntigravityAgentID: {SupportsAntigravitySystemPromptAppend: true},
 			ClaudeAgentID:      {SupportsSessionClose: true},
@@ -290,8 +290,8 @@ func TestSelfMentionDelegationEmitsNotice(t *testing.T) {
 		cliAgents: map[string]*cliAgentRuntime{
 			AntigravityAgentID: {profile: ACPAgentProfile{ID: AntigravityAgentID, DisplayName: "Antigravity", Enabled: true}, installed: true, state: "connected"},
 		},
-		agentClients:         make(map[string]*acpclient.Client),
-		clientAgents:         make(map[*acpclient.Client]string),
+		agentClients:         make(map[string]agentTransport),
+		clientAgents:         make(map[agentTransport]string),
 		agentFeatures:        make(map[string]acpAgentFeatures),
 		histories:            make(map[string]HistoryState),
 		messageSequence:      make(map[string]uint64),

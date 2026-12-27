@@ -7,8 +7,6 @@ import (
 	"errors"
 	"strings"
 	"time"
-
-	"github.com/phongsathornpt/protonman/apps/desktop/internal/acpclient"
 )
 
 const (
@@ -250,7 +248,7 @@ func (c *controller) SavePermissionSettings(settings PermissionSettingsSnapshot)
 	return c.savePermissionSettingsWithClient(client, settings)
 }
 
-func (c *controller) savePermissionSettingsWithClient(client *acpclient.Client, settings PermissionSettingsSnapshot) error {
+func (c *controller) savePermissionSettingsWithClient(client agentTransport, settings PermissionSettingsSnapshot) error {
 	ctx, cancel := context.WithTimeout(c.context(), permissionSettingsTimeout)
 	defer cancel()
 	var wire permissionSettingsWire

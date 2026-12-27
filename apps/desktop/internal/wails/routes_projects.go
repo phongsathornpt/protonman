@@ -43,32 +43,38 @@ func registerProjectRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSta
 		projID := strings.TrimSpace(r.FormValue("projectId"))
 		openView := r.FormValue("open") == "true"
 		snap := ctrl.Snapshot()
+		var persistIDs []string
 		ui.mu.Lock()
-		currentExpanded := ui.expandedProjID
-		if currentExpanded == "" && !ui.projectCollapsed {
-			currentExpanded = resolveExpandedProjID(snap, ui.hostID, ui.expandedProjID, ui.projectCollapsed)
-		}
-		wasExpanded := !ui.projectCollapsed && currentExpanded == projID
+		ui.ensureExpandedInitLocked(snap)
+		wasExpanded := ui.expandedProjIDs[projID]
 		if openView || !wasExpanded {
-			ui.expandedProjID = projID
-			ui.projectCollapsed = false
+			if projID != "" {
+				ui.expandedProjIDs[projID] = true
+				ui.expandedProjID = projID
+				ui.projectCollapsed = false
+			}
 			if openView {
 				ui.view = "session"
 				ui.timelineLimit = defaultTimelinePageSize
 			}
-			ui.mu.Unlock()
-			if openView {
-				ctrl.SelectProject(projID)
-			}
 		} else {
-			ui.expandedProjID = ""
-			ui.projectCollapsed = true
-			ui.mu.Unlock()
+			delete(ui.expandedProjIDs, projID)
+			if ui.expandedProjID == projID {
+				ui.expandedProjID = ""
+			}
+			ui.projectCollapsed = len(ui.expandedProjIDs) == 0
 		}
+		persistIDs = ui.expandedIDsListLocked()
+		ui.mu.Unlock()
+		if openView {
+			ctrl.SelectProject(projID)
+		}
+		ctrl.SetExpandedProjects(persistIDs)
 		if openView {
 			renderComponent(w, r, http.StatusOK, views.PartialResponse(ui.buildViewModel(ctrl), true))
 			return
 		}
+		snap = ctrl.Snapshot()
 		uvs := func() uiViewSnapshot {
 			ui.mu.Lock()
 			defer ui.mu.Unlock()

@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/phongsathornpt/protonman/apps/desktop/internal/acpclient"
 	desktopstate "github.com/phongsathornpt/protonman/apps/desktop/internal/state"
 )
 
@@ -235,7 +234,7 @@ func (c *controller) setRuntimeModelWithProvider(provider, model string) {
 }
 
 // runtimeBlockedReason mirrors expandedPromptBlocked for runtime mutations.
-func runtimeBlockedReason(ok bool, client *acpclient.Client, connection ConnectionPhase, session desktopstate.SessionState) string {
+func runtimeBlockedReason(ok bool, client agentTransport, connection ConnectionPhase, session desktopstate.SessionState) string {
 	switch {
 	case !ok:
 		return "no session is selected"
@@ -425,7 +424,7 @@ func (c *controller) finishRuntimeMutationKey(mutationKey string) {
 	c.notify()
 }
 
-func (c *controller) finishRuntimeMutation(client *acpclient.Client, sessionID string) {
+func (c *controller) finishRuntimeMutation(client agentTransport, sessionID string) {
 	c.mu.Lock()
 	agentID := c.agentIDForClientLocked(client)
 	mutationKey := SessionRefStorageKey(desktopstate.SessionRef{AgentID: agentID, SessionID: sessionID})
@@ -437,7 +436,7 @@ func (c *controller) finishRuntimeMutation(client *acpclient.Client, sessionID s
 	c.notify()
 }
 
-func (c *controller) setRuntimeStatus(client *acpclient.Client, sessionID, status string) {
+func (c *controller) setRuntimeStatus(client agentTransport, sessionID, status string) {
 	c.mu.Lock()
 	agentID := c.agentIDForClientLocked(client)
 	session, ok := SessionByID(c.state, sessionID, agentID)

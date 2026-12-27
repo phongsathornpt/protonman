@@ -78,7 +78,7 @@ func TestOpenCodeSubagentToolSurface(t *testing.T) {
 	if len(required) != 3 || required[0] != "agent" || required[1] != "description" || required[2] != "prompt" {
 		t.Fatalf("required = %#v", required)
 	}
-	for _, want := range []string{"Available subagents:", "- explore:", "- general:", "<background-result kind=\"subagent\">", "sessionID"} {
+	for _, want := range []string{"Available subagents:", "- explore:", "- general:", "- agility:", "- intelligence:", "- strength:", "(alias: agi)", "(alias: int)", "(alias: str)", "<background-result kind=\"subagent\">", "sessionID"} {
 		if !strings.Contains(def.Description, want) {
 			t.Fatalf("description missing %q:\n%s", want, def.Description)
 		}
@@ -148,6 +148,24 @@ func TestOpenCodeSubagentSpawnAndCatalogValidation(t *testing.T) {
 	calls := runner.callMessages()
 	if len(calls) != 1 || !strings.Contains(calls[0][0].Content, "Task: Inspect hello.txt") {
 		t.Fatalf("child messages = %#v", calls)
+	}
+
+	for alias, profile := range map[string]agent.Profile{
+		"agi": agent.ProfileAgility, "int": agent.ProfileIntelligence, "str": agent.ProfileStrength,
+	} {
+		result := call(map[string]any{"agent": alias, "description": "Inspect repository", "prompt": "Inspect hello.txt"})
+		var child struct {
+			SessionID string `json:"sessionID"`
+		}
+		if err := json.Unmarshal(result.StructuredOutput, &child); err != nil {
+			t.Fatal(err)
+		}
+		if done, err := coord.Wait(context.Background(), child.SessionID, time.Second); err != nil || done.Result == nil {
+			t.Fatalf("%s wait = %+v err=%v", alias, done, err)
+		}
+		if status, ok := coord.Get(child.SessionID); !ok || status.Agent != string(profile) || status.Profile != profile {
+			t.Fatalf("%s status = %+v ok=%v", alias, status, ok)
+		}
 	}
 
 	raw, _ := json.Marshal(map[string]any{"agent": "universal", "description": "bad", "prompt": "x"})

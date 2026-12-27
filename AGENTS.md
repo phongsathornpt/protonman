@@ -158,16 +158,16 @@ config.Load
 - `explore` (subagent, read-only, default reasoning `medium`)
 
 The Dota-style profile specs in `internal/core/agentprofile` and
-`internal/feature/agent/profile_spec.go` remain the underlying execution policy
-layer and hidden compatibility agents (`Hidden: true`) so existing and saved
-sessions continue resolving:
+`internal/feature/agent/profile_spec.go` define the execution policy. The subagent tool
+publishes all three specialist profiles and accepts their short aliases
+(`str`, `agi`, `int`) alongside the canonical names.
 
 | Profile | TUI | Role | Mutating | Default reasoning |
 | --- | --- | --- | --- | --- |
 | `universal` | `UNI` | primary software engineer and orchestrator | yes | medium |
-| `strength` | `STR` | substantial implementation, fixes, refactors (hidden compat) | yes | medium |
-| `agility` | `AGI` | fast bounded read-only exploration/tracing (hidden compat) | no | medium |
-| `intelligence` | `INT` | deep reasoning, architecture, difficult/high-risk engineering (hidden compat) | yes | high |
+| `strength` | `STR` | substantial implementation, fixes, refactors | yes | medium |
+| `agility` | `AGI` | fast bounded read-only exploration/tracing | no | medium |
+| `intelligence` | `INT` | deep reasoning, architecture, difficult/high-risk engineering | yes | high |
 
 `universal` is the primary/root profile and cannot be spawned as a child.
 Profile policy is centralized in `internal/feature/agent/profile_spec.go`; avoid

@@ -45,8 +45,8 @@ func (c *Coordinator) executeExternal(ctx context.Context, req Request, runtimeI
 		return base, fmt.Errorf("profile %s is configured to run on external ACP runtime %q, which requires Protonman Desktop (ACP mode); in TUI/headless mode, switch it to protonman or provider/model in ~/.protonman/config.json", req.Profile, runtimeID)
 	}
 	cwd := ""
-	if c.workspace != nil {
-		cwd = c.workspace.Root()
+	if ws := c.executionWorkspace(ctx).ws; ws != nil {
+		cwd = ws.Root()
 	}
 	var callSeq uint64
 	onProgress := func(p ExternalProgress) {
@@ -158,8 +158,9 @@ func (c *Coordinator) executeWithRuntime(ctx context.Context, req Request, langu
 		return Result{SessionID: req.SessionID, AgentID: req.ID, Profile: req.Profile, Agent: req.Agent, Description: req.Description}, err
 	}
 
+	scope := c.executionWorkspace(ctx)
+	parentRegistry := scope.registry
 	c.agentsMu.RLock()
-	parentRegistry := c.parentRegistry
 	skillCatalog := c.skillRegistry
 	catalog := c.catalog
 	maxDepth := c.maxDepth
@@ -204,8 +205,8 @@ func (c *Coordinator) executeWithRuntime(ctx context.Context, req Request, langu
 	if runtimeSpec.observer != nil {
 		serviceOpts = append(serviceOpts, toolcall.WithObserver(runtimeSpec.observer))
 	}
-	if c.workspace != nil {
-		serviceOpts = append(serviceOpts, toolcall.WithWorkspaceMutationGate(c.workspace))
+	if scope.ws != nil {
+		serviceOpts = append(serviceOpts, toolcall.WithWorkspaceMutationGate(scope.ws))
 	}
 	if prompter != nil {
 		serviceOpts = append(serviceOpts, toolcall.WithPrompt(prompter))
@@ -237,13 +238,13 @@ func (c *Coordinator) executeWithRuntime(ctx context.Context, req Request, langu
 		}
 		rolePrompt := resolveChildRolePrompt(req)
 		promptSpec := prompt.Spec{Profile: string(req.Profile), Role: rolePrompt}
-		if c.workspace != nil {
-			promptSpec.Workspace = c.workspace.Root()
+		if scope.ws != nil {
+			promptSpec.Workspace = scope.ws.Root()
 		}
 		loopOptions := []turn.Option{
 			turn.WithSystemPromptSpec(promptSpec),
 			turn.WithMaxToolCalls(c.maxToolCalls),
-			turn.WithWorkspacePolicy(c.workspace),
+			turn.WithWorkspacePolicy(scope.ws),
 		}
 		if def, ok := catalog.Get(req.Agent); ok {
 			if def.GroundingEvidence != "" {

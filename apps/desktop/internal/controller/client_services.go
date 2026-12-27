@@ -40,7 +40,7 @@ type clientSessionAuth struct {
 	protectedPaths []string
 }
 
-func (c *controller) authorizeClientSession(source *acpclient.Client, sessionID string) (clientSessionAuth, error) {
+func (c *controller) authorizeClientSession(source agentTransport, sessionID string) (clientSessionAuth, error) {
 	sessionID = strings.TrimSpace(sessionID)
 	if sessionID == "" {
 		return clientSessionAuth{}, errors.New("request requires sessionId")
@@ -434,7 +434,7 @@ type fsReadTextFileParams struct {
 	Limit     *int   `json:"limit"`
 }
 
-func (c *controller) handleReadTextFileRequest(source *acpclient.Client, ctx context.Context, request acpclient.Request) (any, error) {
+func (c *controller) handleReadTextFileRequest(source agentTransport, ctx context.Context, request acpclient.Request) (any, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -496,7 +496,7 @@ type fsWriteTextFileParams struct {
 	Content   string `json:"content"`
 }
 
-func (c *controller) handleWriteTextFileRequest(source *acpclient.Client, ctx context.Context, request acpclient.Request) (any, error) {
+func (c *controller) handleWriteTextFileRequest(source agentTransport, ctx context.Context, request acpclient.Request) (any, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}

@@ -235,3 +235,49 @@ func TestAgentDefaultAndProfileModelsRoundTripAndClear(t *testing.T) {
 		t.Fatalf("expected agility profile model cleared, got %#v", snap.AgentProfileModels)
 	}
 }
+
+func TestDesktopPreferencesExpandedProjectsRoundTripAndBounds(t *testing.T) {
+	ctx := context.Background()
+	repo := &memoryPreferencesRepo{}
+	prefs := NewDesktopPreferences(repo)
+	if _, err := prefs.Load(ctx); err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if prefs.Snapshot().ExpandedProjectsSet {
+		t.Fatal("fresh preferences should have ExpandedProjectsSet=false")
+	}
+
+	if err := prefs.SetExpandedProjects(ctx, []string{" p1 ", "p1", "", "p2", "too-long-" + string(make([]byte, 200))}); err != nil {
+		t.Fatalf("SetExpandedProjects: %v", err)
+	}
+	snap := prefs.Snapshot()
+	if !snap.ExpandedProjectsSet {
+		t.Fatal("expected ExpandedProjectsSet=true after save")
+	}
+	if len(snap.ExpandedProjects) != 2 || snap.ExpandedProjects[0] != "p1" || snap.ExpandedProjects[1] != "p2" {
+		t.Fatalf("ExpandedProjects = %#v, want [p1 p2]", snap.ExpandedProjects)
+	}
+	snap.ExpandedProjects[0] = "mutated"
+	if prefs.Snapshot().ExpandedProjects[0] != "p1" {
+		t.Fatal("Snapshot leaked mutable ExpandedProjects slice")
+	}
+
+	// Explicit empty slice preserves ExpandedProjectsSet=true.
+	if err := prefs.SetExpandedProjects(ctx, nil); err != nil {
+		t.Fatalf("SetExpandedProjects nil: %v", err)
+	}
+	snap = prefs.Snapshot()
+	if !snap.ExpandedProjectsSet || len(snap.ExpandedProjects) != 0 {
+		t.Fatalf("expected explicit empty expanded set, got set=%v ids=%#v", snap.ExpandedProjectsSet, snap.ExpandedProjects)
+	}
+
+	// Bounds to maxPersistedExpandedProjects.
+	many := make([]string, 0, 80)
+	for i := range 80 {
+		many = append(many, fmt.Sprintf("proj-%02d", i))
+	}
+	_ = prefs.SetExpandedProjects(ctx, many)
+	if got := len(prefs.Snapshot().ExpandedProjects); got != maxPersistedExpandedProjects {
+		t.Fatalf("bounded expanded len = %d, want %d", got, maxPersistedExpandedProjects)
+	}
+}

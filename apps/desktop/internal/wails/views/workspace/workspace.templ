@@ -300,6 +300,9 @@ templ ComposerSuggestMenu(trigger string, heading string, emptyMsg string, items
 							aria-selected={ shared.BoolStr(idx == 0) }
 							class={ "comp-pop-item comp-suggest-item", templ.KV("selected", idx == 0) }
 							data-suggest-insert={ item.InsertValue }
+							if item.Description != "" {
+								title={ item.Description }
+							}
 						>
 							@shared.Icon(item.Icon, "ic ic-xs comp-pop-lead-ic")
 							<span class="comp-pop-text">
@@ -688,7 +691,11 @@ templ ComposerSubmit(vm model.ViewModel) {
 
 templ ComposerBusyHint(vm model.ViewModel) {
 	if vm.SessionBusy {
-		<div class="composer-busy-hint" id="composer-busy-hint"><span class="dot dot-ok"></span> Running… use Stop to cancel the active turn</div>
+		if vm.CanSteer {
+			<div class="composer-busy-hint" id="composer-busy-hint"><span class="dot dot-ok"></span> Running… ⏎ steer active turn · Stop to cancel</div>
+		} else {
+			<div class="composer-busy-hint" id="composer-busy-hint"><span class="dot dot-ok"></span> Running… use Stop to cancel the active turn</div>
+		}
 	} else {
 		<div class="composer-busy-hint idle" id="composer-busy-hint">{ "⏎ send · ⇧⏎ newline · / commands · @ files or agents" }</div>
 	}
