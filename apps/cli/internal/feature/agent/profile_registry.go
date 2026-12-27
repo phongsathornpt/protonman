@@ -132,16 +132,28 @@ Deliverable:
 	default:
 		return ""
 	}
-	return strings.TrimSpace(rolePrompt + "\n\n" + subagentResultContract())
+	return strings.TrimSpace(rolePrompt + "\n\n" + SubagentResultContract())
 }
 
-func subagentResultContract() string {
+// SubagentResultContract returns the structured result envelope instructions appended to subagent role prompts.
+func SubagentResultContract() string {
 	return `Result contract:
 - End the final response with exactly one <proton-subagent-result> JSON envelope followed by </proton-subagent-result>.
 - The JSON object may contain conclusion, findings, and blockers. Each finding has claim, optional confidence (high, medium, or low), and optional evidence refs with tool and target.
 - Evidence refs must name successful tool observations from this run. Invented or unmatched refs are discarded by the runtime.
 - Do not report changedTargets or verification in the envelope; the runtime derives those from observed execution.
 - Keep the envelope concise. If structured output is unavailable, return a concise plain-text conclusion; the runtime will fall back safely.`
+}
+
+func resolveChildRolePrompt(req Request) string {
+	rolePrompt := strings.TrimSpace(req.SystemPrompt)
+	if rolePrompt == "" {
+		return RolePromptForProfile(req.Profile)
+	}
+	if !strings.Contains(rolePrompt, childResultOpenTag) {
+		return strings.TrimSpace(rolePrompt + "\n\n" + SubagentResultContract())
+	}
+	return rolePrompt
 }
 
 // FilterRegistryForDefinition narrows the parent registry for one catalog agent

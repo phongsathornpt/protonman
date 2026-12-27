@@ -57,6 +57,56 @@ func TestLoopRoutesAttachedImageAsNativeMultimodalInput(t *testing.T) {
 			t.Fatalf("system prompt missing %q:\n%s", want, systemPrompt)
 		}
 	}
+	if roleIdx, imgIdx := strings.Index(systemPrompt, "# Role"), strings.Index(systemPrompt, "# Attached Images"); roleIdx >= 0 && imgIdx >= 0 && imgIdx < roleIdx {
+		t.Fatalf("# Attached Images appeared before # Role:\n%s", systemPrompt)
+	}
+
+	// Verify attaching an image does not shift bytes before # Attached Images.
+	spec := prompt.Spec{
+		Role:       "bounded role",
+		ActiveGoal: "stable goal",
+	}
+	prefixBase := &scriptedClient{streams: []scriptedStreamSpec{
+		{events: []domain.Event{
+			{Kind: domain.EventTextDelta, Text: "text done"},
+			{Kind: domain.EventFinish, FinishReason: domain.FinishStop},
+		}},
+		{events: []domain.Event{
+			{Kind: domain.EventTextDelta, Text: "image done"},
+			{Kind: domain.EventFinish, FinishReason: domain.FinishStop},
+		}},
+	}}
+	prefixClient := &visionScriptedClient{scriptedClient: prefixBase}
+	loopWithSpec, _ := newTestLoop(t, prefixClient, permission.ActionAllow, WithSystemPromptSpec(spec))
+	if _, err := loopWithSpec.Run(context.Background(), []model.Message{{Role: model.RoleUser, Content: "text only"}}, nil); err != nil {
+		t.Fatalf("text Run() error = %v", err)
+	}
+	if _, err := loopWithSpec.Run(context.Background(), []model.Message{{
+		Role:    model.RoleUser,
+		Content: "with image",
+		Parts: []model.ContentPart{
+			{Type: model.ContentPartImage, MIMEType: "image/png", Data: imageData},
+			{Type: model.ContentPartText, Text: "with image"},
+		},
+	}}, nil); err != nil {
+		t.Fatalf("image Run() error = %v", err)
+	}
+	if len(prefixBase.requests) != 2 {
+		t.Fatalf("spec requests = %d, want 2", len(prefixBase.requests))
+	}
+	withoutImg := prefixBase.requests[0].Messages[0].Content
+	withImg := prefixBase.requests[1].Messages[0].Content
+	withoutBody := strings.TrimSuffix(withoutImg, "\n</proton-system-prompt>")
+	boundary := strings.Index(withImg, "# Attached Images")
+	if boundary < 0 {
+		t.Fatalf("image request missing # Attached Images:\n%s", withImg)
+	}
+	if goalIdx := strings.Index(withImg, "# Active Goal"); goalIdx < 0 || boundary < goalIdx {
+		t.Fatalf("# Attached Images (%d) must appear after # Active Goal (%d):\n%s", boundary, goalIdx, withImg)
+	}
+	if !strings.HasPrefix(withImg, withoutBody+"\n\n# Attached Images") {
+		t.Fatalf("# Attached Images shifted earlier sections:\n--- without ---\n%s\n--- with ---\n%s", withoutImg, withImg)
+	}
 
 	foundImage := false
 	for _, message := range request.Messages {

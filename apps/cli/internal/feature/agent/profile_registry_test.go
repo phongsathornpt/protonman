@@ -2,10 +2,11 @@ package agent
 
 import (
 	"context"
-	agentprofile "github.com/phongsathornpt/protonman/apps/cli/internal/core/agentprofile"
 	"strings"
 	"testing"
 
+	"github.com/phongsathornpt/protonman/apps/cli/internal/core/agentcatalog"
+	agentprofile "github.com/phongsathornpt/protonman/apps/cli/internal/core/agentprofile"
 	"github.com/phongsathornpt/protonman/apps/cli/internal/core/tool"
 	"github.com/phongsathornpt/protonman/apps/cli/internal/engine/prompt"
 	domain "github.com/phongsathornpt/protonman/packages/proton-sdk/domain"
@@ -184,5 +185,18 @@ func TestSubagentProfilesExcludeUniversal(t *testing.T) {
 		if got[i] != want[i] {
 			t.Fatalf("subagent profiles = %v, want %v", got, want)
 		}
+	}
+}
+
+func TestResolveChildRolePromptAppendsResultContractAndRelativeExplorePaths(t *testing.T) {
+	role := resolveChildRolePrompt(Request{Profile: ProfileAgility, SystemPrompt: agentcatalog.ExplorePrompt})
+	if !strings.Contains(role, childResultOpenTag) {
+		t.Fatalf("custom role prompt missing result contract: %s", role)
+	}
+	if strings.Contains(role, "as absolute paths") || !strings.Contains(role, "workspace-relative paths") {
+		t.Fatalf("explore prompt did not enforce workspace-relative paths: %s", role)
+	}
+	if got := strings.Count(resolveChildRolePrompt(Request{Profile: ProfileAgility, SystemPrompt: role}), childResultOpenTag); got != 1 {
+		t.Fatalf("result contract duplicated: count=%d", got)
 	}
 }

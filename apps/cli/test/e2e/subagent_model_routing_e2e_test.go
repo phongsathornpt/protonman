@@ -84,8 +84,8 @@ func TestE2ESubagentUsesConfiguredProjectModelRoute(t *testing.T) {
 		if got, _ := request["reasoning_effort"].(string); got != "low" {
 			t.Fatalf("child request %d reasoning_effort = %q, want low", i, got)
 		}
-		if !requestMessagesContain(request, `<proton-system-prompt version="17">`) {
-			t.Fatalf("child request %d missing Prompt ABI v16: %#v", i, request["messages"])
+		if !requestMessagesContain(request, `<proton-system-prompt version="18">`) {
+			t.Fatalf("child request %d missing Prompt ABI v18: %#v", i, request["messages"])
 		}
 	}
 

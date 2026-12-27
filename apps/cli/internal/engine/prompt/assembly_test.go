@@ -29,6 +29,7 @@ func TestRenderPlacesVolatileContextAfterReusablePrefix(t *testing.T) {
 		Capabilities:        ToolCapabilities{Tasks: true, Agents: true},
 		Mutations:           MutationCapabilities{Source: true},
 		AvailableTools:      []string{"read", "edit", "bash", "todo", "subagent"},
+		TurnInstructions:    []string{"# Attached Images\nturn-volatile note"},
 	})
 
 	role := strings.Index(got, "# Role")
@@ -55,12 +56,38 @@ func TestRenderPlacesVolatileContextAfterReusablePrefix(t *testing.T) {
 	}
 
 	last := role
-	for _, marker := range []string{"# Active Goal", "# Skills", "# Grounding Contract"} {
+	for _, marker := range []string{"# Active Goal", "# Skills", "# Grounding Contract", "# Attached Images"} {
 		index := strings.Index(got, marker)
 		if index <= last {
 			t.Fatalf("volatile section %q is not ordered after previous boundary in prompt:\n%s", marker, got)
 		}
 		last = index
+	}
+}
+
+func TestTurnInstructionsChangePreservesEarlierPromptPrefix(t *testing.T) {
+	base := Spec{
+		ProjectInstructions: "stable project instructions",
+		ExtraInstructions:   []string{"stable extra"},
+		Role:                "stable role",
+		ActiveGoal:          "stable goal",
+		Skills:              "stable skills",
+		GroundingEvidence:   "workspace",
+		AvailableTools:      []string{"read", "bash"},
+	}
+	without := Render(base)
+	withTurn := base
+	withTurn.TurnInstructions = []string{AttachedImageInstruction}
+	with := Render(withTurn)
+
+	withoutBody := strings.TrimSuffix(without, "\n</proton-system-prompt>")
+	boundary := strings.Index(with, "# Attached Images")
+	if boundary < 0 {
+		t.Fatalf("turn instructions section missing:\n%s", with)
+	}
+	if !strings.HasPrefix(with, withoutBody+"\n\n# Attached Images") {
+		prefix := longestCommonPrefix(without, with)
+		t.Fatalf("turn instructions change diverged at byte %d before body end %d", prefix, len(withoutBody))
 	}
 }
 

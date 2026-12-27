@@ -90,15 +90,22 @@ func (l *Loop) prepareRoundRequest(
 	sink Sink,
 ) (domain.Request, toolDispatchState, bool, error) {
 	var tools []tool.Definition
+	var promptTools []tool.Definition
 	reqMessages := append([]domain.Message(nil), history...)
 	hasCurrentTurnImage := latestUserMessageContainsImage(reqMessages)
 	dispatch := toolDispatchState{reason: toolDispatchDisabledNoTools}
 
 	if forceNoProgressSynthesis {
 		dispatch.reason = toolDispatchDisabledNoProgress
+		if caps.Tools {
+			promptTools = definitions
+		}
 		reqMessages = append(reqMessages, domain.Message{Role: domain.RoleSystem, Content: NoProgressPrompt})
 	} else if forceSafetyBudgetSynthesis || (safetyBudget != nil && safetyBudget.exhausted()) {
 		dispatch.reason = toolDispatchDisabledSafetyBudget
+		if caps.Tools {
+			promptTools = definitions
+		}
 		reqMessages = append(reqMessages, domain.Message{Role: domain.RoleSystem, Content: SafetyBudgetPrompt})
 	} else {
 		tools = definitions
@@ -117,15 +124,16 @@ func (l *Loop) prepareRoundRequest(
 				dispatch.remainingSafetyCalls = safetyBudget.remainingHardLimit()
 			}
 		}
+		promptTools = tools
 	}
 	if safetyBudget != nil && safetyBudget.shouldWarn(softToolBudgetWarned) && dispatch.enabled() {
 		reqMessages = append(reqMessages, domain.Message{Role: domain.RoleSystem, Content: SoftToolBudgetPrompt})
 		softToolBudgetWarned = true
 	}
 	if l.promptSpec != nil {
-		spec := l.effectivePromptSpec(tools, promptExtras)
+		spec := l.effectivePromptSpec(promptTools, promptExtras)
 		if hasCurrentTurnImage {
-			spec.ExtraInstructions = append(spec.ExtraInstructions, prompt.AttachedImageInstruction)
+			spec.TurnInstructions = append(spec.TurnInstructions, prompt.AttachedImageInstruction)
 		}
 		spec.GroundingEvidence = string(grounding.evidence)
 		if projectInstructions != "" {
