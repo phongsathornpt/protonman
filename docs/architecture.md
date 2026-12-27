@@ -19,7 +19,7 @@ apps/
       feature/                      agent/, memory/, project/, skill/, todo/
       platform/                     checkpoint/, sandbox/, telemetry/
     test/                           architecture/, e2e/, unit/
-  desktop/                          Wails v3.1 + Templ + HTMX v4 desktop Go module
+  desktop/                          Wails v3.2 + Templ + HTMX v4 desktop Go module
     cmd/protonman-desktop-wails/    desktop composition root (`-tags desktop_wails`)
     internal/                       acpclient/, controller/, preferences/, runtimepolicy/, ssh/, sshconnection/, sshservice/, state/, terminal/, terminalservice/, wails/
     native/macos/ProtonTermBridge/  SwiftTerm native NSView bridge
@@ -48,7 +48,7 @@ Driving adapters translate external interaction into application operations:
 - `acp/`: ACP JSON-RPC/stdin-stdout protocol handling.
 - `headless/`: non-interactive CLI output for scripts and CI.
 - `tui/`: Bubble Tea terminal presentation and interaction.
-- `desktop/wails/` + `desktop/controller/`: Wails v3.1 + Templ + HTMX v4 desktop frontend behind the `desktop_wails` build tag, with a no-tag import stub for tooling compatibility. See [`desktop.md`](desktop.md).
+- `desktop/wails/` + `desktop/controller/`: Wails v3.2 + Templ + HTMX v4 desktop frontend behind the `desktop_wails` build tag, with a no-tag import stub for tooling compatibility. See [`desktop.md`](desktop.md).
   It drives the CLI over ACP through `adapter/out/acpclient` rather than embedding a
   second agent loop, so its presentation state lives in `feature/desktop` and its
   driven boundary is `desktop_wails_contract_test.go` rather than the untagged package graph.

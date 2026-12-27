@@ -12,7 +12,7 @@ Protonman is a Go 1.27 autonomous coding agent with four inbound modes:
 - Bubble Tea interactive TUI
 - headless CLI for scripts and CI
 - ACP stdio server for editor/IDE integrations
-- Wails v3.1 + Templ + HTMX v4 desktop GUI (`protonman-desktop`), which drives the CLI runtime over ACP (build with `-tags desktop_wails`; see `docs/desktop.md` and `wails.yaml`)
+- Wails v3.2 + Templ + HTMX v4 desktop GUI (`protonman-desktop`), which drives the CLI runtime over ACP (build with `-tags desktop_wails`; see `docs/desktop.md` and `wails.yaml`)
 
 The project prioritizes clean architecture, explicit capability boundaries,
 fail-closed security, bounded concurrency, structured tool contracts, and
@@ -51,7 +51,7 @@ apps/cli/                              CLI Go module (TUI, headless, ACP server)
   internal/feature/                    agent, memory, project, skill, and todo features
   internal/platform/                   checkpoint, sandbox, and telemetry infrastructure
   test/                                architecture/, e2e/, unit/
-apps/desktop/                          Wails v3.1 + Templ + HTMX v4 desktop Go module (`-tags desktop_wails`)
+apps/desktop/                          Wails v3.2 + Templ + HTMX v4 desktop Go module (`-tags desktop_wails`)
   cmd/protonman-desktop-wails/         desktop composition root
   internal/                            acpclient/, controller/, preferences/, runtimepolicy/, ssh/, sshconnection/, sshservice/, state/, terminal/, terminalservice/, wails/
   native/macos/ProtonTermBridge/       SwiftTerm native NSView bridge

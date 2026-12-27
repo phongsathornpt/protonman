@@ -1,11 +1,11 @@
 # Protonman Desktop
 
-Protonman Desktop is a Wails v3.1 + Templ + HTMX v4 frontend for the existing Protonman runtime. It does not embed a second agent loop. The Desktop starts or connects to `protonman --acp` and drives sessions through Agent Client Protocol (ACP) JSON-RPC over stdio.
+Protonman Desktop is a Wails v3.2 + Templ + HTMX v4 frontend for the existing Protonman runtime. It does not embed a second agent loop. The Desktop starts or connects to `protonman --acp` and drives sessions through Agent Client Protocol (ACP) JSON-RPC over stdio.
 
 ## Architecture
 
 ```text
-protonman-desktop (Wails v3.1 + Templ + HTMX v4)
+protonman-desktop (Wails v3.2 + Templ + HTMX v4)
   apps/desktop/internal/wails (routes + feature views + shared components)
   apps/desktop/internal/controller (framework-neutral ACP state)
             |
@@ -140,7 +140,7 @@ clipboard content as local image files, then raw image data, then plain text;
 unsupported file lists fall back to text. The toolbar picker uses the native
 file dialog on macOS and Windows, and `zenity`/`kdialog` on Linux.
 
-External drag-and-drop and native file dialogs are provided by the Wails v3.1
+External drag-and-drop and native file dialogs are provided by the Wails v3.2
 host bridge and OS WebView. On platforms without native drop integration, the
 toolbar picker and clipboard paste remain available.
 
