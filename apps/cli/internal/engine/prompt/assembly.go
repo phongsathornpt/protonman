@@ -29,10 +29,11 @@ const (
 	orderProjectInstructions    = 3000
 	orderAdditionalInstructions = 4000
 
-	orderRole       = 7000
-	orderActiveGoal = 8000
-	orderSkills     = 9000
-	orderGrounding  = 10000
+	orderRole             = 7000
+	orderActiveGoal       = 8000
+	orderSkills           = 9000
+	orderGrounding        = 10000
+	orderTurnInstructions = 11000
 )
 
 func renderSections(sections []Section) string {

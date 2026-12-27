@@ -53,7 +53,7 @@ func TestLoopBuildsEffectiveSystemPromptFromRuntime(t *testing.T) {
 		t.Fatalf("first role = %q, want system", system.Role)
 	}
 	for _, want := range []string{
-		`<proton-system-prompt version="17">`, "specialized coding subagent",
+		`<proton-system-prompt version="18">`, "specialized coding subagent",
 		"Workspace tool root: .", "custom project instruction", "Inspect the assigned code carefully.", "follow project rules",
 	} {
 		if !strings.Contains(system.Content, want) {
@@ -367,6 +367,33 @@ func TestLoopForcesSynthesisAfterUniqueStagnantCalls(t *testing.T) {
 	}
 	if result.Message.Content != "I could not make further progress." {
 		t.Fatalf("final content = %q", result.Message.Content)
+	}
+}
+
+func TestLoopForcedSynthesisPreservesSystemPromptPrefix(t *testing.T) {
+	client := &scriptedClient{streams: []scriptedStreamSpec{
+		{events: []domain.Event{{Kind: domain.EventToolCall, ToolCall: model.ToolCall{ID: "stagnant-a", Name: "read", Arguments: json.RawMessage(`{"path":"a.go"}`)}}, {Kind: domain.EventFinish, FinishReason: domain.FinishStop}}},
+		{events: []domain.Event{{Kind: domain.EventTextDelta, Text: "stopped cleanly"}, {Kind: domain.EventFinish, FinishReason: domain.FinishStop}}},
+	}}
+	handler := &stagnantFailureHandler{definition: readFileDefinition()}
+	loop := newLoopForHandler(t, client, handler, permission.ActionAllow, permission.ModeAsk, WithSystemPromptSpec(prompt.Spec{
+		Workspace: t.TempDir(),
+	}))
+	loop.maxStagnantToolCalls = 1
+	loop.emergencyMaxToolCalls = 100
+	loop.maxToolCalls = 0
+
+	if _, err := loop.Run(context.Background(), []model.Message{{Role: model.RoleUser, Content: "inspect"}}, nil); err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if len(client.requests) != 2 {
+		t.Fatalf("requests = %d, want 2", len(client.requests))
+	}
+	if len(client.requests[1].Tools) != 0 {
+		t.Fatalf("synthesis tools = %d, want 0", len(client.requests[1].Tools))
+	}
+	if first, second := client.requests[0].Messages[0].Content, client.requests[1].Messages[0].Content; first != second {
+		t.Fatalf("forced synthesis changed system prompt prefix:\n--- round 1 ---\n%s\n--- round 2 ---\n%s", first, second)
 	}
 }
 

@@ -235,10 +235,7 @@ func (c *Coordinator) executeWithRuntime(ctx context.Context, req Request, langu
 		if languageModel == nil {
 			return Result{SessionID: req.SessionID, AgentID: req.ID, Profile: req.Profile, Agent: req.Agent, Description: req.Description}, errors.New("language model is required for subagent execution")
 		}
-		rolePrompt := req.SystemPrompt
-		if strings.TrimSpace(rolePrompt) == "" {
-			rolePrompt = RolePromptForProfile(req.Profile)
-		}
+		rolePrompt := resolveChildRolePrompt(req)
 		promptSpec := prompt.Spec{Profile: string(req.Profile), Role: rolePrompt}
 		if c.workspace != nil {
 			promptSpec.Workspace = c.workspace.Root()

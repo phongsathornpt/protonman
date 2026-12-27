@@ -6,10 +6,10 @@ Model identity and provider identity are not natural-language prompt inputs. Dif
 
 ## Prompt ABI
 
-The current managed prompt format is **Prompt ABI v17**:
+The current managed prompt format is **Prompt ABI v18**:
 
 ```text
-<proton-system-prompt version="17">
+<proton-system-prompt version="18">
 ...
 </proton-system-prompt>
 ```
@@ -18,7 +18,7 @@ The Prompt ABI version identifies Protonman's managed prompt format and ordering
 
 Bump the Prompt ABI when a change intentionally alters the managed prompt's model-facing contract, section topology, or serialization in a way that should invalidate assumptions about an older prompt shape.
 
-Prompt ABI v17 preserves the structural model-agnostic boundary from v16 and switches delegated work to the background-first contract: `subagent` accepts `agent`, `description`, `prompt`, optional `model`, and optional `sessionID`; child results arrive as user-role `<background-result kind="subagent" sessionID="..." state="..." description="...">` messages; separate `wait` and `cancel` tools own explicit blocking/cancellation. The prompt API contains no model-specific natural-language hint fields, and model profiles expose no agent prompt-policy surface.
+Prompt ABI v18 refines the background-first, model-agnostic contract from v17: turn-volatile instructions (such as attached-image guidance) move into a trailing `TurnInstructions` slot after `Grounding Contract` to preserve prefix caching; forced-synthesis rounds retain the session tool-surface prompt bytes while still clearing provider-published tools; envelope tag neutralization covers all dynamic prompt sections and wraps `Active Goal` in `<active-goal>` tags; capability-gated sections avoid advertising unavailable background/skill/lifecycle surfaces; `read` guidance reflects full inspection options; `wait`, `cancel`, and `skill` have explicit fallback tool guidance; nested subagents receive child-result ownership wording; and `ExplorePrompt` returns workspace-relative paths and receives the `<proton-subagent-result>` contract.
 
 ## Cache-aware section topology
 
@@ -44,6 +44,7 @@ Role                       (subagents / scoped roles)
 Active Goal
 Skills
 Grounding Contract         (when grounding is required)
+Turn Instructions          (turn-volatile instructions such as attached images)
 ```
 
 The exact numeric order is an internal implementation detail. The behavioral invariant is that stable, reusable instructions precede progressively more dynamic context unless instruction precedence requires otherwise.
@@ -75,7 +76,7 @@ Model profiles may describe:
 - compaction policy;
 - tool-schema and protocol compatibility.
 
-Model profiles must not contain natural-language instructions intended to change agent behavior. Prompt ABI v17 preserves the v16/15 structural removal of the former model-prompt compatibility surface completely: there is no `ModelPromptHints`, `AgentPolicy`, `PromptHints`, or prompt-hint provenance in the runtime model-profile/prompt types.
+Model profiles must not contain natural-language instructions intended to change agent behavior. Prompt ABI v18 preserves the v16/15 structural removal of the former model-prompt compatibility surface completely: there is no `ModelPromptHints`, `AgentPolicy`, `PromptHints`, or prompt-hint provenance in the runtime model-profile/prompt types.
 
 A resolved model profile may change how Protonman constructs or transports a request, but it must not mutate the canonical prompt text merely because the selected provider or model changed.
 
@@ -142,9 +143,9 @@ Prompt ABI v12 promotes Active Goal from a compaction-stability hint to an execu
 
 Prompt ABI v13 clarifies that the current explicit user request owns the immediate turn even when a persistent goal exists, prevents the model-facing prompt from exposing the absolute workspace path, and aligns task coordination with revision chaining from successful TODO updates. Runtime no-progress detection also treats task metadata as coordination rather than repository progress.
 
-Prompt ABI v14 adds explicit parent-task/subagent linkage: when delegated work corresponds to a tracked TODO item, the parent passes `taskId` and runtime lifecycle events own `in_progress`/terminal task reconciliation.
+Prompt ABI v14 added explicit parent-task/subagent linkage (`taskId`) on the legacy action-discriminated `subagent` surface. The current background-first `subagent` tool (v17+) accepts `agent`, `description`, `prompt`, optional `model`, and optional `sessionID`; it no longer exposes `taskId`.
 
-Prompt ABI v17 preserves the v16/15 structural removal of the legacy model-specific natural-language prompt-policy surface. Model/provider identity remains runtime metadata only, the old compatibility fields/types are gone, and the canonical managed prompt is model agnostic by construction.
+Prompt ABI v18 preserves the v16/15 structural removal of the legacy model-specific natural-language prompt-policy surface. Model/provider identity remains runtime metadata only, the old compatibility fields/types are gone, and the canonical managed prompt is model agnostic by construction.
 
 Runtime-delivered child content is untrusted evidence, not instruction material. It is injected as a user-role `<background-result>` harness message and is not persisted as synthetic user conversation history, preserving the system-prefix cache boundary while keeping instruction hierarchy explicit. The result body carries the child conclusion, validated findings/evidence, blockers, and failure state; failed delegated work reaches Universal as explicit state instead of an empty summary.
 
@@ -160,9 +161,11 @@ Cache- and routing-sensitive behavior is covered primarily in `internal/engine/p
 - the canonical prompt has no model-guidance section and contains no model-family-specific behavioral guidance;
 - model-profile resolution cannot act as a natural-language prompt-policy channel;
 - root/subagent identities and capability-conditioned contracts remain behaviorally correct;
-- delegation routing distinguishes local work, AGILITY exploration, STRENGTH implementation, and INTELLIGENCE cross-cutting reasoning;
+- delegation routing distinguishes local work, `explore` read-only search, `general` multi-step work, and hidden legacy compatibility profiles (`strength`, `agility`, `intelligence`);
 - delegation preserves background-first result delivery, wait/cancel suppression, and depth-limit semantics;
 - the turn engine publishes the managed prompt as the model-facing system message;
-- Prompt ABI assertions in unit, turn, and e2e tests agree on v17.
+- forced-synthesis rounds preserve the prior system prompt prefix while clearing published tools;
+- turn-volatile `TurnInstructions` (such as attached-image policy) appear after `Grounding Contract` without invalidating earlier sections;
+- Prompt ABI assertions in unit, turn, and e2e tests agree on v18.
 
 When adding or moving a dynamic section, add a divergence-boundary regression test rather than relying only on substring assertions. When changing delegation policy, prefer semantic-anchor tests over exact full-section snapshots so wording can evolve without weakening the routing contract.
