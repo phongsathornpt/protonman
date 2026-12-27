@@ -3,12 +3,15 @@
 package wailsdesktop
 
 import (
+	"encoding/json"
 	"fmt"
+	"path/filepath"
+	"strings"
+	"time"
+
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/controller"
 	desktopstate "github.com/phongsathornpt/protonman/apps/desktop/internal/state"
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/wails/views/model"
-	"strings"
-	"time"
 )
 
 func findAttachmentInSnapshot(snap controller.Snapshot, id string) (desktopstate.AttachmentState, bool) {
@@ -201,112 +204,365 @@ func formatDurationSpan(start, end time.Time) string {
 }
 
 func classifyToolVerb(title string) (verb, target string) {
+	verb, _, target, _, _ = classifyToolDetail(title, "")
+	return verb, target
+}
+
+func classifyToolDetail(title, acpKind string) (verb, server, target, icon string, tier int) {
 	trimmed := strings.TrimSpace(title)
 	lowerFull := strings.ToLower(trimmed)
-	// Match multi-word runtime titles emitted by apps/cli/internal/core/tool/metadata.go first.
+	// Match multi-word canonical runtime titles emitted by apps/cli/internal/core/tool/metadata.go first.
 	switch {
 	case strings.HasPrefix(lowerFull, "search web:"):
-		return "Web", strings.TrimSpace(trimmed[len("search web:"):])
+		return "Web", "", strings.TrimSpace(trimmed[len("search web:"):]), "i-globe", 4
 	case lowerFull == "search web":
-		return "Web", "search"
+		return "Web", "", "search", "i-globe", 4
 	case strings.HasPrefix(lowerFull, "activate skill "):
-		return "Skill", strings.TrimSpace(trimmed[len("activate skill "):])
+		return "Skill", "", strings.TrimSpace(trimmed[len("activate skill "):]), "i-spark", 1
 	case lowerFull == "activate skill":
-		return "Skill", ""
+		return "Skill", "", "", "i-spark", 1
 	case strings.HasPrefix(lowerFull, "update tasks"):
-		return "Tasks", strings.TrimSpace(trimmed[len("update tasks"):])
+		return "Tasks", "", strings.TrimSpace(trimmed[len("update tasks"):]), "i-checks", 2
 	case lowerFull == "check task list":
-		return "Tasks", "check list"
+		return "Tasks", "", "check list", "i-checks", 2
+	case strings.HasPrefix(lowerFull, "find files "):
+		return "Find", "", strings.TrimSpace(trimmed[len("find files "):]), "i-search", 1
+	case lowerFull == "find files":
+		return "Find", "", "*", "i-search", 1
+	case strings.HasPrefix(lowerFull, "apply patch"):
+		return "Patch", "", strings.TrimSpace(trimmed[len("apply patch"):]), "i-diff", 2
+	case strings.HasPrefix(lowerFull, "restore checkpoint"):
+		return "Restore", "", strings.TrimSpace(trimmed[len("restore checkpoint"):]), "i-history", 2
+	case strings.HasPrefix(lowerFull, "check git status"):
+		return "Git", "", "status", "i-git", 3
+	case strings.HasPrefix(lowerFull, "git status"):
+		return "Git", "", strings.TrimSpace(trimmed[len("git "):]), "i-git", 3
+	case strings.HasPrefix(lowerFull, "run shell command"):
+		return "Ran", "", "shell command", "i-terminal", 3
+	case strings.HasPrefix(lowerFull, "run:"):
+		return "Ran", "", strings.TrimSpace(trimmed[len("run:"):]), "i-terminal", 3
 	case strings.HasPrefix(lowerFull, "delegate "):
-		return "Subagent", strings.TrimSpace(trimmed[len("delegate "):])
+		return "Subagent", "", strings.TrimSpace(trimmed[len("delegate "):]), "i-cpu", 4
 	case strings.HasPrefix(lowerFull, "delegate:"):
-		return "Subagent", strings.TrimSpace(trimmed[len("delegate:"):])
+		return "Subagent", "", strings.TrimSpace(trimmed[len("delegate:"):]), "i-cpu", 4
 	case lowerFull == "wait for agent activity" || lowerFull == "wait for background work":
-		return "Waited", strings.TrimSpace(trimmed[len("wait for "):])
+		return "Waited", "", strings.TrimSpace(trimmed[len("wait for "):]), "i-clock", 4
 	case strings.HasPrefix(lowerFull, "get agent status"):
-		return "Subagent", strings.TrimSpace(trimmed[len("get "):])
+		return "Subagent", "", strings.TrimSpace(trimmed[len("get "):]), "i-cpu", 4
 	case lowerFull == "list subagents":
-		return "Subagent", "list"
+		return "Subagent", "", "list", "i-cpu", 4
 	case strings.HasPrefix(lowerFull, "cancel agent"):
-		return "Cancelled", strings.TrimSpace(trimmed[len("cancel "):])
+		return "Cancelled", "", strings.TrimSpace(trimmed[len("cancel "):]), "i-x-circle", 4
 	case lowerFull == "cancel background work":
-		return "Cancelled", "background work"
+		return "Cancelled", "", "background work", "i-x-circle", 4
 	case strings.HasPrefix(lowerFull, "resume agent"):
-		return "Subagent", trimmed
+		return "Subagent", "", trimmed, "i-cpu", 4
 	case strings.HasPrefix(lowerFull, "message agent"):
-		return "Subagent", trimmed
+		return "Subagent", "", trimmed, "i-cpu", 4
 	case strings.HasPrefix(lowerFull, "ask:"):
-		return "Asked", strings.TrimSpace(trimmed[len("ask:"):])
+		return "Asked", "", strings.TrimSpace(trimmed[len("ask:"):]), "i-help", 4
 	case lowerFull == "ask user question":
-		return "Asked", "question"
+		return "Asked", "", "question", "i-help", 4
 	}
 	head, tail, _ := strings.Cut(trimmed, " ")
-	lower := strings.ToLower(head)
+	headClean := strings.TrimSuffix(head, ":")
+	lower := strings.ToLower(headClean)
 	if model.IsMCPToolName(lower) {
-		name := head
+		name := headClean
 		for _, pfx := range []string{"mcp.", "mcp__", "mcp:"} {
 			if strings.HasPrefix(lower, pfx) {
-				name = head[len(pfx):]
+				name = headClean[len(pfx):]
 				break
 			}
 		}
-		return "MCP", strings.TrimSpace(strings.TrimSpace(name) + " " + strings.TrimSpace(tail))
+		srv, toolName := splitMCPServerTool(name)
+		targetText := toolName
+		if tailTrim := strings.TrimSpace(tail); tailTrim != "" {
+			targetText = strings.TrimSpace(toolName + " " + tailTrim)
+		}
+		return "MCP", srv, targetText, "i-plug", 4
 	}
 	switch lower {
-	case "read", "ls", "cat":
-		return "Read", strings.TrimSpace(tail)
-	case "edit", "edited", "write", "replace", "patch":
-		return "Edited", strings.TrimSpace(tail)
+	case "read", "cat":
+		return "Read", "", strings.TrimSpace(tail), "i-file", 1
+	case "ls", "list":
+		return "List", "", strings.TrimSpace(tail), "i-folder", 1
+	case "edit", "edited", "replace":
+		return "Edited", "", strings.TrimSpace(tail), "i-diff", 2
+	case "write":
+		return "Write", "", strings.TrimSpace(tail), "i-file", 2
+	case "patch":
+		return "Patch", "", strings.TrimSpace(tail), "i-diff", 2
+	case "restore":
+		return "Restore", "", strings.TrimSpace(tail), "i-history", 2
 	case "bash", "run", "ran", "shell", "exec":
-		return "Ran", strings.TrimSpace(tail)
+		return "Ran", "", strings.TrimSpace(tail), "i-terminal", 3
+	case "git":
+		return "Git", "", strings.TrimSpace(tail), "i-git", 3
 	case "grep", "find", "search", "searched":
-		return "Searched", strings.TrimSpace(tail)
+		return "Search", "", strings.TrimSpace(tail), "i-search", 1
+	case "math", "calculate", "calc":
+		return "Calculate", "", strings.TrimSpace(tail), "i-calc", 1
 	case "web", "fetch", "webfetch", "web_search":
-		return "Web", strings.TrimSpace(tail)
+		return "Web", "", strings.TrimSpace(tail), "i-globe", 4
 	case "skill", "skills":
-		return "Skill", strings.TrimSpace(tail)
-	case "todo", "todos":
-		return "Tasks", strings.TrimSpace(tail)
+		return "Skill", "", strings.TrimSpace(tail), "i-spark", 1
+	case "todo", "todos", "tasks":
+		return "Tasks", "", strings.TrimSpace(tail), "i-checks", 2
 	case "subagent":
-		return "Subagent", strings.TrimSpace(tail)
+		return "Subagent", "", strings.TrimSpace(tail), "i-cpu", 4
 	case "wait":
-		return "Waited", strings.TrimSpace(tail)
+		return "Waited", "", strings.TrimSpace(tail), "i-clock", 4
 	case "cancel":
-		return "Cancelled", strings.TrimSpace(tail)
+		return "Cancelled", "", strings.TrimSpace(tail), "i-x-circle", 4
+	}
+	// Fallback to ACP ToolKind for third-party agents (Claude Code, Codex, Antigravity).
+	switch strings.ToLower(strings.TrimSpace(acpKind)) {
+	case "read":
+		return "Read", "", trimmed, "i-file", 1
+	case "edit":
+		return "Edited", "", trimmed, "i-diff", 2
+	case "search":
+		return "Search", "", trimmed, "i-search", 1
+	case "execute":
+		return "Ran", "", trimmed, "i-terminal", 3
+	case "fetch":
+		return "Web", "", trimmed, "i-globe", 4
 	default:
-		return head, strings.TrimSpace(tail)
+		return headClean, "", strings.TrimSpace(tail), "i-terminal", 3
 	}
 }
 
+func splitMCPServerTool(name string) (server, toolName string) {
+	for _, sep := range []string{".", "__", ":"} {
+		if srv, rest, ok := strings.Cut(name, sep); ok && srv != "" && rest != "" {
+			return srv, rest
+		}
+	}
+	return "", name
+}
+
+func parseToolJSONMap(raw string) map[string]any {
+	raw = strings.TrimSpace(raw)
+	if len(raw) < 2 || raw[0] != '{' {
+		return nil
+	}
+	var m map[string]any
+	if json.Unmarshal([]byte(raw), &m) != nil {
+		return nil
+	}
+	return m
+}
+
+func extractTodoItemsFromAny(items []any) []model.TodoItemView {
+	if len(items) == 0 {
+		return nil
+	}
+	out := make([]model.TodoItemView, 0, len(items))
+	for i, raw := range items {
+		obj, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		text, _ := obj["text"].(string)
+		if text == "" {
+			text, _ = obj["content"].(string)
+		}
+		text = strings.TrimSpace(text)
+		if text == "" {
+			continue
+		}
+		id, _ := obj["id"].(string)
+		if id == "" {
+			id = fmt.Sprintf("td-%d", i+1)
+		}
+		status, _ := obj["status"].(string)
+		out = append(out, model.TodoItemView{ID: id, Text: text, Status: normalizeTodoStatus(status)})
+	}
+	return out
+}
+
+func normalizeTodoStatus(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "completed", "done":
+		return "completed"
+	case "in_progress", "doing", "active", "running":
+		return "in_progress"
+	default:
+		return "pending"
+	}
+}
+
+func populateInspectorTodos(inspector *model.InspectorView, items []desktopstate.TodoItemState) {
+	if len(items) == 0 {
+		return
+	}
+	views := make([]model.TodoItemView, 0, len(items))
+	done := 0
+	for i, td := range items {
+		text := strings.TrimSpace(td.Text)
+		if text == "" {
+			continue
+		}
+		st := normalizeTodoStatus(td.Status)
+		if st == "completed" {
+			done++
+		}
+		id := td.ID
+		if id == "" {
+			id = fmt.Sprintf("todo-%d", i+1)
+		}
+		views = append(views, model.TodoItemView{ID: id, Text: text, Status: st})
+	}
+	inspector.TodoItems = views
+	inspector.TodoCount = len(views)
+	inspector.TodoDone = done
+}
+
+func parsePlanChecklist(text string) []model.TodoItemView {
+	var out []model.TodoItemView
+	lines := strings.Split(text, "\n")
+	for i, ln := range lines {
+		t := strings.TrimSpace(ln)
+		var status, label string
+		switch {
+		case strings.HasPrefix(t, "[x] "), strings.HasPrefix(t, "[X] "):
+			status, label = "completed", strings.TrimSpace(t[4:])
+		case strings.HasPrefix(t, "[~] "):
+			status, label = "in_progress", strings.TrimSpace(t[4:])
+		case strings.HasPrefix(t, "[ ] "):
+			status, label = "pending", strings.TrimSpace(t[4:])
+		default:
+			continue
+		}
+		if label != "" {
+			out = append(out, model.TodoItemView{ID: fmt.Sprintf("plan-%d", i+1), Text: label, Status: status})
+		}
+	}
+	return out
+}
+
+func extractDiffBasename(diffText, fallback string) string {
+	for _, ln := range strings.Split(diffText, "\n") {
+		if strings.HasPrefix(ln, "+++ b/") {
+			p := strings.TrimSpace(strings.TrimPrefix(ln, "+++ b/"))
+			if p != "" && p != "/dev/null" {
+				return filepath.Base(p)
+			}
+		}
+	}
+	if fallback != "" {
+		return filepath.Base(fallback)
+	}
+	return "diff"
+}
+
 func buildToolStepView(it desktopstate.TimelineItem, idx int, collectInspector bool, inspector *model.InspectorView, recentTools *[]model.ToolSummary) model.ToolStepView {
-	verb, target := classifyToolVerb(it.Title)
-	if target == "" {
-		target = it.Title
+	verb, server, target, icon, tier := classifyToolDetail(it.Title, it.ToolKind)
+	if target == "" && server == "" {
+		if len(it.Locations) > 0 {
+			target = it.Locations[0]
+		} else {
+			target = it.Title
+		}
 	}
 	badge := ""
-	if verb == "MCP" {
+	badgeTone := ""
+	switch verb {
+	case "MCP":
 		badge = "MCP"
-	} else if verb == "Skill" {
+		badgeTone = "mcp"
+	case "Skill":
 		badge = "skill"
-	} else if verb == "Web" {
-		badge = "web"
+		badgeTone = "mcp"
+	case "Web":
+		if strings.Contains(strings.ToLower(it.Title), "search") {
+			badge = "search"
+			badgeTone = "info"
+		} else {
+			badge = "web"
+			badgeTone = "info"
+		}
 	}
 	id := it.ID
 	if id == "" {
 		id = fmt.Sprintf("tool-%d", idx)
 	}
 	step := model.ToolStepView{
-		ID:       id,
-		Title:    it.Title,
-		Verb:     verb,
-		Target:   target,
-		Status:   it.Status,
-		Duration: formatDurationSpan(it.StartedAt, it.FinishedAt),
-		Badge:    badge,
-		Text:     it.Text,
+		ID:        id,
+		Title:     it.Title,
+		Verb:      verb,
+		Server:    server,
+		Target:    target,
+		Icon:      icon,
+		Tier:      tier,
+		Status:    it.Status,
+		Duration:  formatDurationSpan(it.StartedAt, it.FinishedAt),
+		Badge:     badge,
+		BadgeTone: badgeTone,
+		RawInput:  it.RawInput,
+		Text:      it.Text,
+	}
+	if inMap := parseToolJSONMap(it.RawInput); inMap != nil {
+		if verb == "Ran" {
+			if cmd, _ := inMap["command"].(string); strings.TrimSpace(cmd) != "" {
+				step.Command = strings.TrimSpace(cmd)
+			} else if cmd, _ := inMap["cmd"].(string); strings.TrimSpace(cmd) != "" {
+				step.Command = strings.TrimSpace(cmd)
+			}
+		}
+		if verb == "Read" && step.Meta == "" {
+			if sl, ok := inMap["startLine"].(float64); ok {
+				if el, ok2 := inMap["endLine"].(float64); ok2 {
+					step.Meta = fmt.Sprintf("L%d–%d", int(sl), int(el))
+				}
+			}
+		}
+	}
+	if verb == "Ran" && step.Command == "" {
+		if trimmed := strings.TrimSpace(step.Target); trimmed != "" && trimmed != "shell command" {
+			step.Command = trimmed
+		}
+	}
+	if outMap := parseToolJSONMap(it.RawOutput); outMap != nil {
+		for _, k := range []string{"exitCode", "exit_code"} {
+			if v, ok := outMap[k].(float64); ok {
+				step.ExitCode = int(v)
+				step.HasExitCode = true
+				break
+			}
+		}
+		if verb == "Web" {
+			for _, k := range []string{"statusCode", "status_code", "status"} {
+				if v, ok := outMap[k].(float64); ok && v >= 100 && v < 600 {
+					step.Badge = fmt.Sprintf("%d", int(v))
+					if v >= 400 {
+						step.BadgeTone = "err"
+					} else {
+						step.BadgeTone = "ok"
+					}
+					break
+				}
+			}
+		}
+		if verb == "Tasks" {
+			if rawItems, ok := outMap["items"].([]any); ok {
+				step.TodoItems = extractTodoItemsFromAny(rawItems)
+				if len(step.TodoItems) > 0 {
+					done := 0
+					for _, td := range step.TodoItems {
+						if td.Status == "completed" {
+							done++
+						}
+					}
+					step.Meta = fmt.Sprintf("%d/%d done", done, len(step.TodoItems))
+				}
+			}
+		}
 	}
 	if isUnifiedDiff(it.Text) {
 		step.SafeHTML = renderDiffHTML(it.Text)
+		step.DiffFile = extractDiffBasename(it.Text, target)
 		add, del := countDiffLines(it.Text)
 		step.DiffAdd = add
 		step.DiffDel = del
@@ -325,6 +581,17 @@ func buildToolStepView(it desktopstate.TimelineItem, idx int, collectInspector b
 		})
 	}
 	return step
+}
+
+func decorateStatusEntry(entry *model.TimelineEntry, status string) {
+	if strings.EqualFold(status, "plan") {
+		if items := parsePlanChecklist(entry.Text); len(items) > 0 {
+			entry.TodoItems = items
+			entry.Kind = "plan"
+		}
+	} else if strings.HasPrefix(entry.ID, "compaction-") || strings.EqualFold(entry.Title, "Context compaction") {
+		entry.Kind = "compaction"
+	}
 }
 
 func formatToolGroupSummary(readCnt, editCnt, runCnt, searchCnt, webCnt, skillCnt, todoCnt, mcpCnt, subagentCnt, otherCnt int) string {
@@ -397,6 +664,8 @@ type activityMeta struct {
 	subagentCnt int
 	otherCnt    int
 	failedCnt   int
+	diffAdd     int
+	diffDel     int
 	thoughtCnt  int
 	active      bool
 	liveLabel   string
@@ -431,6 +700,8 @@ func mergeActivityMeta(dst *activityMeta, src activityMeta) {
 	dst.subagentCnt += src.subagentCnt
 	dst.otherCnt += src.otherCnt
 	dst.failedCnt += src.failedCnt
+	dst.diffAdd += src.diffAdd
+	dst.diffDel += src.diffDel
 	dst.thoughtCnt += src.thoughtCnt
 	if src.active {
 		dst.active = true
@@ -512,6 +783,8 @@ func coalesceActivityGroups(entries []model.TimelineEntry, metas []activityMeta,
 			GroupMeta:    metaText,
 			GroupLive:    live,
 			GroupFailed:  total.failedCnt,
+			GroupDiffAdd: total.diffAdd,
+			GroupDiffDel: total.diffDel,
 			Duration:     formatDurationSpan(total.minStart, end),
 			Streaming:    active,
 		})

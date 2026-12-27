@@ -133,9 +133,7 @@ func registerSettingsRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSt
 		case "agents":
 			if effectiveAgentsSub == "profiles" {
 				ctrl.RefreshProfileSettingsAsync()
-				if len(ctrl.Snapshot().Providers) == 0 {
-					ctrl.RefreshProvidersAsync()
-				}
+				ctrl.RefreshAllProfileModelsAsync()
 			} else {
 				ctrl.RecheckAgents()
 			}
@@ -401,6 +399,70 @@ func registerSettingsRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSt
 		ui.modalError = ""
 		ui.mu.Unlock()
 		ctrl.RefreshProfileSettingsAsync()
+		ctrl.RefreshAllProfileModelsAsync()
+		renderComponent(w, r, http.StatusOK, views.PartialResponse(ui.buildViewModelNoTimeline(ctrl), false))
+	})
+
+	mux.HandleFunc("POST /actions/settings/profiles/load-models", func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		agentID := strings.ToLower(strings.TrimSpace(r.FormValue("agentId")))
+		autoProbe := r.FormValue("auto") == "1"
+		keepForm := r.FormValue("keepForm") == "1" || autoProbe
+		if !keepForm {
+			ui.mu.Lock()
+			ui.modal = "settings"
+			ui.settingsTab = "agents"
+			ui.agentsSubTab = "profiles"
+			ui.mu.Unlock()
+		}
+		if agentID == "" || agentID == controller.ProtonmanAgentID {
+			ctrl.RefreshAllProfileModelsAsync()
+			if !keepForm {
+				ui.setModalStatus("Loading models from ACP…", "")
+			}
+		} else {
+			snap := ctrl.Snapshot()
+			var target *controller.CLIAgentSnapshot
+			for i := range snap.CLIAgents {
+				if strings.EqualFold(snap.CLIAgents[i].ID, agentID) {
+					target = &snap.CLIAgents[i]
+					break
+				}
+			}
+			switch {
+			case target == nil:
+				if !keepForm {
+					ui.setModalStatus("", "Runtime not found in Agents.")
+				}
+			case target.State == "connected":
+				ctrl.RefreshAgentModelsAsync(agentID)
+				if !keepForm {
+					ui.setModalStatus("Loading models from "+target.DisplayName+" via ACP…", "")
+				}
+			case autoProbe:
+				// Never surprise-launch a disconnected CLI agent on dropdown browse.
+			case !target.Installed:
+				if !keepForm {
+					ui.setModalStatus("", target.DisplayName+" is not installed — install it in Agents → Runtimes first.")
+				}
+			case !target.Enabled:
+				if !keepForm {
+					ui.setModalStatus("", target.DisplayName+" is disabled — enable it in Agents → Runtimes first.")
+				}
+			default:
+				if err := ctrl.ConnectAgent(agentID); err != nil {
+					if !keepForm {
+						ui.setModalStatus("", err.Error())
+					}
+				} else if !keepForm {
+					ui.setModalStatus("Connecting "+target.DisplayName+" to load models via ACP…", "")
+				}
+			}
+		}
+		if keepForm {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
 		renderComponent(w, r, http.StatusOK, views.PartialResponse(ui.buildViewModelNoTimeline(ctrl), false))
 	})
 
@@ -430,6 +492,7 @@ func registerSettingsRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSt
 			next.ReasoningEffort = "auto"
 		}
 		var validationErrs []string
+		extModels := make(map[string]string, len(base.Subagents))
 		for _, entry := range base.Subagents {
 			entry.Runtime = strings.ToLower(strings.TrimSpace(r.FormValue("runtime_" + entry.Profile)))
 			if entry.Runtime == controller.ProtonmanAgentID {
@@ -444,11 +507,18 @@ func registerSettingsRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSt
 			if entry.Runtime != "" {
 				entry.Provider = ""
 				entry.Model = ""
-			} else if (entry.Provider == "") != (entry.Model == "") {
-				validationErrs = append(validationErrs, entry.Profile+": set both provider and model, or leave both blank to inherit Universal")
+				extModels[entry.Profile] = strings.TrimSpace(r.FormValue("ext_model_" + entry.Profile))
+			} else {
+				extModels[entry.Profile] = ""
+				if (entry.Provider == "") != (entry.Model == "") {
+					validationErrs = append(validationErrs, entry.Profile+": set both provider and model, or leave both blank to inherit Universal")
+				}
 			}
 			next.Subagents = append(next.Subagents, entry)
 		}
+		rootProvider := strings.TrimSpace(r.FormValue("root_provider"))
+		rootModel := strings.TrimSpace(r.FormValue("root_model"))
+		rootExtModel := strings.TrimSpace(r.FormValue("root_ext_model"))
 		preserveDraft := false
 		if len(validationErrs) > 0 {
 			preserveDraft = true
@@ -458,10 +528,40 @@ func registerSettingsRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSt
 			if err != nil {
 				preserveDraft = true
 				ui.setModalStatus("", err.Error())
-			} else if done {
-				ui.setModalStatus("Profiles saved.", "")
 			} else {
-				ui.setModalStatus("Saving profiles…", "")
+				// Apply root model & external subagent model defaults cleanly.
+				if next.Runtime == controller.ProtonmanAgentID {
+					if _, hasRootModel := r.Form["root_model"]; hasRootModel {
+						ctrl.SetAgentDefaultModel(controller.ProtonmanAgentID, rootModel)
+						if rootModel != "" {
+							activeSess, hasActive := controller.SessionByID(snap.State, snap.State.ActiveSessionID, snap.State.ActiveAgentID)
+							activeAgent := controller.ProtonmanAgentID
+							if hasActive && strings.TrimSpace(activeSess.AgentID) != "" {
+								activeAgent = strings.TrimSpace(activeSess.AgentID)
+							}
+							if hasActive && activeAgent == controller.ProtonmanAgentID && !controller.SessionBusy(activeSess.Status) &&
+								(activeSess.Runtime.Model != rootModel || (rootProvider != "" && !strings.EqualFold(activeSess.Runtime.Provider, rootProvider))) {
+								ctrl.SetRuntimeModel(rootProvider, rootModel)
+							}
+						}
+					}
+				} else if _, hasRootExt := r.Form["root_ext_model"]; hasRootExt {
+					ctrl.SetAgentDefaultModel(next.Runtime, rootExtModel)
+				}
+				for _, entry := range next.Subagents {
+					if entry.Runtime != "" {
+						if _, present := r.Form["ext_model_"+entry.Profile]; present {
+							ctrl.SetAgentProfileModel(entry.Profile, extModels[entry.Profile])
+						}
+					} else if snap.AgentProfileModels[entry.Profile] != "" {
+						ctrl.SetAgentProfileModel(entry.Profile, "")
+					}
+				}
+				if done {
+					ui.setModalStatus("Profiles saved.", "")
+				} else {
+					ui.setModalStatus("Saving profiles…", "")
+				}
 			}
 		}
 		vm := ui.buildViewModelNoTimeline(ctrl)
@@ -469,7 +569,22 @@ func registerSettingsRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSt
 			draftSnap := ctrl.Snapshot()
 			draftSnap.ProfileSettings = next
 			draftSnap.ProfileSettingsLoaded = true
+			if draftSnap.AgentProfileModels == nil {
+				draftSnap.AgentProfileModels = make(map[string]string, len(extModels))
+			}
+			for k, v := range extModels {
+				draftSnap.AgentProfileModels[k] = v
+			}
 			vm.ProfileSettings = buildProfileSettingsView(draftSnap)
+			if _, ok := r.Form["root_provider"]; ok {
+				vm.ProfileSettings.RootProvider = rootProvider
+			}
+			if _, ok := r.Form["root_model"]; ok {
+				vm.ProfileSettings.RootModel = rootModel
+			}
+			if _, ok := r.Form["root_ext_model"]; ok {
+				vm.ProfileSettings.RootExtModel = rootExtModel
+			}
 		}
 		renderComponent(w, r, http.StatusOK, views.PartialResponse(vm, false))
 	})

@@ -108,6 +108,7 @@ type DesktopPreferencesState struct {
 	Theme                string                          `json:"theme,omitempty"`
 	AgentDefaultModels   map[string]string               `json:"agentDefaultModels,omitempty"`
 	AgentAvailableModels map[string][]string             `json:"agentAvailableModels,omitempty"`
+	AgentProfileModels   map[string]string               `json:"agentProfileModels,omitempty"`
 	ACPAgents            []ACPAgentConfig                `json:"acpAgents,omitempty"`
 	RightBar             map[string]DesktopRightBarState `json:"rightBar,omitempty"`
 }
@@ -138,6 +139,7 @@ func NewDesktopPreferences(repository DesktopPreferencesRepository) *DesktopPref
 			Theme:                "system",
 			AgentDefaultModels:   make(map[string]string),
 			AgentAvailableModels: make(map[string][]string),
+			AgentProfileModels:   make(map[string]string),
 			RightBar:             make(map[string]DesktopRightBarState),
 		},
 	}
@@ -370,22 +372,52 @@ func (p *DesktopPreferences) RemoveSession(ctx context.Context, sessionID string
 	return p.save(ctx)
 }
 
-// SetAgentDefaultModel updates the preferred default model for an agent and saves the change.
+// SetAgentDefaultModel updates or clears the preferred default model for an agent and saves the change.
 func (p *DesktopPreferences) SetAgentDefaultModel(ctx context.Context, agentID, model string) error {
 	if p == nil {
 		return nil
 	}
-	agentID = strings.TrimSpace(agentID)
+	agentID = strings.ToLower(strings.TrimSpace(agentID))
 	model = strings.TrimSpace(model)
-	if agentID == "" || model == "" {
+	if agentID == "" {
 		return nil
 	}
 
 	p.mu.Lock()
-	if p.state.AgentDefaultModels == nil {
-		p.state.AgentDefaultModels = make(map[string]string)
+	if model == "" {
+		delete(p.state.AgentDefaultModels, agentID)
+	} else {
+		if p.state.AgentDefaultModels == nil {
+			p.state.AgentDefaultModels = make(map[string]string)
+		}
+		p.state.AgentDefaultModels[agentID] = model
 	}
-	p.state.AgentDefaultModels[agentID] = model
+	p.mu.Unlock()
+
+	return p.save(ctx)
+}
+
+// SetAgentProfileModel updates or clears the preferred model override for a
+// subagent profile running on an external ACP runtime.
+func (p *DesktopPreferences) SetAgentProfileModel(ctx context.Context, profile, model string) error {
+	if p == nil {
+		return nil
+	}
+	profile = strings.ToLower(strings.TrimSpace(profile))
+	model = strings.TrimSpace(model)
+	if profile == "" {
+		return nil
+	}
+
+	p.mu.Lock()
+	if model == "" {
+		delete(p.state.AgentProfileModels, profile)
+	} else {
+		if p.state.AgentProfileModels == nil {
+			p.state.AgentProfileModels = make(map[string]string)
+		}
+		p.state.AgentProfileModels[profile] = model
+	}
 	p.mu.Unlock()
 
 	return p.save(ctx)
@@ -457,6 +489,7 @@ func (p *DesktopPreferences) cloneStateLocked() DesktopPreferencesState {
 		Theme:                p.state.Theme,
 		AgentDefaultModels:   make(map[string]string, len(p.state.AgentDefaultModels)),
 		AgentAvailableModels: make(map[string][]string, len(p.state.AgentAvailableModels)),
+		AgentProfileModels:   make(map[string]string, len(p.state.AgentProfileModels)),
 		ACPAgents:            make([]ACPAgentConfig, 0, len(p.state.ACPAgents)),
 		RightBar:             make(map[string]DesktopRightBarState, len(p.state.RightBar)),
 	}
@@ -481,6 +514,9 @@ func (p *DesktopPreferences) cloneStateLocked() DesktopPreferencesState {
 	}
 	for k, v := range p.state.AgentAvailableModels {
 		cloned.AgentAvailableModels[k] = slices.Clone(v)
+	}
+	for k, v := range p.state.AgentProfileModels {
+		cloned.AgentProfileModels[k] = v
 	}
 	for k, v := range p.state.RightBar {
 		cloned.RightBar[k] = NormalizeDesktopRightBarState(v)

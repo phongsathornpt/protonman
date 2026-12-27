@@ -37,19 +37,24 @@ type sessionUpdatePayload struct {
 }
 
 type sessionUpdatePayloadUpdate struct {
-	Kind          string                      `json:"sessionUpdate"`
-	SessionID     string                      `json:"sessionId"`
-	MessageID     string                      `json:"messageId"`
-	ToolCallID    string                      `json:"toolCallId"`
-	Title         string                      `json:"title"`
-	Description   string                      `json:"description"`
-	Severity      string                      `json:"severity"`
-	CompactionID  string                      `json:"compactionId"`
-	PlanID        string                      `json:"planId"`
-	Plan          sessionUpdatePlan           `json:"plan"`
-	Entries       []sessionUpdatePlanEntry    `json:"entries"`
-	Status        string                      `json:"status"`
-	Content       json.RawMessage             `json:"content"`
+	Kind         string                   `json:"sessionUpdate"`
+	SessionID    string                   `json:"sessionId"`
+	MessageID    string                   `json:"messageId"`
+	ToolCallID   string                   `json:"toolCallId"`
+	ToolKind     string                   `json:"kind"`
+	Title        string                   `json:"title"`
+	Description  string                   `json:"description"`
+	Severity     string                   `json:"severity"`
+	CompactionID string                   `json:"compactionId"`
+	PlanID       string                   `json:"planId"`
+	Plan         sessionUpdatePlan        `json:"plan"`
+	Entries      []sessionUpdatePlanEntry `json:"entries"`
+	Status       string                   `json:"status"`
+	Content      json.RawMessage          `json:"content"`
+	Locations    []struct {
+		Path string `json:"path"`
+	} `json:"locations"`
+	RawInput      json.RawMessage             `json:"rawInput"`
 	AgentID       string                      `json:"agentId"`
 	Profile       string                      `json:"profile"`
 	Task          string                      `json:"task"`
@@ -108,12 +113,29 @@ func (c *controller) handleACPEventFrom(source *acpclient.Client, event acpclien
 		return
 	}
 	text := sessionUpdateText(payload.Update.Content)
+	var toolKind string
+	var locations []string
+	var rawInput string
+	var rawOutput string
 	if payload.Update.Kind == "tool_call" || payload.Update.Kind == "tool_call_update" {
+		toolKind = strings.ToLower(strings.TrimSpace(payload.Update.ToolKind))
+		if len(payload.Update.Locations) > 0 {
+			const maxLocations = 8
+			limit := min(len(payload.Update.Locations), maxLocations)
+			locations = make([]string, 0, limit)
+			for i := range limit {
+				if p := strings.TrimSpace(payload.Update.Locations[i].Path); p != "" {
+					locations = append(locations, p)
+				}
+			}
+		}
+		rawInput = compactBoundedJSON(payload.Update.RawInput, 2048)
+		rawOutput = compactBoundedJSON(payload.Update.RawOutput, 4096)
 		if contentText := toolCallContentText(payload.Update.Content); contentText != "" {
 			text = contentText
 		}
 		if text == "" {
-			text = rawOutputText(payload.Update.RawOutput)
+			text = rawOutput
 		}
 	}
 	update := desktopstate.SessionUpdate{
@@ -122,6 +144,10 @@ func (c *controller) handleACPEventFrom(source *acpclient.Client, event acpclien
 		Kind:       payload.Update.Kind,
 		MessageID:  payload.Update.MessageID,
 		ToolCallID: payload.Update.ToolCallID,
+		ToolKind:   toolKind,
+		Locations:  locations,
+		RawInput:   rawInput,
+		RawOutput:  rawOutput,
 		Title:      payload.Update.Title,
 		Status:     payload.Update.Status,
 		Text:       text,
@@ -721,6 +747,7 @@ func toolCallContentText(raw json.RawMessage) string {
 		return ""
 	}
 	parts := make([]string, 0, len(items))
+	diffs := make([]string, 0, 2)
 	for _, item := range items {
 		var kind string
 		if json.Unmarshal(item["type"], &kind) != nil {
@@ -732,10 +759,13 @@ func toolCallContentText(raw json.RawMessage) string {
 				parts = append(parts, text)
 			}
 		case "diff":
-			var path, newText string
+			var path, oldText, newText string
 			_ = json.Unmarshal(item["path"], &path)
+			_ = json.Unmarshal(item["oldText"], &oldText)
 			_ = json.Unmarshal(item["newText"], &newText)
-			if path != "" || newText != "" {
+			if unified := formatACPUnifiedDiff(path, oldText, newText); unified != "" {
+				diffs = append(diffs, unified)
+			} else if path != "" || newText != "" {
 				parts = append(parts, "diff "+strings.TrimSpace(path)+"\n"+newText)
 			}
 		case "terminal":
@@ -755,10 +785,28 @@ func toolCallContentText(raw json.RawMessage) string {
 			}
 		}
 	}
+	// When ACP emits both summary text and diff content blocks, keep existing
+	// unified diffs verbatim or prefer the generated unified diff so the desktop
+	// diff viewer always renders +/- lines with accurate stats.
+	if len(diffs) > 0 {
+		for _, p := range parts {
+			if strings.HasPrefix(p, "@@ ") || strings.Contains(p, "\n@@ ") || strings.HasPrefix(p, "diff --git ") {
+				return strings.Join(parts, "\n")
+			}
+		}
+		combined := make([]string, 0, len(diffs)+len(parts))
+		combined = append(combined, diffs...)
+		for _, p := range parts {
+			if strings.HasPrefix(p, "terminal ") || strings.HasPrefix(p, "session ") {
+				combined = append(combined, p)
+			}
+		}
+		return strings.Join(combined, "\n")
+	}
 	return strings.Join(parts, "\n")
 }
 
-func rawOutputText(raw json.RawMessage) string {
+func compactBoundedJSON(raw json.RawMessage, maxBytes int) string {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
 		return ""
@@ -768,9 +816,8 @@ func rawOutputText(raw json.RawMessage) string {
 		return ""
 	}
 	text := compact.String()
-	const maxRawOutputText = 4096
-	if len(text) > maxRawOutputText {
-		text = text[:maxRawOutputText]
+	if maxBytes > 0 && len(text) > maxBytes {
+		text = text[:maxBytes]
 		for len(text) > 0 && !utf8.ValidString(text) {
 			text = text[:len(text)-1]
 		}

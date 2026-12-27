@@ -125,16 +125,59 @@ templ Topbar(vm model.ViewModel) {
 }
 
 templ GoalStrip(vm model.ViewModel) {
-	if vm.View == "session" && vm.Inspector.Goal != "" {
-		<div class="goal-strip" id="goal-strip">
-			@shared.Icon("i-spark", "ic ic-xs goal-ic")
-			<span class="goal-text">{ "Goal: " + vm.Inspector.Goal }</span>
-			if vm.Inspector.TodoCount > 0 {
-				<div class="goal-progress">
-					<div class="goal-track">
-						<div class="goal-fill" style={ fmt.Sprintf("width:%d%%;", (vm.Inspector.TodoDone*100)/max(1, vm.Inspector.TodoCount)) }></div>
+	{{ activeSAs := model.ActiveSubagents(vm.Subagents) }}
+	if vm.View == "session" && (vm.Inspector.Goal != "" || vm.Inspector.TodoCount > 0 || len(activeSAs) > 0) {
+		<div class="goal-strip-wrap" id="goal-strip">
+			<div class="goal-strip">
+				@shared.Icon("i-spark", "ic ic-xs goal-ic")
+				<span class="goal-text">
+					if vm.Inspector.Goal != "" {
+						{ "Goal: " + vm.Inspector.Goal }
+					} else if vm.Inspector.TodoCount > 0 {
+						{ fmt.Sprintf("Task plan · %d of %d completed", vm.Inspector.TodoDone, vm.Inspector.TodoCount) }
+					} else {
+						{ fmt.Sprintf("%s running", model.Plural(len(activeSAs), "subagent", "subagents")) }
+					}
+				</span>
+				if len(activeSAs) > 0 {
+					<button class="goal-agents-pill" type="button" data-focus-live-agents aria-label="Show running subagents">
+						<span class="tb-spinner goal-mini-spin" aria-hidden="true"></span>
+						<span>{ fmt.Sprintf("%d running", len(activeSAs)) }</span>
+					</button>
+				}
+				if vm.Inspector.TodoCount > 0 {
+					<button class="goal-task-btn" id="btnGoalTasks" type="button" aria-expanded="false" aria-controls="todoPopover">
+						<span class="goal-track">
+							<span class="goal-fill" style={ fmt.Sprintf("width:%d%%;", (vm.Inspector.TodoDone*100)/max(1, vm.Inspector.TodoCount)) }></span>
+						</span>
+						<span class="goal-count">{ fmt.Sprintf("%d/%d", vm.Inspector.TodoDone, vm.Inspector.TodoCount) }</span>
+						@shared.Icon("i-chev-down", "ic ic-xs goal-chev")
+					</button>
+				}
+			</div>
+			if len(vm.Inspector.TodoItems) > 0 {
+				<div class="todo-popover" id="todoPopover" role="region" aria-label="Task plan" hidden>
+					<div class="todo-pop-head">
+						<span>Task Plan</span>
+						<span class="tabular-num">{ fmt.Sprintf("%d of %d completed", vm.Inspector.TodoDone, vm.Inspector.TodoCount) }</span>
 					</div>
-					<span class="goal-count">{ fmt.Sprintf("%d/%d", vm.Inspector.TodoDone, vm.Inspector.TodoCount) }</span>
+					<div class="todo-pop-list">
+						for _, td := range vm.Inspector.TodoItems {
+							<div class={ "todo-item-row", templ.KV("done", td.Status == "completed"), templ.KV("doing", td.Status == "in_progress") }>
+								if td.Status == "completed" {
+									<span class="todo-mark done">@shared.Icon("i-check", "ic ic-2xs")</span>
+								} else if td.Status == "in_progress" {
+									<span class="todo-mark doing-spin" aria-hidden="true"></span>
+								} else {
+									<span class="todo-mark open" aria-hidden="true"></span>
+								}
+								<span>{ td.Text }</span>
+								if td.Status == "in_progress" {
+									<span class="todo-item-meta">active</span>
+								}
+							</div>
+						}
+					</div>
 				</div>
 			}
 		</div>

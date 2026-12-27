@@ -74,6 +74,9 @@ type Snapshot struct {
 	Theme                         string
 	AgentDefaultModels            map[string]string
 	AgentAvailableModels          map[string][]string
+	AgentModelsLoading            map[string]bool
+	AgentModelsError              map[string]string
+	AgentProfileModels            map[string]string
 	Providers                     []desktopstate.ProviderState
 	ActiveProvider                string
 	ActiveModel                   string
@@ -169,6 +172,9 @@ type controller struct {
 	customTitles                  map[string]string
 	agentDefaultModels            map[string]string
 	agentAvailableModels          map[string][]string
+	agentModelsLoading            map[string]bool
+	agentModelsError              map[string]string
+	agentProfileModels            map[string]string
 	activeProvider                string
 	activeModel                   string
 	providerModelsCache           map[string][]string
@@ -285,6 +291,9 @@ func New(parent context.Context, onChange func(), integrations userstores.MCPInt
 		customTitles:            make(map[string]string),
 		agentDefaultModels:      make(map[string]string),
 		agentAvailableModels:    make(map[string][]string),
+		agentModelsLoading:      make(map[string]bool),
+		agentModelsError:        make(map[string]string),
+		agentProfileModels:      make(map[string]string),
 		providerModelsCache:     make(map[string][]string),
 		providerModelsLoading:   make(map[string]bool),
 		filterMode:              "all",
@@ -413,6 +422,12 @@ func (c *controller) loadPreferences() {
 		c.agentAvailableModels = make(map[string][]string, len(state.AgentAvailableModels))
 		for k, v := range state.AgentAvailableModels {
 			c.agentAvailableModels[k] = slices.Clone(v)
+		}
+	}
+	if len(state.AgentProfileModels) > 0 {
+		c.agentProfileModels = make(map[string]string, len(state.AgentProfileModels))
+		for k, v := range state.AgentProfileModels {
+			c.agentProfileModels[k] = v
 		}
 	}
 	if state.FilterMode != "" {
@@ -668,6 +683,9 @@ func (c *controller) Snapshot() Snapshot {
 		Theme:                         c.theme,
 		AgentDefaultModels:            make(map[string]string, len(c.agentDefaultModels)),
 		AgentAvailableModels:          make(map[string][]string, len(c.agentAvailableModels)),
+		AgentModelsLoading:            cloneBoolMap(c.agentModelsLoading),
+		AgentModelsError:              cloneStringMap(c.agentModelsError),
+		AgentProfileModels:            make(map[string]string, len(c.agentProfileModels)),
 		Providers:                     slices.Clone(c.state.Providers),
 		ActiveProvider:                c.activeProvider,
 		ActiveModel:                   c.activeModel,
@@ -698,6 +716,9 @@ func (c *controller) Snapshot() Snapshot {
 	}
 	for agentID, models := range c.agentAvailableModels {
 		snapshot.AgentAvailableModels[agentID] = slices.Clone(models)
+	}
+	for profile, model := range c.agentProfileModels {
+		snapshot.AgentProfileModels[profile] = model
 	}
 	activeKey := desktopSessionStorageKey(snapshot.State, desktopstate.SessionRef{AgentID: snapshot.State.ActiveAgentID, SessionID: snapshot.State.ActiveSessionID})
 	if state, ok := c.histories[activeKey]; ok {
@@ -787,10 +808,14 @@ func timelineItemsEqual(left, right desktopstate.TimelineItem) bool {
 			left.Historical == right.Historical &&
 			left.Title == right.Title &&
 			left.Status == right.Status &&
+			left.ToolKind == right.ToolKind &&
+			left.RawInput == right.RawInput &&
+			left.RawOutput == right.RawOutput &&
 			len(left.Text) == len(right.Text) &&
 			left.StartedAt.Equal(right.StartedAt) &&
 			left.FinishedAt.Equal(right.FinishedAt) &&
-			slices.Equal(left.Attachments, right.Attachments)
+			slices.Equal(left.Attachments, right.Attachments) &&
+			slices.Equal(left.Locations, right.Locations)
 	}
 	return left.Kind == right.Kind &&
 		left.ID == right.ID &&
@@ -800,9 +825,13 @@ func timelineItemsEqual(left, right desktopstate.TimelineItem) bool {
 		left.Streaming == right.Streaming &&
 		left.Rev == right.Rev &&
 		left.Historical == right.Historical &&
+		left.ToolKind == right.ToolKind &&
+		left.RawInput == right.RawInput &&
+		left.RawOutput == right.RawOutput &&
 		left.StartedAt.Equal(right.StartedAt) &&
 		left.FinishedAt.Equal(right.FinishedAt) &&
-		slices.Equal(left.Attachments, right.Attachments)
+		slices.Equal(left.Attachments, right.Attachments) &&
+		slices.Equal(left.Locations, right.Locations)
 }
 
 // advanceSnapshotCacheForTimelineLocked reuses the cached presentation snapshot

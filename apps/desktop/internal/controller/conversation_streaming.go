@@ -39,7 +39,11 @@ type messageStreamKey struct {
 }
 
 func timelineItemSize(item desktopstate.TimelineItem) int {
-	return timelineItemOverhead + len(item.ID) + len(item.Title) + len(item.Status) + len(item.Text)
+	size := timelineItemOverhead + len(item.ID) + len(item.Title) + len(item.Status) + len(item.Text) + len(item.ToolKind) + len(item.RawInput) + len(item.RawOutput)
+	for _, loc := range item.Locations {
+		size += len(loc)
+	}
+	return size
 }
 
 func (c *controller) appendMessageChunkLocked(sessionID, kind string, event desktopstate.Event) {

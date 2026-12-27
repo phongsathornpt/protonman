@@ -63,6 +63,10 @@ type runtimeController interface {
 	SavePermissionSettingsAsync(settings controller.PermissionSettingsSnapshot, onDone func(error))
 	RefreshProfileSettingsAsync()
 	SaveProfileSettingsAsync(settings controller.ProfileSettingsSnapshot, onDone func(error))
+	SetAgentDefaultModel(agentID, model string)
+	SetAgentProfileModel(profile, model string)
+	RefreshAgentModelsAsync(agentID string)
+	RefreshAllProfileModelsAsync()
 	SaveProjectSettings(settings userstores.ProjectWorkspaceSettings) error
 	RemoveProject(workspaceKey string) error
 	RefreshProjectAvailability()

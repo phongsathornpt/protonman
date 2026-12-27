@@ -202,3 +202,36 @@ func TestDesktopPreferencesRightBarStatePersistsAndPrunes(t *testing.T) {
 		t.Fatalf("right bar map len = %d, want <= 128", count)
 	}
 }
+
+func TestAgentDefaultAndProfileModelsRoundTripAndClear(t *testing.T) {
+	ctx := context.Background()
+	repo := &memoryPreferencesRepo{}
+	prefs := NewDesktopPreferences(repo)
+
+	if err := prefs.SetAgentDefaultModel(ctx, "Antigravity", "gemini-2.5-flash"); err != nil {
+		t.Fatalf("SetAgentDefaultModel: %v", err)
+	}
+	if err := prefs.SetAgentProfileModel(ctx, "Agility", "claude-sonnet-4"); err != nil {
+		t.Fatalf("SetAgentProfileModel: %v", err)
+	}
+	snap := prefs.Snapshot()
+	if snap.AgentDefaultModels["antigravity"] != "gemini-2.5-flash" {
+		t.Fatalf("AgentDefaultModels = %#v", snap.AgentDefaultModels)
+	}
+	if snap.AgentProfileModels["agility"] != "claude-sonnet-4" {
+		t.Fatalf("AgentProfileModels = %#v", snap.AgentProfileModels)
+	}
+	if err := prefs.SetAgentDefaultModel(ctx, "antigravity", ""); err != nil {
+		t.Fatalf("clear SetAgentDefaultModel: %v", err)
+	}
+	if err := prefs.SetAgentProfileModel(ctx, "agility", ""); err != nil {
+		t.Fatalf("clear SetAgentProfileModel: %v", err)
+	}
+	snap = prefs.Snapshot()
+	if _, ok := snap.AgentDefaultModels["antigravity"]; ok {
+		t.Fatalf("expected antigravity default model cleared, got %#v", snap.AgentDefaultModels)
+	}
+	if _, ok := snap.AgentProfileModels["agility"]; ok {
+		t.Fatalf("expected agility profile model cleared, got %#v", snap.AgentProfileModels)
+	}
+}

@@ -72,6 +72,7 @@ func (c *controller) superviseCLIAgent(agentCtx context.Context, agentID string,
 			}
 		})
 	}
+	c.spawn(func() { c.RefreshAgentModels(agentID) })
 
 	select {
 	case <-agentCtx.Done():

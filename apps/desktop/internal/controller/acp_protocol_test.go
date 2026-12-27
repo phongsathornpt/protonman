@@ -5,6 +5,7 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -271,7 +272,11 @@ func TestHandleACPAdditionalSessionUpdates(t *testing.T) {
 			sawMessage = true
 		}
 		if item.ID == "tool-1" {
-			sawTool = strings.Contains(item.Text, "diff /workspace/a.go") && strings.Contains(item.Text, "terminal term-1") && strings.Contains(item.Text, "session child-9")
+			sawTool = strings.Contains(item.Text, "diff --git a/workspace/a.go b/workspace/a.go") &&
+				strings.Contains(item.Text, "++package main") &&
+				strings.Contains(item.Text, "terminal term-1") &&
+				strings.Contains(item.Text, "session child-9") &&
+				item.RawOutput == `{"ok":true}`
 		}
 	}
 	if !sawThought || !sawMessage || !sawTool {
@@ -392,4 +397,62 @@ func TestSetSessionConfigBooleanRejectsNonBooleanOption(t *testing.T) {
 	if snapshot.RuntimeUpdating {
 		t.Fatal("non-boolean option started a runtime mutation")
 	}
+}
+
+func TestFormatACPUnifiedDiffAndToolMetadata(t *testing.T) {
+	// Replacement diff keeps context, -old, +new, and strips leading slash.
+	rep := formatACPUnifiedDiff("/src/app.go", "a\nb\nc\nd\n", "a\nB\nc\nd\n")
+	for _, want := range []string{"diff --git a/src/app.go b/src/app.go", "--- a/src/app.go", "+++ b/src/app.go", "@@ -1,4 +1,4 @@", " a", "-b", "+B", " d"} {
+		if !strings.Contains(rep, want) {
+			t.Fatalf("replacement diff missing %q:\n%s", want, rep)
+		}
+	}
+	// New file diff uses /dev/null.
+	created := formatACPUnifiedDiff("pkg/new.go", "", "package pkg\n")
+	if !strings.Contains(created, "--- /dev/null") || !strings.Contains(created, "+package pkg") {
+		t.Fatalf("new file diff unexpected:\n%s", created)
+	}
+	// Identical non-empty content returns empty string.
+	if got := formatACPUnifiedDiff("same.go", "x\n", "x\n"); got != "" {
+		t.Fatalf("no-op diff = %q, want empty", got)
+	}
+
+	// handleACPEvent preserves kind, locations (capped at 8), rawInput, and rawOutput alongside content text.
+	locs := make([]map[string]any, 0, 10)
+	for i := range 10 {
+		locs = append(locs, map[string]any{"path": fmt.Sprintf("f%d.go", i)})
+	}
+	controller := newTestController()
+	controller.handleACPEvent(sessionUpdateEvent(t, "session-1", map[string]any{
+		"sessionUpdate": "tool_call_update",
+		"toolCallId":    "tool-meta",
+		"kind":          "execute",
+		"title":         "run check",
+		"status":        "completed",
+		"locations":     locs,
+		"rawInput":      map[string]any{"command": "go test ./..."},
+		"content":       []map[string]any{{"type": "content", "content": map[string]any{"type": "text", "text": "PASS"}}},
+		"rawOutput":     map[string]any{"exitCode": 0},
+	}))
+	controller.mu.RLock()
+	defer controller.mu.RUnlock()
+	for _, item := range controller.state.Sessions[0].Timeline {
+		if item.ID != "tool-meta" {
+			continue
+		}
+		if item.ToolKind != "execute" {
+			t.Fatalf("ToolKind = %q, want execute", item.ToolKind)
+		}
+		if len(item.Locations) != 8 || item.Locations[0] != "f0.go" || item.Locations[7] != "f7.go" {
+			t.Fatalf("Locations = %#v, want 8 capped entries", item.Locations)
+		}
+		if item.RawInput != `{"command":"go test ./..."}` {
+			t.Fatalf("RawInput = %q", item.RawInput)
+		}
+		if item.RawOutput != `{"exitCode":0}` || item.Text != "PASS" {
+			t.Fatalf("RawOutput=%q Text=%q", item.RawOutput, item.Text)
+		}
+		return
+	}
+	t.Fatal("tool-meta missing from timeline")
 }

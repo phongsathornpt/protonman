@@ -118,6 +118,9 @@ templ SyncResponse(vm model.ViewModel) {
 		<hx-partial hx-target="#timeline" hx-swap="innerMorph">
 			@workspace.TimelineContent(vm)
 		</hx-partial>
+		<hx-partial hx-target="#live-agents-dock" hx-swap="outerMorph">
+			@workspace.LiveSubagentsDock(vm)
+		</hx-partial>
 		<hx-partial hx-target="#inbox-dock" hx-swap="innerMorph">
 			@workspace.InboxCards(vm)
 		</hx-partial>

@@ -441,6 +441,7 @@ func buildViewModelFromSnapshot(snap controller.Snapshot, ui uiViewSnapshot, now
 				ContextUsed:  s.Usage.Used,
 				ContextLimit: s.Usage.Size,
 			}
+			populateInspectorTodos(&inspector, s.Context.Todo.Items)
 			totalTimeline = len(s.Timeline)
 			limit := ui.timelineLimit
 			if limit <= 0 {
@@ -502,14 +503,16 @@ func buildViewModelFromSnapshot(snap controller.Snapshot, ui uiViewSnapshot, now
 							if !tit.FinishedAt.IsZero() && tit.FinishedAt.After(meta.maxEnd) {
 								meta.maxEnd = tit.FinishedAt
 							}
+							meta.diffAdd += step.DiffAdd
+							meta.diffDel += step.DiffDel
 							switch step.Verb {
-							case "Read":
+							case "Read", "List", "Calculate":
 								meta.readCnt++
-							case "Edited":
+							case "Edited", "Write", "Patch", "Restore":
 								meta.editCnt++
-							case "Ran":
+							case "Ran", "Git":
 								meta.runCnt++
-							case "Searched":
+							case "Searched", "Search", "Find":
 								meta.searchCnt++
 							case "Web":
 								meta.webCnt++
@@ -541,6 +544,8 @@ func buildViewModelFromSnapshot(snap controller.Snapshot, ui uiViewSnapshot, now
 								GroupTools:   steps,
 								GroupActive:  meta.active,
 								GroupFailed:  meta.failedCnt,
+								GroupDiffAdd: meta.diffAdd,
+								GroupDiffDel: meta.diffDel,
 								GroupSummary: formatToolGroupSummary(meta.readCnt, meta.editCnt, meta.runCnt, meta.searchCnt, meta.webCnt, meta.skillCnt, meta.todoCnt, meta.mcpCnt, meta.subagentCnt, meta.otherCnt),
 								Duration:     formatDurationSpan(meta.minStart, meta.maxEnd),
 								Streaming:    meta.active,
@@ -624,6 +629,9 @@ func buildViewModelFromSnapshot(snap controller.Snapshot, ui uiViewSnapshot, now
 							}
 						} else if it.Text != "" {
 							entry.Text = truncateDisplayText(it.Text, maxToolOutputLines, maxToolOutputBytes)
+							decorateStatusEntry(&entry, it.Status)
+						} else {
+							decorateStatusEntry(&entry, it.Status)
 						}
 					case desktopstate.TimelineSubagent:
 						if it.Text != "" {

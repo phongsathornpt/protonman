@@ -1,6 +1,9 @@
 package desktop
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // SessionUpdate is the presentation-neutral projection of an ACP session/update.
 // Adapters decode ACP wire payloads into this type before reducing desktop state.
@@ -13,6 +16,10 @@ type SessionUpdate struct {
 	// with distinct IDs must not merge into one timeline item.
 	MessageID  string
 	ToolCallID string
+	ToolKind   string
+	Locations  []string
+	RawInput   string
+	RawOutput  string
 	Title      string
 	Status     string
 	Text       string
@@ -63,11 +70,15 @@ func TimelineEvent(update SessionUpdate) (Event, bool) {
 			AgentID:   update.AgentID,
 			SessionID: update.SessionID,
 			Item: TimelineItem{
-				Kind:   TimelineTool,
-				ID:     update.ToolCallID,
-				Title:  update.Title,
-				Text:   update.Text,
-				Status: update.Status,
+				Kind:      TimelineTool,
+				ID:        update.ToolCallID,
+				Title:     update.Title,
+				Text:      update.Text,
+				Status:    update.Status,
+				ToolKind:  update.ToolKind,
+				Locations: slices.Clone(update.Locations),
+				RawInput:  update.RawInput,
+				RawOutput: update.RawOutput,
 			},
 		}, true
 	}
@@ -101,6 +112,18 @@ func MergeTimelineItem(previous, next TimelineItem) TimelineItem {
 	}
 	if next.Status == "" {
 		next.Status = previous.Status
+	}
+	if next.ToolKind == "" {
+		next.ToolKind = previous.ToolKind
+	}
+	if len(next.Locations) == 0 {
+		next.Locations = slices.Clone(previous.Locations)
+	}
+	if next.RawInput == "" {
+		next.RawInput = previous.RawInput
+	}
+	if next.RawOutput == "" {
+		next.RawOutput = previous.RawOutput
 	}
 	if next.Kind == TimelineUser || next.Kind == TimelineAssistant {
 		if next.Text == "" {
