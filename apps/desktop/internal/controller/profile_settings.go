@@ -364,3 +364,65 @@ func (c *controller) setProfileSettingsError(err error) {
 	c.mu.Unlock()
 	c.notify()
 }
+
+// SetAgentDefaultModel persists the preferred default model for an ACP runtime
+// (empty model clears the preference) and invalidates cached snapshots.
+func (c *controller) SetAgentDefaultModel(agentID, model string) {
+	if c == nil {
+		return
+	}
+	agentID = strings.ToLower(strings.TrimSpace(agentID))
+	model = strings.TrimSpace(model)
+	if agentID == "" {
+		return
+	}
+	c.mu.Lock()
+	if model == "" {
+		delete(c.agentDefaultModels, agentID)
+	} else {
+		if c.agentDefaultModels == nil {
+			c.agentDefaultModels = make(map[string]string)
+		}
+		c.agentDefaultModels[agentID] = model
+	}
+	prefs := c.preferences
+	c.revision++
+	c.mu.Unlock()
+	if prefs != nil {
+		c.persistPreference(func(ctx context.Context) error {
+			return prefs.SetAgentDefaultModel(ctx, agentID, model)
+		})
+	}
+	c.notify()
+}
+
+// SetAgentProfileModel persists the preferred model override for a subagent
+// profile routed to an external ACP runtime (empty model clears the override).
+func (c *controller) SetAgentProfileModel(profile, model string) {
+	if c == nil {
+		return
+	}
+	profile = strings.ToLower(strings.TrimSpace(profile))
+	model = strings.TrimSpace(model)
+	if profile == "" {
+		return
+	}
+	c.mu.Lock()
+	if model == "" {
+		delete(c.agentProfileModels, profile)
+	} else {
+		if c.agentProfileModels == nil {
+			c.agentProfileModels = make(map[string]string)
+		}
+		c.agentProfileModels[profile] = model
+	}
+	prefs := c.preferences
+	c.revision++
+	c.mu.Unlock()
+	if prefs != nil {
+		c.persistPreference(func(ctx context.Context) error {
+			return prefs.SetAgentProfileModel(ctx, profile, model)
+		})
+	}
+	c.notify()
+}

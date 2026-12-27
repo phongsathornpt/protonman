@@ -25,44 +25,46 @@ import (
 )
 
 type fakeController struct {
-	mu              sync.Mutex
-	snap            controller.Snapshot
-	prompts         []string
-	lastImagePaths  []string
-	lastExpanded    controller.ExpandedPrompt
-	cancels         int
-	themes          []string
-	runtimeModel    string
-	runtimeReason   string
-	runtimePermMode string
-	toggledSkills   []string
-	resolvedPerms   []string
-	resolvedQs      []desktopstate.QuestionResponse
-	termStarted     int
-	termWrites      []string
-	termResizes     []string
-	termCleared     []string
-	termKilled      []string
-	termClosed      []string
-	authCalls       []string
-	savedProviders  []controller.ProvidersSaveParams
-	deletedProvs    []string
-	savedMCP        []string
-	removedMCP      []string
-	mcpReconnects   int
-	savedPerms      *controller.PermissionSettingsSnapshot
-	savedProfiles   *controller.ProfileSettingsSnapshot
-	savedProject    *userstores.ProjectWorkspaceSettings
-	removedProjects []string
-	projRefreshes   int
-	sshProfiles     []sshconnection.Profile
-	sshConfigHosts  []sshconnection.ConfigHostEntry
-	sshActions      []string
-	renamedSessions []string
-	deletedSessions []string
-	remoteAdded     []string
-	remoteListing   controller.RemoteDirList
-	agentActions    []string
+	mu                 sync.Mutex
+	snap               controller.Snapshot
+	prompts            []string
+	lastImagePaths     []string
+	lastExpanded       controller.ExpandedPrompt
+	cancels            int
+	themes             []string
+	runtimeModel       string
+	runtimeReason      string
+	runtimePermMode    string
+	toggledSkills      []string
+	resolvedPerms      []string
+	resolvedQs         []desktopstate.QuestionResponse
+	termStarted        int
+	termWrites         []string
+	termResizes        []string
+	termCleared        []string
+	termKilled         []string
+	termClosed         []string
+	authCalls          []string
+	savedProviders     []controller.ProvidersSaveParams
+	deletedProvs       []string
+	savedMCP           []string
+	removedMCP         []string
+	mcpReconnects      int
+	savedPerms         *controller.PermissionSettingsSnapshot
+	savedProfiles      *controller.ProfileSettingsSnapshot
+	refreshedModels    []string
+	allModelsRefreshed int
+	savedProject       *userstores.ProjectWorkspaceSettings
+	removedProjects    []string
+	projRefreshes      int
+	sshProfiles        []sshconnection.Profile
+	sshConfigHosts     []sshconnection.ConfigHostEntry
+	sshActions         []string
+	renamedSessions    []string
+	deletedSessions    []string
+	remoteAdded        []string
+	remoteListing      controller.RemoteDirList
+	agentActions       []string
 }
 
 func newFakeController() *fakeController {
@@ -359,6 +361,51 @@ func (f *fakeController) SaveProfileSettingsAsync(settings controller.ProfileSet
 	if onDone != nil {
 		onDone(nil)
 	}
+}
+
+func (f *fakeController) SetAgentDefaultModel(agentID, model string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	agentID = strings.ToLower(strings.TrimSpace(agentID))
+	model = strings.TrimSpace(model)
+	if f.snap.AgentDefaultModels == nil {
+		f.snap.AgentDefaultModels = make(map[string]string)
+	}
+	if model == "" {
+		delete(f.snap.AgentDefaultModels, agentID)
+	} else {
+		f.snap.AgentDefaultModels[agentID] = model
+	}
+}
+
+func (f *fakeController) SetAgentProfileModel(profile, model string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	profile = strings.ToLower(strings.TrimSpace(profile))
+	model = strings.TrimSpace(model)
+	if f.snap.AgentProfileModels == nil {
+		f.snap.AgentProfileModels = make(map[string]string)
+	}
+	if model == "" {
+		delete(f.snap.AgentProfileModels, profile)
+	} else {
+		f.snap.AgentProfileModels[profile] = model
+	}
+}
+
+func (f *fakeController) RefreshAgentModelsAsync(agentID string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.refreshedModels == nil {
+		f.refreshedModels = []string{}
+	}
+	f.refreshedModels = append(f.refreshedModels, agentID)
+}
+
+func (f *fakeController) RefreshAllProfileModelsAsync() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.allModelsRefreshed++
 }
 
 func (f *fakeController) SaveProjectSettings(settings userstores.ProjectWorkspaceSettings) error {
@@ -1057,7 +1104,7 @@ func TestPhase3MarkdownPermissionsRuntimeAndRightBar(t *testing.T) {
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
 	body := rec.Body.String()
-	for _, want := range []string{"<strong>bold</strong>", `class="code-card"`, `class="t-k">func</span>`, `class="diff-add">+new`, `id="perm-perm-1"`, `id="q-q-1"`, `aria-label="Model: `, `aria-label="Reasoning level: `, `aria-label="Permission mode: `} {
+	for _, want := range []string{"<strong>bold</strong>", `class="code-card"`, `class="t-k">func</span>`, `class="diff-row diff-add">+new`, `id="perm-perm-1"`, `id="q-q-1"`, `aria-label="Model: `, `aria-label="Reasoning level: `, `aria-label="Permission mode: `} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("Phase 3 page missing %q", want)
 		}
@@ -1561,6 +1608,16 @@ func TestChatTimelinePhase3ThinkingToolGroupAndSubagents(t *testing.T) {
 				{ID: "s2", Title: "grep overflow", Status: "running"},
 			},
 		},
+		{
+			ID:      "child-2",
+			Profile: "strength",
+			Task:    "Audit diff spacing",
+			Summary: "Confirmed full-bleed diff rows",
+			Status:  "completed",
+			Steps: []desktopstate.SubagentStepState{
+				{ID: "s1", Title: "read app.css", Status: "completed"},
+			},
+		},
 	}
 
 	ui := newUIState("mocha")
@@ -1589,11 +1646,15 @@ func TestChatTimelinePhase3ThinkingToolGroupAndSubagents(t *testing.T) {
 		`<strong>answer</strong>`,
 		`<span class="shimmer">Thinking…</span>`,
 		`Still reasoning...`,
+		`class="live-agents-dock"`,
 		`Trace layout overflow`,
-		`<span class="sub-kind">agility</span>`,
-		`2 steps`,
+		`<span class="ag-pill neutral">agility</span>`,
+		`running · 2 steps`,
 		`grep overflow`,
-		`Found 2 missing min-height rules`,
+		`class="tl-subagents"`,
+		`Audit diff spacing`,
+		`<span class="sub-kind">strength</span>`,
+		`Confirmed full-bleed diff rows`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("Phase 3 timeline missing %q in:\n%s", want, body)
@@ -1916,7 +1977,10 @@ func TestTimelineUIReviewRegressions(t *testing.T) {
 	for _, want := range []string{
 		`details[open] > summary .tool-chev`,
 		`forced-colors: active`,
-		`padding: 36px 12px 12px;`,
+		`.code-head`,
+		`padding: 12px 0;`,
+		`.diff-inner`,
+		`.code-pre.numbered`,
 		`.tl-assistant-plain.tl-streaming::before`,
 		`max-width: 72ch;`,
 		`.md-body h6`,
@@ -1933,6 +1997,52 @@ func TestTimelineUIReviewRegressions(t *testing.T) {
 		if !strings.Contains(js, want) {
 			t.Fatalf("app.js missing %q", want)
 		}
+	}
+}
+
+func TestTimelineAutoFollowRegressions(t *testing.T) {
+	ctrl := newFakeController()
+	ui := newUIState("mocha")
+	ui.view = "session"
+	h := newHandler(ctrl, ui)
+	jsRec := httptest.NewRecorder()
+	h.ServeHTTP(jsRec, httptest.NewRequest(http.MethodGet, "/assets/app.js", nil))
+	js := jsRec.Body.String()
+
+	if strings.Contains(js, `addEventListener("toggle"`) {
+		t.Fatal("app.js must not track server-driven <details open> via toggle listener")
+	}
+	for _, want := range []string{
+		`syncTimelineFollowFromScroll`,
+		`scrollTimelineToBottom`,
+		`restoreOpenTools`,
+		`swapTouchesTimeline`,
+		`promptScrollContexts`,
+		`timelineSwapContexts`,
+		`addEventListener("load"`,
+		`X-Proton-Keep-Draft`,
+	} {
+		if !strings.Contains(js, want) {
+			t.Fatalf("app.js missing auto-follow contract %q", want)
+		}
+	}
+
+	afterSwapIdx := strings.Index(js, `addEventListener("htmx:after:swap"`)
+	if afterSwapIdx < 0 {
+		t.Fatal("app.js missing htmx:after:swap listener")
+	}
+	afterSwap := js[afterSwapIdx:]
+	restoreIdx := strings.Index(afterSwap, `restoreOpenTools(tl)`)
+	loadEarlierIdx := strings.Index(afterSwap, `if (loadEarlierState)`)
+	scrollIdx := strings.Index(afterSwap, `scrollTimelineToBottom(tl)`)
+	if restoreIdx < 0 || loadEarlierIdx < 0 || scrollIdx < 0 {
+		t.Fatalf("htmx:after:swap missing expected calls: restore=%d loadEarlier=%d scroll=%d", restoreIdx, loadEarlierIdx, scrollIdx)
+	}
+	if restoreIdx >= loadEarlierIdx {
+		t.Fatal("restoreOpenTools(tl) must run before loadEarlierState height delta calculation")
+	}
+	if secondScroll := strings.Index(afterSwap[loadEarlierIdx:], `scrollTimelineToBottom(tl)`); secondScroll < 0 || restoreIdx >= loadEarlierIdx+secondScroll {
+		t.Fatal("restoreOpenTools(tl) must run before scrolling timeline to bottom")
 	}
 }
 
@@ -2333,7 +2443,7 @@ func TestMultiTurnInterleavedThinkingActivityGroup(t *testing.T) {
 	ctrl.snap.State.Sessions[0].Timeline[0].Status = "failed"
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
-	if !strings.Contains(rec.Body.String(), `class="ag-err-pill">1 failed<`) {
+	if !strings.Contains(rec.Body.String(), `class="ag-pill err">1 failed<`) {
 		t.Fatal("expected failed count badge on collapsed activity-group header")
 	}
 }
@@ -2375,13 +2485,14 @@ func TestFeatureToolsUXPolish(t *testing.T) {
 		`caveman`,
 		`<b>Tasks</b>`,
 		`<b>MCP</b>`,
-		`github.list_issues`,
+		`<span class="srv">github · </span>`,
+		`list_issues`,
 		`<b>Subagent</b>`,
 		`<b>Asked</b>`,
-		`class="tool-badge mcp">MCP<`,
-		`class="tool-badge">skill<`,
-		`class="tool-badge">web<`,
-		`class="step-spin ag-spin"`,
+		`class="ag-pill mcp">MCP<`,
+		`class="ag-pill mcp">skill<`,
+		`class="ag-pill info">web<`,
+		`class="tb-spinner"`,
 		`class="q-submit-pill" type="submit" disabled`,
 	} {
 		if !strings.Contains(body, want) {
@@ -2441,5 +2552,138 @@ func TestDesktopSkillsAutocompleteAndRightBarToggle(t *testing.T) {
 	h.ServeHTTP(toggleRec, req)
 	if toggleRec.Code != http.StatusOK || len(ctrl.toggledSkills) != 1 || ctrl.toggledSkills[0] != "s1:ui-ux-pro-max" {
 		t.Fatalf("toggledSkills = %#v (status=%d)", ctrl.toggledSkills, toggleRec.Code)
+	}
+}
+
+func TestRedesignClassifyToolsGoalTodoAndLiveSubagents(t *testing.T) {
+	cases := []struct {
+		title      string
+		kind       string
+		wantVerb   string
+		wantServer string
+		wantIcon   string
+	}{
+		{"read main.go", "", "Read", "", "i-file"},
+		{"ls apps/desktop", "", "List", "", "i-folder"},
+		{"find files *.go", "", "Find", "", "i-search"},
+		{"grep foo", "", "Search", "", "i-search"},
+		{"edit app.go", "", "Edited", "", "i-diff"},
+		{"write out.go", "", "Write", "", "i-file"},
+		{"apply patch fix.diff", "", "Patch", "", "i-diff"},
+		{"restore checkpoint c1", "", "Restore", "", "i-history"},
+		{"bash go test", "", "Ran", "", "i-terminal"},
+		{"run: make build", "", "Ran", "", "i-terminal"},
+		{"check git status", "", "Git", "", "i-git"},
+		{"git status -s", "", "Git", "", "i-git"},
+		{"calculate 2+2", "", "Calculate", "", "i-calc"},
+		{"search web: wails v3", "", "Web", "", "i-globe"},
+		{"fetch https://go.dev", "", "Web", "", "i-globe"},
+		{"activate skill ui-ux-pro-max", "", "Skill", "", "i-spark"},
+		{"update tasks (3 changes)", "", "Tasks", "", "i-checks"},
+		{"check task list", "", "Tasks", "", "i-checks"},
+		{"delegate [agility]: inspect", "", "Subagent", "", "i-cpu"},
+		{"wait for agent activity", "", "Waited", "", "i-clock"},
+		{"cancel agent a1", "", "Cancelled", "", "i-x-circle"},
+		{"ask: confirm?", "", "Asked", "", "i-help"},
+		{"mcp.github.list_issues", "", "MCP", "github", "i-plug"},
+		{"mcp__slack__post_message", "", "MCP", "slack", "i-plug"},
+		{"third_party_read", "read", "Read", "", "i-file"},
+		{"third_party_edit", "edit", "Edited", "", "i-diff"},
+		{"third_party_search", "search", "Search", "", "i-search"},
+		{"third_party_exec", "execute", "Ran", "", "i-terminal"},
+		{"third_party_fetch", "fetch", "Web", "", "i-globe"},
+	}
+	for _, tc := range cases {
+		verb, server, _, icon, _ := classifyToolDetail(tc.title, tc.kind)
+		if verb != tc.wantVerb || server != tc.wantServer || icon != tc.wantIcon {
+			t.Errorf("classifyToolDetail(%q, %q) = (%q, %q, %q), want (%q, %q, %q)",
+				tc.title, tc.kind, verb, server, icon, tc.wantVerb, tc.wantServer, tc.wantIcon)
+		}
+	}
+
+	// Render GoalStrip (no Goal, only TodoItems + live subagent), RightBar todo/live subagents,
+	// plan/compaction cards, bash-well failed step auto-open, args-fold, and honest LiveSubagentsDock.
+	ctrl := newFakeController()
+	ctrl.snap.State.Sessions[0].Context.Todo = desktopstate.TodoState{
+		Items: []desktopstate.TodoItemState{
+			{ID: "t1", Text: "Wire ACP metadata", Status: "completed"},
+			{ID: "t2", Text: "Verify desktop build", Status: "in_progress"},
+		},
+	}
+	ctrl.snap.State.Sessions[0].Timeline = []desktopstate.TimelineItem{
+		{
+			ID:     "plan-1",
+			Kind:   desktopstate.TimelineStatus,
+			Title:  "Plan",
+			Status: "plan",
+			Text:   "[x] Wire ACP metadata\n[~] Verify desktop build",
+		},
+		{
+			ID:     "compaction-1",
+			Kind:   desktopstate.TimelineStatus,
+			Title:  "Context compaction",
+			Status: "completed",
+			Text:   "Summarized 18 earlier messages.",
+		},
+		{
+			ID:        "bash-fail",
+			Kind:      desktopstate.TimelineTool,
+			Title:     "run: go test ./...",
+			Status:    "failed",
+			RawInput:  `{"command":"go test ./..."}`,
+			RawOutput: `{"exitCode":2}`,
+			Text:      "FAIL example_test.go",
+		},
+	}
+	ctrl.snap.State.Sessions[0].Subagents = []desktopstate.SubagentState{
+		{
+			ID:      "sa-live",
+			Profile: "intelligence",
+			Task:    "Check CSS contrast",
+			Status:  "running",
+			Steps:   []desktopstate.SubagentStepState{{ID: "s1", Title: "read tokens.css", Status: "running"}},
+		},
+	}
+
+	ui := newUIState("mocha")
+	ui.view = "session"
+	ui.rightBarOpen = true
+	ui.rightBarTab = "overview"
+	h := newHandler(ctrl, ui)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	body := rec.Body.String()
+
+	for _, want := range []string{
+		`id="btnGoalTasks"`,
+		`id="todoPopover"`,
+		`Task plan · 1 of 2 completed`,
+		`data-focus-live-agents`,
+		`1 running`,
+		`class="plan-card"`,
+		`Task plan updated`,
+		`class="compaction-divider"`,
+		`Context compaction`,
+		`class="bash-well is-err"`,
+		`exit 2`,
+		`data-tool-id="tl-grp-bash-fail-s0" open`,
+		`class="args-fold"`,
+		`Arguments (JSON)`,
+		`class="live-agents-dock"`,
+		`Check CSS contrast`,
+		`class="todo-card rb-todo-list"`,
+		`class="rb-sub-stack"`,
+		`Wire ACP metadata`,
+		`Verify desktop build`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("redesign page missing %q", want)
+		}
+	}
+	if strings.Contains(body, `/actions/subagent/cancel`) {
+		t.Fatal("LiveSubagentsDock must not expose an unbacked per-subagent cancel action")
+	}
+	if got := strings.Count(body, `id="live-agents-dock"`); got != 1 {
+		t.Fatalf(`id="live-agents-dock" count = %d, want 1`, got)
 	}
 }

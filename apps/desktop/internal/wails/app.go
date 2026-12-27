@@ -148,7 +148,7 @@ func Run(ctx context.Context, mcpIntegrations userstores.MCPIntegrations, prefer
 	var termAttach nativeTermAttachment
 	wailsApp = application.New(application.Options{
 		Name:        "Protonman",
-		Description: "Protonman desktop client (Wails v3.1 + Templ + HTMX v4)",
+		Description: "Protonman desktop client (Wails v3.2 + Templ + HTMX v4)",
 		Assets: application.AssetOptions{
 			Handler:        handler,
 			DisableLogging: true,

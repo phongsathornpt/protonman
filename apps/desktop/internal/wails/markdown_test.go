@@ -94,7 +94,7 @@ func TestRenderDiffHTMLCapsLinesAndEscapes(t *testing.T) {
 		t.Fatal("expected isUnifiedDiff true")
 	}
 	out := renderDiffHTML(raw)
-	for _, want := range []string{`class="diff-hdr"`, `class="diff-hunk"`, `class="diff-add"`, "&lt;tag&gt;", "more lines omitted"} {
+	for _, want := range []string{`class="diff-row diff-hdr"`, `class="diff-row diff-hunk"`, `class="diff-row diff-add"`, "&lt;tag&gt;", "more lines omitted"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("diff HTML missing %q", want)
 		}
@@ -177,17 +177,54 @@ func TestRenderAssistantHTMLTableWrapFloatingCodeAndExternalLinks(t *testing.T) 
 		`</table></div>`,
 		`target="_blank" rel="noopener noreferrer" href="https://example.com/docs"`,
 		`target="_blank" rel="noopener noreferrer" href="http://example.com"`,
-		`<div class="code-float">`,
+		`class="ic ext-ic"`,
+		`<div class="code-head">`,
 		`<span class="code-lang">go</span>`,
-		`class="code-copy"`,
+		`class="code-btn code-copy"`,
 		`tabindex="0" role="region" aria-label="go code block"`,
+		`<span class="code-line">`,
 	} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("rendered markdown missing %q:\n%s", want, out)
 		}
 	}
-	if strings.Contains(out, `class="code-head"`) {
-		t.Fatalf("code card must use floating overlay instead of code-head bar:\n%s", out)
+	if strings.Contains(out, `class="code-float"`) {
+		t.Fatalf("code card must use flex code-head instead of floating code-float:\n%s", out)
+	}
+	if strings.Contains(out, `code-pre numbered`) || strings.Contains(out, `data-toggle-wrap`) {
+		t.Fatalf("1-line code block should omit line numbers and wrap button:\n%s", out)
+	}
+
+	// Verify 3+ line code block, block comments, types/functions, and GFM alerts.
+	rich := strings.Join([]string{
+		"> [!NOTE]",
+		"> Heads up with details.",
+		"",
+		"> [!WARNING]",
+		"> Check before deploy.",
+		"",
+		"```go",
+		"/* block comment */",
+		"func Run(ctx Context) error {",
+		"\treturn nil",
+		"}",
+		"```",
+	}, "\n")
+	richOut := renderAssistantHTML(rich)
+	for _, want := range []string{
+		`class="callout note"`,
+		`class="callout warning"`,
+		`<span class="code-meta">4 lines</span>`,
+		`data-toggle-wrap`,
+		`class="code-pre numbered"`,
+		`<span class="t-c">/* block comment */</span>`,
+		`<span class="t-f">Run</span>`,
+		`<span class="t-t">Context</span>`,
+		`<span class="t-t">error</span>`,
+	} {
+		if !strings.Contains(richOut, want) {
+			t.Fatalf("rich markdown missing %q:\n%s", want, richOut)
+		}
 	}
 }
 

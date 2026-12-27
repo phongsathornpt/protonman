@@ -214,6 +214,7 @@ func (c *controller) executeDelegatedRun(ctx context.Context, callerAgentID stri
 	if childSessionID == "" {
 		return delegatedSubagentResponse{Status: "failed", Error: fmt.Sprintf("%s returned an empty session ID", targetProfile.DisplayName)}
 	}
+	c.applyDelegatedSessionOptions(execCtx, childClient, childSessionID, params.Profile, params.Runtime, params.ReasoningEffort)
 
 	run := &delegatedSubagentRun{
 		agentID:         params.AgentID,
@@ -341,6 +342,56 @@ func (c *controller) executeDelegatedRun(ctx context.Context, callerAgentID stri
 		c.notify()
 	}
 	return resp
+}
+
+// applyDelegatedSessionOptions sends best-effort ACP configOptions for model
+// and reasoning effort to a newly created delegated child session. Unsupported
+// options or runtimes without session/set_config_option continue normally.
+func (c *controller) applyDelegatedSessionOptions(ctx context.Context, client *acpclient.Client, sessionID, profile, runtimeID, requestedEffort string) {
+	if c == nil || client == nil || sessionID == "" {
+		return
+	}
+	profile = strings.ToLower(strings.TrimSpace(profile))
+	runtimeID = strings.ToLower(strings.TrimSpace(runtimeID))
+	c.mu.RLock()
+	desiredModel := strings.TrimSpace(c.agentProfileModels[profile])
+	if desiredModel == "" {
+		desiredModel = strings.TrimSpace(c.agentDefaultModels[runtimeID])
+	}
+	desiredEffort := strings.ToLower(strings.TrimSpace(requestedEffort))
+	if desiredEffort == "" || desiredEffort == "auto" {
+		for _, sp := range c.profileSettings.Subagents {
+			if strings.EqualFold(sp.Profile, profile) && sp.ReasoningEffort != "" && sp.ReasoningEffort != "auto" {
+				desiredEffort = strings.ToLower(strings.TrimSpace(sp.ReasoningEffort))
+				break
+			}
+		}
+	}
+	if desiredEffort == "" || desiredEffort == "auto" {
+		if eff := strings.ToLower(strings.TrimSpace(c.profileSettings.ReasoningEffort)); eff != "" && eff != "auto" {
+			desiredEffort = eff
+		}
+	}
+	c.mu.RUnlock()
+
+	if desiredModel != "" {
+		optCtx, cancel := context.WithTimeout(ctx, delegateCloseTimeout)
+		_ = client.Call(optCtx, "session/set_config_option", map[string]any{
+			"sessionId": sessionID,
+			"configId":  "model",
+			"value":     desiredModel,
+		}, nil)
+		cancel()
+	}
+	if desiredEffort != "" && desiredEffort != "auto" {
+		optCtx, cancel := context.WithTimeout(ctx, delegateCloseTimeout)
+		_ = client.Call(optCtx, "session/set_config_option", map[string]any{
+			"sessionId": sessionID,
+			"configId":  "reasoningEffort",
+			"value":     desiredEffort,
+		}, nil)
+		cancel()
+	}
 }
 
 func firstSummaryLine(finalText, errText, targetName, status string) string {
@@ -489,7 +540,7 @@ func (c *controller) handleDelegatedSessionUpdate(run *delegatedSubagentRun, pay
 	case "tool_call_update":
 		outText := toolCallContentText(u.Content)
 		if outText == "" {
-			outText = rawOutputText(u.RawOutput)
+			outText = compactBoundedJSON(u.RawOutput, 4096)
 		}
 		status := strings.ToLower(strings.TrimSpace(u.Status))
 		if status == "" {

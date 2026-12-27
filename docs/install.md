@@ -1,6 +1,6 @@
 # Installing Protonman
 
-Protonman release binaries are distributed through GitHub Releases. The currently published and supported release targets are Linux amd64 and macOS arm64. This includes the terminal CLI/TUI (`protonman`) and the Wails v3.1 desktop app (`protonman-desktop`).
+Protonman release binaries are distributed through GitHub Releases. The currently published and supported release targets are Linux amd64 and macOS arm64. This includes the terminal CLI/TUI (`protonman`) and the Wails v3.2 desktop app (`protonman-desktop`).
 
 ## Public release install
 
@@ -56,10 +56,10 @@ It installs:
 - `~/.local/share/applications/dev.protonman.desktop` — GNOME/XDG application entry
 - `~/.local/share/icons/hicolor/scalable/apps/dev.protonman.desktop.svg` — application icon
 
-`XDG_DATA_HOME` overrides the `~/.local/share` data root. On Debian/Ubuntu GNOME, the runtime libraries for WebKitGTK are typically installed with:
+`XDG_DATA_HOME` overrides the `~/.local/share` data root. On Debian/Ubuntu GNOME (Ubuntu 24.04+ or equivalent with WebKitGTK 6.0), the runtime libraries for GTK 4 and WebKitGTK 6.0 are typically installed with:
 
 ```sh
-sudo apt install libgtk-3-0 libwebkit2gtk-4.1-0
+sudo apt install libgtk-4-1 libwebkitgtk-6.0-4
 ```
 
 ### Scripted desktop install
@@ -79,7 +79,7 @@ Verify the desktop install:
 protonman-desktop --version
 ```
 
-Start the app from the command line with `protonman-desktop`. Linux desktop builds require a graphical session with GTK 3 and WebKitGTK 4.1; macOS arm64 builds use the system AppKit/WKWebView frameworks. Use `--bin-dir` with `--desktop` to choose another install directory.
+Start the app from the command line with `protonman-desktop`. Linux desktop builds require a graphical session with GTK 4 and WebKitGTK 6.0 (Ubuntu 24.04+ or equivalent); macOS arm64 builds use the system AppKit/WKWebView frameworks. Use `--bin-dir` with `--desktop` to choose another install directory.
 
 ## Install an exact version
 

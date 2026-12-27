@@ -1,4 +1,4 @@
-# Vendored Wails v3.1 + HTMX v4 Assets
+# Vendored Wails v3.2 + HTMX v4 Assets
 
 No Node.js, Bun, or Vite build step is required at build or CI time.
 

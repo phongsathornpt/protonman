@@ -99,8 +99,9 @@ func ProfileOverrideCount(items []SubagentProfileView) int {
 	for _, sp := range items {
 		hasRuntime := sp.Runtime != "" && sp.Runtime != "protonman"
 		hasModel := sp.Provider != "" && sp.Model != ""
+		hasExtModel := hasRuntime && sp.ExtModel != ""
 		hasReasoning := sp.ReasoningEffort != "" && sp.ReasoningEffort != "auto"
-		if hasRuntime || hasModel || hasReasoning {
+		if hasRuntime || hasModel || hasExtModel || hasReasoning {
 			n++
 		}
 	}
@@ -240,18 +241,35 @@ type AttachmentView struct {
 	MIME      string
 }
 
+type TodoItemView struct {
+	ID     string
+	Text   string
+	Status string // "completed" | "in_progress" | "pending"
+}
+
 type ToolStepView struct {
-	ID       string
-	Title    string
-	Verb     string
-	Target   string
-	Status   string
-	Duration string
-	DiffAdd  int
-	DiffDel  int
-	Badge    string
-	Text     string
-	SafeHTML string
+	ID          string
+	Title       string
+	Verb        string
+	Server      string
+	Target      string
+	Icon        string
+	Tier        int
+	Status      string
+	Duration    string
+	Meta        string
+	Command     string
+	DiffFile    string
+	DiffAdd     int
+	DiffDel     int
+	Badge       string
+	BadgeTone   string
+	ExitCode    int
+	HasExitCode bool
+	RawInput    string
+	Text        string
+	SafeHTML    string
+	TodoItems   []TodoItemView
 }
 
 type SubagentStepView struct {
@@ -269,6 +287,77 @@ type SubagentView struct {
 	Steps   []SubagentStepView
 }
 
+func (sa SubagentView) IsActive() bool {
+	switch strings.ToLower(strings.TrimSpace(sa.Status)) {
+	case "running", "in_progress", "queued", "pending", "requires_action", "starting":
+		return true
+	default:
+		return false
+	}
+}
+
+func SubagentProfileCode(profile string) string {
+	switch strings.ToLower(strings.TrimSpace(profile)) {
+	case "agility":
+		return "AGI"
+	case "strength":
+		return "STR"
+	case "intelligence":
+		return "INT"
+	case "claude":
+		return "CLD"
+	case "codex":
+		return "CDX"
+	case "antigravity":
+		return "AGY"
+	case "explore":
+		return "EXP"
+	case "general":
+		return "GEN"
+	case "":
+		return "SUB"
+	default:
+		p := strings.ToUpper(strings.TrimSpace(profile))
+		if len(p) > 3 {
+			return p[:3]
+		}
+		return p
+	}
+}
+
+func SubagentProfileTone(profile string) string {
+	switch strings.ToLower(strings.TrimSpace(profile)) {
+	case "strength":
+		return "str"
+	case "intelligence":
+		return "int"
+	case "claude", "codex":
+		return "cld"
+	default:
+		return ""
+	}
+}
+
+func ActiveSubagents(items []SubagentView) []SubagentView {
+	var out []SubagentView
+	for _, sa := range items {
+		if sa.IsActive() {
+			out = append(out, sa)
+		}
+	}
+	return out
+}
+
+func CompletedSubagents(items []SubagentView) []SubagentView {
+	var out []SubagentView
+	for _, sa := range items {
+		if !sa.IsActive() {
+			out = append(out, sa)
+		}
+	}
+	return out
+}
+
 type TimelineEntry struct {
 	ID           string
 	AbsIndex     int
@@ -282,12 +371,15 @@ type TimelineEntry struct {
 	Status       string
 	Streaming    bool
 	Attachments  []AttachmentView
+	TodoItems    []TodoItemView
 	GroupTools   []ToolStepView
 	GroupActive  bool
 	GroupSummary string
 	GroupMeta    string
 	GroupLive    string
 	GroupFailed  int
+	GroupDiffAdd int
+	GroupDiffDel int
 	GroupSteps   []TimelineEntry
 }
 
@@ -308,6 +400,7 @@ type InspectorView struct {
 	Goal         string
 	TodoDone     int
 	TodoCount    int
+	TodoItems    []TodoItemView
 	MemoryCount  int
 	SkillsCount  int
 	Skills       []SkillItemView
@@ -478,20 +571,29 @@ type SubagentProfileView struct {
 	Runtime          string
 	Provider         string
 	Model            string
+	ExtModel         string
 	ReasoningEffort  string
 }
 
 type ProfileSettingsView struct {
-	SubagentsEnabled bool
-	Profile          string
-	Runtime          string
-	ReasoningEffort  string
-	Subagents        []SubagentProfileView
-	Loaded           bool
-	Saving           bool
-	Unsupported      bool
-	Disconnected     bool
-	Error            string
+	SubagentsEnabled      bool
+	Profile               string
+	Runtime               string
+	ReasoningEffort       string
+	RootProvider          string
+	RootModel             string
+	RootExtModel          string
+	AgentModels           map[string][]string
+	AgentDefaultModels    map[string]string
+	AgentModelsLoading    map[string]bool
+	AgentModelsError      map[string]string
+	ProviderModelsLoading map[string]bool
+	Subagents             []SubagentProfileView
+	Loaded                bool
+	Saving                bool
+	Unsupported           bool
+	Disconnected          bool
+	Error                 string
 }
 
 type SSHConfigHostView struct {
@@ -1120,15 +1222,42 @@ func RuleChipClass(action string) string {
 }
 
 func ToolIcon(title string) string {
+	lower := strings.ToLower(strings.TrimSpace(title))
 	switch {
-	case len(title) >= 4 && title[:4] == "bash":
+	case IsMCPToolName(lower):
+		return "i-plug"
+	case strings.HasPrefix(lower, "bash"), strings.HasPrefix(lower, "run:"), strings.HasPrefix(lower, "run "), strings.HasPrefix(lower, "ran "):
 		return "i-terminal"
-	case len(title) >= 4 && title[:4] == "edit":
-		return "i-bolt"
-	case len(title) >= 4 && (title[:4] == "read" || title[:4] == "grep" || title[:4] == "find"):
-		return "i-search"
-	case len(title) >= 2 && title[:2] == "ls":
+	case strings.HasPrefix(lower, "git"), strings.HasPrefix(lower, "check git"):
+		return "i-git"
+	case strings.HasPrefix(lower, "edit"), strings.HasPrefix(lower, "patch"), strings.HasPrefix(lower, "apply patch"):
+		return "i-diff"
+	case strings.HasPrefix(lower, "write"):
+		return "i-file"
+	case strings.HasPrefix(lower, "restore"):
+		return "i-history"
+	case strings.HasPrefix(lower, "read"):
+		return "i-file"
+	case strings.HasPrefix(lower, "ls"), strings.HasPrefix(lower, "list"):
 		return "i-folder"
+	case strings.HasPrefix(lower, "grep"), strings.HasPrefix(lower, "find"), strings.HasPrefix(lower, "search "):
+		return "i-search"
+	case strings.HasPrefix(lower, "search web"), strings.HasPrefix(lower, "fetch"), strings.HasPrefix(lower, "web"):
+		return "i-globe"
+	case strings.HasPrefix(lower, "calculate"), strings.HasPrefix(lower, "math"):
+		return "i-calc"
+	case strings.HasPrefix(lower, "activate skill"), strings.HasPrefix(lower, "skill"):
+		return "i-spark"
+	case strings.HasPrefix(lower, "update tasks"), strings.HasPrefix(lower, "check task"), strings.HasPrefix(lower, "todo"), strings.HasPrefix(lower, "tasks"):
+		return "i-checks"
+	case strings.HasPrefix(lower, "delegate"), strings.HasPrefix(lower, "get agent"), strings.HasPrefix(lower, "list subagents"), strings.HasPrefix(lower, "resume agent"), strings.HasPrefix(lower, "message agent"):
+		return "i-cpu"
+	case strings.HasPrefix(lower, "wait"):
+		return "i-clock"
+	case strings.HasPrefix(lower, "cancel"):
+		return "i-x-circle"
+	case strings.HasPrefix(lower, "ask"):
+		return "i-help"
 	default:
 		return "i-terminal"
 	}

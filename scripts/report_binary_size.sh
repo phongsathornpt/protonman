@@ -44,9 +44,6 @@ if [ "$include_desktop" = 1 ]; then
 	desktop_tags="desktop_wails"
 	cgo_ldflags="${CGO_LDFLAGS:-}"
 	case "$goos" in
-		linux)
-			desktop_tags="desktop_wails,gtk3"
-			;;
 		darwin)
 			swift_ldflags=$(swiftc -print-target-info 2>/dev/null | sed -n 's/^[[:space:]]*"\([^"]*\/swift\/macosx\)".*/-L\1/p' | sort -u | tr '\n' ' ')
 			if [ -n "$swift_ldflags" ]; then

@@ -245,6 +245,7 @@ templ Workspace(vm model.ViewModel) {
 					@shared.Icon("i-chev-down", "ic ic-sm")
 				</button>
 			</div>
+			@LiveSubagentsDock(vm)
 			<div id="inbox-dock">
 				@InboxCards(vm)
 			</div>
@@ -284,38 +285,39 @@ templ ComposerError(vm model.ViewModel) {
 
 templ ComposerSuggestMenu(trigger string, heading string, emptyMsg string, items []model.ComposerSuggestItem) {
 	<div class="composer-suggest-card" data-suggest-open="true" data-suggest-trigger={ trigger } role="listbox" aria-label={ heading }>
-		<div class="comp-popover-head">
-			<span class="comp-popover-eyebrow">{ heading }</span>
-			<span class="comp-popover-badge">Tab / Enter</span>
-		</div>
-		if len(items) == 0 {
-			<div class="comp-pop-empty">{ emptyMsg }</div>
-		} else {
-			<div class="comp-popover-list">
-				for idx, item := range items {
-					<button
-						type="button"
-						role="option"
-						aria-selected={ shared.BoolStr(idx == 0) }
-						class={ "comp-pop-item comp-suggest-item", templ.KV("selected", idx == 0) }
-						data-suggest-insert={ item.InsertValue }
-					>
-						@shared.Icon(item.Icon, "ic ic-xs comp-pop-lead-ic")
-						<span class="comp-pop-text">
-							<span class={ "comp-pop-name", templ.KV("mono", item.Kind == "file" || item.Kind == "dir" || item.Kind == "command") }>{ item.Label }</span>
-							if item.Description != "" {
-								<span class="comp-pop-sub">{ item.Description }</span>
-							}
-						</span>
-						if item.Hint != "" {
-							<span class="comp-suggest-hint">{ item.Hint }</span>
-						} else if item.Badge != "" {
-							<span class="comp-popover-badge">{ item.Badge }</span>
-						}
-					</button>
-				}
+			<div class="comp-popover-head">
+				<span class="comp-popover-eyebrow">{ heading }</span>
+				<span class="comp-popover-badge">Tab / Enter</span>
 			</div>
-		}
+			if len(items) == 0 {
+				<div class="comp-pop-empty">{ emptyMsg }</div>
+			} else {
+				<div class="comp-popover-list">
+					for idx, item := range items {
+						<button
+							type="button"
+							role="option"
+							aria-selected={ shared.BoolStr(idx == 0) }
+							class={ "comp-pop-item comp-suggest-item", templ.KV("selected", idx == 0) }
+							data-suggest-insert={ item.InsertValue }
+						>
+							@shared.Icon(item.Icon, "ic ic-xs comp-pop-lead-ic")
+							<span class="comp-pop-text">
+								<span class={ "comp-pop-name", templ.KV("mono", item.Kind == "file" || item.Kind == "dir" || item.Kind == "command") }>{ item.Label }</span>
+								if item.Description != "" {
+									<span class="comp-pop-sub">{ item.Description }</span>
+								}
+							</span>
+							if item.Hint != "" {
+								<span class="comp-suggest-hint">{ item.Hint }</span>
+							} else if item.Badge != "" {
+								<span class="comp-popover-badge">{ item.Badge }</span>
+							}
+						</button>
+					}
+				</div>
+			}
+			<div class="sug-foot"><span>↑↓ Navigate</span><span>⏎ Insert</span><span>Esc Close</span></div>
 	</div>
 }
 
@@ -470,27 +472,37 @@ templ ComposerControls(vm model.ViewModel) {
 					if len(modelOpts) == 0 {
 						<div class="comp-pop-empty">No models available for this provider.</div>
 					} else {
+						{{ modelGroups := model.GroupModelsByProvider(modelOpts) }}
+						{{ showGroupHeaders := len(modelGroups) > 1 || (len(modelGroups) == 1 && modelGroups[0].Provider != "Other" && len(modelOpts) > 1) }}
 						<div class="comp-popover-list">
-							for _, m := range modelOpts {
-								<button
-									class={ "comp-pop-item", templ.KV("selected", m == vm.Runtime.Model) }
-									type="button"
-									role="menuitemradio"
-									aria-checked={ shared.BoolStr(m == vm.Runtime.Model) }
-									title={ m }
-									hx-post="/actions/runtime/model"
-									hx-vals={ fmt.Sprintf(`{"provider":%q,"model":%q}`, vm.Runtime.Provider, m) }
-									hx-swap="none"
-								>
-									<span class="comp-pop-check" aria-hidden="true">
-										if m == vm.Runtime.Model {
-											@shared.Icon("i-check", "ic ic-xs")
-										}
-									</span>
-									<span class="comp-pop-text">
-										<span class="comp-pop-name mono">{ m }</span>
-									</span>
-								</button>
+							for _, grp := range modelGroups {
+								if showGroupHeaders {
+									<div class="comp-pop-group-label" role="presentation">
+										<span>{ grp.Provider }</span>
+										<span class="tabular-num">{ fmt.Sprintf("%d", len(grp.Models)) }</span>
+									</div>
+								}
+								for _, m := range grp.Models {
+									<button
+										class={ "comp-pop-item", templ.KV("selected", m == vm.Runtime.Model) }
+										type="button"
+										role="menuitemradio"
+										aria-checked={ shared.BoolStr(m == vm.Runtime.Model) }
+										title={ m }
+										hx-post="/actions/runtime/model"
+										hx-vals={ fmt.Sprintf(`{"provider":%q,"model":%q}`, vm.Runtime.Provider, m) }
+										hx-swap="none"
+									>
+										<span class="comp-pop-check" aria-hidden="true">
+											if m == vm.Runtime.Model {
+												@shared.Icon("i-check", "ic ic-xs")
+											}
+										</span>
+										<span class="comp-pop-text">
+											<span class="comp-pop-name mono">{ m }</span>
+										</span>
+									</button>
+								}
 							}
 						</div>
 					}
@@ -605,8 +617,63 @@ templ ComposerControls(vm model.ViewModel) {
 	</div>
 }
 
+templ LiveSubagentsDock(vm model.ViewModel) {
+	{{ activeSAs := model.ActiveSubagents(vm.Subagents) }}
+	if vm.View == "session" && len(activeSAs) > 0 {
+		<div class="live-agents-dock" id="live-agents-dock">
+			<div class="live-agents-shell">
+				<button class="live-agents-head" id="btnLiveAgentsToggle" type="button" aria-expanded="true" aria-controls="liveAgentsList">
+					@shared.Icon("i-chev-right", "ic ic-xs tool-chev")
+					<span class="tb-spinner" aria-hidden="true"></span>
+					<span class="live-agents-count">{ fmt.Sprintf("%s running", model.Plural(len(activeSAs), "subagent", "subagents")) }</span>
+					<span class="ag-head-right"><span class="turn-meta">live</span></span>
+				</button>
+				<div class="live-agents-list" id="liveAgentsList">
+					for _, sa := range activeSAs {
+						<div class={ "live-sa-row", templ.KV("is-blocked", sa.Status == "queued" || sa.Status == "pending") } id={ "sa-live-" + sa.ID }>
+							if sa.Status == "queued" || sa.Status == "pending" {
+								<span class="step-dot warn" aria-hidden="true"></span>
+							} else {
+								<span class="tb-spinner" aria-hidden="true"></span>
+							}
+							<span class={ "sa-profile", model.SubagentProfileTone(sa.Profile) }>{ model.SubagentProfileCode(sa.Profile) }</span>
+							<div class="live-sa-main">
+								<div class="live-sa-title">
+									<span class="txt" title={ model.NonEmpty(sa.Task, sa.ID) }>{ model.NonEmpty(sa.Task, sa.ID) }</span>
+									if sa.Profile != "" {
+										<span class="ag-pill neutral">{ sa.Profile }</span>
+									}
+								</div>
+								if len(sa.Steps) > 0 {
+									<div class="live-sa-step"><span class="shimmer">{ sa.Steps[len(sa.Steps)-1].Title }</span></div>
+								} else if sa.Summary != "" {
+									<div class="live-sa-step">{ sa.Summary }</div>
+								} else {
+									<div class="live-sa-step">{ sa.Status }</div>
+								}
+							</div>
+							<div class="live-sa-meta">
+								<span>{ subagentMetaLabel(sa) }</span>
+							</div>
+						</div>
+					}
+				</div>
+			</div>
+		</div>
+	} else {
+		<div id="live-agents-dock" hidden></div>
+	}
+}
+
 templ ComposerSubmit(vm model.ViewModel) {
 	<div class="composer-submit-group" id="composer-submit">
+		if vm.Inspector.ContextLimit > 0 {
+			{{ pct := min(100, int((vm.Inspector.ContextUsed*100)/max(1, vm.Inspector.ContextLimit))) }}
+			<div class={ "ctx-meter", templ.KV("warn", pct >= 80 && pct < 92), templ.KV("danger", pct >= 92) } title={ fmt.Sprintf("Context window: %d / %d tokens", vm.Inspector.ContextUsed, vm.Inspector.ContextLimit) }>
+				<span class="ctx-track"><span class="ctx-fill" style={ fmt.Sprintf("width:%d%%;", pct) }></span></span>
+				<span>{ fmt.Sprintf("%d%%", pct) }</span>
+			</div>
+		}
 		if vm.SessionBusy {
 			<button class="round-action stop" type="button" title="Stop active turn" aria-label="Stop" hx-post="/actions/prompt/cancel" hx-swap="none">
 				@shared.Icon("i-stop", "ic ic-xs")
@@ -621,8 +688,8 @@ templ ComposerSubmit(vm model.ViewModel) {
 
 templ ComposerBusyHint(vm model.ViewModel) {
 	if vm.SessionBusy {
-		<div class="composer-busy-hint" id="composer-busy-hint"><span class="dot dot-ok"></span> Use Stop to cancel the active turn</div>
+		<div class="composer-busy-hint" id="composer-busy-hint"><span class="dot dot-ok"></span> Running… use Stop to cancel the active turn</div>
 	} else {
-		<div id="composer-busy-hint" hidden></div>
+		<div class="composer-busy-hint idle" id="composer-busy-hint">{ "⏎ send · ⇧⏎ newline · / commands · @ files or agents" }</div>
 	}
 }

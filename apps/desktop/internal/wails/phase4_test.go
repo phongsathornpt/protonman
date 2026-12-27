@@ -573,18 +573,21 @@ func TestProfilesSettingsTabAndRoutes(t *testing.T) {
 	}
 
 	// Reject half-configured provider/model pair while preserving unsaved edits and canonical metadata.
-	rec = postForm(h, "/actions/settings/profiles", "subagentsEnabled=true&profile=universal&runtime=protonman&reasoningEffort=auto&provider_strength=openai&reasoning_agility=low")
+	rec = postForm(h, "/actions/settings/profiles", "subagentsEnabled=true&profile=universal&runtime=protonman&reasoningEffort=auto&root_provider=openai&root_model=gpt-4.1&provider_strength=openai&reasoning_agility=low")
 	errBody := rec.Body.String()
-	for _, want := range []string{"set both provider and model", `value="low" selected`, `Reasoning: Low`, `>Mutating<`, `substantial implementation`} {
+	for _, want := range []string{"set both provider and model", `value="low" checked`, `Reasoning: Low`, `>Mutating<`, `substantial implementation`, `data-profile-ext-field="agility"`, `data-model-select="root_model"`, `data-effort-group="strength"`} {
 		if !strings.Contains(errBody, want) {
 			t.Fatalf("validation error response missing %q", want)
 		}
 	}
 
-	// Valid save routes UNI -> protonman and AGI -> antigravity while keeping STR provider/model override.
-	rec = postForm(h, "/actions/settings/profiles", "profile=universal&runtime=protonman&reasoningEffort=high&provider_strength=openai&model_strength=gpt-4.1&reasoning_strength=medium&runtime_agility=antigravity&provider_agility=openai&model_agility=ignored&reasoning_agility=low")
+	// Valid save routes UNI -> protonman (+ root model) and AGI -> antigravity (+ ext_model) while keeping STR provider/model override.
+	ctrl.snap.AgentAvailableModels = map[string][]string{
+		controller.AntigravityAgentID: {"gemini-2.5-flash", "claude-sonnet-4"},
+	}
+	rec = postForm(h, "/actions/settings/profiles", "profile=universal&runtime=protonman&root_provider=openai&root_model=gpt-4.1&reasoningEffort=high&provider_strength=openai&model_strength=gpt-4.1&reasoning_strength=medium&runtime_agility=antigravity&provider_agility=openai&model_agility=ignored&ext_model_agility=gemini-2.5-flash&reasoning_agility=low")
 	saveBody := rec.Body.String()
-	for _, want := range []string{"Profiles saved.", `id="agents-panel-profiles"`, "Custom model", "ACP: Antigravity", "Reasoning: Low", "2 / 3", "Delegation paused"} {
+	for _, want := range []string{"Profiles saved.", `id="agents-panel-profiles"`, "Custom model", "ACP: Antigravity", "Reasoning: Low", "2 / 3", "Delegation paused", "Antigravity · gemini-2.5-flash · Low"} {
 		if !strings.Contains(saveBody, want) {
 			t.Fatalf("expected %q on Agents->Profiles after save", want)
 		}
@@ -598,6 +601,25 @@ func TestProfilesSettingsTabAndRoutes(t *testing.T) {
 	if got := ctrl.savedProfiles.Subagents[1]; got.Profile != "agility" || got.Runtime != "antigravity" || got.Provider != "" || got.Model != "" || got.ReasoningEffort != "low" {
 		t.Fatalf("agility override = %#v", got)
 	}
+	if got := ctrl.snap.AgentDefaultModels[controller.ProtonmanAgentID]; got != "gpt-4.1" {
+		t.Fatalf("protonman default model = %q, want gpt-4.1", got)
+	}
+	if got := ctrl.snap.AgentProfileModels["agility"]; got != "gemini-2.5-flash" {
+		t.Fatalf("agility external model = %q, want gemini-2.5-flash", got)
+	}
+
+	// Switching agility back to protonman clears its external model override; custom external root model saves cleanly.
+	rec = postForm(h, "/actions/settings/profiles", "subagentsEnabled=true&profile=universal&runtime=antigravity&root_ext_model=custom-agy-model&reasoningEffort=auto&runtime_agility=protonman&reasoning_agility=auto")
+	extRootBody := rec.Body.String()
+	if got := ctrl.snap.AgentProfileModels["agility"]; got != "" {
+		t.Fatalf("expected agility ext model cleared when switched back to protonman, got %q", got)
+	}
+	if got := ctrl.snap.AgentDefaultModels[controller.AntigravityAgentID]; got != "custom-agy-model" {
+		t.Fatalf("antigravity default model = %q, want custom-agy-model", got)
+	}
+	if !strings.Contains(extRootBody, `value="custom-agy-model"`) || !strings.Contains(extRootBody, `Antigravity · custom-agy-model · Auto`) {
+		t.Fatalf("expected custom root external model input rendered after save")
+	}
 
 	// Missing provider flags card clearly; disconnected state disables form.
 	ctrl.snap.ProfileSettings.Subagents[0].Provider = "deleted-gw"
@@ -608,6 +630,81 @@ func TestProfilesSettingsTabAndRoutes(t *testing.T) {
 	for _, want := range []string{"Provider missing", "Local Protonman runtime is disconnected", `<fieldset class="perm-fieldset" disabled>`} {
 		if !strings.Contains(discBody, want) {
 			t.Fatalf("disconnected/missing-provider view missing %q", want)
+		}
+	}
+
+	// Verify load-models route + hidden live catalog element + auto refresh on opening Profiles.
+	beforeAll := ctrl.allModelsRefreshed
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/modals/settings/agents?sub=profiles", nil))
+	if ctrl.allModelsRefreshed != beforeAll+1 {
+		t.Fatalf("opening Profiles should trigger RefreshAllProfileModelsAsync (got %d, want %d)", ctrl.allModelsRefreshed, beforeAll+1)
+	}
+	if !strings.Contains(rec.Body.String(), `id="profiles-model-catalog"`) || !strings.Contains(rec.Body.String(), `hx-post="/actions/settings/profiles/load-models"`) {
+		t.Fatal("Profiles tab missing #profiles-model-catalog or load-models button")
+	}
+	rec = postForm(h, "/actions/settings/profiles/load-models", "agentId=antigravity")
+	if len(ctrl.refreshedModels) != 1 || ctrl.refreshedModels[0] != "antigravity" {
+		t.Fatalf("load-models connected agent = %#v, want [antigravity]", ctrl.refreshedModels)
+	}
+	if !strings.Contains(rec.Body.String(), "Loading models from Antigravity via ACP") {
+		t.Fatalf("unexpected load-models status notice")
+	}
+	rec = postForm(h, "/actions/settings/profiles/load-models", "agentId=antigravity&keepForm=1")
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("keepForm load-models status = %d, want 204", rec.Code)
+	}
+	if rec.Body.Len() != 0 {
+		t.Fatalf("expected empty body on keepForm=1 load-models, got %q", rec.Body.String())
+	}
+	// Verify agent states JSON, live runtime helper, and provider-grouped <optgroup> options.
+	ctrl.snap.AgentDefaultModels[controller.AntigravityAgentID] = ""
+	ctrl.snap.AgentAvailableModels[controller.AntigravityAgentID] = []string{
+		"mystery-x", "gemini-2.5-flash", "openai/gpt-4.1", "claude-sonnet-4", "gemini-2.5-pro",
+	}
+	ctrl.snap.State.Sessions[0].AvailableModels = []string{
+		"mystery-x", "gemini-2.5-flash", "openai/gpt-4.1", "claude-sonnet-4",
+	}
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/modals/settings/agents?sub=profiles", nil))
+	groupedBody := rec.Body.String()
+	for _, want := range []string{`data-agent-states=`, `data-runtime-help="strength"`} {
+		if !strings.Contains(groupedBody, want) {
+			t.Fatalf("Profiles tab missing %q", want)
+		}
+	}
+	agyStart := strings.Index(groupedBody, `data-model-select="root_ext_model"`)
+	if agyStart < 0 {
+		t.Fatal("missing root external model select")
+	}
+	agyChunk := groupedBody[agyStart:]
+	for _, want := range []string{
+		`<optgroup label="Anthropic (1)">`,
+		`<optgroup label="Google (2)">`,
+		`<optgroup label="OpenAI (1)">`,
+		`<optgroup label="Other (1)">`,
+	} {
+		if !strings.Contains(agyChunk, want) {
+			t.Fatalf("root external model select missing %q", want)
+		}
+	}
+	if strings.Index(agyChunk, `label="Anthropic (1)"`) > strings.Index(agyChunk, `label="Google (2)"`) ||
+		strings.Index(agyChunk, `label="Google (2)"`) > strings.Index(agyChunk, `label="OpenAI (1)"`) ||
+		strings.Index(agyChunk, `label="OpenAI (1)"`) > strings.Index(agyChunk, `label="Other (1)"`) {
+		t.Fatal("expected provider optgroups sorted alphabetically with Other last")
+	}
+
+	// Composer model popover groups models by provider as well.
+	composerUI := newUIState("mocha")
+	composerUI.view = "session"
+	composerUI.composerMenu = "model"
+	compH := newHandler(ctrl, composerUI)
+	compRec := httptest.NewRecorder()
+	compH.ServeHTTP(compRec, httptest.NewRequest(http.MethodGet, "/", nil))
+	compBody := compRec.Body.String()
+	for _, want := range []string{`class="comp-pop-group-label"`, `<span>Anthropic</span>`, `<span>Google</span>`, `<span>OpenAI</span>`, `<span>Other</span>`} {
+		if !strings.Contains(compBody, want) {
+			t.Fatalf("Composer model popover missing %q", want)
 		}
 	}
 

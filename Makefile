@@ -7,13 +7,8 @@ BIN_DIR := bin
 BIN_NAME := protonman
 BINARY := $(BIN_DIR)/$(BIN_NAME)
 DESKTOP_BINARY := $(BIN_DIR)/protonman-desktop
-ifeq ($(shell uname -s),Linux)
-DESKTOP_BUILD_TAGS ?= desktop_wails,production,gtk3
-DESKTOP_TEST_TAGS ?= desktop_wails,gtk3
-else
 DESKTOP_BUILD_TAGS ?= desktop_wails,production
 DESKTOP_TEST_TAGS ?= desktop_wails
-endif
 DESKTOP_DATA_HOME ?= $(or $(XDG_DATA_HOME),$(HOME)/.local/share)
 DESKTOP_APP_ID := dev.protonman.desktop
 INSTALL_DIR ?= $(HOME)/.local/bin
@@ -43,18 +38,18 @@ ifeq ($(shell uname -s),Darwin)
 		cp "$$(swift build -c release --show-bin-path)/libProtonTermBridge.a" .build/lib/libProtonTermBridge.a
 endif
 
-## desktop: Build the Wails v3.1 desktop client (protonman-desktop)
+## desktop: Build the Wails v3.2 desktop client (protonman-desktop)
 desktop: templ-generate native-term-macos $(DESKTOP_BINARY)
 
-## desktop-run: Build and run the Wails v3.1 desktop client against the local CLI
+## desktop-run: Build and run the Wails v3.2 desktop client against the local CLI
 desktop-run: $(BINARY) desktop
 	PROTONMAN_BINARY="$(abspath $(BINARY))" ./$(DESKTOP_BINARY)
 
-## templ-generate: Generate Go code for Wails v3.1 Templ views
+## templ-generate: Generate Go code for Wails v3.2 Templ views
 templ-generate:
 	cd apps/desktop && templ generate ./internal/wails/views/...
 
-## desktop-wails-app: Package the Wails v3.1 desktop client as a macOS .app bundle
+## desktop-wails-app: Package the Wails v3.2 desktop client as a macOS .app bundle
 desktop-wails-app: desktop build
 	@test "$$(uname -s)" = "Darwin" || { echo "desktop-wails-app is supported on macOS only"; exit 1; }
 	@rm -rf "$(BIN_DIR)/Protonman.app"
@@ -100,7 +95,7 @@ install: build
 	install -m 0755 "$(BINARY)" "$(INSTALL_BINARY)"
 	@printf 'installed %s (%s)\n' "$(INSTALL_BINARY)" "$$($(INSTALL_BINARY) --version)"
 
-## install-desktop: Build and install the Wails v3.1 desktop app with its bundled runtime
+## install-desktop: Build and install the Wails v3.2 desktop app with its bundled runtime
 install-desktop: build desktop
 	@mkdir -p "$(INSTALL_DIR)/libexec"
 	install -m 0755 "$(BINARY)" "$(INSTALL_DIR)/libexec/protonman"
@@ -132,11 +127,11 @@ test-architecture:
 	cd packages/proton-sdk && go test ./...
 	cd packages/shared && go test ./...
 
-## test-architecture-desktop: Run architecture guards with the Wails v3.1 desktop client visible
+## test-architecture-desktop: Run architecture guards with the Wails v3.2 desktop client visible
 test-architecture-desktop: templ-generate
 	cd apps/desktop && $(DESKTOP_CGO_ENV) go test -tags "$(DESKTOP_TEST_TAGS)" ./test/architecture/...
 
-## test-desktop: Run the Wails v3.1 + Templ + HTMX v4 desktop tests
+## test-desktop: Run the Wails v3.2 + Templ + HTMX v4 desktop tests
 test-desktop: templ-generate native-term-macos
 	cd apps/desktop && $(DESKTOP_CGO_ENV) go test -tags "$(DESKTOP_TEST_TAGS)" ./cmd/... ./internal/... ./test/...
 

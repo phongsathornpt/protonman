@@ -301,12 +301,28 @@ templ RightBarOverview(vm model.ViewModel) {
 					</div>
 				</div>
 				<div class="rb-tool-item">
-					@shared.Icon("i-check", "ic ic-xs rb-tool-ic")
+					@shared.Icon("i-checks", "ic ic-xs rb-tool-ic")
 					<div class="rb-tool-meta">
 						<div class="rb-tool-title">Task plan</div>
 						<div class="rb-tool-sub">{ fmt.Sprintf("%d completed of %d tasks", vm.Inspector.TodoDone, vm.Inspector.TodoCount) }</div>
 					</div>
 				</div>
+				if len(vm.Inspector.TodoItems) > 0 {
+					<div class="todo-card rb-todo-list">
+						for _, td := range vm.Inspector.TodoItems {
+							<div class={ "todo-item-row", templ.KV("done", td.Status == "completed"), templ.KV("doing", td.Status == "in_progress") }>
+								if td.Status == "completed" {
+									<span class="todo-mark done">@shared.Icon("i-check", "ic ic-2xs")</span>
+								} else if td.Status == "in_progress" {
+									<span class="todo-mark doing-spin" aria-hidden="true"></span>
+								} else {
+									<span class="todo-mark open" aria-hidden="true"></span>
+								}
+								<span>{ td.Text }</span>
+							</div>
+						}
+					</div>
+				}
 				<div class="rb-tool-item">
 					@shared.Icon("i-sidebar", "ic ic-xs rb-tool-ic")
 					<div class="rb-tool-meta">
@@ -316,6 +332,34 @@ templ RightBarOverview(vm model.ViewModel) {
 				</div>
 			</div>
 		</div>
+		if activeSAs := model.ActiveSubagents(vm.Subagents); len(activeSAs) > 0 {
+			<div class="rb-section">
+				<div class="rb-sec-head">
+					<span>Subagents</span>
+					<span class="rb-count">{ fmt.Sprintf("%d live", len(activeSAs)) }</span>
+				</div>
+				<div class="rb-sub-stack">
+					for _, sa := range activeSAs {
+						<div class={ "rb-sub-card", templ.KV("is-blocked", sa.Status == "queued" || sa.Status == "pending") }>
+							<div class="rb-sub-top">
+								if sa.Status == "queued" || sa.Status == "pending" {
+									<span class="step-dot warn" aria-hidden="true"></span>
+								} else {
+									<span class="tb-spinner goal-mini-spin" aria-hidden="true"></span>
+								}
+								<span class={ "sa-profile", model.SubagentProfileTone(sa.Profile) }>{ model.SubagentProfileCode(sa.Profile) }</span>
+								<span class="rb-sub-title">{ model.NonEmpty(sa.Task, sa.ID) }</span>
+							</div>
+							if len(sa.Steps) > 0 {
+								<div class="rb-sub-step">{ sa.Steps[len(sa.Steps)-1].Title }</div>
+							} else {
+								<div class="rb-sub-step">{ sa.Status }</div>
+							}
+						</div>
+					}
+				</div>
+			</div>
+		}
 		if len(vm.Inspector.Skills) > 0 {
 			<div class="rb-section">
 				<div class="rb-sec-head">

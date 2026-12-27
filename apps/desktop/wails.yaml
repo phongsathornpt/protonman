@@ -7,7 +7,7 @@ project:
   binary_name: protonman-desktop
   package: ./cmd/protonman-desktop-wails
   kind: gui
-  description: AI coding agent desktop client (Wails v3.1 + Templ + HTMX v4)
+  description: AI coding agent desktop client (Wails v3.2 + Templ + HTMX v4)
   version_symbol: github.com/phongsathornpt/protonman/packages/shared/buildinfo.version
 frontend:
   disabled: true

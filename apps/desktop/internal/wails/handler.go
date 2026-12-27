@@ -71,6 +71,8 @@ type syncDigestSet struct {
 	hasGoalStrip        bool
 	timeline            uint64
 	hasTimeline         bool
+	liveAgentsDock      uint64
+	hasLiveAgentsDock   bool
 	inboxDock           uint64
 	hasInboxDock        bool
 	attachments         uint64
@@ -98,6 +100,8 @@ type syncDigestSet struct {
 	hasAuthHost         bool
 	agentsLive          uint64
 	hasAgentsLive       bool
+	profilesCatalog     uint64
+	hasProfilesCatalog  bool
 }
 
 type uiState struct {

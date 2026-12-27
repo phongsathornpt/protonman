@@ -317,6 +317,7 @@ func (c *controller) setClient(client *acpclient.Client) {
 	c.spawn(c.RefreshProviders)
 	c.spawn(c.RefreshPermissionSettings)
 	c.spawn(c.RefreshProfileSettings)
+	c.spawn(func() { c.RefreshAgentModels(ProtonmanAgentID) })
 	if refreshAuth {
 		c.spawn(func() { c.queryAuthStatus(authClient) })
 	}

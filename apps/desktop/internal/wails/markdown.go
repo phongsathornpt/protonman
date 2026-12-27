@@ -78,16 +78,36 @@ func writeCodeCardNode(w util.BufWriter, n ast.Node, source []byte, lang string)
 		codeBuf.Write(seg.Value(source))
 	}
 	code := strings.TrimSuffix(codeBuf.String(), "\n")
+	lineCount := 1
+	if code == "" {
+		lineCount = 0
+	} else {
+		lineCount = 1 + strings.Count(code, "\n")
+	}
+	numbered := lineCount >= 3
 
 	buf := acquireBuffer()
 	defer releaseBuffer(buf)
-	buf.WriteString(`<div class="code-card"><div class="code-float">`)
+	buf.WriteString(`<div class="code-card"><div class="code-head">`)
 	if lang != "" {
 		buf.WriteString(`<span class="code-lang">`)
 		buf.WriteString(html.EscapeString(lang))
 		buf.WriteString(`</span>`)
 	}
-	buf.WriteString(`<button class="code-copy" type="button" aria-label="Copy code">Copy</button></div><pre class="code-pre" tabindex="0" role="region" aria-label="`)
+	if lineCount >= 3 {
+		buf.WriteString(`<span class="code-meta">`)
+		buf.WriteString(itoa(lineCount))
+		buf.WriteString(` lines</span>`)
+	}
+	buf.WriteString(`<div class="code-actions">`)
+	if lineCount >= 2 {
+		buf.WriteString(`<button class="code-btn" type="button" data-toggle-wrap aria-label="Toggle line wrapping"><svg class="ic ic-xs" aria-hidden="true"><use href="#i-wrap"></use></svg><span>Wrap</span></button>`)
+	}
+	buf.WriteString(`<button class="code-btn code-copy" type="button" aria-label="Copy code">Copy</button></div></div><pre class="code-pre`)
+	if numbered {
+		buf.WriteString(` numbered`)
+	}
+	buf.WriteString(`" tabindex="0" role="region" aria-label="`)
 	if lang != "" {
 		buf.WriteString(html.EscapeString(lang))
 		buf.WriteString(` code block`)
@@ -95,7 +115,7 @@ func writeCodeCardNode(w util.BufWriter, n ast.Node, source []byte, lang string)
 		buf.WriteString(`Code block`)
 	}
 	buf.WriteString(`"><code>`)
-	writeHighlightedCode(buf, code, lang)
+	writeCodeLinesHighlighted(buf, code, lang)
 	buf.WriteString(`</code></pre></div>`)
 	_, _ = w.Write(buf.Bytes())
 }
@@ -141,11 +161,89 @@ func convertMarkdownInto(dst *bytes.Buffer, text string) {
 		rendered = strings.ReplaceAll(rendered, "<table>", `<div class="table-wrap" tabindex="0" role="region" aria-label="Table"><table>`)
 		rendered = strings.ReplaceAll(rendered, "</table>", `</table></div>`)
 	}
+	if strings.Contains(rendered, "<blockquote>") {
+		rendered = transformGFMAlerts(rendered)
+	}
 	if strings.Contains(rendered, `<a href="http`) {
 		rendered = strings.ReplaceAll(rendered, `<a href="https://`, `<a target="_blank" rel="noopener noreferrer" href="https://`)
 		rendered = strings.ReplaceAll(rendered, `<a href="http://`, `<a target="_blank" rel="noopener noreferrer" href="http://`)
+		rendered = addExternalLinkIcons(rendered)
 	}
 	dst.WriteString(rendered)
+}
+
+func transformGFMAlerts(rendered string) string {
+	alerts := []struct {
+		marker string
+		tone   string
+		icon   string
+		label  string
+	}{
+		{"[!NOTE]", "note", "i-info", "Note"},
+		{"[!TIP]", "tip", "i-spark", "Tip"},
+		{"[!IMPORTANT]", "note", "i-info", "Important"},
+		{"[!WARNING]", "warning", "i-warn", "Warning"},
+		{"[!CAUTION]", "danger", "i-warn", "Caution"},
+	}
+	out := rendered
+	for _, al := range alerts {
+		for _, sep := range []string{"<br>\n", "<br/>\n", "<br />\n", "<br>", "\n", "</p>\n"} {
+			needle := "<blockquote>\n<p>" + al.marker + sep
+			if !strings.Contains(out, needle) {
+				continue
+			}
+			var b strings.Builder
+			b.WriteString(`<div class="callout `)
+			b.WriteString(al.tone)
+			b.WriteString(`"><span class="callout-title"><svg class="ic ic-xs" aria-hidden="true"><use href="#`)
+			b.WriteString(al.icon)
+			b.WriteString(`"></use></svg> `)
+			b.WriteString(al.label)
+			b.WriteString(`</span>`)
+			if sep == "</p>\n" {
+				b.WriteString("\n")
+			} else {
+				b.WriteString("<p>")
+			}
+			for {
+				idx := strings.Index(out, needle)
+				if idx < 0 {
+					break
+				}
+				closeIdx := strings.Index(out[idx:], "</blockquote>")
+				if closeIdx < 0 {
+					break
+				}
+				closeAbs := idx + closeIdx
+				inner := out[idx+len(needle) : closeAbs]
+				out = out[:idx] + b.String() + inner + "</div>" + out[closeAbs+len("</blockquote>"):]
+			}
+		}
+	}
+	return out
+}
+
+func addExternalLinkIcons(rendered string) string {
+	var b strings.Builder
+	b.Grow(len(rendered) + 128)
+	rest := rendered
+	for {
+		start := strings.Index(rest, `<a target="_blank" rel="noopener noreferrer" href="`)
+		if start < 0 {
+			b.WriteString(rest)
+			break
+		}
+		b.WriteString(rest[:start])
+		end := strings.Index(rest[start:], `</a>`)
+		if end < 0 {
+			b.WriteString(rest[start:])
+			break
+		}
+		b.WriteString(rest[start : start+end])
+		b.WriteString(`<svg class="ic ext-ic" aria-hidden="true"><use href="#i-external"></use></svg></a>`)
+		rest = rest[start+end+len("</a>"):]
+	}
+	return b.String()
 }
 
 func isLineIndentStart(code string, idx int) bool {
@@ -192,6 +290,71 @@ func langSkipsHighlighting(lang string) bool {
 	}
 }
 
+func langUsesBlockComments(lang string) bool {
+	switch lang {
+	case "go", "js", "javascript", "ts", "typescript", "jsx", "tsx", "c", "h",
+		"cpp", "cc", "cxx", "java", "kt", "kotlin", "swift", "rs", "rust",
+		"css", "scss", "less", "cs", "csharp", "php", "dart", "scala", "sql":
+		return true
+	default:
+		return false
+	}
+}
+
+func writeCodeLinesHighlighted(buf *bytes.Buffer, code, lang string) {
+	if code == "" {
+		return
+	}
+	hlBuf := acquireBuffer()
+	defer releaseBuffer(hlBuf)
+	writeHighlightedCode(hlBuf, code, lang)
+	// Split highlighted HTML per physical line while preserving spanning token classes.
+	lines := strings.Split(hlBuf.String(), "\n")
+	openClass := ""
+	for i, ln := range lines {
+		buf.WriteString(`<span class="code-line">`)
+		if openClass != "" {
+			buf.WriteString(`<span class="`)
+			buf.WriteString(openClass)
+			buf.WriteString(`">`)
+		}
+		buf.WriteString(ln)
+		openClass = trackOpenSpanClass(openClass, ln)
+		if openClass != "" {
+			buf.WriteString(`</span>`)
+		}
+		buf.WriteString(`</span>`)
+		if i+1 < len(lines) {
+			buf.WriteByte('\n')
+		}
+	}
+}
+
+func trackOpenSpanClass(current, line string) string {
+	cls := current
+	rest := line
+	for {
+		openIdx := strings.Index(rest, `<span class="`)
+		closeIdx := strings.Index(rest, `</span>`)
+		if openIdx < 0 && closeIdx < 0 {
+			break
+		}
+		if closeIdx >= 0 && (openIdx < 0 || closeIdx < openIdx) {
+			cls = ""
+			rest = rest[closeIdx+len("</span>"):]
+			continue
+		}
+		after := rest[openIdx+len(`<span class="`):]
+		q := strings.IndexByte(after, '"')
+		if q < 0 {
+			break
+		}
+		cls = after[:q]
+		rest = after[q+1:]
+	}
+	return cls
+}
+
 // writeHighlightedCode emits compact <span class="t-*"> tokens only up to
 // maxSyntaxHighlightBytes / maxSyntaxTokens; larger blocks fall back to a
 // single escaped text node to keep WebKit DOM memory bounded.
@@ -203,6 +366,7 @@ func writeHighlightedCode(buf *bytes.Buffer, code, lang string) {
 	}
 	hashComments := langUsesHashComments(normLang)
 	slashComments := langUsesSlashComments(normLang)
+	blockComments := langUsesBlockComments(normLang)
 	dashComments := normLang == "sql"
 	tokens := 0
 	i := 0
@@ -213,6 +377,18 @@ func writeHighlightedCode(buf *bytes.Buffer, code, lang string) {
 			return
 		}
 		c := code[i]
+		// Block comments (/* ... */).
+		if blockComments && c == '/' && i+1 < n && code[i+1] == '*' {
+			end := strings.Index(code[i+2:], "*/")
+			if end < 0 {
+				writeToken(buf, "t-c", code[i:])
+				return
+			}
+			writeToken(buf, "t-c", code[i:i+2+end+2])
+			i += 2 + end + 2
+			tokens++
+			continue
+		}
 		// Line comments (language-aware; supports indented # comments).
 		if slashComments && c == '/' && i+1 < n && code[i+1] == '/' {
 			end := strings.IndexByte(code[i:], '\n')
@@ -285,7 +461,7 @@ func writeHighlightedCode(buf *bytes.Buffer, code, lang string) {
 			tokens++
 			continue
 		}
-		// Identifiers / keywords
+		// Identifiers / keywords / types / function calls
 		r, size := utf8.DecodeRuneInString(code[i:])
 		if unicode.IsLetter(r) || r == '_' {
 			j := i + size
@@ -297,10 +473,17 @@ func writeHighlightedCode(buf *bytes.Buffer, code, lang string) {
 				j += ns
 			}
 			word := code[i:j]
-			if isCodeKeyword(word) {
+			switch {
+			case isCodeKeywordForLang(word, normLang):
 				writeToken(buf, "t-k", word)
 				tokens++
-			} else {
+			case normLang != "" && j < n && code[j] == '(' && normLang != "json" && normLang != "yaml" && normLang != "yml":
+				writeToken(buf, "t-f", word)
+				tokens++
+			case normLang != "" && isCodeTypeToken(word, normLang):
+				writeToken(buf, "t-t", word)
+				tokens++
+			default:
 				buf.WriteString(html.EscapeString(word))
 			}
 			i = j
@@ -317,6 +500,59 @@ func writeToken(buf *bytes.Buffer, cls, text string) {
 	buf.WriteString(`">`)
 	buf.WriteString(html.EscapeString(text))
 	buf.WriteString(`</span>`)
+}
+
+func isCodeTypeToken(word, lang string) bool {
+	if lang == "json" || lang == "yaml" || lang == "yml" || lang == "sh" || lang == "bash" || lang == "zsh" || lang == "shell" {
+		return false
+	}
+	switch word {
+	case "string", "bool", "byte", "rune", "error", "any", "int", "int8", "int16", "int32", "int64",
+		"uint", "uint8", "uint16", "uint32", "uint64", "float32", "float64", "number", "boolean",
+		"void", "never", "unknown", "String", "Vec", "Option", "Result", "Promise", "Map", "Set":
+		return true
+	}
+	r, size := utf8.DecodeRuneInString(word)
+	if !unicode.IsUpper(r) || size >= len(word) {
+		return false
+	}
+	hasLower := false
+	for _, ch := range word[size:] {
+		if unicode.IsLower(ch) {
+			hasLower = true
+			break
+		}
+	}
+	return hasLower
+}
+
+func isCodeKeywordForLang(word, lang string) bool {
+	switch lang {
+	case "json":
+		return word == "true" || word == "false" || word == "null"
+	case "yaml", "yml":
+		return word == "true" || word == "false" || word == "null"
+	case "sh", "bash", "zsh", "shell", "console":
+		switch word {
+		case "if", "then", "else", "elif", "fi", "for", "in", "do", "done", "case", "esac", "while", "export", "return", "local", "function":
+			return true
+		}
+		return false
+	case "sql":
+		switch strings.ToLower(word) {
+		case "select", "from", "where", "insert", "into", "values", "update", "set", "delete", "join", "left", "right", "inner", "on", "group", "by", "order", "limit", "as", "and", "or", "not", "null", "true", "false", "create", "table", "index":
+			return true
+		}
+		return false
+	case "py", "python":
+		switch word {
+		case "def", "class", "return", "if", "elif", "else", "for", "in", "while", "import", "from", "as", "try", "except", "finally", "with", "async", "await", "yield", "pass", "break", "continue", "True", "False", "None", "and", "or", "not", "lambda", "match", "case":
+			return true
+		}
+		return false
+	default:
+		return isCodeKeyword(word)
+	}
 }
 
 func isCodeKeyword(word string) bool {
@@ -339,7 +575,7 @@ func isUnifiedDiff(text string) bool {
 func renderDiffHTML(source string) string {
 	buf := acquireBuffer()
 	defer releaseBuffer(buf)
-	buf.WriteString(`<pre class="diff-view" tabindex="0" role="region" aria-label="Diff">`)
+	buf.WriteString(`<pre class="diff-view" tabindex="0" role="region" aria-label="Diff"><span class="diff-inner">`)
 	rest := source
 	rendered := 0
 	omitted := 0
@@ -359,7 +595,7 @@ func renderDiffHTML(source string) string {
 		case strings.HasPrefix(line, "-"):
 			cls = "diff-del"
 		}
-		buf.WriteString(`<span class="`)
+		buf.WriteString(`<span class="diff-row `)
 		buf.WriteString(cls)
 		buf.WriteString(`">`)
 		buf.WriteString(html.EscapeString(line))
@@ -377,11 +613,11 @@ func renderDiffHTML(source string) string {
 		rest = next
 	}
 	if omitted > 0 {
-		buf.WriteString(`<span class="diff-hdr">... `)
+		buf.WriteString(`<span class="diff-row diff-hdr">... `)
 		buf.WriteString(itoa(omitted))
 		buf.WriteString(` more lines omitted</span>`)
 	}
-	buf.WriteString(`</pre>`)
+	buf.WriteString(`</span></pre>`)
 	return buf.String()
 }
 

@@ -254,6 +254,7 @@ func renderDeltaSync(w http.ResponseWriter, r *http.Request, ui *uiState, rev ui
 		prev.hasSettingsNav = false
 		prev.hasAuthHost = false
 		prev.hasAgentsLive = false
+		prev.hasProfilesCatalog = false
 	}
 	termRunningFlipped := prev.hasTermScreen && prev.termRunning != termRunning
 	next := prev
@@ -319,6 +320,13 @@ func renderDeltaSync(w http.ResponseWriter, r *http.Request, ui *uiState, rev ui
 			return
 		}
 		next.hasTimeline = true
+
+		next.liveAgentsDock, err = appendSyncPartial(r, outBuf, partBuf, "#live-agents-dock", "outerMorph", prev.liveAgentsDock, prev.hasLiveAgentsDock, renderComp(workspace.LiveSubagentsDock(vm)))
+		if err != nil {
+			http.Error(w, "render error", http.StatusInternalServerError)
+			return
+		}
+		next.hasLiveAgentsDock = true
 
 		next.inboxDock, err = appendSyncPartial(r, outBuf, partBuf, "#inbox-dock", "innerMorph", prev.inboxDock, prev.hasInboxDock, renderComp(workspace.InboxCards(vm)))
 		if err != nil {
@@ -429,6 +437,13 @@ func renderDeltaSync(w http.ResponseWriter, r *http.Request, ui *uiState, rev ui
 			return
 		}
 		next.hasAgentsLive = true
+	} else if vm.Modal == "settings" && vm.SettingsTab == "agents" && vm.SettingsDetailKind == "" && model.NonEmpty(vm.AgentsSubTab, "runtimes") == "profiles" {
+		next.profilesCatalog, err = appendSyncPartial(r, outBuf, partBuf, "#profiles-model-catalog", "outerMorph", prev.profilesCatalog, prev.hasProfilesCatalog, renderComp(settings.ProfilesModelCatalog(vm)))
+		if err != nil {
+			http.Error(w, "render error", http.StatusInternalServerError)
+			return
+		}
+		next.hasProfilesCatalog = true
 	} else if vm.Modal == "settings" && vm.SettingsTab == "agents" && vm.SettingsDetailKind == "edit" {
 		if editing := model.FindAgent(vm.Agents, vm.SettingsDetailID); editing != nil {
 			next.agentsLive, err = appendSyncPartial(r, outBuf, partBuf, "#agent-detail-live", "innerMorph", prev.agentsLive, prev.hasAgentsLive, renderComp(settings.AgentDetailLive(editing)))

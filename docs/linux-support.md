@@ -18,8 +18,9 @@ The published Linux release target is currently amd64. Linux CI should exercise 
 
 ## Desktop app on GNOME
 
-The Linux desktop app is a CGO/GLIBC Wails v3.1 binary built for amd64 using
-GTK 3 and WebKitGTK 4.1 (`libgtk-3-dev`, `libwebkit2gtk-4.1-dev` at build time;
+The Linux desktop app is a CGO/GLIBC Wails v3.2 binary built for amd64 using
+GTK 4 and WebKitGTK 6.0 (`libgtk-4-dev`, `libwebkitgtk-6.0-dev` at build time;
+requires Ubuntu 24.04+ or an equivalent distribution shipping WebKitGTK 6.0;
 see [`install.md`](install.md) for runtime packages).
 
 Release packages include `dev.protonman.desktop` and its scalable SVG icon.

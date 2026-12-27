@@ -118,9 +118,9 @@ jobs:
       matrix:
         include:
           - target: protonman-desktop-linux-amd64
-            # Build on the older supported Ubuntu image so the CGO/GLIBC
-            # desktop binary runs on a wider range of Linux distributions.
-            runner: ubuntu-22.04
+            # Build on the oldest supported Ubuntu LTS shipping GTK 4 and WebKitGTK 6.0
+            # so the CGO/GLIBC desktop binary stays compatible across current Linux releases.
+            runner: ubuntu-24.04
             goos: linux
             goarch: amd64
             artifact_paths: |
@@ -149,7 +149,7 @@ jobs:
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            gcc pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev
+            gcc pkg-config libgtk-4-dev libwebkitgtk-6.0-dev
       - name: Install Templ CLI
         shell: bash
         run: go install github.com/a-h/templ/cmd/templ@v0.3.1070
@@ -181,9 +181,7 @@ jobs:
 
           desktop_tags="desktop_wails,production"
           cgo_ldflags="${CGO_LDFLAGS:-}"
-          if [[ "$GOOS" == "linux" ]]; then
-            desktop_tags="desktop_wails,production,gtk3"
-          elif [[ "$GOOS" == "darwin" ]]; then
+          if [[ "$GOOS" == "darwin" ]]; then
             swift_runtime_ldflags="$(swiftc -print-target-info 2>/dev/null | sed -n 's/^[[:space:]]*"\([^"]*\/swift\/macosx\)".*/-L\1/p' | sort -u | tr '\n' ' ' | sed 's/[[:space:]]*$//')"
             if [[ -z "$swift_runtime_ldflags" ]]; then
               echo "failed to resolve Swift macOS runtime library path via swiftc" >&2
@@ -375,7 +373,7 @@ jobs:
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            libwebkit2gtk-4.1-0
+            libgtk-4-1 libwebkitgtk-6.0-4
       - name: Install published desktop release asset
         shell: bash
         env:

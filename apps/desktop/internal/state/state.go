@@ -68,6 +68,13 @@ type TimelineItem struct {
 	// durations. They are zero for historical/replayed items without timing.
 	StartedAt  time.Time
 	FinishedAt time.Time
+	// ToolKind, Locations, RawInput, and RawOutput retain bounded ACP
+	// metadata for structured tool rendering (4-tier cards, args fold,
+	// exit codes, todo checklists, and 3rd-party ACP classification).
+	ToolKind  string
+	Locations []string
+	RawInput  string
+	RawOutput string
 }
 
 // SubagentStepState is one progress step reported by a delegated agent.
@@ -550,6 +557,7 @@ func cloneTimelineItems(items []TimelineItem) []TimelineItem {
 	out := slices.Clone(items)
 	for index := range out {
 		out[index].Attachments = slices.Clone(out[index].Attachments)
+		out[index].Locations = slices.Clone(out[index].Locations)
 	}
 	return out
 }
