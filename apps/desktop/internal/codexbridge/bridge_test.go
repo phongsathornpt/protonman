@@ -225,6 +225,10 @@ func TestCodexBridgeHelperProcess(t *testing.T) {
 			}
 			go func() {
 				if strings.Contains(text, "hang") {
+					send(map[string]any{
+						"method": "item/agentMessage/delta",
+						"params": map[string]any{"threadId": p.ThreadID, "turnId": lastTurnID, "itemId": "m-hang", "delta": "hang-started"},
+					})
 					return
 				}
 				if strings.Contains(text, "approval") {
@@ -427,10 +431,25 @@ func startHelperAdapter(t *testing.T, onEvent func(acpclient.Event)) *Adapter {
 func TestCodexBridgeLifecycleStreamingApprovalsAuthAndCancel(t *testing.T) {
 	var mu sync.Mutex
 	var events []acpclient.Event
+	hangStartedCh := make(chan struct{}, 1)
+	steerSeenCh := make(chan struct{}, 1)
 	adapter := startHelperAdapter(t, func(ev acpclient.Event) {
+		raw := string(ev.Params)
 		mu.Lock()
 		events = append(events, ev)
 		mu.Unlock()
+		if strings.Contains(raw, "hang-started") {
+			select {
+			case hangStartedCh <- struct{}{}:
+			default:
+			}
+		}
+		if strings.Contains(raw, "steered:turn-1") {
+			select {
+			case steerSeenCh <- struct{}{}:
+			default:
+			}
+		}
 	})
 	ctx := context.Background()
 
@@ -652,7 +671,11 @@ func TestCodexBridgeLifecycleStreamingApprovalsAuthAndCancel(t *testing.T) {
 			t.Errorf("cancel prompt = %+v err=%v", cancelRes, err)
 		}
 	}()
-	time.Sleep(30 * time.Millisecond)
+	select {
+	case <-hangStartedCh:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for hang turn to start")
+	}
 	var steerRes struct {
 		TurnID string `json:"turnId"`
 	}
@@ -662,15 +685,9 @@ func TestCodexBridgeLifecycleStreamingApprovalsAuthAndCancel(t *testing.T) {
 	}, &steerRes); err != nil || steerRes.TurnID != "turn-1" {
 		t.Fatalf("session/steer = %+v err=%v", steerRes, err)
 	}
-	mu.Lock()
-	steerSeen := false
-	for _, ev := range events {
-		if strings.Contains(string(ev.Params), "steered:turn-1") {
-			steerSeen = true
-		}
-	}
-	mu.Unlock()
-	if !steerSeen {
+	select {
+	case <-steerSeenCh:
+	case <-time.After(3 * time.Second):
 		t.Fatal("expected steered:turn-1 delta from turn/steer")
 	}
 	if err := adapter.Notify(ctx, "session/cancel", map[string]any{"sessionId": "t-new"}); err != nil {

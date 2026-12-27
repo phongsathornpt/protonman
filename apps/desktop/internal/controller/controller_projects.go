@@ -28,7 +28,7 @@ func projectSessions(current desktopstate.State, agentID string, remoteSessions 
 			previous[session.ID] = session
 		}
 	}
-	sessions := make([]desktopstate.SessionState, 0, len(remoteSessions)+len(current.Sessions))
+	sessions := make([]desktopstate.SessionState, 0, max(len(remoteSessions), len(current.Sessions)))
 	for _, session := range current.Sessions {
 		if session.AgentID != agentID && !(session.AgentID == "" && agentID == ProtonmanAgentID) {
 			sessions = append(sessions, session)
