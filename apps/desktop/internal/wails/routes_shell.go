@@ -104,7 +104,9 @@ func registerShellRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiState
 	})
 
 	mux.HandleFunc("POST /actions/filter", func(w http.ResponseWriter, r *http.Request) {
-		_ = r.ParseForm()
+		if !parseFormOrBadRequest(w, r) {
+			return
+		}
 		mode := normalizeFilterMode(r.FormValue("mode"))
 		ui.mu.Lock()
 		ui.filterMode = mode
@@ -156,7 +158,9 @@ func registerShellRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiState
 	})
 
 	mux.HandleFunc("POST /actions/host/select", func(w http.ResponseWriter, r *http.Request) {
-		_ = r.ParseForm()
+		if !parseFormOrBadRequest(w, r) {
+			return
+		}
 		hostID := strings.TrimSpace(r.FormValue("hostId"))
 		ui.mu.Lock()
 		ui.hostID = hostID
@@ -175,7 +179,9 @@ func registerShellRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiState
 	})
 
 	mux.HandleFunc("POST /actions/theme", func(w http.ResponseWriter, r *http.Request) {
-		_ = r.ParseForm()
+		if !parseFormOrBadRequest(w, r) {
+			return
+		}
 		next := normalizeTheme(r.FormValue("theme"))
 		ui.mu.Lock()
 		ui.theme = next

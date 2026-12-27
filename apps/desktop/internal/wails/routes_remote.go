@@ -32,9 +32,14 @@ func buildSSHConfigHostViews(entries []sshconnection.ConfigHostEntry) []model.SS
 	return out
 }
 
+// Remote SSH routes stay registered even when model.SSHHostMenuEnabled is false
+// because the flag gates UI menu visibility only; remote handlers remain covered
+// by phase4_test.go.
 func registerRemoteRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiState) {
 	mux.HandleFunc("POST /actions/ssh/save", func(w http.ResponseWriter, r *http.Request) {
-		_ = r.ParseForm()
+		if !parseFormOrBadRequest(w, r) {
+			return
+		}
 		rawAuth := strings.TrimSpace(r.FormValue("authMethod"))
 		rawPort := strings.TrimSpace(r.FormValue("port"))
 		sshDraft := &model.SSHDraft{
@@ -105,7 +110,9 @@ func registerRemoteRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiStat
 	})
 
 	mux.HandleFunc("POST /actions/ssh/delete", func(w http.ResponseWriter, r *http.Request) {
-		_ = r.ParseForm()
+		if !parseFormOrBadRequest(w, r) {
+			return
+		}
 		if err := ctrl.DeleteSSHConnection(strings.TrimSpace(r.FormValue("id"))); err != nil {
 			ui.setModalStatus("", err.Error())
 		} else {
@@ -116,7 +123,9 @@ func registerRemoteRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiStat
 	})
 
 	mux.HandleFunc("POST /actions/ssh/test", func(w http.ResponseWriter, r *http.Request) {
-		_ = r.ParseForm()
+		if !parseFormOrBadRequest(w, r) {
+			return
+		}
 		if err := ctrl.TestSSHConnection(strings.TrimSpace(r.FormValue("id")), r.FormValue("password"), r.FormValue("passphrase")); err != nil {
 			ui.setModalStatus("", err.Error())
 		} else {
@@ -126,7 +135,9 @@ func registerRemoteRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiStat
 	})
 
 	mux.HandleFunc("POST /actions/ssh/connect", func(w http.ResponseWriter, r *http.Request) {
-		_ = r.ParseForm()
+		if !parseFormOrBadRequest(w, r) {
+			return
+		}
 		if err := ctrl.ConnectSSH(strings.TrimSpace(r.FormValue("id")), r.FormValue("password"), r.FormValue("passphrase")); err != nil {
 			ui.setModalStatus("", err.Error())
 		} else {
@@ -136,7 +147,9 @@ func registerRemoteRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiStat
 	})
 
 	mux.HandleFunc("POST /actions/ssh/disconnect", func(w http.ResponseWriter, r *http.Request) {
-		_ = r.ParseForm()
+		if !parseFormOrBadRequest(w, r) {
+			return
+		}
 		if err := ctrl.DisconnectSSH(strings.TrimSpace(r.FormValue("id"))); err != nil {
 			ui.setModalStatus("", err.Error())
 		} else {
@@ -146,7 +159,9 @@ func registerRemoteRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiStat
 	})
 
 	mux.HandleFunc("POST /actions/ssh/open", func(w http.ResponseWriter, r *http.Request) {
-		_ = r.ParseForm()
+		if !parseFormOrBadRequest(w, r) {
+			return
+		}
 		id := strings.TrimSpace(r.FormValue("id"))
 		if err := ctrl.OpenSSHRemoteSession(id); err != nil {
 			ui.setModalStatus("", err.Error())
@@ -200,7 +215,9 @@ func registerRemoteRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiStat
 	})
 
 	mux.HandleFunc("POST /actions/remote-project/add", func(w http.ResponseWriter, r *http.Request) {
-		_ = r.ParseForm()
+		if !parseFormOrBadRequest(w, r) {
+			return
+		}
 		agentID := strings.TrimSpace(r.FormValue("agentId"))
 		remotePath := strings.TrimSpace(r.FormValue("path"))
 		name := strings.TrimSpace(r.FormValue("name"))

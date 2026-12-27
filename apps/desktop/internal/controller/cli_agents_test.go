@@ -219,3 +219,23 @@ func TestResolveCLIAgentExecutable(t *testing.T) {
 		t.Fatalf("candidate symlink = (%q, %v), want (%q, true)", got, ok, linkPath)
 	}
 }
+
+func TestApplyEnvACPAgentsRespectsExplicitEnabledFalse(t *testing.T) {
+	t.Setenv("PROTONMAN_ACP_AGENTS_JSON", `[
+		{"id":"disabled-agent","displayName":"Disabled","command":"sh","enabled":false},
+		{"id":"default-agent","displayName":"Default","command":"sh"}
+	]`)
+	c := newTestController()
+	defer c.Close()
+	c.mu.Lock()
+	c.applyEnvACPAgentsLocked()
+	disabled := c.cliAgents["disabled-agent"]
+	enabled := c.cliAgents["default-agent"]
+	c.mu.Unlock()
+	if disabled == nil || disabled.profile.Enabled {
+		t.Fatalf("explicit enabled=false was ignored: %#v", disabled)
+	}
+	if enabled == nil || !enabled.profile.Enabled {
+		t.Fatalf("omitted enabled should default to true: %#v", enabled)
+	}
+}

@@ -53,7 +53,9 @@ func registerRightBarRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSt
 	})
 
 	mux.HandleFunc("POST /actions/terminal/select", func(w http.ResponseWriter, r *http.Request) {
-		_ = r.ParseForm()
+		if !parseFormOrBadRequest(w, r) {
+			return
+		}
 		if id := strings.TrimSpace(r.FormValue("id")); id != "" {
 			ui.mu.Lock()
 			ui.rightBarOpen = true
@@ -77,7 +79,9 @@ func registerRightBarRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSt
 	})
 
 	mux.HandleFunc("POST /actions/terminal/input", func(w http.ResponseWriter, r *http.Request) {
-		_ = r.ParseForm()
+		if !parseFormOrBadRequest(w, r) {
+			return
+		}
 		id := strings.TrimSpace(r.FormValue("id"))
 		isRaw := r.FormValue("raw") == "true"
 		if id != "" {
@@ -110,7 +114,9 @@ func registerRightBarRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSt
 	})
 
 	mux.HandleFunc("POST /actions/terminal/resize", func(w http.ResponseWriter, r *http.Request) {
-		_ = r.ParseForm()
+		if !parseFormOrBadRequest(w, r) {
+			return
+		}
 		id := strings.TrimSpace(r.FormValue("id"))
 		cols, errCols := strconv.Atoi(strings.TrimSpace(r.FormValue("cols")))
 		rows, errRows := strconv.Atoi(strings.TrimSpace(r.FormValue("rows")))
@@ -121,7 +127,9 @@ func registerRightBarRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSt
 	})
 
 	mux.HandleFunc("POST /actions/terminal/native-rect", func(w http.ResponseWriter, r *http.Request) {
-		_ = r.ParseForm()
+		if !parseFormOrBadRequest(w, r) {
+			return
+		}
 		x, errX := strconv.ParseFloat(strings.TrimSpace(r.FormValue("x")), 64)
 		y, errY := strconv.ParseFloat(strings.TrimSpace(r.FormValue("y")), 64)
 		width, errW := strconv.ParseFloat(strings.TrimSpace(r.FormValue("w")), 64)
@@ -138,7 +146,9 @@ func registerRightBarRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSt
 	})
 
 	mux.HandleFunc("POST /actions/terminal/clear", func(w http.ResponseWriter, r *http.Request) {
-		_ = r.ParseForm()
+		if !parseFormOrBadRequest(w, r) {
+			return
+		}
 		ui.mu.Lock()
 		ui.termMenuOpen = false
 		host := ui.nativeTerm
@@ -153,7 +163,9 @@ func registerRightBarRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSt
 	})
 
 	mux.HandleFunc("POST /actions/terminal/kill", func(w http.ResponseWriter, r *http.Request) {
-		_ = r.ParseForm()
+		if !parseFormOrBadRequest(w, r) {
+			return
+		}
 		ui.mu.Lock()
 		ui.termMenuOpen = false
 		ui.mu.Unlock()
@@ -164,7 +176,9 @@ func registerRightBarRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSt
 	})
 
 	mux.HandleFunc("POST /actions/terminal/close", func(w http.ResponseWriter, r *http.Request) {
-		_ = r.ParseForm()
+		if !parseFormOrBadRequest(w, r) {
+			return
+		}
 		id := strings.TrimSpace(r.FormValue("id"))
 		ui.mu.Lock()
 		ui.termMenuOpen = false

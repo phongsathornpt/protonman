@@ -25,7 +25,9 @@ func parseNonEmptyLines(raw string) []string {
 
 func registerAgentRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiState) {
 	mux.HandleFunc("POST /actions/filter/agent", func(w http.ResponseWriter, r *http.Request) {
-		_ = r.ParseForm()
+		if !parseFormOrBadRequest(w, r) {
+			return
+		}
 		agent := strings.ToLower(strings.TrimSpace(r.FormValue("agent")))
 		ui.mu.Lock()
 		ui.agentFilter = agent
@@ -35,7 +37,9 @@ func registerAgentRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiState
 	})
 
 	mux.HandleFunc("POST /actions/agents/select", func(w http.ResponseWriter, r *http.Request) {
-		_ = r.ParseForm()
+		if !parseFormOrBadRequest(w, r) {
+			return
+		}
 		agentID := strings.ToLower(strings.TrimSpace(r.FormValue("agentId")))
 		if agentID == "" {
 			agentID = controller.ProtonmanAgentID
@@ -48,7 +52,9 @@ func registerAgentRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiState
 	})
 
 	mux.HandleFunc("POST /actions/agents/toggle", func(w http.ResponseWriter, r *http.Request) {
-		_ = r.ParseForm()
+		if !parseFormOrBadRequest(w, r) {
+			return
+		}
 		agentID := strings.ToLower(strings.TrimSpace(r.FormValue("agentId")))
 		enabled := r.FormValue("enabled") == "true"
 		if err := ctrl.SetAgentEnabled(agentID, enabled); err != nil {
@@ -62,7 +68,9 @@ func registerAgentRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiState
 	})
 
 	mux.HandleFunc("POST /actions/agents/connect", func(w http.ResponseWriter, r *http.Request) {
-		_ = r.ParseForm()
+		if !parseFormOrBadRequest(w, r) {
+			return
+		}
 		agentID := strings.ToLower(strings.TrimSpace(r.FormValue("agentId")))
 		if err := ctrl.ConnectAgent(agentID); err != nil {
 			ui.setModalStatus("", err.Error())
@@ -73,7 +81,9 @@ func registerAgentRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiState
 	})
 
 	mux.HandleFunc("POST /actions/agents/disconnect", func(w http.ResponseWriter, r *http.Request) {
-		_ = r.ParseForm()
+		if !parseFormOrBadRequest(w, r) {
+			return
+		}
 		agentID := strings.ToLower(strings.TrimSpace(r.FormValue("agentId")))
 		if err := ctrl.DisconnectAgent(agentID); err != nil {
 			ui.setModalStatus("", err.Error())
@@ -90,7 +100,9 @@ func registerAgentRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiState
 	})
 
 	mux.HandleFunc("POST /actions/agents/save", func(w http.ResponseWriter, r *http.Request) {
-		_ = r.ParseForm()
+		if !parseFormOrBadRequest(w, r) {
+			return
+		}
 		rawArgs := r.FormValue("args")
 		rawEnv := r.FormValue("env")
 		cfg := preferences.ACPAgentConfig{
@@ -123,7 +135,9 @@ func registerAgentRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiState
 	})
 
 	mux.HandleFunc("POST /actions/agents/reset", func(w http.ResponseWriter, r *http.Request) {
-		_ = r.ParseForm()
+		if !parseFormOrBadRequest(w, r) {
+			return
+		}
 		agentID := strings.ToLower(strings.TrimSpace(r.FormValue("id")))
 		if err := ctrl.ResetOrDeleteAgent(agentID); err != nil {
 			ui.setModalStatus("", err.Error())
@@ -135,7 +149,9 @@ func registerAgentRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiState
 	})
 
 	mux.HandleFunc("POST /actions/agents/auth", func(w http.ResponseWriter, r *http.Request) {
-		_ = r.ParseForm()
+		if !parseFormOrBadRequest(w, r) {
+			return
+		}
 		agentID := strings.ToLower(strings.TrimSpace(r.FormValue("agentId")))
 		methodID := strings.TrimSpace(r.FormValue("methodId"))
 		remember := r.FormValue("remember") == "true"
@@ -153,7 +169,9 @@ func registerAgentRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiState
 	})
 
 	mux.HandleFunc("POST /actions/agents/auth-refresh", func(w http.ResponseWriter, r *http.Request) {
-		_ = r.ParseForm()
+		if !parseFormOrBadRequest(w, r) {
+			return
+		}
 		agentID := strings.ToLower(strings.TrimSpace(r.FormValue("agentId")))
 		if agentID == "" {
 			agentID = controller.ProtonmanAgentID
@@ -164,14 +182,18 @@ func registerAgentRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiState
 	})
 
 	mux.HandleFunc("POST /actions/agents/auth-dismiss", func(w http.ResponseWriter, r *http.Request) {
-		_ = r.ParseForm()
+		if !parseFormOrBadRequest(w, r) {
+			return
+		}
 		agentID := strings.ToLower(strings.TrimSpace(r.FormValue("agentId")))
 		ctrl.DismissAgentAuthPrompt(agentID)
 		renderComponent(w, r, http.StatusOK, views.PartialResponse(ui.buildViewModelNoTimeline(ctrl), false))
 	})
 
 	mux.HandleFunc("POST /actions/agents/logout", func(w http.ResponseWriter, r *http.Request) {
-		_ = r.ParseForm()
+		if !parseFormOrBadRequest(w, r) {
+			return
+		}
 		agentID := strings.ToLower(strings.TrimSpace(r.FormValue("agentId")))
 		if agentID == "" {
 			agentID = controller.ProtonmanAgentID

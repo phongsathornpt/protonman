@@ -225,7 +225,9 @@ func registerSettingsRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSt
 	})
 
 	mux.HandleFunc("POST /actions/auth/login", func(w http.ResponseWriter, r *http.Request) {
-		_ = r.ParseForm()
+		if !parseFormOrBadRequest(w, r) {
+			return
+		}
 		methodID := strings.TrimSpace(r.FormValue("methodId"))
 		if methodID != "" {
 			ui.setModalStatus("", "")
@@ -249,7 +251,9 @@ func registerSettingsRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSt
 	})
 
 	mux.HandleFunc("POST /actions/settings/provider", func(w http.ResponseWriter, r *http.Request) {
-		_ = r.ParseForm()
+		if !parseFormOrBadRequest(w, r) {
+			return
+		}
 		params := controller.ProvidersSaveParams{
 			ProviderName: strings.TrimSpace(r.FormValue("providerName")),
 			ProviderType: strings.TrimSpace(r.FormValue("providerType")),
@@ -288,7 +292,9 @@ func registerSettingsRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSt
 	})
 
 	mux.HandleFunc("POST /actions/settings/provider/delete", func(w http.ResponseWriter, r *http.Request) {
-		_ = r.ParseForm()
+		if !parseFormOrBadRequest(w, r) {
+			return
+		}
 		name := strings.TrimSpace(r.FormValue("name"))
 		if name != "" {
 			err, done := waitAsyncErr(func(cb func(error)) { ctrl.DeleteProvider(name, cb) })
@@ -307,7 +313,9 @@ func registerSettingsRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSt
 
 	// --- MCP Integrations ---
 	mux.HandleFunc("POST /actions/settings/mcp", func(w http.ResponseWriter, r *http.Request) {
-		_ = r.ParseForm()
+		if !parseFormOrBadRequest(w, r) {
+			return
+		}
 		name := strings.TrimSpace(r.FormValue("name"))
 		command := strings.TrimSpace(r.FormValue("command"))
 		rawArgs := r.FormValue("argsJSON")
@@ -333,7 +341,9 @@ func registerSettingsRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSt
 	})
 
 	mux.HandleFunc("POST /actions/settings/mcp/delete", func(w http.ResponseWriter, r *http.Request) {
-		_ = r.ParseForm()
+		if !parseFormOrBadRequest(w, r) {
+			return
+		}
 		if name := strings.TrimSpace(r.FormValue("name")); name != "" {
 			ctrl.RemoveMCPIntegration(name)
 			ui.clearSettingsDetail()
@@ -356,7 +366,9 @@ func registerSettingsRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSt
 	})
 
 	mux.HandleFunc("POST /actions/settings/permissions", func(w http.ResponseWriter, r *http.Request) {
-		_ = r.ParseForm()
+		if !parseFormOrBadRequest(w, r) {
+			return
+		}
 		snap := ctrl.Snapshot()
 		next := snap.PermissionSettings
 		if mode := strings.TrimSpace(r.FormValue("mode")); mode != "" {
@@ -404,7 +416,9 @@ func registerSettingsRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSt
 	})
 
 	mux.HandleFunc("POST /actions/settings/profiles/load-models", func(w http.ResponseWriter, r *http.Request) {
-		_ = r.ParseForm()
+		if !parseFormOrBadRequest(w, r) {
+			return
+		}
 		agentID := strings.ToLower(strings.TrimSpace(r.FormValue("agentId")))
 		autoProbe := r.FormValue("auto") == "1"
 		keepForm := r.FormValue("keepForm") == "1" || autoProbe
@@ -467,7 +481,9 @@ func registerSettingsRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSt
 	})
 
 	mux.HandleFunc("POST /actions/settings/profiles", func(w http.ResponseWriter, r *http.Request) {
-		_ = r.ParseForm()
+		if !parseFormOrBadRequest(w, r) {
+			return
+		}
 		ui.mu.Lock()
 		ui.modal = "settings"
 		ui.settingsTab = "agents"

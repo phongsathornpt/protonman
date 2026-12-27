@@ -335,13 +335,23 @@ func (c *controller) applyEnvACPAgentsLocked() {
 	if raw == "" {
 		return
 	}
-	var items []preferences.ACPAgentConfig
-	if err := json.Unmarshal([]byte(raw), &items); err != nil {
+	var rawItems []struct {
+		preferences.ACPAgentConfig
+		Enabled *bool `json:"enabled"`
+	}
+	if err := json.Unmarshal([]byte(raw), &rawItems); err != nil {
 		log.Printf("desktop controller: ignoring invalid PROTONMAN_ACP_AGENTS_JSON: %v", err)
 		return
 	}
-	for i := range items {
-		items[i].Enabled = true
+	items := make([]preferences.ACPAgentConfig, 0, len(rawItems))
+	for _, entry := range rawItems {
+		cfg := entry.ACPAgentConfig
+		if entry.Enabled != nil {
+			cfg.Enabled = *entry.Enabled
+		} else {
+			cfg.Enabled = true
+		}
+		items = append(items, cfg)
 	}
 	c.applyAgentConfigsLocked(items)
 }

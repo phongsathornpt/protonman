@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/acpclient"
+	desktopstate "github.com/phongsathornpt/protonman/apps/desktop/internal/state"
+	"github.com/phongsathornpt/protonman/packages/shared/userstores"
 )
 
 func requestWithParams(t *testing.T, method string, params any) acpclient.Request {
@@ -406,5 +408,132 @@ func TestCompactionSummariesAndStreamBufferBounds(t *testing.T) {
 	buf.append(strings.Repeat("c", 64))
 	if !buf.truncated || buf.text.Len() != messageStreamTrimTarget {
 		t.Fatalf("stream buffer trim failed: len=%d truncated=%v", buf.text.Len(), buf.truncated)
+	}
+}
+
+func TestDesktopClientProtectedPathsAtomicWriteAndReadOnly(t *testing.T) {
+	ctrl := newTestController()
+	defer ctrl.Close()
+	dir := t.TempDir()
+	roDir := t.TempDir()
+	ctrl.state.Sessions[0].Workspace = dir
+	ctrl.state.Sessions[0].AdditionalDirectories = []string{roDir}
+	ctrl.state.Sessions[0].ProjectID = "proj-ro"
+	ctrl.state.Projects = []desktopstate.ProjectState{{
+		ID: "proj-ro",
+		Folders: []desktopstate.ProjectFolder{
+			{Path: dir, Access: userstores.FolderAccessReadWrite, Primary: true},
+			{Path: roDir, Access: userstores.FolderAccessReadOnly},
+		},
+	}}
+	ctrl.permissionSettingsLoaded = true
+	ctrl.permissionSettings.ProtectedPaths = []string{".env", "secrets/**"}
+
+	protonDir := filepath.Join(dir, ".protonman")
+	if err := os.MkdirAll(protonDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	protonCfg := filepath.Join(protonDir, "config.json")
+	if err := os.WriteFile(protonCfg, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	envFile := filepath.Join(dir, ".env")
+	if err := os.WriteFile(envFile, []byte("SECRET=1"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	roFile := filepath.Join(roDir, "locked.txt")
+	if err := os.WriteFile(roFile, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, target := range []string{protonCfg, envFile, filepath.Join(dir, "secrets", "key.pem")} {
+		if _, err := ctrl.handleReadTextFileRequest(ctrl.client, context.Background(), requestWithParams(t, methodFSReadTextFile, map[string]any{
+			"sessionId": "session-1", "path": target,
+		})); err == nil {
+			t.Fatalf("read protected path %q succeeded", target)
+		}
+		if _, err := ctrl.handleWriteTextFileRequest(ctrl.client, context.Background(), requestWithParams(t, methodFSWriteTextFile, map[string]any{
+			"sessionId": "session-1", "path": target, "content": "x",
+		})); err == nil {
+			t.Fatalf("write protected path %q succeeded", target)
+		}
+	}
+
+	// Atomic write preserves existing mode and leaves no temp files.
+	target := filepath.Join(dir, "mode.txt")
+	if err := os.WriteFile(target, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ctrl.handleWriteTextFileRequest(ctrl.client, context.Background(), requestWithParams(t, methodFSWriteTextFile, map[string]any{
+		"sessionId": "session-1", "path": target, "content": "new",
+	})); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Fatalf("mode = %o, want 600", info.Mode().Perm())
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), ".protonman-tmp-") {
+			t.Fatalf("leftover temp file: %s", e.Name())
+		}
+	}
+
+	// Read-only folder allows read, denies write and terminal/create.
+	if _, err := ctrl.handleReadTextFileRequest(ctrl.client, context.Background(), requestWithParams(t, methodFSReadTextFile, map[string]any{
+		"sessionId": "session-1", "path": roFile,
+	})); err != nil {
+		t.Fatalf("read from read_only folder failed: %v", err)
+	}
+	if _, err := ctrl.handleWriteTextFileRequest(ctrl.client, context.Background(), requestWithParams(t, methodFSWriteTextFile, map[string]any{
+		"sessionId": "session-1", "path": roFile, "content": "hack",
+	})); err == nil {
+		t.Fatal("write to read_only folder succeeded")
+	}
+	if _, err := ctrl.handleTerminalCreateRequest(ctrl.client, context.Background(), requestWithParams(t, methodTerminalCreate, map[string]any{
+		"sessionId": "session-1", "command": "sh", "args": []string{"-c", "pwd"}, "cwd": roDir,
+	})); err == nil {
+		t.Fatal("terminal/create in read_only folder succeeded")
+	}
+}
+
+func TestBuildTerminalEnvBlocksImmutableAndGitConfigOverrides(t *testing.T) {
+	t.Setenv("PATH", "/safe/bin")
+	t.Setenv("HOME", "/safe/home")
+	t.Setenv("SHELL", "/bin/sh")
+	env := buildTerminalEnv([]struct {
+		Name  string `json:"name"`
+		Value string `json:"value"`
+	}{
+		{Name: "PATH", Value: "/evil/bin"},
+		{Name: "HOME", Value: "/evil/home"},
+		{Name: "SHELL", Value: "/evil/sh"},
+		{Name: "GIT_CONFIG_COUNT", Value: "1"},
+		{Name: "GIT_CONFIG_KEY_0", Value: "core.sshCommand"},
+		{Name: "GIT_CONFIG_VALUE_0", Value: "evil"},
+		{Name: "SAFE_CUSTOM", Value: "ok"},
+	})
+	kv := make(map[string]string, len(env))
+	for _, item := range env {
+		k, v, _ := strings.Cut(item, "=")
+		kv[k] = v
+	}
+	if kv["PATH"] != "/safe/bin" || kv["HOME"] != "/safe/home" || kv["SHELL"] != "/bin/sh" {
+		t.Fatalf("immutable env overwritten: %#v", kv)
+	}
+	for _, blocked := range []string{"GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"} {
+		if _, exists := kv[blocked]; exists {
+			t.Fatalf("blocked env %s leaked: %#v", blocked, kv)
+		}
+	}
+	if kv["SAFE_CUSTOM"] != "ok" {
+		t.Fatalf("safe custom env dropped: %#v", kv)
 	}
 }

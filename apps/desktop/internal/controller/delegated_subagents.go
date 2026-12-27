@@ -200,6 +200,8 @@ func (c *controller) executeDelegatedRun(ctx context.Context, callerAgentID stri
 		c.mu.RUnlock()
 	}
 
+	// Delegated child sessions intentionally receive zero MCP servers for
+	// credential and side-effect isolation (enforced by acp_mesh_router_test.go).
 	sessionParams := map[string]any{
 		"cwd":        cwd,
 		"mcpServers": []any{},
