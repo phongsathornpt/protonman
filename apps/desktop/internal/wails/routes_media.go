@@ -3,6 +3,8 @@
 package wailsdesktop
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -28,7 +30,7 @@ func allowedImageMIME(mime string) bool {
 	}
 }
 
-func (u *uiState) addDraftAttachmentPaths(paths []string) (added int, errMsg string) {
+func (u *uiState) addDraftAttachmentPaths(key string, paths []string) (added int, errMsg string) {
 	if len(paths) == 0 {
 		return 0, ""
 	}
@@ -53,9 +55,7 @@ func (u *uiState) addDraftAttachmentPaths(paths []string) (added int, errMsg str
 	if len(valid) == 0 {
 		if rejected > 0 {
 			const msg = "Only PNG, JPEG, WebP, or GIF images under 12 MB can be attached."
-			u.mu.Lock()
-			u.draftError = msg
-			u.mu.Unlock()
+			u.setDraftError(key, msg)
 			return 0, msg
 		}
 		return 0, ""
@@ -63,55 +63,62 @@ func (u *uiState) addDraftAttachmentPaths(paths []string) (added int, errMsg str
 	atts := controller.PromptAttachmentsFromPaths(valid)
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	seen := make(map[string]struct{}, len(u.draftAttachments))
-	for _, existing := range u.draftAttachments {
+	if u.draftAttachmentsBySession == nil {
+		u.draftAttachmentsBySession = make(map[string][]desktopstate.AttachmentState)
+	}
+	current := u.draftAttachmentsBySession[key]
+	seen := make(map[string]struct{}, len(current))
+	for _, existing := range current {
 		seen[filepath.Clean(existing.Path)] = struct{}{}
 	}
 	skippedCap := 0
 	for _, att := range atts {
-		if len(u.draftAttachments) >= maxDraftAttachments {
+		if len(current) >= maxDraftAttachments {
 			skippedCap++
 			continue
 		}
-		key := filepath.Clean(att.Path)
-		if _, dup := seen[key]; dup {
+		attKey := filepath.Clean(att.Path)
+		if _, dup := seen[attKey]; dup {
 			continue
 		}
-		seen[key] = struct{}{}
-		u.draftAttachments = append(u.draftAttachments, att)
+		seen[attKey] = struct{}{}
+		current = append(current, att)
 		added++
 	}
+	u.draftAttachmentsBySession[key] = current
+	var msg string
 	if skippedCap > 0 {
-		u.draftError = fmt.Sprintf("Up to %d images can be attached per message.", maxDraftAttachments)
+		msg = fmt.Sprintf("Up to %d images can be attached per message.", maxDraftAttachments)
 	} else if rejected > 0 {
-		u.draftError = fmt.Sprintf("Attached %d image(s); skipped %d unsupported file(s).", added, rejected)
-	} else {
-		u.draftError = ""
+		msg = fmt.Sprintf("Attached %d image(s); skipped %d unsupported file(s).", added, rejected)
 	}
-	return added, u.draftError
+	u.setDraftErrorLocked(key, msg)
+	return added, msg
 }
 
 func (u *uiState) findDraftAttachment(id string) (desktopstate.AttachmentState, bool) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	for _, att := range u.draftAttachments {
-		if att.ID == id {
-			return att, true
+	for _, items := range u.draftAttachmentsBySession {
+		for _, att := range items {
+			if att.ID == id {
+				return att, true
+			}
 		}
 	}
 	return desktopstate.AttachmentState{}, false
 }
 
-func (u *uiState) takeDraftAttachments() []desktopstate.AttachmentState {
+func (u *uiState) takeDraftAttachments(key string) []desktopstate.AttachmentState {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	if len(u.draftAttachments) == 0 {
+	items := u.draftAttachmentsBySession[key]
+	if len(items) == 0 {
 		return nil
 	}
-	out := u.draftAttachments
-	u.draftAttachments = nil
-	u.draftError = ""
-	return out
+	delete(u.draftAttachmentsBySession, key)
+	u.setDraftErrorLocked(key, "")
+	return items
 }
 
 func uFilterOutAttachment(items []desktopstate.AttachmentState, id string) []desktopstate.AttachmentState {
@@ -185,29 +192,39 @@ func registerMediaRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiState
 
 	// Native file picker for the composer '+' button (path-based, zero JS heap copy).
 	mux.HandleFunc("POST /actions/composer/attach-pick", func(w http.ResponseWriter, r *http.Request) {
+		key := ui.activeDraftKey(ctrl.Snapshot())
 		ui.mu.Lock()
 		picker := ui.pickImages
 		ui.mu.Unlock()
 		if picker != nil {
 			paths, err := picker()
-			if err == nil && len(paths) > 0 {
-				ui.addDraftAttachmentPaths(paths)
+			if err != nil && !errors.Is(err, context.Canceled) {
+				ui.setDraftError(key, "Could not open file picker: "+err.Error())
+			} else if err == nil && len(paths) > 0 {
+				ui.addDraftAttachmentPaths(key, paths)
 			}
 		}
 		renderComponent(w, r, http.StatusOK, views.PartialResponse(ui.buildViewModel(ctrl), true))
 	})
 
 	mux.HandleFunc("POST /actions/composer/attach-remove", func(w http.ResponseWriter, r *http.Request) {
-		_ = r.ParseForm()
+		if !parseFormOrBadRequest(w, r) {
+			return
+		}
+		key := ui.activeDraftKey(ctrl.Snapshot())
 		id := strings.TrimSpace(r.FormValue("id"))
 		ui.mu.Lock()
 		if id == "" {
-			ui.draftAttachments = nil
-		} else {
-			kept := uFilterOutAttachment(ui.draftAttachments, id)
-			ui.draftAttachments = kept
+			delete(ui.draftAttachmentsBySession, key)
+		} else if current := ui.draftAttachmentsBySession[key]; len(current) > 0 {
+			kept := uFilterOutAttachment(current, id)
+			if len(kept) == 0 {
+				delete(ui.draftAttachmentsBySession, key)
+			} else {
+				ui.draftAttachmentsBySession[key] = kept
+			}
 		}
-		ui.draftError = ""
+		ui.setDraftErrorLocked(key, "")
 		ui.mu.Unlock()
 		renderComponent(w, r, http.StatusOK, views.PartialResponse(ui.buildViewModel(ctrl), true))
 	})
@@ -237,7 +254,9 @@ func registerMediaRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiState
 	})
 
 	mux.HandleFunc("POST /actions/image-viewer/transform", func(w http.ResponseWriter, r *http.Request) {
-		_ = r.ParseForm()
+		if !parseFormOrBadRequest(w, r) {
+			return
+		}
 		op := strings.TrimSpace(r.FormValue("op"))
 		ui.mu.Lock()
 		switch op {

@@ -333,6 +333,7 @@ func (c *controller) startRuntimeMutation(method string, values map[string]any) 
 		var configID string
 		var configVal string
 		switch method {
+		// Non-underscore names remain accepted as deprecated compatibility aliases.
 		case "_protonman/session/set_permission_mode", "protonman/session/set_permission_mode":
 			configID = "permissionMode"
 			configVal = fmt.Sprint(values["permissionMode"])

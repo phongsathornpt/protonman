@@ -199,14 +199,13 @@ func Run(ctx context.Context, mcpIntegrations userstores.MCPIntegrations, prefer
 				valid = append(valid, clean)
 			}
 		}
+		key := ui.activeDraftKey(ctrl.Snapshot())
 		if len(valid) == 0 {
-			ui.mu.Lock()
-			ui.draftError = "Only PNG, JPEG, WebP, or GIF images can be attached."
-			ui.mu.Unlock()
+			ui.setDraftError(key, "Only PNG, JPEG, WebP, or GIF images can be attached.")
 			wailsApp.Event.Emit("proton:refresh")
 			return
 		}
-		ui.addDraftAttachmentPaths(valid)
+		ui.addDraftAttachmentPaths(key, valid)
 		wailsApp.Event.Emit("proton:refresh")
 	})
 

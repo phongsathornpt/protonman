@@ -1713,10 +1713,11 @@ func TestChatTimelinePhase4DragDropAndDraftAttachments(t *testing.T) {
 	if !strings.Contains(rec.Body.String(), `class="draft-chip"`) {
 		t.Fatalf("expected draft chip after attach-pick, got: %.300s", rec.Body.String())
 	}
-	if len(ui.draftAttachments) != 1 || ui.draftAttachments[0].Path != imgPath {
-		t.Fatalf("draftAttachments = %#v, want single %q", ui.draftAttachments, imgPath)
+	key := ui.activeDraftKey(ctrl.Snapshot())
+	if got := ui.draftAttachmentsBySession[key]; len(got) != 1 || got[0].Path != imgPath {
+		t.Fatalf("draftAttachments = %#v, want single %q", got, imgPath)
 	}
-	attID := ui.draftAttachments[0].ID
+	attID := ui.draftAttachmentsBySession[key][0].ID
 	if attID == "" || attID == imgPath || strings.ContainsAny(attID, "/\\") {
 		t.Fatalf("draft attachment ID must be opaque, got %q", attID)
 	}
@@ -1736,18 +1737,18 @@ func TestChatTimelinePhase4DragDropAndDraftAttachments(t *testing.T) {
 	if len(ctrl.lastImagePaths) != 1 || ctrl.lastImagePaths[0] != imgPath {
 		t.Fatalf("SendExpandedPrompt ImagePaths = %#v, want [%q]", ctrl.lastImagePaths, imgPath)
 	}
-	if len(ui.draftAttachments) != 0 {
-		t.Fatalf("draftAttachments not cleared after send: %#v", ui.draftAttachments)
+	if got := ui.draftAttachmentsBySession[key]; len(got) != 0 {
+		t.Fatalf("draftAttachments not cleared after send: %#v", got)
 	}
 
 	// Attach then remove works.
-	ui.addDraftAttachmentPaths([]string{imgPath})
+	ui.addDraftAttachmentPaths(key, []string{imgPath})
 	remReq := httptest.NewRequest(http.MethodPost, "/actions/composer/attach-remove", strings.NewReader("id="+url.QueryEscape(attID)))
 	remReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, remReq)
-	if len(ui.draftAttachments) != 0 {
-		t.Fatalf("draftAttachments not removed: %#v", ui.draftAttachments)
+	if got := ui.draftAttachmentsBySession[key]; len(got) != 0 {
+		t.Fatalf("draftAttachments not removed: %#v", got)
 	}
 }
 
@@ -2266,8 +2267,9 @@ func TestPromptSendExpandsMentionsAndKeepsDraftOnError(t *testing.T) {
 	ctrl.snap.State.Sessions[0].Workspace = workDir
 	ui := newUIState("mocha")
 	ui.view = "session"
-	ui.draftAttachments = []desktopstate.AttachmentState{
-		{ID: "att-1", Name: "shot.png", Path: imgPath},
+	key := draftKeyFor(controller.ProtonmanAgentID, ctrl.snap.State.ActiveSessionID)
+	ui.draftAttachmentsBySession = map[string][]desktopstate.AttachmentState{
+		key: {{ID: "att-1", Name: "shot.png", Path: imgPath}},
 	}
 	h := newHandler(ctrl, ui)
 
@@ -2294,7 +2296,7 @@ func TestPromptSendExpandsMentionsAndKeepsDraftOnError(t *testing.T) {
 		t.Fatalf("expected prompt not sent on mention error, got %#v", ctrl.prompts)
 	}
 	ui.mu.Lock()
-	keptAtts := len(ui.draftAttachments)
+	keptAtts := len(ui.draftAttachmentsBySession[key])
 	ui.mu.Unlock()
 	if keptAtts != 1 {
 		t.Fatalf("draftAttachments lost on mention error: %d", keptAtts)
@@ -2303,7 +2305,7 @@ func TestPromptSendExpandsMentionsAndKeepsDraftOnError(t *testing.T) {
 	// Switching sessions clears stale draft error.
 	postForm("/actions/session/select", "hostId="+url.QueryEscape(controller.ProtonmanAgentID)+"&sessionId=s1")
 	ui.mu.Lock()
-	errAfterSelect := ui.draftError
+	errAfterSelect := ui.draftErrorBySession[draftKeyFor(controller.ProtonmanAgentID, "s1")]
 	ui.mu.Unlock()
 	if errAfterSelect != "" {
 		t.Fatalf("expected draftError cleared on session select, got %q", errAfterSelect)
@@ -2685,5 +2687,59 @@ func TestRedesignClassifyToolsGoalTodoAndLiveSubagents(t *testing.T) {
 	}
 	if got := strings.Count(body, `id="live-agents-dock"`); got != 1 {
 		t.Fatalf(`id="live-agents-dock" count = %d, want 1`, got)
+	}
+}
+
+func TestDraftAttachmentsIsolatedPerSessionAndPickerErrorsSurfaced(t *testing.T) {
+	ctrl := newFakeController()
+	ctrl.snap.State.Sessions = append(ctrl.snap.State.Sessions, desktopstate.SessionState{
+		ID: "s2", AgentID: controller.ProtonmanAgentID, Title: "Second",
+	})
+	imgPath := filepath.Join(t.TempDir(), "shot.png")
+	if err := os.WriteFile(imgPath, []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	ui := newUIState("mocha")
+	ui.view = "session"
+	h := newHandler(ctrl, ui)
+
+	// Attach in session s1.
+	key1 := draftKeyFor(controller.ProtonmanAgentID, ctrl.snap.State.ActiveSessionID)
+	if added, msg := ui.addDraftAttachmentPaths(key1, []string{imgPath}); added != 1 || msg != "" {
+		t.Fatalf("addDraftAttachmentPaths() = (%d, %q), want (1, empty)", added, msg)
+	}
+	if vm := ui.buildViewModelNoTimeline(ctrl); len(vm.DraftAttachments) != 1 {
+		t.Fatalf("s1 draft attachments = %d, want 1", len(vm.DraftAttachments))
+	}
+
+	// Switch to s2: s1's attachments must not bleed across.
+	ctrl.snap.State.ActiveSessionID = "s2"
+	if vm := ui.buildViewModelNoTimeline(ctrl); len(vm.DraftAttachments) != 0 {
+		t.Fatalf("s2 leaked draft attachments from s1: %d", len(vm.DraftAttachments))
+	}
+
+	// Picker error is surfaced on s2's draft error without disturbing s1.
+	ui.pickImages = func() ([]string, error) { return nil, fmt.Errorf("dialog unavailable") }
+	req := httptest.NewRequest(http.MethodPost, "/actions/composer/attach-pick", nil)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if vm := ui.buildViewModelNoTimeline(ctrl); !strings.Contains(vm.DraftError, "dialog unavailable") {
+		t.Fatalf("s2 draft error = %q, want picker error", vm.DraftError)
+	}
+
+	// Switch back to s1: attachment preserved and s2's error absent.
+	ctrl.snap.State.ActiveSessionID = ctrl.snap.State.Sessions[0].ID
+	if vm := ui.buildViewModelNoTimeline(ctrl); len(vm.DraftAttachments) != 1 || vm.DraftError != "" {
+		t.Fatalf("s1 state corrupted: atts=%d err=%q", len(vm.DraftAttachments), vm.DraftError)
+	}
+
+	// Malformed form encoding returns 400.
+	badReq := httptest.NewRequest(http.MethodPost, "/actions/session/delete", strings.NewReader("%zz=1"))
+	badReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	badRec := httptest.NewRecorder()
+	h.ServeHTTP(badRec, badReq)
+	if badRec.Code != http.StatusBadRequest {
+		t.Fatalf("malformed form status = %d, want 400", badRec.Code)
 	}
 }

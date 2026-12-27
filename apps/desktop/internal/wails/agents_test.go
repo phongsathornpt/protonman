@@ -144,7 +144,7 @@ func TestMultiAgentUIAndRoutes(t *testing.T) {
 	rec = postForm(h, "/actions/session/new", "")
 	ui.mu.Lock()
 	view := ui.view
-	draftErr := ui.draftError
+	draftErr := ui.draftErrorBySession[newDraftKey]
 	ui.mu.Unlock()
 	if view != "home" || !strings.Contains(draftErr, "not connected yet") {
 		t.Fatalf("POST /actions/session/new should stay on Home with error; view=%q err=%q", view, draftErr)

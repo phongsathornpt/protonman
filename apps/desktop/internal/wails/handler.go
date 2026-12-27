@@ -159,12 +159,71 @@ type uiState struct {
 	syncGen                 uint64
 	syncDigests             syncDigestSet
 	questionDrafts          map[string]questionDraftState
-	draftAttachments        []desktopstate.AttachmentState
-	draftError              string
-	pickImages              func() ([]string, error)
+	draftAttachmentsBySession map[string][]desktopstate.AttachmentState
+	draftErrorBySession       map[string]string
+	pickImages                func() ([]string, error)
 }
 
-const maxDraftAttachments = 8
+const (
+	maxDraftAttachments = 8
+	newDraftKey         = "__new__"
+)
+
+func draftKeyFor(agentID, sessionID string) string {
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		return newDraftKey
+	}
+	aid := strings.ToLower(strings.TrimSpace(agentID))
+	if aid == "" {
+		aid = controller.ProtonmanAgentID
+	}
+	return aid + "\x00" + sid
+}
+
+func (u *uiState) activeDraftKeyLocked(snap controller.Snapshot) string {
+	if u.view != "session" {
+		return newDraftKey
+	}
+	return draftKeyFor(snap.State.ActiveAgentID, snap.State.ActiveSessionID)
+}
+
+func (u *uiState) activeDraftKey(snap controller.Snapshot) string {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.activeDraftKeyLocked(snap)
+}
+
+func (u *uiState) setDraftError(key, msg string) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.setDraftErrorLocked(key, msg)
+}
+
+func (u *uiState) setDraftErrorLocked(key, msg string) {
+	if u.draftErrorBySession == nil {
+		u.draftErrorBySession = make(map[string]string)
+	}
+	if msg == "" {
+		delete(u.draftErrorBySession, key)
+		return
+	}
+	u.draftErrorBySession[key] = msg
+}
+
+func (u *uiState) clearDraftLocked(agentID, sessionID string) {
+	key := draftKeyFor(agentID, sessionID)
+	delete(u.draftAttachmentsBySession, key)
+	delete(u.draftErrorBySession, key)
+}
+
+func parseFormOrBadRequest(w http.ResponseWriter, r *http.Request) bool {
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "invalid form data", http.StatusBadRequest)
+		return false
+	}
+	return true
+}
 
 func newUIState(initialTheme string) *uiState {
 	return &uiState{
@@ -324,10 +383,12 @@ func (u *uiState) viewSnapshotLocked(snap controller.Snapshot) uiViewSnapshot {
 			qSteps[reqID] = draft.step
 		}
 	}
+	key := u.activeDraftKeyLocked(snap)
 	var draftAtts []desktopstate.AttachmentState
-	if len(u.draftAttachments) > 0 {
-		draftAtts = append([]desktopstate.AttachmentState(nil), u.draftAttachments...)
+	if items := u.draftAttachmentsBySession[key]; len(items) > 0 {
+		draftAtts = append([]desktopstate.AttachmentState(nil), items...)
 	}
+	draftErr := u.draftErrorBySession[key]
 	return uiViewSnapshot{
 		theme:                   u.theme,
 		view:                    u.view,
@@ -373,7 +434,7 @@ func (u *uiState) viewSnapshotLocked(snap controller.Snapshot) uiViewSnapshot {
 		imageRotate:             u.imageRotate,
 		questionSteps:           qSteps,
 		draftAttachments:        draftAtts,
-		draftError:              u.draftError,
+		draftError:              draftErr,
 	}
 }
 

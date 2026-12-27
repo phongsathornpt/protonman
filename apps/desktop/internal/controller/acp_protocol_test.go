@@ -416,6 +416,36 @@ func TestFormatACPUnifiedDiffAndToolMetadata(t *testing.T) {
 	if got := formatACPUnifiedDiff("same.go", "x\n", "x\n"); got != "" {
 		t.Fatalf("no-op diff = %q, want empty", got)
 	}
+	// Distant edits emit two separate hunks instead of one span covering the whole file.
+	var oldBuf, newBuf strings.Builder
+	for i := 1; i <= 30; i++ {
+		line := fmt.Sprintf("line-%d\n", i)
+		oldBuf.WriteString(line)
+		if i == 2 {
+			newBuf.WriteString("line-2-edited\n")
+		} else if i == 29 {
+			newBuf.WriteString("line-29-edited\n")
+		} else {
+			newBuf.WriteString(line)
+		}
+	}
+	multi := formatACPUnifiedDiff("multi.txt", oldBuf.String(), newBuf.String())
+	if got := strings.Count(multi, "@@ "); got != 2 {
+		t.Fatalf("distant edits produced %d hunks, want 2:\n%s", got, multi)
+	}
+	// Truncation caps emitted lines, updates hunk counts to match emitted lines, and appends marker.
+	var bigOld, bigNew strings.Builder
+	for i := 1; i <= 300; i++ {
+		fmt.Fprintf(&bigOld, "old-%d\n", i)
+		fmt.Fprintf(&bigNew, "new-%d\n", i)
+	}
+	trunc := formatACPUnifiedDiff("big.txt", bigOld.String(), bigNew.String())
+	if !strings.Contains(trunc, fmt.Sprintf("... (diff truncated at %d lines)", maxACPDiffLines)) {
+		t.Fatalf("truncated diff missing marker:\n%s", trunc)
+	}
+	if !strings.Contains(trunc, fmt.Sprintf("@@ -1,%d +1,0 @@", maxACPDiffLines)) {
+		t.Fatalf("truncated diff header did not reflect emitted lines:\n%s", trunc)
+	}
 
 	// handleACPEvent preserves kind, locations (capped at 8), rawInput, and rawOutput alongside content text.
 	locs := make([]map[string]any, 0, 10)

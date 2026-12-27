@@ -4,182 +4,115 @@ package controller
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
-	"time"
-	"unicode/utf8"
 
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/acpclient"
+	"github.com/phongsathornpt/protonman/packages/shared/appdirs"
+	"github.com/phongsathornpt/protonman/packages/shared/userstores"
 	"github.com/phongsathornpt/protonman/packages/shared/workspacepath"
 )
 
 const (
 	methodFSReadTextFile  = "fs/read_text_file"
 	methodFSWriteTextFile = "fs/write_text_file"
-	methodTerminalCreate  = "terminal/create"
-	methodTerminalOutput  = "terminal/output"
-	methodTerminalWait    = "terminal/wait_for_exit"
-	methodTerminalKill    = "terminal/kill"
-	methodTerminalRelease = "terminal/release"
 	maxClientFileBytes    = 16 << 20
-	maxClientTerminals    = 16
-	defaultTerminalOutput = 1 << 20
-	maxTerminalOutput     = 8 << 20
 )
 
-type desktopTerminal struct {
-	agentID    string
-	sessionID  string
-	cmd        *exec.Cmd
-	done       chan struct{}
-	mu         sync.Mutex
-	reaped     bool
-	output     []byte
-	truncated  bool
-	limit      int
-	exitCode   *uint32
-	signalName string
+type authorizedClientRoot struct {
+	path     string
+	readOnly bool
 }
 
-func (t *desktopTerminal) kill() {
-	if t == nil {
-		return
-	}
-	t.mu.Lock()
-	reaped := t.reaped
-	cmd := t.cmd
-	t.mu.Unlock()
-	if reaped {
-		return
-	}
-	select {
-	case <-t.done:
-		return
-	default:
-	}
-	killProcessGroup(cmd)
+type clientSessionAuth struct {
+	agentID        string
+	workspace      string
+	roots          []authorizedClientRoot
+	protectedPaths []string
 }
 
-var allowedHostEnvVars = []string{
-	"PATH", "HOME", "USER", "LOGNAME", "SHELL",
-	"TMPDIR", "TEMP", "TMP",
-	"LANG", "LC_ALL", "LC_CTYPE",
-	"TERM", "COLORTERM", "NO_COLOR",
-	"XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_RUNTIME_DIR",
-}
-
-func isValidEnvName(name string) bool {
-	if name == "" {
-		return false
-	}
-	for i := range len(name) {
-		ch := name[i]
-		if i == 0 {
-			if !((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || ch == '_') {
-				return false
-			}
-			continue
-		}
-		if !((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '_') {
-			return false
-		}
-	}
-	return true
-}
-
-func isBlockedOverrideEnv(name string) bool {
-	upper := strings.ToUpper(name)
-	if strings.HasPrefix(upper, "LD_") || strings.HasPrefix(upper, "DYLD_") {
-		return true
-	}
-	switch upper {
-	case "BASH_ENV", "ENV", "IFS", "SHELLOPTS", "PS4", "CDPATH",
-		"NODE_OPTIONS", "PYTHONSTARTUP", "PYTHONPATH", "RUBYOPT",
-		"PERL5OPT", "PERL5LIB", "GOFLAGS", "GIT_SSH_COMMAND", "GIT_EXEC_PATH":
-		return true
-	default:
-		return false
-	}
-}
-
-func buildTerminalEnv(overrides []struct {
-	Name  string `json:"name"`
-	Value string `json:"value"`
-}) []string {
-	values := make(map[string]string, len(allowedHostEnvVars)+len(overrides))
-	order := make([]string, 0, len(allowedHostEnvVars)+len(overrides))
-	set := func(name, value string) {
-		if _, exists := values[name]; !exists {
-			order = append(order, name)
-		}
-		values[name] = value
-	}
-	for _, name := range allowedHostEnvVars {
-		if val, ok := os.LookupEnv(name); ok {
-			set(name, val)
-		}
-	}
-	for _, env := range overrides {
-		name := strings.TrimSpace(env.Name)
-		if !isValidEnvName(name) || isBlockedOverrideEnv(name) {
-			continue
-		}
-		set(name, env.Value)
-	}
-	out := make([]string, 0, len(order))
-	for _, name := range order {
-		out = append(out, name+"="+values[name])
-	}
-	return out
-}
-
-func (c *controller) authorizeClientSession(source *acpclient.Client, sessionID string) (agentID, workspace string, additionalDirs []string, err error) {
+func (c *controller) authorizeClientSession(source *acpclient.Client, sessionID string) (clientSessionAuth, error) {
 	sessionID = strings.TrimSpace(sessionID)
 	if sessionID == "" {
-		return "", "", nil, errors.New("request requires sessionId")
+		return clientSessionAuth{}, errors.New("request requires sessionId")
 	}
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	agentID = ProtonmanAgentID
+	agentID := ProtonmanAgentID
 	if source != nil {
 		currentAgentID := c.agentIDForClientLocked(source)
 		if currentAgentID == "" {
-			return "", "", nil, errors.New("ACP client changed before request")
+			return clientSessionAuth{}, errors.New("ACP client changed before request")
 		}
 		agentID = currentAgentID
 	}
 	session, ok := SessionByID(c.state, sessionID, agentID)
 	if !ok {
-		return "", "", nil, errors.New("request references an unknown session")
+		return clientSessionAuth{}, errors.New("request references an unknown session")
 	}
 	if session.AgentID != "" && session.AgentID != agentID {
-		return "", "", nil, errors.New("ACP client does not own the session")
+		return clientSessionAuth{}, errors.New("ACP client does not own the session")
 	}
 	if strings.TrimSpace(session.Workspace) == "" {
-		return "", "", nil, errors.New("session has no authorized workspace")
+		return clientSessionAuth{}, errors.New("session has no authorized workspace")
 	}
-	return agentID, session.Workspace, slices.Clone(session.AdditionalDirectories), nil
-}
-
-func sessionAuthorizedRoots(workspace string, additionalDirs []string) []string {
-	roots := make([]string, 0, 1+len(additionalDirs))
-	if strings.TrimSpace(workspace) != "" {
-		roots = append(roots, workspace)
-	}
-	for _, dir := range additionalDirs {
-		if strings.TrimSpace(dir) != "" {
-			roots = append(roots, dir)
+	accessByPath := make(map[string]string)
+	if session.ProjectID != "" {
+		for _, proj := range c.state.Projects {
+			if proj.ID != session.ProjectID {
+				continue
+			}
+			for _, folder := range proj.Folders {
+				norm, normErr := userstores.NormalizeFolderAccess(folder.Access)
+				if normErr != nil {
+					continue
+				}
+				clean := filepath.Clean(strings.TrimSpace(folder.Path))
+				if clean != "" && clean != "." {
+					accessByPath[clean] = norm
+				}
+			}
+			break
 		}
 	}
-	return roots
+	isReadOnly := func(rootPath string) bool {
+		clean := filepath.Clean(strings.TrimSpace(rootPath))
+		if accessByPath[clean] == userstores.FolderAccessReadOnly {
+			return true
+		}
+		if resolved, err := filepath.EvalSymlinks(clean); err == nil {
+			if accessByPath[filepath.Clean(resolved)] == userstores.FolderAccessReadOnly {
+				return true
+			}
+		}
+		return false
+	}
+	roots := make([]authorizedClientRoot, 0, 1+len(session.AdditionalDirectories))
+	roots = append(roots, authorizedClientRoot{path: session.Workspace, readOnly: isReadOnly(session.Workspace)})
+	for _, dir := range session.AdditionalDirectories {
+		if strings.TrimSpace(dir) != "" {
+			roots = append(roots, authorizedClientRoot{path: dir, readOnly: isReadOnly(dir)})
+		}
+	}
+	var protected []string
+	if c.permissionSettingsLoaded && len(c.permissionSettings.ProtectedPaths) > 0 {
+		protected = slices.Clone(c.permissionSettings.ProtectedPaths)
+	}
+	return clientSessionAuth{
+		agentID:        agentID,
+		workspace:      session.Workspace,
+		roots:          roots,
+		protectedPaths: protected,
+	}, nil
 }
 
 func isWithinDir(root, target string) bool {
@@ -194,25 +127,86 @@ func hasClientProtectedSegment(rel string) bool {
 	if rel == "" || rel == "." {
 		return false
 	}
+	protonDir := strings.ToLower(appdirs.RootDirName)
 	for _, seg := range strings.Split(rel, string(filepath.Separator)) {
 		lower := strings.ToLower(seg)
-		if lower == ".git" || lower == ".ssh" {
+		if lower == ".git" || lower == ".ssh" || lower == protonDir {
 			return true
 		}
 	}
 	return false
 }
 
-func matchAuthorizedRoot(roots []string, rawPath string) (canonRoot, rel string, err error) {
+func matchesProtectedPattern(relSlash, pattern string) bool {
+	pat := strings.ToLower(strings.TrimSpace(filepath.ToSlash(pattern)))
+	pat = strings.TrimPrefix(pat, "./")
+	pat = strings.TrimPrefix(pat, "/")
+	if pat == "" {
+		return false
+	}
+	target := strings.ToLower(strings.TrimPrefix(filepath.ToSlash(relSlash), "./"))
+	base := path.Base(target)
+	if strings.HasPrefix(pat, "**/") {
+		sub := strings.TrimPrefix(pat, "**/")
+		if ok, _ := path.Match(sub, target); ok {
+			return true
+		}
+		if ok, _ := path.Match(sub, base); ok {
+			return true
+		}
+		for _, seg := range strings.Split(target, "/") {
+			if ok, _ := path.Match(sub, seg); ok {
+				return true
+			}
+		}
+		return false
+	}
+	if strings.HasSuffix(pat, "/**") {
+		prefix := strings.TrimSuffix(pat, "/**")
+		return target == prefix || strings.HasPrefix(target, prefix+"/")
+	}
+	if ok, _ := path.Match(pat, target); ok {
+		return true
+	}
+	if !strings.Contains(pat, "/") {
+		if ok, _ := path.Match(pat, base); ok {
+			return true
+		}
+		for _, seg := range strings.Split(target, "/") {
+			if ok, _ := path.Match(pat, seg); ok {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func isClientProtectedRel(rel string, extraPatterns []string) bool {
+	if hasClientProtectedSegment(rel) {
+		return true
+	}
+	if rel == "" || rel == "." || len(extraPatterns) == 0 {
+		return false
+	}
+	relSlash := filepath.ToSlash(rel)
+	for _, pat := range extraPatterns {
+		if matchesProtectedPattern(relSlash, pat) {
+			return true
+		}
+	}
+	return false
+}
+
+func matchAuthorizedRoot(roots []authorizedClientRoot, rawPath string, protectedPatterns []string) (canonRoot, rel string, readOnly bool, err error) {
 	if strings.ContainsRune(rawPath, '\x00') {
-		return "", "", errors.New("path contains NUL byte")
+		return "", "", false, errors.New("path contains NUL byte")
 	}
 	if !filepath.IsAbs(rawPath) {
-		return "", "", errors.New("path must be absolute")
+		return "", "", false, errors.New("path must be absolute")
 	}
 	clean := filepath.Clean(rawPath)
 	for _, root := range roots {
-		absRoot, absErr := filepath.Abs(root)
+		absRoot, absErr := filepath.Abs(root.path)
 		if absErr != nil {
 			continue
 		}
@@ -232,26 +226,24 @@ func matchAuthorizedRoot(roots []string, rawPath string) (canonRoot, rel string,
 		if err != nil || candidateRel == ".." || strings.HasPrefix(candidateRel, ".."+string(filepath.Separator)) {
 			continue
 		}
-		if hasClientProtectedSegment(candidateRel) {
-			return "", "", fmt.Errorf("%w: %q", workspacepath.ErrProtectedPath, rawPath)
+		if isClientProtectedRel(candidateRel, protectedPatterns) {
+			return "", "", false, fmt.Errorf("%w: %q", workspacepath.ErrProtectedPath, rawPath)
 		}
-		return resolvedRoot, candidateRel, nil
+		return resolvedRoot, candidateRel, root.readOnly, nil
 	}
-	return "", "", fmt.Errorf("%w: %q", workspacepath.ErrOutsideWorkspace, rawPath)
+	return "", "", false, fmt.Errorf("%w: %q", workspacepath.ErrOutsideWorkspace, rawPath)
 }
 
-func openAuthorizedFile(roots []string, rawPath string, forWrite bool) (*os.File, os.FileInfo, error) {
-	canonRoot, rel, err := matchAuthorizedRoot(roots, rawPath)
+func openAuthorizedReadFile(roots []authorizedClientRoot, rawPath string, protectedPatterns []string) (*os.File, os.FileInfo, error) {
+	canonRoot, rel, _, err := matchAuthorizedRoot(roots, rawPath, protectedPatterns)
 	if err != nil {
 		return nil, nil, err
 	}
 	if rel == "." || rel == "" {
 		return nil, nil, fmt.Errorf("path %q is a directory", rawPath)
 	}
-	if !forWrite {
-		if _, err := workspacepath.ResolveExistingRead(canonRoot, filepath.Join(canonRoot, rel)); err != nil {
-			return nil, nil, err
-		}
+	if _, err := workspacepath.ResolveExistingRead(canonRoot, filepath.Join(canonRoot, rel)); err != nil {
+		return nil, nil, err
 	}
 	rootFS, err := os.OpenRoot(canonRoot)
 	if err != nil {
@@ -274,9 +266,6 @@ func openAuthorizedFile(roots []string, rawPath string, forWrite bool) (*os.File
 		isLast := i == len(parts)-1
 		info, lerr := rootFS.Lstat(cur)
 		if lerr != nil {
-			if errors.Is(lerr, os.ErrNotExist) && forWrite && isLast {
-				break
-			}
 			return nil, nil, lerr
 		}
 		if info.Mode()&os.ModeSymlink != 0 {
@@ -292,13 +281,7 @@ func openAuthorizedFile(roots []string, rawPath string, forWrite bool) (*os.File
 		}
 	}
 
-	flags := os.O_RDONLY | openFlagsNoFollowNonBlock
-	var perm os.FileMode
-	if forWrite {
-		flags = os.O_WRONLY | os.O_CREATE | openFlagsNoFollowNonBlock
-		perm = 0o644
-	}
-	file, err := rootFS.OpenFile(rel, flags, perm)
+	file, err := rootFS.OpenFile(rel, os.O_RDONLY|openFlagsNoFollowNonBlock, 0)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -318,14 +301,101 @@ func openAuthorizedFile(roots []string, rawPath string, forWrite bool) (*os.File
 	return file, finfo, nil
 }
 
-func resolveAuthorizedDir(roots []string, rawPath string) (string, error) {
-	canonRoot, rel, err := matchAuthorizedRoot(roots, rawPath)
+func writeAuthorizedFileAtomic(roots []authorizedClientRoot, rawPath, content string, protectedPatterns []string) error {
+	canonRoot, rel, readOnly, err := matchAuthorizedRoot(roots, rawPath, protectedPatterns)
 	if err != nil {
-		return "", err
+		return err
+	}
+	if readOnly {
+		return fmt.Errorf("%w: folder is read-only for %q", workspacepath.ErrProtectedPath, rawPath)
+	}
+	if rel == "." || rel == "" {
+		return fmt.Errorf("path %q is a directory", rawPath)
 	}
 	rootFS, err := os.OpenRoot(canonRoot)
 	if err != nil {
-		return "", err
+		return err
+	}
+	defer func() { _ = rootFS.Close() }()
+
+	parts := strings.Split(rel, string(filepath.Separator))
+	cur := ""
+	perm := os.FileMode(0o644)
+	for i, part := range parts {
+		if part == "" || part == "." {
+			continue
+		}
+		if cur == "" {
+			cur = part
+		} else {
+			cur = filepath.Join(cur, part)
+		}
+		isLast := i == len(parts)-1
+		info, lerr := rootFS.Lstat(cur)
+		if lerr != nil {
+			if errors.Is(lerr, os.ErrNotExist) && isLast {
+				break
+			}
+			return lerr
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("refusing symlink %q", rawPath)
+		}
+		if isLast {
+			if !info.Mode().IsRegular() {
+				return fmt.Errorf("path %q is not a regular file", rawPath)
+			}
+			perm = info.Mode().Perm()
+		} else if !info.IsDir() {
+			return fmt.Errorf("parent path %q is not a directory", cur)
+		}
+	}
+
+	var randBuf [8]byte
+	if _, err := rand.Read(randBuf[:]); err != nil {
+		return err
+	}
+	dirRel := filepath.Dir(rel)
+	tmpName := ".protonman-tmp-" + hex.EncodeToString(randBuf[:])
+	tmpRel := tmpName
+	if dirRel != "." && dirRel != "" {
+		tmpRel = filepath.Join(dirRel, tmpName)
+	}
+	tmpFile, err := rootFS.OpenFile(tmpRel, os.O_WRONLY|os.O_CREATE|os.O_EXCL|openFlagsNoFollowNonBlock, perm)
+	if err != nil {
+		return err
+	}
+	cleanup := func() {
+		_ = tmpFile.Close()
+		_ = rootFS.Remove(tmpRel)
+	}
+	if _, err := io.WriteString(tmpFile, content); err != nil {
+		cleanup()
+		return err
+	}
+	if err := tmpFile.Sync(); err != nil {
+		cleanup()
+		return err
+	}
+	if err := tmpFile.Close(); err != nil {
+		_ = rootFS.Remove(tmpRel)
+		return err
+	}
+	if err := rootFS.Rename(tmpRel, rel); err != nil {
+		_ = rootFS.Remove(tmpRel)
+		return err
+	}
+	return nil
+}
+
+func resolveAuthorizedDir(roots []authorizedClientRoot, rawPath string, protectedPatterns []string) (string, bool, error) {
+	canonRoot, rel, readOnly, err := matchAuthorizedRoot(roots, rawPath, protectedPatterns)
+	if err != nil {
+		return "", false, err
+	}
+	rootFS, err := os.OpenRoot(canonRoot)
+	if err != nil {
+		return "", false, err
 	}
 	defer func() { _ = rootFS.Close() }()
 
@@ -343,95 +413,18 @@ func resolveAuthorizedDir(roots []string, rawPath string) (string, error) {
 			}
 			info, lerr := rootFS.Lstat(cur)
 			if lerr != nil {
-				return "", lerr
+				return "", false, lerr
 			}
 			if info.Mode()&os.ModeSymlink != 0 {
-				return "", fmt.Errorf("refusing symlink directory %q", rawPath)
+				return "", false, fmt.Errorf("refusing symlink directory %q", rawPath)
 			}
 			if !info.IsDir() {
-				return "", fmt.Errorf("path %q is not a directory", rawPath)
+				return "", false, fmt.Errorf("path %q is not a directory", rawPath)
 			}
 		}
-		return filepath.Join(canonRoot, rel), nil
+		return filepath.Join(canonRoot, rel), readOnly, nil
 	}
-	return canonRoot, nil
-}
-
-type desktopTerminalWriter struct{ terminal *desktopTerminal }
-
-func (w desktopTerminalWriter) Write(p []byte) (int, error) {
-	w.terminal.mu.Lock()
-	defer w.terminal.mu.Unlock()
-	if w.terminal.limit <= 0 {
-		if len(p) > 0 {
-			w.terminal.truncated = true
-		}
-		return len(p), nil
-	}
-	if len(p) >= w.terminal.limit {
-		w.terminal.truncated = true
-		start := len(p) - w.terminal.limit
-		for start < len(p) && !utf8.RuneStart(p[start]) {
-			start++
-		}
-		tail := p[start:]
-		if cap(w.terminal.output) > w.terminal.limit {
-			w.terminal.output = append(make([]byte, 0, len(tail)), tail...)
-		} else {
-			w.terminal.output = append(w.terminal.output[:0], tail...)
-		}
-		return len(p), nil
-	}
-	combined := append(w.terminal.output, p...)
-	if len(combined) > w.terminal.limit {
-		w.terminal.truncated = true
-		start := len(combined) - w.terminal.limit
-		for start < len(combined) && !utf8.RuneStart(combined[start]) {
-			start++
-		}
-		combined = combined[start:]
-	}
-	if cap(w.terminal.output) > w.terminal.limit {
-		w.terminal.output = append(make([]byte, 0, len(combined)), combined...)
-	} else {
-		w.terminal.output = append(w.terminal.output[:0], combined...)
-	}
-	return len(p), nil
-}
-
-func (c *controller) initTerminalsLocked() {
-	if c.terminals == nil {
-		c.terminals = make(map[string]*desktopTerminal)
-	}
-}
-
-func (c *controller) closeClientTerminals() {
-	c.servicesMu.Lock()
-	terminals := c.terminals
-	c.terminals = nil
-	c.servicesMu.Unlock()
-	for _, terminal := range terminals {
-		terminal.kill()
-	}
-}
-
-func (c *controller) closeSessionTerminals(sessionID string) {
-	sessionID = strings.TrimSpace(sessionID)
-	if sessionID == "" {
-		return
-	}
-	c.servicesMu.Lock()
-	var closing []*desktopTerminal
-	for id, terminal := range c.terminals {
-		if terminal != nil && terminal.sessionID == sessionID {
-			closing = append(closing, terminal)
-			delete(c.terminals, id)
-		}
-	}
-	c.servicesMu.Unlock()
-	for _, terminal := range closing {
-		terminal.kill()
-	}
+	return canonRoot, readOnly, nil
 }
 
 type fsReadTextFileParams struct {
@@ -455,11 +448,11 @@ func (c *controller) handleReadTextFileRequest(source *acpclient.Client, ctx con
 	if !filepath.IsAbs(params.Path) {
 		return nil, errors.New("fs/read_text_file path must be absolute")
 	}
-	_, workspace, additionalDirs, err := c.authorizeClientSession(source, params.SessionID)
+	auth, err := c.authorizeClientSession(source, params.SessionID)
 	if err != nil {
 		return nil, fmt.Errorf("fs/read_text_file: %w", err)
 	}
-	file, info, err := openAuthorizedFile(sessionAuthorizedRoots(workspace, additionalDirs), params.Path, false)
+	file, info, err := openAuthorizedReadFile(auth.roots, params.Path, auth.protectedPaths)
 	if err != nil {
 		return nil, err
 	}
@@ -520,256 +513,12 @@ func (c *controller) handleWriteTextFileRequest(source *acpclient.Client, ctx co
 	if len(params.Content) > maxClientFileBytes {
 		return nil, fmt.Errorf("content exceeds %d bytes", maxClientFileBytes)
 	}
-	_, workspace, additionalDirs, err := c.authorizeClientSession(source, params.SessionID)
+	auth, err := c.authorizeClientSession(source, params.SessionID)
 	if err != nil {
 		return nil, fmt.Errorf("fs/write_text_file: %w", err)
 	}
-	file, _, err := openAuthorizedFile(sessionAuthorizedRoots(workspace, additionalDirs), params.Path, true)
-	if err != nil {
+	if err := writeAuthorizedFileAtomic(auth.roots, params.Path, params.Content, auth.protectedPaths); err != nil {
 		return nil, err
-	}
-	if err := file.Truncate(0); err != nil {
-		_ = file.Close()
-		return nil, err
-	}
-	if _, err := io.WriteString(file, params.Content); err != nil {
-		_ = file.Close()
-		return nil, err
-	}
-	if err := file.Close(); err != nil {
-		return nil, err
-	}
-	return map[string]any{}, nil
-}
-
-type terminalCreateParams struct {
-	SessionID string   `json:"sessionId"`
-	Command   string   `json:"command"`
-	Args      []string `json:"args"`
-	Env       []struct {
-		Name  string `json:"name"`
-		Value string `json:"value"`
-	} `json:"env"`
-	Cwd             string  `json:"cwd"`
-	OutputByteLimit *uint64 `json:"outputByteLimit"`
-}
-
-func (c *controller) handleTerminalCreateRequest(source *acpclient.Client, ctx context.Context, request acpclient.Request) (any, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	var params terminalCreateParams
-	if err := json.Unmarshal(request.Params, &params); err != nil {
-		return nil, fmt.Errorf("decode terminal/create: %w", err)
-	}
-	if strings.TrimSpace(params.SessionID) == "" || strings.TrimSpace(params.Command) == "" {
-		return nil, errors.New("terminal/create requires sessionId and command")
-	}
-	agentID, workspace, additionalDirs, err := c.authorizeClientSession(source, params.SessionID)
-	if err != nil {
-		return nil, fmt.Errorf("terminal/create: %w", err)
-	}
-	roots := sessionAuthorizedRoots(workspace, additionalDirs)
-	cwd := params.Cwd
-	if strings.TrimSpace(cwd) == "" {
-		cwd = workspace
-	}
-	if !filepath.IsAbs(cwd) {
-		return nil, errors.New("terminal/create cwd must be absolute")
-	}
-	resolvedCwd, err := resolveAuthorizedDir(roots, cwd)
-	if err != nil {
-		return nil, fmt.Errorf("terminal/create cwd: %w", err)
-	}
-	limit := defaultTerminalOutput
-	if params.OutputByteLimit != nil {
-		if *params.OutputByteLimit > maxTerminalOutput {
-			limit = maxTerminalOutput
-		} else {
-			limit = int(*params.OutputByteLimit)
-		}
-	}
-	c.servicesMu.Lock()
-	c.initTerminalsLocked()
-	if len(c.terminals) >= maxClientTerminals {
-		c.servicesMu.Unlock()
-		return nil, fmt.Errorf("too many active or unreleased terminals (limit %d); release unused terminals first", maxClientTerminals)
-	}
-	c.servicesMu.Unlock()
-	cmd := exec.Command(params.Command, params.Args...)
-	cmd.Dir = resolvedCwd
-	cmd.Env = buildTerminalEnv(params.Env)
-	configureProcessGroup(cmd)
-	terminal := &desktopTerminal{agentID: agentID, sessionID: strings.TrimSpace(params.SessionID), cmd: cmd, done: make(chan struct{}), limit: limit}
-	cmd.Stdout = desktopTerminalWriter{terminal: terminal}
-	cmd.Stderr = desktopTerminalWriter{terminal: terminal}
-	if err := cmd.Start(); err != nil {
-		return nil, err
-	}
-	c.servicesMu.Lock()
-	c.initTerminalsLocked()
-	if len(c.terminals) >= maxClientTerminals {
-		c.servicesMu.Unlock()
-		killProcessGroup(cmd)
-		_ = cmd.Wait()
-		return nil, fmt.Errorf("too many active or unreleased terminals (limit %d); release unused terminals first", maxClientTerminals)
-	}
-	id := fmt.Sprintf("terminal-%d", c.terminalSeq.Add(1))
-	c.terminals[id] = terminal
-	c.servicesMu.Unlock()
-	waitFn := func() {
-		err := cmd.Wait()
-		terminal.mu.Lock()
-		terminal.reaped = true
-		if err != nil {
-			var exitErr *exec.ExitError
-			if errors.As(err, &exitErr) {
-				code := exitErr.ExitCode()
-				if code >= 0 {
-					u := uint32(code)
-					terminal.exitCode = &u
-				} else {
-					terminal.signalName = "terminated"
-				}
-			} else {
-				terminal.signalName = err.Error()
-			}
-		} else {
-			zero := uint32(0)
-			terminal.exitCode = &zero
-		}
-		terminal.mu.Unlock()
-		close(terminal.done)
-	}
-	if !c.trySpawn(waitFn) {
-		c.servicesMu.Lock()
-		delete(c.terminals, id)
-		c.servicesMu.Unlock()
-		killProcessGroup(cmd)
-		waitFn()
-		return nil, errors.New("desktop controller is closed")
-	}
-	return map[string]any{"terminalId": id}, nil
-}
-
-type terminalRefParams struct {
-	SessionID  string `json:"sessionId"`
-	TerminalID string `json:"terminalId"`
-}
-
-func (c *controller) lookupTerminal(source *acpclient.Client, params terminalRefParams) (*desktopTerminal, error) {
-	if strings.TrimSpace(params.SessionID) == "" || strings.TrimSpace(params.TerminalID) == "" {
-		return nil, errors.New("terminal request requires sessionId and terminalId")
-	}
-	agentID, _, _, err := c.authorizeClientSession(source, params.SessionID)
-	if err != nil {
-		return nil, err
-	}
-	c.servicesMu.Lock()
-	terminal := c.terminals[params.TerminalID]
-	c.servicesMu.Unlock()
-	if terminal == nil || terminal.sessionID != strings.TrimSpace(params.SessionID) || (terminal.agentID != "" && terminal.agentID != agentID) {
-		return nil, fmt.Errorf("unknown terminal %q for session %q", params.TerminalID, params.SessionID)
-	}
-	return terminal, nil
-}
-
-func (c *controller) handleTerminalOutputRequest(source *acpclient.Client, ctx context.Context, request acpclient.Request) (any, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	var params terminalRefParams
-	if err := json.Unmarshal(request.Params, &params); err != nil {
-		return nil, fmt.Errorf("decode terminal/output: %w", err)
-	}
-	terminal, err := c.lookupTerminal(source, params)
-	if err != nil {
-		return nil, err
-	}
-	terminal.mu.Lock()
-	defer terminal.mu.Unlock()
-	result := map[string]any{
-		"output":    string(terminal.output),
-		"truncated": terminal.truncated,
-	}
-	select {
-	case <-terminal.done:
-		status := map[string]any{}
-		if terminal.exitCode != nil {
-			status["exitCode"] = *terminal.exitCode
-		}
-		if terminal.signalName != "" {
-			status["signal"] = terminal.signalName
-		}
-		result["exitStatus"] = status
-	default:
-	}
-	return result, nil
-}
-
-func (c *controller) handleTerminalWaitForExitRequest(source *acpclient.Client, ctx context.Context, request acpclient.Request) (any, error) {
-	var params terminalRefParams
-	if err := json.Unmarshal(request.Params, &params); err != nil {
-		return nil, fmt.Errorf("decode terminal/wait_for_exit: %w", err)
-	}
-	terminal, err := c.lookupTerminal(source, params)
-	if err != nil {
-		return nil, err
-	}
-	select {
-	case <-terminal.done:
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
-	terminal.mu.Lock()
-	defer terminal.mu.Unlock()
-	result := map[string]any{}
-	if terminal.exitCode != nil {
-		result["exitCode"] = *terminal.exitCode
-	}
-	if terminal.signalName != "" {
-		result["signal"] = terminal.signalName
-	}
-	return result, nil
-}
-
-func (c *controller) handleTerminalKillRequest(source *acpclient.Client, ctx context.Context, request acpclient.Request) (any, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	var params terminalRefParams
-	if err := json.Unmarshal(request.Params, &params); err != nil {
-		return nil, fmt.Errorf("decode terminal/kill: %w", err)
-	}
-	terminal, err := c.lookupTerminal(source, params)
-	if err != nil {
-		return nil, err
-	}
-	terminal.kill()
-	return map[string]any{}, nil
-}
-
-func (c *controller) handleTerminalReleaseRequest(source *acpclient.Client, ctx context.Context, request acpclient.Request) (any, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	var params terminalRefParams
-	if err := json.Unmarshal(request.Params, &params); err != nil {
-		return nil, fmt.Errorf("decode terminal/release: %w", err)
-	}
-	terminal, err := c.lookupTerminal(source, params)
-	if err != nil {
-		return nil, err
-	}
-	c.servicesMu.Lock()
-	delete(c.terminals, params.TerminalID)
-	c.servicesMu.Unlock()
-	terminal.kill()
-	// Give the wait goroutine a brief chance to publish exit state; release
-	// does not require waiting for it.
-	select {
-	case <-terminal.done:
-	case <-time.After(100 * time.Millisecond):
 	}
 	return map[string]any{}, nil
 }

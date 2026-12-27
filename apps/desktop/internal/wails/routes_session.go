@@ -15,7 +15,9 @@ import (
 
 func registerSessionRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiState) {
 	mux.HandleFunc("POST /actions/session/pin", func(w http.ResponseWriter, r *http.Request) {
-		_ = r.ParseForm()
+		if !parseFormOrBadRequest(w, r) {
+			return
+		}
 		agentID := strings.TrimSpace(r.FormValue("agentId"))
 		sessID := strings.TrimSpace(r.FormValue("sessionId"))
 		if sessID != "" {
@@ -28,7 +30,9 @@ func registerSessionRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSta
 	})
 
 	mux.HandleFunc("POST /actions/session/menu", func(w http.ResponseWriter, r *http.Request) {
-		_ = r.ParseForm()
+		if !parseFormOrBadRequest(w, r) {
+			return
+		}
 		sessID := strings.TrimSpace(r.FormValue("sessionId"))
 		ui.mu.Lock()
 		if ui.sessionMenuID == sessID {
@@ -42,7 +46,9 @@ func registerSessionRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSta
 	})
 
 	mux.HandleFunc("POST /actions/session/rename-start", func(w http.ResponseWriter, r *http.Request) {
-		_ = r.ParseForm()
+		if !parseFormOrBadRequest(w, r) {
+			return
+		}
 		sessID := strings.TrimSpace(r.FormValue("sessionId"))
 		ui.mu.Lock()
 		ui.closePopoversLocked()
@@ -59,7 +65,9 @@ func registerSessionRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSta
 	})
 
 	mux.HandleFunc("POST /actions/session/rename", func(w http.ResponseWriter, r *http.Request) {
-		_ = r.ParseForm()
+		if !parseFormOrBadRequest(w, r) {
+			return
+		}
 		agentID := strings.TrimSpace(r.FormValue("agentId"))
 		sessID := strings.TrimSpace(r.FormValue("sessionId"))
 		title := strings.TrimSpace(r.FormValue("title"))
@@ -78,7 +86,9 @@ func registerSessionRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSta
 	})
 
 	mux.HandleFunc("POST /actions/session/delete", func(w http.ResponseWriter, r *http.Request) {
-		_ = r.ParseForm()
+		if !parseFormOrBadRequest(w, r) {
+			return
+		}
 		agentID := strings.TrimSpace(r.FormValue("agentId"))
 		sessID := strings.TrimSpace(r.FormValue("sessionId"))
 		confirmed := r.FormValue("confirm") == "true"
@@ -102,6 +112,7 @@ func registerSessionRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSta
 		ctrl.DeleteSessionAsync(sessID, agentID)
 		ui.mu.Lock()
 		ui.closePopoversLocked()
+		ui.clearDraftLocked(agentID, sessID)
 		if ui.renamingSessionID == sessID {
 			ui.renamingSessionID = ""
 		}
@@ -113,7 +124,9 @@ func registerSessionRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSta
 	})
 
 	mux.HandleFunc("POST /actions/session/select", func(w http.ResponseWriter, r *http.Request) {
-		_ = r.ParseForm()
+		if !parseFormOrBadRequest(w, r) {
+			return
+		}
 		hostID := strings.TrimSpace(r.FormValue("hostId"))
 		agentID := strings.TrimSpace(r.FormValue("agentId"))
 		projID := strings.TrimSpace(r.FormValue("projectId"))
@@ -140,7 +153,7 @@ func registerSessionRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSta
 		ui.closePopoversLocked()
 		ui.searchOpen = false
 		ui.query = ""
-		ui.draftError = ""
+		ui.setDraftErrorLocked(draftKeyFor(agentID, sessID), "")
 		ui.timelineLimit = defaultTimelinePageSize
 		ui.mu.Unlock()
 		ctrl.SelectSessionForAgent(agentID, sessID)
@@ -155,7 +168,7 @@ func registerSessionRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSta
 				if a.ID == selID && a.State != "connected" && a.State != "auth_required" {
 					ui.mu.Lock()
 					ui.closePopoversLocked()
-					ui.draftError = a.DisplayName + " is not connected yet (" + model.AgentStateLabel(a.State) + ")."
+					ui.setDraftErrorLocked(ui.activeDraftKeyLocked(snap), a.DisplayName+" is not connected yet ("+model.AgentStateLabel(a.State)+").")
 					ui.mu.Unlock()
 					renderComponent(w, r, http.StatusOK, views.PartialResponse(ui.buildViewModelNoTimeline(ctrl), false))
 					return
@@ -165,7 +178,7 @@ func registerSessionRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSta
 		ui.mu.Lock()
 		ui.view = "session"
 		ui.closePopoversLocked()
-		ui.draftError = ""
+		ui.setDraftErrorLocked(newDraftKey, "")
 		ui.timelineLimit = defaultTimelinePageSize
 		ui.mu.Unlock()
 		ctrl.NewSession()
@@ -206,10 +219,14 @@ func registerSessionRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSta
 	})
 
 	mux.HandleFunc("POST /actions/prompt/send", func(w http.ResponseWriter, r *http.Request) {
-		_ = r.ParseForm()
+		if !parseFormOrBadRequest(w, r) {
+			return
+		}
 		text := strings.TrimSpace(r.FormValue("prompt"))
+		snap := ctrl.Snapshot()
+		key := ui.activeDraftKey(snap)
 		ui.mu.Lock()
-		atts := append([]desktopstate.AttachmentState(nil), ui.draftAttachments...)
+		atts := append([]desktopstate.AttachmentState(nil), ui.draftAttachmentsBySession[key]...)
 		ui.mu.Unlock()
 		if text != "" || len(atts) > 0 {
 			paths := make([]string, 0, len(atts))
@@ -225,13 +242,11 @@ func registerSessionRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSta
 				Attachments: atts,
 			}
 			if strings.Contains(text, "@") {
-				workDir, _, isLocal, _, _ := activeSessionContext(ctrl.Snapshot())
+				workDir, _, isLocal, _, _ := activeSessionContext(snap)
 				if isLocal {
 					exp, err := controller.ExpandPrompt(text, workDir, paths)
 					if err != nil {
-						ui.mu.Lock()
-						ui.draftError = err.Error()
-						ui.mu.Unlock()
+						ui.setDraftError(key, err.Error())
 						w.Header().Set("X-Proton-Keep-Draft", "1")
 						renderComponent(w, r, http.StatusOK, views.SyncResponse(ui.buildViewModel(ctrl)))
 						return
@@ -242,10 +257,8 @@ func registerSessionRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSta
 					}
 				}
 			}
-			_ = ui.takeDraftAttachments()
-			ui.mu.Lock()
-			ui.draftError = ""
-			ui.mu.Unlock()
+			_ = ui.takeDraftAttachments(key)
+			ui.setDraftError(key, "")
 			ctrl.SendExpandedPrompt(expanded)
 		}
 		renderComponent(w, r, http.StatusOK, views.SyncResponse(ui.buildViewModel(ctrl)))
@@ -257,7 +270,9 @@ func registerSessionRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSta
 	})
 
 	mux.HandleFunc("POST /actions/skills/toggle", func(w http.ResponseWriter, r *http.Request) {
-		_ = r.ParseForm()
+		if !parseFormOrBadRequest(w, r) {
+			return
+		}
 		skillName := strings.TrimSpace(r.FormValue("name"))
 		sessID := strings.TrimSpace(ctrl.Snapshot().State.ActiveSessionID)
 		if sessID != "" && skillName != "" {
@@ -267,7 +282,9 @@ func registerSessionRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSta
 	})
 
 	mux.HandleFunc("POST /actions/permission", func(w http.ResponseWriter, r *http.Request) {
-		_ = r.ParseForm()
+		if !parseFormOrBadRequest(w, r) {
+			return
+		}
 		reqID := strings.TrimSpace(r.FormValue("requestId"))
 		optID := strings.TrimSpace(r.FormValue("optionId"))
 		if reqID != "" && optID != "" {
@@ -277,7 +294,9 @@ func registerSessionRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSta
 	})
 
 	mux.HandleFunc("POST /actions/question", func(w http.ResponseWriter, r *http.Request) {
-		_ = r.ParseForm()
+		if !parseFormOrBadRequest(w, r) {
+			return
+		}
 		reqID := strings.TrimSpace(r.FormValue("requestId"))
 		status := strings.ToLower(strings.TrimSpace(r.FormValue("status")))
 		nav := strings.ToLower(strings.TrimSpace(r.FormValue("nav")))
@@ -352,7 +371,9 @@ func registerSessionRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSta
 	})
 
 	mux.HandleFunc("POST /actions/composer/menu", func(w http.ResponseWriter, r *http.Request) {
-		_ = r.ParseForm()
+		if !parseFormOrBadRequest(w, r) {
+			return
+		}
 		name := strings.TrimSpace(r.FormValue("name"))
 		switch name {
 		case "agent", "model", "reasoning", "permission":
@@ -371,7 +392,9 @@ func registerSessionRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSta
 	})
 
 	mux.HandleFunc("POST /actions/runtime/model", func(w http.ResponseWriter, r *http.Request) {
-		_ = r.ParseForm()
+		if !parseFormOrBadRequest(w, r) {
+			return
+		}
 		provider := strings.TrimSpace(r.FormValue("provider"))
 		modelName := strings.TrimSpace(r.FormValue("model"))
 		if provider == "" && modelName != "" {
@@ -390,7 +413,9 @@ func registerSessionRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSta
 	})
 
 	mux.HandleFunc("POST /actions/runtime/reasoning", func(w http.ResponseWriter, r *http.Request) {
-		_ = r.ParseForm()
+		if !parseFormOrBadRequest(w, r) {
+			return
+		}
 		ui.mu.Lock()
 		ui.composerMenu = ""
 		ui.mu.Unlock()
@@ -401,7 +426,9 @@ func registerSessionRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSta
 	})
 
 	mux.HandleFunc("POST /actions/runtime/permission-mode", func(w http.ResponseWriter, r *http.Request) {
-		_ = r.ParseForm()
+		if !parseFormOrBadRequest(w, r) {
+			return
+		}
 		ui.mu.Lock()
 		ui.composerMenu = ""
 		ui.mu.Unlock()

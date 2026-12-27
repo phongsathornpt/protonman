@@ -37,7 +37,9 @@ func registerProjectRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSta
 	})
 
 	mux.HandleFunc("POST /actions/project/toggle", func(w http.ResponseWriter, r *http.Request) {
-		_ = r.ParseForm()
+		if !parseFormOrBadRequest(w, r) {
+			return
+		}
 		projID := strings.TrimSpace(r.FormValue("projectId"))
 		openView := r.FormValue("open") == "true"
 		snap := ctrl.Snapshot()
@@ -78,7 +80,9 @@ func registerProjectRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSta
 	})
 
 	mux.HandleFunc("POST /actions/project/save", func(w http.ResponseWriter, r *http.Request) {
-		_ = r.ParseForm()
+		if !parseFormOrBadRequest(w, r) {
+			return
+		}
 		key := strings.TrimSpace(r.FormValue("workspaceKey"))
 		name := strings.TrimSpace(r.FormValue("name"))
 		paths := r.Form["folderPath"]
@@ -149,7 +153,9 @@ func registerProjectRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSta
 	})
 
 	mux.HandleFunc("POST /actions/project/remove", func(w http.ResponseWriter, r *http.Request) {
-		_ = r.ParseForm()
+		if !parseFormOrBadRequest(w, r) {
+			return
+		}
 		key := strings.TrimSpace(r.FormValue("workspaceKey"))
 		if key == "" {
 			key = strings.TrimSpace(r.FormValue("projectId"))
