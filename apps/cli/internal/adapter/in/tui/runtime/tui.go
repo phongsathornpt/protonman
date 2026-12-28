@@ -103,6 +103,11 @@ func (ui *BubbleTeaUI) SessionState() []domain.Message {
 	return domain.CloneMessages(ui.finalMessages)
 }
 
+// SessionID returns the active session ID owned by the TUI (updated after /resume).
+func (ui *BubbleTeaUI) SessionID() string {
+	return ui.sessionID
+}
+
 // ActiveGoal returns the latest persistent objective selected by the TUI.
 func (ui *BubbleTeaUI) ActiveGoal() string {
 	return ui.finalActiveGoal

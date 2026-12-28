@@ -343,6 +343,7 @@ func (m *bubbleModel) cyclePermission() {
 
 func (m *bubbleModel) setPlanEnabled(enabled bool) {
 	m.planMode = enabled
+	m.planModeFlag.Store(enabled)
 	m.syncPromptPlaceholder()
 	if !enabled {
 		m.service.SetCallGuard(nil)
@@ -350,7 +351,7 @@ func (m *bubbleModel) setPlanEnabled(enabled bool) {
 		return
 	}
 	guard := permissionpolicy.NewPlanModeGuard(func() bool {
-		return m != nil && m.planMode
+		return m != nil && m.planModeFlag.Load()
 	})
 	m.service.SetCallGuard(guard)
 	m.agents.SetCallGuard(guard)
@@ -379,6 +380,7 @@ func (m *bubbleModel) runtimeStatusState(now time.Time) runtimeui.State {
 	return runtimeui.Project(runtimeui.Input{
 		Busy:              m.busy,
 		PermissionPending: m.hasPermissionView(),
+		QuestionPending:   m.questionView() != nil,
 		Canceling:         runtimeui.IsCanceling(m.activity),
 		Streaming:         streaming,
 		Retry:             m.turnProgress.Retry,

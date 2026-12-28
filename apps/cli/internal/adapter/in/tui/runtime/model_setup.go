@@ -864,6 +864,9 @@ func (m *bubbleModel) openModelSetupPane() tea.Cmd {
 
 func (m *bubbleModel) toggleModelSetupPane() tea.Cmd {
 	if m.panes.bottom.has(modelSetupViewID) {
+		if view, ok := m.panes.bottom.find(modelSetupViewID).(*modelSetupPaneView); ok {
+			view.cancelFetch()
+		}
 		m.panes.bottom.remove(modelSetupViewID)
 		m.requestRelayout()
 		return nil

@@ -96,6 +96,10 @@ func (m *bubbleModel) updateToolResult(message toolResultMsg) tea.Cmd {
 	if message.call.ID != "" {
 		m.appendModelToolResult(message.call, message.result)
 	}
+	if message.err != nil {
+		m.cancelAllPermissions("tool call ended")
+		m.cancelAllQuestions("tool call ended")
+	}
 	m.requestRelayout()
 	return m.withSpinner(m.drainQueue())
 }

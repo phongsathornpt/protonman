@@ -43,31 +43,60 @@ func (s *HistoryState) SetHighlightedCell(target CollapsibleCell) {
 	if s == nil {
 		return
 	}
-	setHighlight := func(cell HistoryCell) {
+	setHighlight := func(cell HistoryCell) bool {
 		switch c := cell.(type) {
 		case *ReasoningCell:
-			c.Highlighted = (target != nil && c == target)
+			next := target != nil && c == target
+			if c.Highlighted != next {
+				c.Highlighted = next
+				return true
+			}
 		case *PatchCell:
-			c.Highlighted = (target != nil && c == target)
+			next := target != nil && c == target
+			if c.Highlighted != next {
+				c.Highlighted = next
+				return true
+			}
 		case *ExecCell:
-			c.Highlighted = (target != nil && c == target)
+			next := target != nil && c == target
+			if c.Highlighted != next {
+				c.Highlighted = next
+				return true
+			}
 		case *AgentRunCell:
-			c.Highlighted = (target != nil && c == target)
+			next := target != nil && c == target
+			if c.Highlighted != next {
+				c.Highlighted = next
+				return true
+			}
 		case *HistoricalToolCell:
-			c.Highlighted = (target != nil && c == target)
+			next := target != nil && c == target
+			if c.Highlighted != next {
+				c.Highlighted = next
+				return true
+			}
+		}
+		return false
+	}
+	firstDirty := -1
+	for i, cell := range s.committed {
+		if setHighlight(cell) {
+			if firstDirty < 0 {
+				firstDirty = i
+			}
+			if i < len(s.committedCounts) {
+				s.committedCounts[i] = -1
+			}
 		}
 	}
-	for _, cell := range s.committed {
-		setHighlight(cell)
-	}
-	if s.active != nil {
-		setHighlight(s.active)
+	if s.active != nil && setHighlight(s.active) {
 		s.TouchActive()
 	}
-	// Highlighting can change wrapped line counts at narrow widths; the
-	// next build refills counts from the dirty prefix onward.
-	s.invalidateCounts()
-	s.markCacheDirtyFrom(0)
+	if firstDirty >= 0 {
+		s.committedLinesValid = false
+		s.committedRevision++
+		s.markCacheDirtyFrom(firstDirty)
+	}
 }
 
 // ActiveReasoning returns the currently active ReasoningCell, if any.

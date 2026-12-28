@@ -42,13 +42,14 @@ func (ui *BubbleTeaUI) Run(ctx context.Context) error {
 	agentRuntime := newAgentRuntimeState(ui.agentConfig, ui.hasAgentConfig)
 
 	for {
+		iterCtx, iterCancel := context.WithCancel(runCtx)
 		todoSnapshot := tododomain.Snapshot{}
 		if ui.todoStore != nil {
 			todoSnapshot = ui.todoStore.Snapshot()
 		}
 		todoItems := todoSnapshot.Items
 		bModel := newBubbleModel(
-			runCtx,
+			iterCtx,
 			ui.service,
 			ui.registry,
 			todoItems,
@@ -90,7 +91,7 @@ func (ui *BubbleTeaUI) Run(ctx context.Context) error {
 
 		program := tea.NewProgram(
 			bModel,
-			tea.WithContext(runCtx),
+			tea.WithContext(iterCtx),
 		)
 
 		var finalModel tea.Model
@@ -107,6 +108,10 @@ func (ui *BubbleTeaUI) Run(ctx context.Context) error {
 			}()
 			finalModel, err = program.Run()
 		}()
+		if bModel.turnCancel != nil {
+			bModel.turnCancel()
+		}
+		iterCancel()
 		cancelAgentEvents()
 
 		// Bubble model updates mutate the same runtime state object. Capture the
@@ -120,6 +125,14 @@ func (ui *BubbleTeaUI) Run(ctx context.Context) error {
 		ui.lowConcurrencyMode = bModel.lowConcurrencyMode
 		ui.activeGoal = bModel.activeGoal
 		ui.finalActiveGoal = bModel.activeGoal
+		ui.sessionID = bModel.sessionID
+		ui.todoStore = bModel.todoStore
+		ui.agents = bModel.agents
+		ui.providers = bModel.providers
+		if bModel.conversation != nil {
+			currentMessages = bModel.conversation.SnapshotMessages()
+			ui.finalMessages = domain.CloneMessages(currentMessages)
+		}
 
 		if panicVal != nil {
 			slog.DebugContext(ctx, "tui program panicked",

@@ -902,11 +902,21 @@ func (m *bubbleModel) acceptMention() (applied bool, command tea.Cmd) {
 	runes := []rune(fullVal)
 
 	if selected.Kind == mentionview.ItemKindFile && mentionexpand.IsImageFile(selected.Name) {
+		if !m.currentModelAcceptsImageInput() {
+			m.appendError(m.imageInputsNotSupportedMessage())
+			m.panes.bottom.remove(mentionViewID)
+			return false, nil
+		}
 		fullPath := selected.Name
 		if !filepath.IsAbs(fullPath) && m.workDir != "" {
 			fullPath = filepath.Join(m.workDir, fullPath)
 		}
-		newRunes := append(runes[:ctx.StartOffset], runes[ctx.EndOffset:]...)
+		var newRunes []rune
+		if ctx.StartOffset >= 0 && ctx.StartOffset <= len(runes) && ctx.EndOffset <= len(runes) && ctx.StartOffset <= ctx.EndOffset {
+			newRunes = append(runes[:ctx.StartOffset], runes[ctx.EndOffset:]...)
+		} else {
+			newRunes = runes
+		}
 		prompt.SetValue(string(newRunes))
 		prompt.CursorEnd()
 		m.panes.bottom.attachImage(fullPath)

@@ -14,6 +14,7 @@ import (
 	"github.com/phongsathornpt/protonman/apps/cli/internal/adapter/in/tui/runtime/questionbridge"
 	"github.com/phongsathornpt/protonman/apps/cli/internal/adapter/in/tui/runtime/transientnotice"
 	turnmsg "github.com/phongsathornpt/protonman/apps/cli/internal/adapter/in/tui/runtime/turn"
+	tuihistory "github.com/phongsathornpt/protonman/apps/cli/internal/adapter/in/tui/view/history"
 	"github.com/phongsathornpt/protonman/apps/cli/internal/adapter/in/tui/view/textview"
 )
 
@@ -144,6 +145,11 @@ func (m *bubbleModel) updateTerminalEvent(msg tea.Msg) (tea.Cmd, bool) {
 			return nil, true
 		}
 		if path, ok := composer.LocalImagePathFromPaste(message.Content, m.workDir); ok {
+			if !m.currentModelAcceptsImageInput() {
+				m.appendError(m.imageInputsNotSupportedMessage())
+				m.requestRelayout()
+				return nil, true
+			}
 			m.panes.bottom.attachImage(path)
 			m.syncSlashView()
 			m.requestRelayout()
@@ -234,17 +240,32 @@ func (m *bubbleModel) updateMouseEvent(message tea.MouseMsg) tea.Cmd {
 			}
 		}
 	}
-	if mouse.Y < 0 || mouse.Y >= m.viewport.Height() {
+	topPane := m.panes.bottom.top()
+	topAnchored := topPane != nil && topPane.PresentationMode() == paneBelowComposer && topPane.ID() != slashViewID && topPane.ID() != mentionViewID
+	if topAnchored {
+		return nil
+	}
+	headerTop := 0
+	if m.layout.frame.header != "" {
+		headerTop = lipgloss.Height(m.layout.frame.header)
+	}
+	relY := mouse.Y - headerTop
+	if relY < 0 || relY >= m.viewport.Height() {
 		return nil
 	}
 	if clicked && mouse.Button == tea.MouseLeft {
-		renderedLine := mouse.Y + m.viewport.YOffset()
+		m.hydrateViewportForScroll()
+		renderedLine := relY + m.viewport.YOffset()
 		if cell := m.ensureHistoryState().CollapsibleCellAtLine(renderedLine); cell != nil {
 			cell.ToggleExpanded()
 			m.ensureHistoryState().InvalidateCache()
+			m.refreshViewport()
 			m.requestRelayout()
 			return nil
 		}
+	}
+	if _, isWheel := message.(tea.MouseWheelMsg); !isWheel {
+		return nil
 	}
 	return m.updateConversationViewport(message)
 }
@@ -262,21 +283,21 @@ func (m *bubbleModel) composerMouseRegion() (int, int, bool) {
 		if part == "" {
 			return
 		}
-		if top > 0 {
-			top++
-		}
 		top += lipgloss.Height(part)
 	}
+	topPane := m.panes.bottom.top()
+	topAnchored := topPane != nil && topPane.PresentationMode() == paneBelowComposer && topPane.ID() != slashViewID && topPane.ID() != mentionViewID
 	addPart(m.layout.frame.header)
-	if vpHeight := m.viewport.Height(); vpHeight > 0 {
-		if top > 0 {
-			top++
+	if !topAnchored {
+		if vpHeight := m.viewport.Height(); vpHeight > 0 {
+			top += vpHeight
 		}
-		top += vpHeight
 	}
 	addPart(m.layout.frame.divider)
 	addPart(m.layout.frame.status)
-	if topPane := m.panes.bottom.top(); topPane == nil || topPane.PresentationMode() != paneBelowComposer {
+	addPart(m.layout.frame.tip)
+	addPart(m.layout.frame.queueBar)
+	if topPane == nil || topPane.PresentationMode() != paneBelowComposer {
 		addPart(m.layout.frame.top)
 	}
 	return top, top + composerHeight, true
@@ -294,6 +315,11 @@ func (m *bubbleModel) updateAnimationEvent(msg tea.Msg) (tea.Cmd, bool) {
 		m.spinnerActive = true
 		if m.historyState != nil {
 			m.historyState.UpdateActiveSpinner(m.spinnerIndicator())
+			if active := m.historyState.Active(); active != nil {
+				if _, isAssistant := active.(*tuihistory.AssistantCell); !isAssistant {
+					m.refreshViewport()
+				}
+			}
 		}
 		m.refreshStatusFrame()
 		return command, true
@@ -363,6 +389,21 @@ func (m *bubbleModel) updateRuntimeEvent(msg tea.Msg) (tea.Cmd, bool) {
 	switch message := msg.(type) {
 	case agentLifecycleMsg:
 		return m.updateAgentLifecycle(message), true
+	case agentMessageSentMsg:
+		if m.panes.bottom != nil {
+			if view, ok := m.panes.bottom.find(agentsViewID).(*agentsPaneView); ok {
+				if message.err != nil {
+					view.statusNote = "message failed: " + message.err.Error()
+				} else {
+					view.statusNote = "message sent to " + message.id
+				}
+			}
+		}
+		if message.err != nil {
+			m.appendError("send agent message: " + message.err.Error())
+		}
+		m.requestRelayout()
+		return nil, true
 	case memoryActivityMsg:
 		m.appendMemoryActivity(message.activity)
 		return m.nextMemoryActivity(), true

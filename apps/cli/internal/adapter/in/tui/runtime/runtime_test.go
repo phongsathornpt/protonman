@@ -937,12 +937,16 @@ func TestMouseWheelOnlyScrollsInsideTranscriptViewport(t *testing.T) {
 	m.viewport.GotoBottom()
 	m.conversationViewport.setFollowing(true)
 	bottom := m.viewport.YOffset()
-	updated, _ := m.Update(tea.MouseWheelMsg{X: 4, Y: m.viewport.Height() + 1, Button: tea.MouseWheelUp})
+	headerTop := 0
+	if m.layout.frame.header != "" {
+		headerTop = lipgloss.Height(m.layout.frame.header)
+	}
+	updated, _ := m.Update(tea.MouseWheelMsg{X: 4, Y: headerTop + m.viewport.Height() + 1, Button: tea.MouseWheelUp})
 	m = updated.(*bubbleModel)
 	if m.viewport.YOffset() != bottom || !m.conversationViewport.following() {
 		t.Fatalf("wheel over chrome changed viewport: offset=%d want=%d follow=%v", m.viewport.YOffset(), bottom, m.conversationViewport.following())
 	}
-	updated, _ = m.Update(tea.MouseWheelMsg{X: 4, Y: max(0, m.viewport.Height()-1), Button: tea.MouseWheelUp})
+	updated, _ = m.Update(tea.MouseWheelMsg{X: 4, Y: headerTop + max(0, m.viewport.Height()-1), Button: tea.MouseWheelUp})
 	m = updated.(*bubbleModel)
 	if m.viewport.YOffset() >= bottom || m.conversationViewport.following() {
 		t.Fatalf("wheel inside transcript did not scroll: offset=%d bottom=%d follow=%v", m.viewport.YOffset(), bottom, m.conversationViewport.following())

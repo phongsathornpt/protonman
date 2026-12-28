@@ -42,6 +42,8 @@ func (m *bubbleModel) handleInterruptKey() tea.Cmd {
 	if top := m.panes.bottom.top(); top != nil && top.ID() != permissionViewID && top.ID() != questionViewID && top.ID() != slashViewID {
 		if provider, ok := top.(*providerPaneView); ok {
 			provider.cancelFetch()
+		} else if setup, ok := top.(*modelSetupPaneView); ok {
+			setup.cancelFetch()
 		}
 		m.panes.bottom.remove(top.ID())
 		m.requestRelayout()
@@ -236,6 +238,7 @@ func (m *bubbleModel) handleTranscriptNavKey(message tea.KeyPressMsg) (bool, tea
 		return false, nil
 	}
 
+	m.focusedCellIndex = min(max(0, m.focusedCellIndex), len(collapsibles)-1)
 	keyStr := message.String()
 	switch {
 	case message.Code == tea.KeyEsc || keyStr == "i":
@@ -246,6 +249,7 @@ func (m *bubbleModel) handleTranscriptNavKey(message tea.KeyPressMsg) (bool, tea
 			m.focusedCellIndex++
 		}
 		m.ensureHistoryState().SetHighlightedCell(collapsibles[m.focusedCellIndex])
+		m.refreshViewport()
 		m.requestRelayout()
 		return true, nil
 	case keyStr == "k" || message.Code == tea.KeyUp:
@@ -253,12 +257,14 @@ func (m *bubbleModel) handleTranscriptNavKey(message tea.KeyPressMsg) (bool, tea
 			m.focusedCellIndex--
 		}
 		m.ensureHistoryState().SetHighlightedCell(collapsibles[m.focusedCellIndex])
+		m.refreshViewport()
 		m.requestRelayout()
 		return true, nil
 	case keyStr == " " || keyStr == "space" || message.Code == ' ' || message.Code == tea.KeySpace || message.Code == tea.KeyEnter:
 		if m.focusedCellIndex >= 0 && m.focusedCellIndex < len(collapsibles) {
 			collapsibles[m.focusedCellIndex].ToggleExpanded()
 			m.ensureHistoryState().InvalidateCache()
+			m.refreshViewport()
 			m.requestRelayout()
 		}
 		return true, nil
@@ -277,6 +283,7 @@ func (m *bubbleModel) enterTranscriptNavMode() {
 	if prompt := m.panes.bottom.prompt(); prompt != nil {
 		prompt.Blur()
 	}
+	m.refreshViewport()
 	m.requestRelayout()
 }
 
@@ -286,5 +293,6 @@ func (m *bubbleModel) exitTranscriptNavMode() {
 	if prompt := m.panes.bottom.prompt(); prompt != nil {
 		_ = prompt.Focus()
 	}
+	m.refreshViewport()
 	m.requestRelayout()
 }

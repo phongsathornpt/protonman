@@ -377,9 +377,8 @@ func (m *bubbleModel) updateTurnDone(message turnmsg.Done) tea.Cmd {
 	}
 	m.requestRelayout()
 	if message.Err != nil {
-		if m.panes.bottom != nil && m.panes.bottom.has(questionViewID) {
-			m.panes.bottom.remove(questionViewID)
-		}
+		m.cancelAllPermissions("turn ended")
+		m.cancelAllQuestions("turn ended")
 		m.clearQueuedInputs()
 		return nil
 	}

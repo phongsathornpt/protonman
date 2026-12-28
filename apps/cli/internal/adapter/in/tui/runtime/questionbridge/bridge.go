@@ -26,7 +26,10 @@ func (r *Request) Respond(res corequestion.Response, err ...error) {
 	if len(err) > 0 {
 		resErr = err[0]
 	}
-	r.Response <- Response{Response: res, Err: resErr}
+	select {
+	case r.Response <- Response{Response: res, Err: resErr}:
+	default:
+	}
 }
 
 // Response holds the resolution returned from the UI to the waiting tool runner.

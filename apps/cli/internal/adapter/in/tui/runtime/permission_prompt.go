@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -143,7 +144,7 @@ func (v *permissionPaneView) HandlePaneKey(ctx paneRenderContext, message tea.Ke
 	}
 }
 
-func (v *permissionPaneView) ensureInitialized(workDir string) {
+func (v *permissionPaneView) ensureInitialized(workDir string, resolver ReadResolver) {
 	if v.initialized {
 		return
 	}
@@ -183,7 +184,7 @@ func (v *permissionPaneView) ensureInitialized(workDir string) {
 		case "patch":
 			v.describePatchAction(editInput)
 		case "write":
-			v.describeWriteAction(editInput, targetPath, workDir)
+			v.describeWriteAction(editInput, targetPath, workDir, resolver)
 		case "restore":
 			v.detailExtras = append(v.detailExtras, "Action: restore checkpoint")
 		}
@@ -252,9 +253,9 @@ func (v *permissionPaneView) describePatchAction(editInput permissionEditInput) 
 // describeWriteAction builds the write detail line and diff preview. It may
 // read the workspace via readExistingFileForDiff, so it must only run from
 // ensureInitialized at open time — never from Render/card.
-func (v *permissionPaneView) describeWriteAction(editInput permissionEditInput, targetPath, workDir string) {
+func (v *permissionPaneView) describeWriteAction(editInput permissionEditInput, targetPath, workDir string, resolver ReadResolver) {
 	if editInput.Content != "" || targetPath != "" {
-		existingBytes, exists := readExistingFileForDiff(workDir, targetPath)
+		existingBytes, exists := readExistingFileForDiff(workDir, targetPath, resolver)
 		var diff string
 		if exists {
 			diff = diffutil.UnifiedDiff(string(existingBytes), editInput.Content, targetPath, 1)
@@ -432,19 +433,39 @@ func (m *bubbleModel) hasPermissionView() bool { return m.permissionView() != ni
 
 func (m *bubbleModel) openPermission(request permissionRequest) {
 	if m.panes.bottom == nil {
+		request.Respond(permission.Resolution{Action: permission.ActionDeny, Reason: "UI unavailable"}, context.Canceled)
+		return
+	}
+	if m.hasPermissionView() {
+		m.pendingPermissions = append(m.pendingPermissions, request)
 		return
 	}
 	view := &permissionPaneView{pending: request}
 	// Initialize at the Update boundary: derivation may read the workspace
 	// (write-action diff preview), which must never happen during Render.
-	view.ensureInitialized(m.workDir)
+	view.ensureInitialized(m.workDir, m.readResolver)
 	m.panes.bottom.push(view)
 	m.requestRelayout()
 	m.reconcileLayout()
-	if !runtimeui.IsWaitingForPermission(m.activity) {
+	if !runtimeui.IsWaitingForPermission(m.activity) && !runtimeui.IsWaitingForQuestion(m.activity) {
 		m.pendingActivity = m.activity
 	}
 	m.activity = runtimeui.ActivityWaitingForPermission
+}
+
+func (m *bubbleModel) cancelAllPermissions(reason string) {
+	if m == nil {
+		return
+	}
+	res := permission.Resolution{Action: permission.ActionDeny, Reason: reason}
+	if view := m.permissionView(); view != nil {
+		view.pending.Respond(res, context.Canceled)
+		m.panes.bottom.remove(permissionViewID)
+	}
+	for i := range m.pendingPermissions {
+		m.pendingPermissions[i].Respond(res, context.Canceled)
+	}
+	m.pendingPermissions = nil
 }
 
 func (m *bubbleModel) resolvePermission(option permissionOption) tea.Cmd {
@@ -456,36 +477,55 @@ func (m *bubbleModel) resolvePermission(option permissionOption) tea.Cmd {
 	resolution := decision.Resolution
 	var saveCmd tea.Cmd
 	request := view.pending.Request
+	active := m.busy
 
 	if decision.Persist != permissionpolicy.PersistNone {
 		if rule, ok := permission.RuleFromRequest(request); ok {
 			if ruleErr := m.service.AddRule(rule); ruleErr != nil {
-				// Report instead of dropping: the follow-on "saved" notice must
-				// not imply the live policy accepted a rule it rejected.
+				// Report instead of dropping: do not persist a rule the live
+				// policy rejected.
 				m.appendError(fmt.Sprintf("failed to apply permission rule: %v", ruleErr))
-			}
-			switch decision.Persist {
-			case permissionpolicy.PersistProject:
-				workDir := m.workDir
-				saveCmd = func() tea.Msg {
-					err := m.application.Projects.SavePermissionRule(workDir, rule)
-					return permissionRuleSavedMsg{scope: string(decision.Persist), rule: rule, err: err}
-				}
-			case permissionpolicy.PersistGlobal:
-				saveCmd = func() tea.Msg {
-					err := m.application.UserSettings.SavePermissionRule(rule)
-					return permissionRuleSavedMsg{scope: string(decision.Persist), rule: rule, err: err}
+			} else {
+				switch decision.Persist {
+				case permissionpolicy.PersistProject:
+					workDir := m.workDir
+					projectsSvc := m.application.Projects
+					saveCmd = func() tea.Msg {
+						err := projectsSvc.SavePermissionRule(workDir, rule)
+						return permissionRuleSavedMsg{scope: string(decision.Persist), rule: rule, err: err}
+					}
+				case permissionpolicy.PersistGlobal:
+					userSettingsSvc := m.application.UserSettings
+					saveCmd = func() tea.Msg {
+						err := userSettingsSvc.SavePermissionRule(rule)
+						return permissionRuleSavedMsg{scope: string(decision.Persist), rule: rule, err: err}
+					}
 				}
 			}
 		}
 	}
 	view.pending.Respond(resolution)
 	m.panes.bottom.remove(permissionViewID)
+	if len(m.pendingPermissions) > 0 {
+		next := m.pendingPermissions[0]
+		m.pendingPermissions = m.pendingPermissions[1:]
+		m.openPermission(next)
+		m.syncSlashView()
+		return saveCmd
+	}
 	m.requestRelayout()
 	m.reconcileLayout()
-	m.activity = m.pendingActivity
-	if m.activity == "" || runtimeui.IsWaitingForPermission(m.activity) {
-		m.activity = "running tool"
+	if m.questionView() != nil {
+		m.activity = runtimeui.ActivityWaitingForQuestion
+	} else {
+		m.activity = m.pendingActivity
+		if m.activity == "" || runtimeui.IsWaitingForPermission(m.activity) {
+			if active {
+				m.activity = "running tool"
+			} else {
+				m.activity = runtimeui.ActivityReady
+			}
+		}
 	}
 	m.syncSlashView()
 	return saveCmd
@@ -508,22 +548,55 @@ func extractPatchTargets(patch string) []string {
 	return targets
 }
 
-func readExistingFileForDiff(workDir, targetPath string) ([]byte, bool) {
-	if targetPath == "" {
+func readExistingFileForDiff(workDir, targetPath string, resolver ReadResolver) ([]byte, bool) {
+	if strings.TrimSpace(targetPath) == "" {
 		return nil, false
 	}
-	fullPath := targetPath
-	if workDir != "" && !filepath.IsAbs(fullPath) {
-		fullPath = filepath.Join(workDir, fullPath)
+	var resolvedPath string
+	if resolver != nil {
+		p, err := resolver(context.Background(), targetPath)
+		if err != nil || strings.TrimSpace(p) == "" {
+			return nil, false
+		}
+		resolvedPath = p
+	} else {
+		if strings.TrimSpace(workDir) == "" {
+			return nil, false
+		}
+		absWork, err := filepath.Abs(workDir)
+		if err != nil {
+			return nil, false
+		}
+		realWork, err := filepath.EvalSymlinks(absWork)
+		if err != nil {
+			return nil, false
+		}
+		candidate := targetPath
+		if !filepath.IsAbs(candidate) {
+			candidate = filepath.Join(absWork, candidate)
+		}
+		absTarget, err := filepath.Abs(candidate)
+		if err != nil {
+			return nil, false
+		}
+		realTarget, err := filepath.EvalSymlinks(absTarget)
+		if err != nil {
+			return nil, false
+		}
+		rel, err := filepath.Rel(realWork, realTarget)
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return nil, false
+		}
+		resolvedPath = realTarget
 	}
-	fi, err := os.Lstat(fullPath)
+	fi, err := os.Lstat(resolvedPath)
 	if err != nil || !fi.Mode().IsRegular() {
 		return nil, false
 	}
 	if fi.Size() > diffutil.MaxDiffInputBytes {
 		return nil, false
 	}
-	f, err := os.Open(fullPath)
+	f, err := os.Open(resolvedPath)
 	if err != nil {
 		return nil, false
 	}
@@ -533,4 +606,40 @@ func readExistingFileForDiff(workDir, targetPath string) ([]byte, bool) {
 		return nil, false
 	}
 	return data, true
+}
+
+func (m *bubbleModel) makePermissionRuleCallbacks(saveToProject bool) (addRule, deleteRule func(permission.Rule) error) {
+	addRule = func(rule permission.Rule) error {
+		if m.service != nil {
+			if err := m.service.AddRule(rule); err != nil {
+				return err
+			}
+		}
+		var err error
+		if saveToProject {
+			err = m.application.Projects.SavePermissionRule(m.workDir, rule)
+		} else {
+			err = m.application.UserSettings.SavePermissionRule(rule)
+		}
+		if err != nil && m.service != nil {
+			m.service.RemoveRule(rule)
+		}
+		return err
+	}
+	deleteRule = func(rule permission.Rule) error {
+		var err error
+		if saveToProject {
+			err = m.application.Projects.DeletePermissionRule(m.workDir, rule)
+		} else {
+			err = m.application.UserSettings.DeletePermissionRule(rule)
+		}
+		if err != nil {
+			return err
+		}
+		if m.service != nil {
+			m.service.RemoveRule(rule)
+		}
+		return nil
+	}
+	return addRule, deleteRule
 }
