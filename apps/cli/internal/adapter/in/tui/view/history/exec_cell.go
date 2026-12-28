@@ -177,13 +177,18 @@ func (c ExecCell) RenderWidth(width int) []string {
 				style = tuistyle.WarningStyle
 			}
 			clean := line
-			isFoldIndicator := strings.HasPrefix(clean, "… (")
-			if !isFoldIndicator {
-				clean = textview.TruncateEllipsis(clean, contentWidth)
+			plain := textview.Sanitize(clean)
+			isFoldIndicator := strings.HasPrefix(plain, "… ") || strings.HasPrefix(plain, "… (")
+			if isFoldIndicator {
+				for _, wrapped := range wrapStyledLines(clean, max(1, width-2)) {
+					out = append(out, "  "+wrapped)
+				}
+				continue
 			}
+			clean = textview.TruncateEllipsis(clean, contentWidth)
 			if isDiff {
 				if styled, isDiffLine := toolview.StyleDiffLine(clean); isDiffLine {
-					for _, wrapped := range safeWrappedLines(styled, max(1, width-2)) {
+					for _, wrapped := range wrapStyledLines(styled, max(1, width-2)) {
 						out = append(out, "  "+wrapped)
 					}
 					continue

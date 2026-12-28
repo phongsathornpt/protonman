@@ -12,6 +12,7 @@ import (
 	"runtime/debug"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/phongsathornpt/protonman/apps/cli/internal/adapter/in/acp"
 	"github.com/phongsathornpt/protonman/apps/cli/internal/adapter/in/tui"
@@ -211,8 +212,12 @@ func run(ctx context.Context, args []string) error {
 	}
 	saveCtx, cancelSave := contextutil.DetachedTimeout(ctx, runtimepolicy.SessionPersistenceTimeout)
 	defer cancelSave()
+	activeSessionID := runtimeState.sessionID
+	if id := strings.TrimSpace(bubbleUI.SessionID()); id != "" {
+		activeSessionID = id
+	}
 	nextState := session.State{
-		SessionID:          runtimeState.sessionID,
+		SessionID:          activeSessionID,
 		Revision:           runtimeState.state.Revision,
 		WorkspaceKey:       runtimeState.state.WorkspaceKey,
 		WorkspaceName:      runtimeState.state.WorkspaceName,
@@ -230,8 +235,16 @@ func run(ctx context.Context, args []string) error {
 		LowConcurrencyMode: bubbleUI.LowConcurrencyMode(),
 		Messages:           session.FromModelMessages(bubbleUI.SessionState()),
 	}
-	mergeExistingSessionMetadata(saveCtx, runtimeState.stateStore, runtimeState.sessionID, &nextState)
-	saveErr := runtimeState.stateStore.Save(saveCtx, runtimeState.sessionID, nextState)
+	if activeSessionID != runtimeState.sessionID {
+		nextState.Revision = 0
+		nextState.Title = ""
+		nextState.ClientSystemPrompt = ""
+		nextState.CreatedAt = time.Time{}
+		nextState.ModelProvider = ""
+		nextState.ModelID = ""
+	}
+	mergeExistingSessionMetadata(saveCtx, runtimeState.stateStore, activeSessionID, &nextState)
+	saveErr := runtimeState.stateStore.Save(saveCtx, activeSessionID, nextState)
 	if runErr != nil && saveErr != nil {
 		return fmt.Errorf("run terminal UI: %v; save session: %w", runErr, saveErr)
 	}

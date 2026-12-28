@@ -1040,6 +1040,9 @@ func (v *permissionRulesPaneView) HandlePaneKey(ctx paneRenderContext, message t
 			// Fail-safe edit: remove the old rule only after saving the replacement succeeds.
 			if prev != nil && *prev != rule && v.deleteRule != nil {
 				if err := v.deleteRule(*prev); err != nil {
+					if v.refresh != nil {
+						v.rules = v.refresh()
+					}
 					v.errorNote = err.Error()
 					return paneKeyResult{handled: true}
 				}
@@ -1120,35 +1123,10 @@ func (m *bubbleModel) openPermissionRulesPane() {
 		if saveToProject {
 			scope, detail = "project", "project config · trusted workspace"
 		}
+		addRule, deleteRule := m.makePermissionRuleCallbacks(saveToProject)
 		return &permissionRulesPaneView{
 			rules: m.currentPermissionRules(), scope: scope, scopeDetail: detail,
-			addRule: func(rule permission.Rule) error {
-				if saveToProject {
-					if err := m.application.Projects.SavePermissionRule(m.workDir, rule); err != nil {
-						return err
-					}
-				} else if err := m.application.UserSettings.SavePermissionRule(rule); err != nil {
-					return err
-				}
-				if m.service != nil {
-					return m.service.AddRule(rule)
-				}
-				return nil
-			},
-			deleteRule: func(rule permission.Rule) error {
-				if saveToProject {
-					if err := m.application.Projects.DeletePermissionRule(m.workDir, rule); err != nil {
-						return err
-					}
-				} else if err := m.application.UserSettings.DeletePermissionRule(rule); err != nil {
-					return err
-				}
-				if m.service != nil {
-					m.service.RemoveRule(rule)
-				}
-				return nil
-			},
-			refresh: m.currentPermissionRules,
+			addRule: addRule, deleteRule: deleteRule, refresh: m.currentPermissionRules,
 		}
 	})
 }

@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
@@ -635,6 +636,11 @@ func (m *bubbleModel) questionView() *questionPaneView {
 
 func (m *bubbleModel) openQuestion(request questionRequest) {
 	if m.panes.bottom == nil {
+		request.Respond(questiontool.Response{Status: questiontool.StatusDeclined, Answer: "UI unavailable"}, context.Canceled)
+		return
+	}
+	if m.questionView() != nil {
+		m.pendingQuestions = append(m.pendingQuestions, request)
 		return
 	}
 	items := request.Request.NormalizedItems()
@@ -650,10 +656,25 @@ func (m *bubbleModel) openQuestion(request questionRequest) {
 	m.panes.bottom.push(view)
 	m.requestRelayout()
 	m.reconcileLayout()
-	if !runtimeui.IsWaitingForQuestion(m.activity) {
+	if !runtimeui.IsWaitingForQuestion(m.activity) && !runtimeui.IsWaitingForPermission(m.activity) {
 		m.pendingActivity = m.activity
 	}
 	m.activity = runtimeui.ActivityWaitingForQuestion
+}
+
+func (m *bubbleModel) cancelAllQuestions(reason string) {
+	if m == nil {
+		return
+	}
+	res := questiontool.Response{Status: questiontool.StatusDeclined, Answer: reason}
+	if view := m.questionView(); view != nil {
+		view.pending.Respond(res, context.Canceled)
+		m.panes.bottom.remove(questionViewID)
+	}
+	for i := range m.pendingQuestions {
+		m.pendingQuestions[i].Respond(res, context.Canceled)
+	}
+	m.pendingQuestions = nil
 }
 
 func (m *bubbleModel) resolveQuestion(response questiontool.Response) tea.Cmd {
@@ -663,14 +684,25 @@ func (m *bubbleModel) resolveQuestion(response questiontool.Response) tea.Cmd {
 	}
 	view.pending.Respond(response)
 	m.panes.bottom.remove(questionViewID)
+	if len(m.pendingQuestions) > 0 && m.busy {
+		next := m.pendingQuestions[0]
+		m.pendingQuestions = m.pendingQuestions[1:]
+		m.openQuestion(next)
+		return nil
+	}
+	m.cancelAllQuestions("turn is no longer active")
 	m.requestRelayout()
 	m.reconcileLayout()
-	m.activity = m.pendingActivity
-	if m.activity == "" || runtimeui.IsWaitingForQuestion(m.activity) {
-		if m.busy {
-			m.activity = "running tool"
-		} else {
-			m.activity = runtimeui.ActivityReady
+	if m.hasPermissionView() {
+		m.activity = runtimeui.ActivityWaitingForPermission
+	} else {
+		m.activity = m.pendingActivity
+		if m.activity == "" || runtimeui.IsWaitingForQuestion(m.activity) {
+			if m.busy {
+				m.activity = "running tool"
+			} else {
+				m.activity = runtimeui.ActivityReady
+			}
 		}
 	}
 	return nil

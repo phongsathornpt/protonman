@@ -237,7 +237,7 @@ func (c PatchCell) RenderWidth(width int) []string {
 					if !isDiff {
 						styled = tuistyle.MutedStyle.Render(line)
 					}
-					for _, wrapped := range safeWrappedLines(styled, max(1, width-2)) {
+					for _, wrapped := range wrapStyledLines(styled, max(1, width-2)) {
 						out = append(out, "  "+wrapped)
 					}
 				}
@@ -255,8 +255,15 @@ func (c PatchCell) RenderWidth(width int) []string {
 		if len(bodyLines) > 0 {
 			folded := toolview.FormatOutputFold(bodyLines, 3)
 			for _, line := range folded {
+				plain := textview.Sanitize(line)
+				if strings.HasPrefix(plain, "… ") {
+					for _, wrapped := range wrapStyledLines(line, max(1, width-2)) {
+						out = append(out, "  "+wrapped)
+					}
+					continue
+				}
 				if styled, isDiff := toolview.StyleDiffLine(line); isDiff {
-					for _, wrapped := range safeWrappedLines(styled, max(1, width-2)) {
+					for _, wrapped := range wrapStyledLines(styled, max(1, width-2)) {
 						out = append(out, "  "+wrapped)
 					}
 					continue

@@ -219,6 +219,9 @@ func (m *bubbleModel) setActiveGoal(goal string) error {
 }
 
 func (m *bubbleModel) clearConversation() {
+	m.clearQueuedInputs()
+	m.navMode = false
+	m.focusedCellIndex = 0
 	if m.conversation != nil {
 		m.conversation.Reset()
 	}
@@ -377,32 +380,50 @@ func (m *bubbleModel) restoreSessionControls(detail *app.SessionDetail) {
 	m.activeGoal = detail.ActiveGoal
 	if detail.AgentProfile != "" {
 		m.agentProfile = detail.AgentProfile
+	} else {
+		m.agentProfile = "universal"
 	}
 	if detail.ReasoningEffort != "" {
 		if effort, parseErr := domain.ParseReasoningEffort(detail.ReasoningEffort); parseErr == nil {
-			m.reasoningEffort = effort
+			m.applyReasoningPreference(effort, reasoningPreferenceSession)
+		} else {
+			m.applyReasoningPreference(domain.ReasoningDefault, reasoningPreferenceConfig)
+			m.appendError(fmt.Sprintf("failed to restore reasoning effort %q: %v", detail.ReasoningEffort, parseErr))
 		}
+	} else {
+		m.applyReasoningPreference(domain.ReasoningDefault, reasoningPreferenceConfig)
 	}
 	if detail.LowConcurrencyMode != "" {
 		if setting, parseErr := modelconfig.ParseLowConcurrencySetting(detail.LowConcurrencyMode); parseErr == nil {
 			m.lowConcurrencyMode = setting
+		} else {
+			m.lowConcurrencyMode = modelconfig.LowConcurrencyAuto
+			m.appendError(fmt.Sprintf("failed to restore low-concurrency mode %q: %v", detail.LowConcurrencyMode, parseErr))
 		}
+	} else {
+		m.lowConcurrencyMode = modelconfig.LowConcurrencyAuto
 	}
+	m.setPlanEnabled(false)
 	if detail.PermissionMode != "" {
 		if mode, parseErr := permission.ParseMode(detail.PermissionMode); parseErr == nil {
 			if modeErr := m.setPermissionMode(mode); modeErr != nil {
 				m.appendError(fmt.Sprintf("failed to restore permission mode: %v", modeErr))
 			}
+		} else {
+			m.appendError(fmt.Sprintf("failed to restore permission mode %q: %v", detail.PermissionMode, parseErr))
 		}
+	} else if modeErr := m.setPermissionMode(permission.ModeAsk); modeErr != nil {
+		m.appendError(fmt.Sprintf("failed to reset permission mode: %v", modeErr))
 	}
 }
 
-// restoreSessionSkills activates the incoming session's saved skills, reporting
-// per-skill failures without aborting the switch.
+// restoreSessionSkills resets outgoing session skills and activates the incoming
+// session's saved skills, reporting per-skill failures without aborting the switch.
 func (m *bubbleModel) restoreSessionSkills(detail *app.SessionDetail) {
-	if m.skills == nil || len(detail.ActiveSkills) == 0 {
+	if m.skills == nil {
 		return
 	}
+	m.skills.ResetActivated()
 	for _, name := range detail.ActiveSkills {
 		if err := m.skills.Activate(name); err != nil {
 			m.appendError(fmt.Sprintf("failed to activate skill %q: %v", name, err))
@@ -411,10 +432,15 @@ func (m *bubbleModel) restoreSessionSkills(detail *app.SessionDetail) {
 }
 
 // rebindSessionTodo swaps in the target session's TODO store and re-registers
-// its handler; a failed open keeps the previous store.
+// its handler; a failed open reports an error and leaves the previous store untouched.
 func (m *bubbleModel) rebindSessionTodo(detail *app.SessionDetail) {
+	m.todoLifecycle = todoLifecycleState{}
 	todoStore, todoErr := m.sessions.OpenTodoStore(m.ctx, detail.ID, detail.ActiveGoal)
-	if todoErr != nil || todoStore == nil {
+	if todoErr != nil {
+		m.appendError(fmt.Sprintf("failed to open session TODO store: %v", todoErr))
+		return
+	}
+	if todoStore == nil {
 		return
 	}
 	m.todoStore = todoStore
@@ -451,6 +477,9 @@ func (m *bubbleModel) rebindSessionAgents(sessionID string) {
 // reloadSessionConversation replaces retained history and messages with the
 // target session's conversation and returns the viewport to the live tail.
 func (m *bubbleModel) reloadSessionConversation(detail *app.SessionDetail) {
+	m.clearQueuedInputs()
+	m.navMode = false
+	m.focusedCellIndex = 0
 	if m.conversation != nil {
 		m.conversation.Reset()
 		if len(detail.Messages) > 0 {

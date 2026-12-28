@@ -2,6 +2,7 @@ package runtime
 
 import (
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -1013,14 +1014,18 @@ func TestTranscriptMouseClickTogglesCollapsible(t *testing.T) {
 		t.Fatal("expected reasoning to be collapsed initially")
 	}
 
-	// Click on line 0 in the viewport
-	m.Update(tea.MouseClickMsg{X: 5, Y: 0, Button: tea.MouseLeft})
+	// Click on line 0 in the viewport (offset by rendered header height)
+	headerTop := 0
+	if m.layout.frame.header != "" {
+		headerTop = lipgloss.Height(m.layout.frame.header)
+	}
+	m.Update(tea.MouseClickMsg{X: 5, Y: headerTop, Button: tea.MouseLeft})
 	if !reasoning.IsExpanded() {
 		t.Fatal("expected mouse click to toggle reasoning expanded")
 	}
 
 	// Click again to collapse
-	m.Update(tea.MouseClickMsg{X: 5, Y: 0, Button: tea.MouseLeft})
+	m.Update(tea.MouseClickMsg{X: 5, Y: headerTop, Button: tea.MouseLeft})
 	if reasoning.IsExpanded() {
 		t.Fatal("expected mouse click to toggle reasoning collapsed")
 	}

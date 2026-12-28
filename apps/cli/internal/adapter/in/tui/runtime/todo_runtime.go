@@ -23,8 +23,10 @@ type todoLifecycleState struct {
 }
 
 type todoReloadedMsg struct {
-	snapshot tododomain.Snapshot
-	err      error
+	sessionID string
+	store     tododomain.Repository
+	snapshot  tododomain.Snapshot
+	err       error
 }
 
 func (m *bubbleModel) applyTodoSnapshot(snapshot tododomain.Snapshot) bool {
@@ -66,13 +68,18 @@ func (m *bubbleModel) reloadTodoSnapshotCmd() tea.Cmd {
 		return nil
 	}
 	ctx := m.ctx
+	sessionID := m.sessionID
+	store := m.todoStore
 	return func() tea.Msg {
 		snapshot, err := reloader.Reload(ctx)
-		return todoReloadedMsg{snapshot: snapshot, err: err}
+		return todoReloadedMsg{sessionID: sessionID, store: store, snapshot: snapshot, err: err}
 	}
 }
 
 func (m *bubbleModel) updateTodoReloaded(message todoReloadedMsg) tea.Cmd {
+	if message.sessionID != m.sessionID || message.store != m.todoStore {
+		return nil
+	}
 	if message.err != nil {
 		m.appendError("refresh tasks: " + message.err.Error())
 		m.refreshViewport()

@@ -194,6 +194,11 @@ func orderedAgentsList(snapshot []agent.AgentStatus) []agent.AgentStatus {
 	return all
 }
 
+type agentMessageSentMsg struct {
+	id  string
+	err error
+}
+
 func (v *agentsPaneView) HandlePaneKey(ctx paneRenderContext, message tea.KeyPressMsg) paneKeyResult {
 	all := orderedAgentsList(ctx.agentSnapshot)
 	if v.messaging {
@@ -207,7 +212,7 @@ func (v *agentsPaneView) HandlePaneKey(ctx paneRenderContext, message tea.KeyPre
 			if text != "" && len(all) > 0 && v.sendMessage != nil {
 				sel := min(max(0, v.selected), len(all)-1)
 				cmd = v.sendMessage(all[sel].ID, text)
-				v.statusNote = "message sent to " + all[sel].ID
+				v.statusNote = "sending message to " + all[sel].ID
 			}
 			v.messaging, v.messageDraft = false, ""
 			return paneKeyResult{handled: true, cmd: cmd}
@@ -335,9 +340,14 @@ func (m *bubbleModel) openAgentsPane() tea.Cmd {
 				return m.agents.CancelAgent(id)
 			},
 			sendMessage: func(id, text string) tea.Cmd {
+				agents := m.agents
+				sendCtx := m.ctx
+				if sendCtx == nil {
+					sendCtx = context.Background()
+				}
 				return func() tea.Msg {
-					_, _ = m.agents.SendMessage(context.Background(), id, text)
-					return nil
+					_, err := agents.SendMessage(sendCtx, id, text)
+					return agentMessageSentMsg{id: id, err: err}
 				}
 			},
 			refresh: func() {

@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"charm.land/bubbles/v2/help"
@@ -99,6 +100,8 @@ type turnModelState struct {
 	pendingImageInput  *convstate.QueuedInput
 	activity           string
 	pendingActivity    string
+	pendingPermissions []permissionRequest
+	pendingQuestions   []questionRequest
 	busyStarted        time.Time
 	lastStreamRefresh  time.Time
 	spinnerActive      bool
@@ -159,6 +162,7 @@ type presentationModelState struct {
 	help                help.Model
 	keys                bubbleKeyMap
 	planMode            bool
+	planModeFlag        atomic.Bool
 	reducedMotion       bool
 	icons               tuistyle.IconSet
 	widthMode           textview.WidthMode

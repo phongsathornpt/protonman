@@ -92,12 +92,15 @@ func UpsertServer(ctx context.Context, port userstores.MCPIntegrations, name, co
 		return err
 	}
 	next := make([]userstores.MCPIntegration, 0, len(existing)+1)
+	var preservedEnv []string
 	for _, item := range existing {
 		if item.Name != name {
 			next = append(next, item)
+			continue
 		}
+		preservedEnv = append([]string(nil), item.Env...)
 	}
-	next = append(next, userstores.MCPIntegration{Name: name, Command: command, Args: args})
+	next = append(next, userstores.MCPIntegration{Name: name, Command: command, Args: args, Env: preservedEnv})
 	return port.Save(ctx, next)
 }
 

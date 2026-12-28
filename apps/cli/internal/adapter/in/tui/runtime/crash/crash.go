@@ -18,6 +18,7 @@ import (
 	tuistyle "github.com/phongsathornpt/protonman/apps/cli/internal/adapter/in/tui/view/style"
 	"github.com/phongsathornpt/protonman/apps/cli/internal/adapter/in/tui/view/textview"
 	"github.com/phongsathornpt/protonman/packages/shared/buildinfo"
+	"github.com/phongsathornpt/protonman/packages/shared/secretredact"
 )
 
 const (
@@ -41,6 +42,8 @@ const (
 	CopyStateFailed
 )
 
+// CrashModel is a fullscreen terminal view shown when Protonman encounters a fatal panic or crash.
+// Inspired by OpenCode's error-component.tsx.
 type CrashModel struct {
 	errMessage   string
 	stackTrace   string
@@ -50,25 +53,26 @@ type CrashModel struct {
 	height       int
 	scrollOffset int
 	restart      bool
-	quitting     bool
-} // CrashModel is a fullscreen terminal view shown when Protonman encounters a fatal panic or crash.
-// Inspired by OpenCode's error-component.tsx.
+}
 
-func NewCrashModel(panicVal any, stack []byte) * // NewCrashModel creates a crash presentation model.
-CrashModel {
-	msg := fmt.Sprintf("%v", panicVal)
+// NewCrashModel creates a crash presentation model with secrets redacted.
+func NewCrashModel(panicVal any, stack []byte) *CrashModel {
+	msg := secretredact.Redact(fmt.Sprintf("%v", panicVal))
 	if msg == "" {
 		msg = "Unexpected runtime panic"
 	}
-	stackStr := strings.TrimSpace(string(stack))
+	stackStr := secretredact.Redact(strings.TrimSpace(string(stack)))
 	if stackStr == "" {
-		stackStr = strings.TrimSpace(string(debug.Stack()))
+		stackStr = secretredact.Redact(strings.TrimSpace(string(debug.Stack())))
 	}
 	report := BuildCrashReport(msg, stackStr)
 	return &CrashModel{errMessage: msg, stackTrace: stackStr, report: report, width: 80, height: 24}
 }
 
+// BuildCrashReport formats a GitHub issue bug report with redacted environment context.
 func BuildCrashReport(message string, stack string) string {
+	message = secretredact.Redact(message)
+	stack = secretredact.Redact(stack)
 	var sb strings.Builder
 	sb.WriteString("### Protonman Crash Report\n\n")
 	sb.WriteString("The Protonman TUI encountered an unexpected error.\n\n")
@@ -80,7 +84,7 @@ func BuildCrashReport(message string, stack string) string {
 	sb.WriteString(stack)
 	sb.WriteString("\n```\n")
 	return sb.String()
-} // BuildCrashReport formats a GitHub issue bug report with environment context.
+}
 
 func (m *CrashModel) Init() tea.Cmd {
 	return nil
@@ -95,11 +99,9 @@ func (m *CrashModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyPressMsg:
 		switch msg.String() {
 		case "ctrl+c", "q", "esc":
-			m.quitting = true
 			return m, tea.Quit
 		case "r":
 			m.restart = true
-			m.quitting = true
 			return m, tea.Quit
 		case "c":
 			m.copyState = copyToClipboard(m.report)
@@ -270,11 +272,10 @@ func placeCentered(content string, width, height int) string {
 // result is: a local clipboard tool confirmed success, only a terminal escape
 // sequence was written, or nothing could be delivered.
 func copyToClipboard(text string) CopyState {
-	oscErr := writeOSC52Clipboard(text)
 	if runLocalClipboardTool(text) {
 		return CopyStateConfirmed
 	}
-	if oscErr == nil {
+	if writeOSC52Clipboard(text) == nil {
 		return CopyStateTerminal
 	}
 	return CopyStateFailed

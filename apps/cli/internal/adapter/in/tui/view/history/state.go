@@ -202,6 +202,7 @@ func (s *HistoryState) markCacheDirtyFrom(idx int) {
 		s.cacheDirtyFrom = idx
 	}
 	s.cacheValid = false
+	s.committedLinesValid = false
 	s.renderTextValid = false
 	s.rawTextValid = false
 	s.committedRenderRevision++
@@ -405,6 +406,7 @@ func (s *HistoryState) Reset() {
 func (s *HistoryState) InvalidateCache() {
 	s.touchCommitted()
 	s.invalidateCounts()
+	s.committedLinesValid = false
 	s.markCacheDirtyFrom(0)
 }
 
@@ -422,6 +424,7 @@ func (s *HistoryState) InvalidateTextMetrics() {
 	s.touchCommitted()
 	s.touchActive()
 	s.invalidateCounts()
+	s.committedLinesValid = false
 	s.activeCountValid = false
 	s.markCacheDirtyFrom(0)
 }
