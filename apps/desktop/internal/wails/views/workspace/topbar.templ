@@ -192,3 +192,30 @@ templ GoalStrip(vm model.ViewModel) {
 		<div id="goal-strip" hidden></div>
 	}
 }
+
+templ UpdateBanner(vm model.ViewModel) {
+	if vm.Updates.State == "ready" && vm.Updates.HasAvailable {
+		<div class="update-banner-strip" role="status">
+			<span class="update-banner-copy">
+				@shared.Icon("i-download", "ic ic-xs")
+				<span>{ "Protonman Desktop " + vm.Updates.AvailableVersion + " is ready to install." }</span>
+			</span>
+			<div class="update-banner-actions">
+				<button class="btn-ref sm" type="button" hx-get="/modals/settings/about" hx-swap="none">Details</button>
+				<button class="btn-ref sm primary" type="button" hx-post="/actions/updates/apply" hx-swap="none">Restart &amp; apply</button>
+			</div>
+		</div>
+	} else if vm.Updates.NoticeKind != "" && vm.Updates.NoticeMessage != "" {
+		<div class={ "update-banner-strip", templ.KV("is-warn", vm.Updates.NoticeKind == "rolled_back" || vm.Updates.NoticeKind == "failed") } role="status">
+			<span class="update-banner-copy">
+				if vm.Updates.NoticeKind == "updated" {
+					@shared.Icon("i-check-circle", "ic ic-xs")
+				} else {
+					@shared.Icon("i-warn", "ic ic-xs")
+				}
+				<span>{ vm.Updates.NoticeMessage }</span>
+			</span>
+			<button class="btn-ref sm" type="button" hx-post="/actions/updates/dismiss" hx-swap="none">Dismiss</button>
+		</div>
+	}
+}

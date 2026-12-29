@@ -5,8 +5,6 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"io"
 	"net/http"
@@ -18,6 +16,7 @@ import (
 
 	"github.com/phongsathornpt/protonman/apps/cli/internal/base/runtimepolicy"
 	"github.com/phongsathornpt/protonman/packages/shared/buildinfo"
+	"github.com/phongsathornpt/protonman/packages/shared/releasecheck"
 )
 
 const BinaryName = "protonman"
@@ -96,24 +95,7 @@ func downloadAsset(ctx context.Context, client *http.Client, url, dest string, m
 }
 
 func parseChecksums(data []byte) (map[string]string, error) {
-	entries := make(map[string]string)
-	for _, line := range strings.Split(string(data), "\n") {
-		fields := strings.Fields(strings.TrimSpace(line))
-		if len(fields) < 2 {
-			continue
-		}
-		if len(fields[0]) != 64 {
-			continue
-		}
-		if _, err := hex.DecodeString(fields[0]); err != nil {
-			continue
-		}
-		entries[fields[1]] = strings.ToLower(fields[0])
-	}
-	if len(entries) == 0 {
-		return nil, fmt.Errorf("checksums file contains no entries")
-	}
-	return entries, nil
+	return releasecheck.ParseChecksums(data)
 }
 
 func VerifyChecksum(archivePath, checksumsPath, archiveName string) error {
@@ -129,16 +111,7 @@ func VerifyChecksum(archivePath, checksumsPath, archiveName string) error {
 	if !ok {
 		return fmt.Errorf("checksum entry not found for %s", archiveName)
 	}
-	handle, err := os.Open(archivePath)
-	if err != nil {
-		return fmt.Errorf("open archive: %w", err)
-	}
-	defer handle.Close()
-	sum := sha256.New()
-	if _, err := io.Copy(sum, io.LimitReader(handle, runtimepolicy.UpdateMaxDownloadBytes+1)); err != nil {
-		return fmt.Errorf("hash archive: %w", err)
-	}
-	if actual := hex.EncodeToString(sum.Sum(nil)); actual != expected {
+	if err := releasecheck.VerifyFileSHA256(archivePath, expected, runtimepolicy.UpdateMaxDownloadBytes); err != nil {
 		return fmt.Errorf("checksum mismatch for %s", archiveName)
 	}
 	return nil

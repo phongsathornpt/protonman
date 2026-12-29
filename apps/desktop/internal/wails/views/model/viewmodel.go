@@ -618,6 +618,43 @@ type AgentView struct {
 	Capabilities        AgentCapabilitiesView
 }
 
+type UpdatesView struct {
+	State                  string
+	CurrentVersion         string
+	InstallKind            string
+	InstallLabel           string
+	CanCheck               bool
+	CanUpdate              bool
+	SigningConfigured      bool
+	ExternalBinaryOverride bool
+	UnsupportedReason      string
+	InstallHint            string
+	HasAvailable           bool
+	AvailableTag           string
+	AvailableVersion       string
+	AvailableNotes         string
+	AvailableHTMLURL       string
+	AvailableSize          string
+	BytesWritten           int64
+	BytesTotal             int64
+	ProgressPercent        int
+	ProgressText           string
+	Error                  string
+	LastCheckedText        string
+	AutoCheck              bool
+	AutoDownload           bool
+	Channel                string
+	SkippedVersion         string
+	DisabledByEnv          bool
+	HasBadge               bool
+	NoticeKind             string
+	NoticeVersion          string
+	NoticeMessage          string
+	ConfirmStopBusy        bool
+	BusySessions           int
+	BusyTerminals          int
+}
+
 type ViewModel struct {
 	Theme                   string
 	View                    string // "home" | "session"
@@ -711,4 +748,5 @@ type ViewModel struct {
 	IntegrationCount        int
 	ProviderCount           int
 	SSHCount                int
+	Updates                 UpdatesView
 }

@@ -5235,3 +5235,79 @@ details[open] > .activity-head .ag-toggle-all { display: inline-flex; }
     box-shadow: var(--shadow-popover);
   }
 }
+
+.foot-icon-btn { position: relative; }
+.foot-update-dot {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--primary);
+  box-shadow: 0 0 0 1.5px var(--surface-dim, var(--sidebar-bg, var(--surface)));
+}
+.update-banner-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 14px;
+  font-size: 12px;
+  background: color-mix(in srgb, var(--primary) 12%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--primary) 26%, transparent);
+}
+.update-banner-strip.is-warn {
+  background: color-mix(in srgb, var(--warning, #f9e2af) 14%, transparent);
+  border-bottom-color: color-mix(in srgb, var(--warning, #f9e2af) 32%, transparent);
+}
+.update-banner-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.update-banner-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.update-status-head { min-width: 0; }
+.update-progress-track {
+  margin-top: 10px;
+  height: 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--outline-var) 70%, transparent);
+  overflow: hidden;
+}
+.update-progress-fill {
+  height: 100%;
+  background: var(--primary);
+  transition: width 160ms ease;
+}
+.update-inline-note { margin-top: 10px; }
+.update-notes-disclosure {
+  margin-top: 10px;
+  border: 1px solid var(--outline-var);
+  border-radius: 8px;
+  padding: 6px 10px;
+}
+.update-notes-disclosure summary {
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--text-sub, inherit);
+}
+.update-notes-body {
+  margin: 8px 0 2px;
+  max-height: 180px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.update-card-actions { justify-content: flex-end; }
+.update-prefs-form {
+  border-top: 1px solid var(--outline-var);
+}

@@ -385,6 +385,9 @@ templ Sidebar(vm model.ViewModel) {
 				hx-swap="none"
 			>
 				@shared.Icon("i-settings", "ic ic-sm")
+				if vm.Updates.HasBadge {
+					<span class="foot-update-dot" aria-label="Update available"></span>
+				}
 			</button>
 		</div>
 	</div>

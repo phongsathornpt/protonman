@@ -3,12 +3,15 @@ set -eu
 
 usage() {
 	cat <<'USAGE'
-Usage: scripts/package_macos_dmg.sh <version> <desktop-binary> <cli-runtime> <output-dmg>
+Usage: scripts/package_macos_dmg.sh <version> <desktop-binary> <cli-runtime> <output-dmg> [output-app-tarball]
 
 Builds Protonman.app with the bundled CLI/ACP runtime, applies an ad-hoc code
 signature to the nested binaries and app bundle, and wraps it in a compressed,
-verified macOS disk image (UDZO) containing an Applications link. Ad-hoc signing
-does not notarize the app; Gatekeeper may still require first-launch approval.
+verified macOS disk image (UDZO) containing an Applications link. When the
+optional fifth argument is given, also writes a COPYFILE_DISABLE=1 tar.gz
+containing the single signed Protonman.app bundle for in-app OTA updates.
+Ad-hoc signing does not notarize the app; Gatekeeper may still require
+first-launch approval.
 USAGE
 }
 
@@ -17,7 +20,7 @@ die() {
 	exit 1
 }
 
-[ "$#" -eq 4 ] || {
+[ "$#" -eq 4 ] || [ "$#" -eq 5 ] || {
 	usage >&2
 	exit 2
 }
@@ -26,6 +29,7 @@ version=${1#v}
 desktop_binary=$2
 cli_runtime=$3
 output_dmg=$4
+output_app_tarball=${5:-}
 
 script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 icon_path=${PROTONMAN_APP_ICON:-"$script_dir/../apps/desktop/packaging/macos/AppIcon.icns"}
@@ -159,3 +163,15 @@ mounted=""
 mkdir -p "$(dirname -- "$output_dmg")"
 mv -f "$tmp_dmg" "$output_dmg"
 printf 'Created %s\n' "$output_dmg"
+
+if [ -n "$output_app_tarball" ]; then
+	tmp_tar="$work/output.app.tar.gz"
+	COPYFILE_DISABLE=1 tar -C "$work" -czf "$tmp_tar" "Protonman.app"
+	# Fail if any AppleDouble metadata file leaked into the archive.
+	if tar -tzf "$tmp_tar" | grep -qE '(^|/)\._'; then
+		die "app tarball contains AppleDouble metadata files"
+	fi
+	mkdir -p "$(dirname -- "$output_app_tarball")"
+	mv -f "$tmp_tar" "$output_app_tarball"
+	printf 'Created %s\n' "$output_app_tarball"
+fi

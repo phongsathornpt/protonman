@@ -17,6 +17,7 @@ import (
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/preferences"
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/sshservice"
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/terminalservice"
+	"github.com/phongsathornpt/protonman/apps/desktop/internal/updateservice"
 	"github.com/phongsathornpt/protonman/packages/shared/pathutil"
 	"github.com/phongsathornpt/protonman/packages/shared/userstores"
 )
@@ -114,7 +115,7 @@ func (a *nativeTermAttachment) shutdown(ui *uiState, termSvc *terminalservice.Te
 	}
 }
 
-func Run(ctx context.Context, mcpIntegrations userstores.MCPIntegrations, preferences *preferences.DesktopPreferences, projectSettings userstores.ProjectSettings, sshConnections *sshservice.SSHConnections, terminalServices ...*terminalservice.Terminals) error {
+func Run(ctx context.Context, mcpIntegrations userstores.MCPIntegrations, preferences *preferences.DesktopPreferences, projectSettings userstores.ProjectSettings, sshConnections *sshservice.SSHConnections, updates *updateservice.Service, terminalServices ...*terminalservice.Terminals) error {
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
@@ -134,6 +135,9 @@ func Run(ctx context.Context, mcpIntegrations userstores.MCPIntegrations, prefer
 	ctrl := controller.New(runCtx, coalescer.Notify, mcpIntegrations, preferences, terminalServices...)
 	ctrl.SetProjectSettings(projectSettings)
 	ctrl.SetSSHConnections(sshConnections)
+	if updates != nil {
+		ctrl.SetUpdateService(updates)
+	}
 	defer ctrl.Close()
 
 	initialTheme := "mocha"
@@ -253,6 +257,13 @@ func Run(ctx context.Context, mcpIntegrations userstores.MCPIntegrations, prefer
 	window.OnWindowEvent(events.Common.WindowFocus, func(_ *application.WindowEvent) {
 		attachNativeTerm()
 	})
+
+	if updates != nil {
+		updates.SetCallbacks(ctrl.BumpUpdateRevision, func() {
+			wailsApp.Quit()
+		})
+		updates.Start(runCtx)
+	}
 
 	window.Show()
 	attachNativeTerm()

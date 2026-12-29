@@ -50,6 +50,9 @@ templ Page(vm model.ViewModel) {
 					<header class="topbar" id="topbar">
 						@workspace.Topbar(vm)
 					</header>
+					<div id="update-banner">
+						@workspace.UpdateBanner(vm)
+					</div>
 					<div class="workspace" id="workspace">
 						@workspace.Workspace(vm)
 					</div>
@@ -78,6 +81,9 @@ templ PartialResponse(vm model.ViewModel, includeWorkspace bool) {
 	</hx-partial>
 	<hx-partial hx-target="#topbar" hx-swap="innerMorph">
 		@workspace.Topbar(vm)
+	</hx-partial>
+	<hx-partial hx-target="#update-banner" hx-swap="innerMorph">
+		@workspace.UpdateBanner(vm)
 	</hx-partial>
 	if includeWorkspace {
 		<hx-partial hx-target="#workspace" hx-swap="innerMorph">
@@ -110,6 +116,9 @@ templ SyncResponse(vm model.ViewModel) {
 	</hx-partial>
 	<hx-partial hx-target="#topbar" hx-swap="innerMorph">
 		@workspace.Topbar(vm)
+	</hx-partial>
+	<hx-partial hx-target="#update-banner" hx-swap="innerMorph">
+		@workspace.UpdateBanner(vm)
 	</hx-partial>
 	if vm.View == "session" {
 		<hx-partial hx-target="#goal-strip" hx-swap="outerMorph">

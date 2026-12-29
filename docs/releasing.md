@@ -64,8 +64,10 @@ protonman_1.2.3_linux_amd64.tar.gz
 protonman_1.2.3_darwin_arm64.tar.gz
 protonman-desktop_1.2.3_linux_amd64.tar.gz
 protonman-desktop_1.2.3_darwin_arm64.tar.gz
+protonman-desktop_1.2.3_darwin_arm64.app.tar.gz
 protonman-desktop_1.2.3_darwin_arm64.dmg
 checksums.txt
+checksums.txt.sig
 install.sh
 ```
 
@@ -73,6 +75,38 @@ The CLI/TUI archive contains `protonman`. The desktop tar archive contains
 `protonman-desktop` and the bundled `libexec/protonman` runtime;
 Linux archives also contain `dev.protonman.desktop` and
 `dev.protonman.desktop.svg` for GNOME/XDG integration.
+macOS also publishes `protonman-desktop_<version>_darwin_arm64.app.tar.gz`
+containing the single signed `Protonman.app` bundle (built with
+`COPYFILE_DISABLE=1` so no AppleDouble `._*` files leak in) for in-app OTA
+updates without mounting a DMG.
+
+## Desktop OTA Update Signing (Ed25519)
+
+Protonman Desktop verifies in-app updates fail-closed against a pinned Ed25519
+keyring and detached `checksums.txt.sig`. When no public key is embedded,
+in-app update installation stays disabled rather than falling back to unsigned
+digests.
+
+1. Generate an offline keypair:
+
+   ```sh
+   go run scripts/release-sign/main.go keygen --key-id 2026-main
+   ```
+
+2. Store `PROTONMAN_UPDATE_SIGNING_KEY` as a GitHub Actions **secret**.
+3. Store `PROTONMAN_UPDATE_PUBLIC_KEYS` (and optionally `PROTONMAN_UPDATE_KEY_ID`)
+   as GitHub Actions repository **variables** so `build-desktop` embeds the
+   public keyring via `-ldflags -X` and `release` / `install-smoke-desktop`
+   verify `checksums.txt.sig` fail-closed (missing secret or variable fails the
+   release workflow).
+
+To rotate keys, append the new public key to `PROTONMAN_UPDATE_PUBLIC_KEYS`
+(keeping the old key during the transition release), update
+`PROTONMAN_UPDATE_KEY_ID` and `PROTONMAN_UPDATE_SIGNING_KEY`, and remove the
+retired public key in a later release.
+
+Ed25519 OTA signing is independent from Apple Developer ID signing and
+notarization, which govern first-launch Gatekeeper approval for downloaded DMGs.
 The desktop executable uses `PROTONMAN_BINARY` when set and otherwise resolves
 the sibling `libexec/protonman` runtime automatically, so Desktop and its ACP
 server always come from the same release tag.

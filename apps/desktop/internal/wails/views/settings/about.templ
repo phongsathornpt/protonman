@@ -1,6 +1,8 @@
 package settings
 
 import (
+	"fmt"
+
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/wails/views/model"
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/wails/views/shared"
 )
@@ -39,6 +41,15 @@ templ AboutTab(vm model.ViewModel) {
 		</div>
 	</div>
 	<div class="settings-section-head section-gap">
+		<div class="section-label-ref">Updates</div>
+		if vm.Updates.LastCheckedText != "" {
+			<span class="item-sub">{ "Checked " + vm.Updates.LastCheckedText }</span>
+		}
+	</div>
+	<div id="settings-about-updates">
+		@UpdatesCard(vm)
+	</div>
+	<div class="settings-section-head section-gap">
 		<div class="section-label-ref">Local Runtime Paths</div>
 		<span class="item-sub">Click copy to use in terminal</span>
 	</div>
@@ -47,5 +58,168 @@ templ AboutTab(vm model.ViewModel) {
 		@shared.KvIconCopyRow("i-database", "Sessions", vm.SessionsPathDisplay)
 		@shared.KvIconCopyRow("i-shield", "Checkpoints", vm.CheckpointsPathDisplay)
 		@shared.KvIconCopyRow("i-file", "Logs", vm.LogsPathDisplay)
+	</div>
+}
+
+templ UpdatesCard(vm model.ViewModel) {
+	{{ u := vm.Updates }}
+	<div class="ref-card update-card">
+		<div class="card-body-ref">
+			<div class="row-top-ref row-align-center">
+				<div class="update-status-head">
+					<strong>
+						switch u.State {
+							case "checking":
+								Checking for updates…
+							case "up-to-date":
+								You are up to date
+							case "available":
+								{ "Version " + u.AvailableVersion + " available" }
+							case "downloading":
+								{ "Downloading " + u.AvailableVersion + "…" }
+							case "verifying":
+								{ "Verifying " + u.AvailableVersion + "…" }
+							case "ready":
+								{ "Ready to install " + u.AvailableVersion }
+							case "applying":
+								Restarting to apply update…
+							case "error":
+								Update check failed
+							default:
+								{ "Current version " + u.CurrentVersion }
+						}
+					</strong>
+					<div class="item-sub">
+						if u.AvailableSize != "" && (u.State == "available" || u.State == "ready") {
+							{ "Bundle size " + u.AvailableSize + " · includes matching libexec/protonman runtime" }
+						} else if u.State == "downloading" && u.ProgressText != "" {
+							{ u.ProgressText }
+						} else if u.State == "verifying" {
+							Checking Ed25519 signature, SHA-256 digest, and runtime versions…
+						} else if u.State == "up-to-date" {
+							{ "Protonman Desktop " + u.CurrentVersion + " is the latest release on " + u.Channel + "." }
+						} else {
+							Keeps protonman-desktop and libexec/protonman paired on the same release tag.
+						}
+					</div>
+				</div>
+				<div class="perm-actions">
+					<span class="chip-ref subtle">{ u.InstallLabel }</span>
+					<span class="chip-ref subtle capitalize">{ u.Channel }</span>
+				</div>
+			</div>
+			if u.State == "downloading" {
+				<div class="update-progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow={ fmt.Sprintf("%d", u.ProgressPercent) }>
+					<div class="update-progress-fill" style={ fmt.Sprintf("width:%d%%;", u.ProgressPercent) }></div>
+				</div>
+			}
+			if u.NoticeKind != "" && u.NoticeMessage != "" {
+				<div class={ "sb-notice", templ.KV("err", u.NoticeKind == "failed" || u.NoticeKind == "rolled_back"), templ.KV("ok-note", u.NoticeKind == "updated"), "update-inline-note" } role="status">
+					<span>{ u.NoticeMessage }</span>
+					<button class="btn-ref sm" type="button" hx-post="/actions/updates/dismiss" hx-swap="none">Dismiss</button>
+				</div>
+			}
+			if u.Error != "" && u.State == "error" {
+				<div class="sb-notice err update-inline-note" role="alert">
+					@shared.Icon("i-alert-circle", "ic ic-xs")
+					<span>{ u.Error }</span>
+				</div>
+			}
+			if u.DisabledByEnv {
+				@shared.WarnBanner("Background checks are disabled by PROTONMAN_DISABLE_UPDATE_CHECK.")
+			}
+			if u.ExternalBinaryOverride {
+				@shared.WarnBanner("PROTONMAN_BINARY is set. Updating the app bundle does not replace that overridden CLI binary.")
+			}
+			if !u.CanUpdate && u.UnsupportedReason != "" {
+				@shared.WarnBanner(u.UnsupportedReason)
+			} else if u.CanUpdate && !u.SigningConfigured {
+				@shared.WarnBanner("Release signing key is not configured in this build. In-app installation stays fail-closed until signed releases are enabled.")
+			}
+			if !u.CanUpdate && u.InstallHint != "" {
+				@shared.CopyCmdBar(u.InstallHint, "Manual update")
+			}
+			if u.HasAvailable && u.AvailableNotes != "" {
+				<details class="update-notes-disclosure">
+					<summary>Release notes ({ u.AvailableTag })</summary>
+					<pre class="update-notes-body">{ u.AvailableNotes }</pre>
+				</details>
+			}
+			if u.ConfirmStopBusy {
+				<div class="sb-notice warn update-inline-note" role="alert">
+					<span>
+						{ fmt.Sprintf("%s and %s still running. Stop active work and restart to install %s?",
+							model.Plural(u.BusySessions, "session", "sessions"),
+							model.Plural(u.BusyTerminals, "terminal", "terminals"),
+							u.AvailableVersion) }
+					</span>
+					<div class="perm-actions">
+						<button class="btn-ref sm" type="button" hx-post="/actions/updates/apply-cancel" hx-swap="none">Wait</button>
+						<button class="btn-ref sm danger" type="button" hx-post="/actions/updates/apply" hx-vals='{"confirmStop":"true"}' hx-swap="none">Stop &amp; Restart</button>
+					</div>
+				</div>
+			}
+		</div>
+		<div class="card-actions-ref update-card-actions">
+			<div class="perm-actions">
+				if u.State == "downloading" {
+					<button class="btn-ref sm" type="button" hx-post="/actions/updates/cancel" hx-swap="none">Cancel</button>
+				} else if u.State == "available" && u.HasAvailable {
+					<button class="btn-ref sm" type="button" hx-post="/actions/updates/skip" hx-vals={ fmt.Sprintf(`{"version":%q}`, u.AvailableVersion) } hx-swap="none">Skip version</button>
+					if u.CanUpdate {
+						<button class="btn-ref sm primary" type="button" hx-post="/actions/updates/download" hx-swap="none">
+							@shared.Icon("i-download", "ic ic-xs")
+							<span>Download update</span>
+						</button>
+					}
+				} else if u.State == "ready" && u.HasAvailable {
+					<button class="btn-ref sm primary" type="button" hx-post="/actions/updates/apply" hx-swap="none">
+						@shared.Icon("i-refresh", "ic ic-xs")
+						<span>Restart &amp; apply</span>
+					</button>
+				}
+				if u.CanCheck && u.State != "downloading" && u.State != "verifying" && u.State != "applying" {
+					<button class="btn-ref sm" type="button" hx-post="/actions/updates/check" hx-swap="none" disabled?={ u.State == "checking" }>
+						@shared.Icon("i-refresh", "ic ic-xs")
+						<span>
+							if u.State == "checking" {
+								Checking…
+							} else {
+								Check for updates
+							}
+						</span>
+					</button>
+				}
+			</div>
+		</div>
+		<form class="update-prefs-form" hx-post="/actions/updates/prefs" hx-swap="none">
+			<div class="kv-row">
+				<div>
+					<strong>Check automatically</strong>
+					<small>Check 15s after launch and every 6 hours on release builds.</small>
+				</div>
+				@shared.SwitchCheckbox("autoCheck", "true", u.AutoCheck)
+			</div>
+			<div class="kv-row">
+				<div>
+					<strong>Download automatically</strong>
+					<small>Stage verified updates in the background; restart remains manual.</small>
+				</div>
+				@shared.SwitchCheckbox("autoDownload", "true", u.AutoDownload)
+			</div>
+			<div class="kv-row">
+				<div>
+					<strong>Release channel</strong>
+					<small>Stable tracks official tags; Pre-release includes release candidates.</small>
+				</div>
+				<div class="perm-actions">
+					<select class="select-ref" name="channel" aria-label="Update release channel">
+						<option value="stable" selected?={ u.Channel != "prerelease" }>Stable</option>
+						<option value="prerelease" selected?={ u.Channel == "prerelease" }>Pre-release</option>
+					</select>
+					<button class="btn-ref sm" type="submit">Save</button>
+				</div>
+			</div>
+		</form>
 	</div>
 }

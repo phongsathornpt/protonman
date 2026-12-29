@@ -165,6 +165,7 @@ jobs:
         env:
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
+          PROTONMAN_UPDATE_PUBLIC_KEYS: ${{ vars.PROTONMAN_UPDATE_PUBLIC_KEYS }}
         run: |
           set -euo pipefail
           version="$GITHUB_REF_NAME"
@@ -189,10 +190,17 @@ jobs:
             fi
             cgo_ldflags="${cgo_ldflags:+$cgo_ldflags }${swift_runtime_ldflags}"
           fi
+          desktop_ldflags="-s -w -X github.com/phongsathornpt/protonman/packages/shared/buildinfo.version=$version"
+          if [[ -z "$PROTONMAN_UPDATE_PUBLIC_KEYS" ]]; then
+            echo "PROTONMAN_UPDATE_PUBLIC_KEYS repository variable is required for release desktop builds" >&2
+            exit 1
+          fi
+          pub_keys_b64="$(printf '%s' "$PROTONMAN_UPDATE_PUBLIC_KEYS" | base64 | tr -d '\n')"
+          desktop_ldflags="$desktop_ldflags -X github.com/phongsathornpt/protonman/apps/desktop/internal/updateservice.trustedKeysRaw=$pub_keys_b64"
           (cd apps/desktop && CGO_ENABLED=1 CGO_LDFLAGS="$cgo_ldflags" GOOS="$GOOS" GOARCH="$GOARCH" go build \
             -tags "$desktop_tags" \
             -trimpath \
-            -ldflags "-s -w -X github.com/phongsathornpt/protonman/packages/shared/buildinfo.version=$version" \
+            -ldflags "$desktop_ldflags" \
             -o "../../dist/$package/protonman-desktop" \
             ./cmd/protonman-desktop-wails)
 
@@ -211,7 +219,8 @@ jobs:
               "$plain_version" \
               "dist/$package/protonman-desktop" \
               "dist/$package/libexec/protonman" \
-              "dist/${package}.dmg"
+              "dist/${package}.dmg" \
+              "dist/${package}.app.tar.gz"
           fi
 
       - uses: actions/upload-artifact@v6
@@ -228,6 +237,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: apps/cli/go.mod
+          cache: true
       - uses: actions/download-artifact@v6
         with:
           pattern: protonman-*
@@ -244,6 +257,7 @@ jobs:
             "protonman_${plain_version}_darwin_arm64.tar.gz"
             "protonman-desktop_${plain_version}_linux_amd64.tar.gz"
             "protonman-desktop_${plain_version}_darwin_arm64.tar.gz"
+            "protonman-desktop_${plain_version}_darwin_arm64.app.tar.gz"
             "protonman-desktop_${plain_version}_darwin_arm64.dmg"
           )
           for asset in "${expected[@]}"; do
@@ -256,6 +270,30 @@ jobs:
           done
           sha256sum "${expected[@]}" > checksums.txt
           cp ../install.sh install.sh
+      - name: Sign checksums manifest (Ed25519)
+        shell: bash
+        env:
+          PROTONMAN_UPDATE_SIGNING_KEY: ${{ secrets.PROTONMAN_UPDATE_SIGNING_KEY }}
+          PROTONMAN_UPDATE_KEY_ID: ${{ vars.PROTONMAN_UPDATE_KEY_ID || '2026-main' }}
+          PROTONMAN_UPDATE_PUBLIC_KEYS: ${{ vars.PROTONMAN_UPDATE_PUBLIC_KEYS }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$PROTONMAN_UPDATE_SIGNING_KEY" ]]; then
+            echo "PROTONMAN_UPDATE_SIGNING_KEY secret is required for signed releases" >&2
+            exit 1
+          fi
+          if [[ -z "$PROTONMAN_UPDATE_PUBLIC_KEYS" ]]; then
+            echo "PROTONMAN_UPDATE_PUBLIC_KEYS repository variable is required to verify checksums.txt.sig" >&2
+            exit 1
+          fi
+          go run scripts/release-sign/main.go sign \
+            --key-id "$PROTONMAN_UPDATE_KEY_ID" \
+            --in dist/checksums.txt \
+            --out dist/checksums.txt.sig
+          go run scripts/release-sign/main.go verify \
+            --pub-keys "$PROTONMAN_UPDATE_PUBLIC_KEYS" \
+            --in dist/checksums.txt \
+            --sig dist/checksums.txt.sig
       - name: Publish GitHub Release
         shell: bash
         env:
@@ -271,8 +309,10 @@ jobs:
             "dist/protonman_${plain_version}_darwin_arm64.tar.gz"
             "dist/protonman-desktop_${plain_version}_linux_amd64.tar.gz"
             "dist/protonman-desktop_${plain_version}_darwin_arm64.tar.gz"
+            "dist/protonman-desktop_${plain_version}_darwin_arm64.app.tar.gz"
             "dist/protonman-desktop_${plain_version}_darwin_arm64.dmg"
             "dist/checksums.txt"
+            "dist/checksums.txt.sig"
             "dist/install.sh"
           )
           prerelease=()
@@ -366,6 +406,10 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v6
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: apps/cli/go.mod
+          cache: true
       - name: Install Linux desktop runtime dependencies
         if: matrix.goos == 'linux'
         shell: bash
@@ -378,6 +422,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          PROTONMAN_UPDATE_PUBLIC_KEYS: ${{ vars.PROTONMAN_UPDATE_PUBLIC_KEYS }}
         run: |
           set -euo pipefail
           plain_version="${GITHUB_REF_NAME#v}"
@@ -386,7 +431,7 @@ jobs:
           for attempt in {1..12}; do
             assets=$(gh release view "$GITHUB_REF_NAME" --repo "$release_repository" \
               --json assets --jq '.assets[].name' 2>/dev/null || true)
-            if grep -Fxq "$archive" <<<"$assets" && grep -Fxq checksums.txt <<<"$assets"; then
+            if grep -Fxq "$archive" <<<"$assets" && grep -Fxq checksums.txt <<<"$assets" && grep -Fxq checksums.txt.sig <<<"$assets"; then
               break
             fi
             if [[ "$attempt" == 12 ]]; then
@@ -403,6 +448,11 @@ jobs:
           base_url="https://github.com/$release_repository/releases/download/$GITHUB_REF_NAME"
           curl -fsSL --retry 6 --retry-all-errors --retry-delay 2 "$base_url/$archive" -o "$work/$archive"
           curl -fsSL --retry 6 --retry-all-errors --retry-delay 2 "$base_url/checksums.txt" -o "$work/checksums.txt"
+          curl -fsSL --retry 6 --retry-all-errors --retry-delay 2 "$base_url/checksums.txt.sig" -o "$work/checksums.txt.sig"
+          go run scripts/release-sign/main.go verify \
+            --pub-keys "$PROTONMAN_UPDATE_PUBLIC_KEYS" \
+            --in "$work/checksums.txt" \
+            --sig "$work/checksums.txt.sig"
           expected=$(awk -v name="$archive" '$2 == name {print $1; exit}' "$work/checksums.txt")
           test -n "$expected"
           if command -v sha256sum >/dev/null 2>&1; then
@@ -483,3 +533,19 @@ jobs:
           test "$("$work/mount/Protonman.app/Contents/MacOS/protonman-desktop" --version)" = "Protonman Desktop $plain_version"
           test "$("$work/mount/Protonman.app/Contents/MacOS/libexec/protonman" --version)" = "Protonman $plain_version"
           hdiutil detach "$work/mount" >/dev/null
+
+          app_archive="protonman-desktop_${plain_version}_darwin_arm64.app.tar.gz"
+          curl -fsSL --retry 6 --retry-all-errors --retry-delay 2 "$base_url/$app_archive" -o "$work/$app_archive"
+          expected_app=$(awk -v name="$app_archive" '$2 == name {print $1; exit}' "$work/checksums.txt")
+          test -n "$expected_app"
+          actual_app=$(shasum -a 256 "$work/$app_archive" | awk '{print $1}')
+          test "$actual_app" = "$expected_app"
+          if tar -tzf "$work/$app_archive" | grep -qE '(^|/)\._'; then
+            echo "macOS OTA app archive contains AppleDouble metadata files" >&2
+            exit 1
+          fi
+          mkdir -p "$work/ota-extract"
+          tar -xzf "$work/$app_archive" -C "$work/ota-extract"
+          codesign --verify --deep --strict "$work/ota-extract/Protonman.app"
+          test "$("$work/ota-extract/Protonman.app/Contents/MacOS/protonman-desktop" --version)" = "Protonman Desktop $plain_version"
+          test "$("$work/ota-extract/Protonman.app/Contents/MacOS/libexec/protonman" --version)" = "Protonman $plain_version"
