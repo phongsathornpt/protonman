@@ -329,15 +329,49 @@ func swapDualBinary(params helperParams, deps helperDeps, logf *helperLogger) (b
 		return false, err
 	}
 
+	// Optional sibling libghostty-vt.so (Linux MyGo Native UI bridge & cutover).
+	stagedGhostty := filepath.Join(params.StagedPath, linuxGhosttyLibName)
+	targetGhostty := filepath.Join(binDir, linuxGhosttyLibName)
+	hasStagedGhostty := false
+	if params.GOOS == "linux" {
+		if info, err := os.Lstat(stagedGhostty); err == nil && info.Mode().IsRegular() {
+			hasStagedGhostty = true
+		}
+	}
+	hasPrevGhostty := false
+	if hasStagedGhostty {
+		if info, err := os.Lstat(targetGhostty); err == nil && info.Mode().IsRegular() {
+			hasPrevGhostty = true
+		}
+	}
+
 	// Stage copies inside target directories so final renames are same-filesystem atomic.
 	newDesktop := filepath.Join(binDir, fmt.Sprintf(".%s.new.%d", desktopBinaryName, os.Getpid()))
 	newRuntime := filepath.Join(libexecDir, fmt.Sprintf(".%s.new.%d", runtimeBinaryName, os.Getpid()))
+	newGhostty := filepath.Join(binDir, fmt.Sprintf(".%s.new.%d", linuxGhosttyLibName, os.Getpid()))
 	bakDesktop := targetDesktop + ".bak"
 	bakRuntime := targetRuntime + ".bak"
+	bakGhostty := targetGhostty + ".bak"
 	defer func() {
 		_ = os.Remove(newDesktop)
 		_ = os.Remove(newRuntime)
+		_ = os.Remove(newGhostty)
 	}()
+
+	rollback := func() {
+		_ = copyFileSync(bakRuntime, targetRuntime, 0o755)
+		_ = copyFileSync(bakDesktop, targetDesktop, 0o755)
+		if hasStagedGhostty {
+			if hasPrevGhostty {
+				_ = copyFileSync(bakGhostty, targetGhostty, 0o644)
+			} else {
+				_ = os.Remove(targetGhostty)
+			}
+		}
+		_ = os.Remove(bakDesktop)
+		_ = os.Remove(bakRuntime)
+		_ = os.Remove(bakGhostty)
+	}
 
 	if err := copyFileSync(stagedDesktop, newDesktop, 0o755); err != nil {
 		return false, fmt.Errorf("stage desktop binary: %w", err)
@@ -345,8 +379,14 @@ func swapDualBinary(params helperParams, deps helperDeps, logf *helperLogger) (b
 	if err := copyFileSync(stagedRuntime, newRuntime, 0o755); err != nil {
 		return false, fmt.Errorf("stage runtime binary: %w", err)
 	}
+	if hasStagedGhostty {
+		if err := copyFileSync(stagedGhostty, newGhostty, 0o644); err != nil {
+			return false, fmt.Errorf("stage %s: %w", linuxGhosttyLibName, err)
+		}
+	}
 	_ = os.Remove(bakDesktop)
 	_ = os.Remove(bakRuntime)
+	_ = os.Remove(bakGhostty)
 	if err := copyFileSync(targetDesktop, bakDesktop, 0o755); err != nil {
 		return false, fmt.Errorf("backup desktop binary: %w", err)
 	}
@@ -354,32 +394,45 @@ func swapDualBinary(params helperParams, deps helperDeps, logf *helperLogger) (b
 		_ = os.Remove(bakDesktop)
 		return false, fmt.Errorf("backup runtime binary: %w", err)
 	}
+	if hasPrevGhostty {
+		if err := copyFileSync(targetGhostty, bakGhostty, 0o644); err != nil {
+			_ = os.Remove(bakDesktop)
+			_ = os.Remove(bakRuntime)
+			return false, fmt.Errorf("backup %s: %w", linuxGhosttyLibName, err)
+		}
+	}
 
-	// Swap runtime first, then desktop; restore both if either fails.
+	// Swap runtime and optional libghostty-vt.so first, then desktop; restore all on failure.
 	if err := deps.rename(newRuntime, targetRuntime); err != nil {
 		_ = os.Remove(bakDesktop)
 		_ = os.Remove(bakRuntime)
+		_ = os.Remove(bakGhostty)
 		return false, fmt.Errorf("replace bundled runtime: %w", err)
 	}
+	if hasStagedGhostty {
+		if err := deps.rename(newGhostty, targetGhostty); err != nil {
+			_ = copyFileSync(bakRuntime, targetRuntime, 0o755)
+			_ = os.Remove(bakDesktop)
+			_ = os.Remove(bakRuntime)
+			_ = os.Remove(bakGhostty)
+			return true, fmt.Errorf("replace %s: %w", linuxGhosttyLibName, err)
+		}
+	}
 	if err := deps.rename(newDesktop, targetDesktop); err != nil {
-		_ = copyFileSync(bakRuntime, targetRuntime, 0o755)
-		_ = os.Remove(bakDesktop)
-		_ = os.Remove(bakRuntime)
+		rollback()
 		return true, fmt.Errorf("replace desktop binary: %w", err)
 	}
 
 	if deps.probePair != nil {
 		if err := deps.probePair(ctx, targetDesktop, targetRuntime, params.Version); err != nil {
-			_ = copyFileSync(bakRuntime, targetRuntime, 0o755)
-			_ = copyFileSync(bakDesktop, targetDesktop, 0o755)
-			_ = os.Remove(bakDesktop)
-			_ = os.Remove(bakRuntime)
+			rollback()
 			return true, fmt.Errorf("post-swap probe: %w", err)
 		}
 	}
 
 	_ = os.Remove(bakDesktop)
 	_ = os.Remove(bakRuntime)
+	_ = os.Remove(bakGhostty)
 	if params.GOOS == "linux" {
 		refreshLinuxDesktopEntry(params.StagedPath, targetDesktop)
 	}

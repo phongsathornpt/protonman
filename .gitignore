@@ -1,7 +1,3 @@
-# Generated code
-*_templ.go
-apps/desktop/native/macos/ProtonTermBridge/.build/
-
 # Binaries & build artifacts
 /bin/
 /protonman

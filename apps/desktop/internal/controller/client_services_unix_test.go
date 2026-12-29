@@ -1,4 +1,4 @@
-//go:build desktop_wails && !windows
+//go:build desktop_mygo && !windows
 
 package controller
 

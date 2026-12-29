@@ -217,6 +217,18 @@ if run_installer "$case_dir/bin" "$case_dir/release" "$case_dir/home" 	--desktop
 	fail 'desktop archive with unexpected entry succeeded'
 fi
 
+printf '%s\n' 'test: linux desktop archive with optional sibling libghostty-vt.so installs cleanly'
+case_dir="$TEST_ROOT/desktop-ghostty"
+mkdir -p "$case_dir"
+make_fake_tools "$case_dir/bin"
+make_desktop_release "$case_dir/release" 1.2.3
+printf 'fake-ghostty-so\n' > "$case_dir/release/package/libghostty-vt.so"
+(cd "$case_dir/release/package" && tar -czf ../protonman-desktop_1.2.3_linux_amd64.tar.gz protonman-desktop libexec dev.protonman.desktop dev.protonman.desktop.svg libghostty-vt.so)
+(cd "$case_dir/release" && sha256_file protonman-desktop_1.2.3_linux_amd64.tar.gz > checksums.txt)
+mkdir -p "$case_dir/home"
+run_installer "$case_dir/bin" "$case_dir/release" "$case_dir/home" 	--desktop --version v1.2.3 --bin-dir "$case_dir/install" >/dev/null
+[ -f "$case_dir/install/libghostty-vt.so" ] || fail 'installed libghostty-vt.so missing'
+
 printf '%s\n' 'test: checksum mismatch preserves existing binary'
 case_dir="$TEST_ROOT/checksum"
 mkdir -p "$case_dir"

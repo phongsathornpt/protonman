@@ -26,11 +26,11 @@ func desktopRoot(t *testing.T) string {
 
 func listDesktopPackages(t *testing.T) map[string]listedPkg {
 	t.Helper()
-	cmd := exec.Command("go", "list", "-json", "-tags=desktop_wails", "./...")
+	cmd := exec.Command("go", "list", "-json", "-tags=desktop_mygo", "./...")
 	cmd.Dir = desktopRoot(t)
 	out, err := cmd.Output()
 	if err != nil {
-		t.Fatalf("go list desktop: %v", err)
+		t.Fatalf("go list desktop (desktop_mygo): %v", err)
 	}
 	dec := json.NewDecoder(strings.NewReader(string(out)))
 	pkgs := map[string]listedPkg{}
@@ -44,7 +44,7 @@ func listDesktopPackages(t *testing.T) map[string]listedPkg {
 	return pkgs
 }
 
-func TestSharedControllerDoesNotImportWails(t *testing.T) {
+func TestSharedControllerDoesNotImportUI(t *testing.T) {
 	pkgs := listDesktopPackages(t)
 	const ctrlPrefix = "github.com/phongsathornpt/protonman/apps/desktop/internal/controller"
 	found := false
@@ -54,8 +54,10 @@ func TestSharedControllerDoesNotImportWails(t *testing.T) {
 		}
 		found = true
 		for _, imp := range pkg.Imports {
-			if strings.Contains(imp, "/apps/desktop/internal/wails") || strings.HasPrefix(imp, "github.com/wailsapp/wails") {
-				t.Errorf("controller package %s imports Wails package %s", path, imp)
+			if strings.Contains(imp, "/apps/desktop/internal/mygoui") ||
+				strings.HasPrefix(imp, "github.com/egoist/mygo") ||
+				strings.HasPrefix(imp, "github.com/wailsapp/wails") {
+				t.Errorf("controller package %s imports UI package %s", path, imp)
 			}
 		}
 	}
@@ -64,12 +66,38 @@ func TestSharedControllerDoesNotImportWails(t *testing.T) {
 	}
 }
 
+func TestDesktopViewRemainsFrameworkNeutral(t *testing.T) {
+	pkgs := listDesktopPackages(t)
+	const dvPrefix = "github.com/phongsathornpt/protonman/apps/desktop/internal/desktopview"
+	found := false
+	for path, pkg := range pkgs {
+		if path != dvPrefix && !strings.HasPrefix(path, dvPrefix+"/") {
+			continue
+		}
+		found = true
+		for _, imp := range pkg.Imports {
+			if strings.Contains(imp, "/apps/desktop/internal/mygoui") ||
+				strings.HasPrefix(imp, "github.com/egoist/mygo") ||
+				strings.HasPrefix(imp, "github.com/wailsapp/wails") ||
+				strings.HasPrefix(imp, "github.com/a-h/templ") ||
+				strings.HasPrefix(imp, "github.com/yuin/goldmark") ||
+				imp == "net/http" {
+				t.Errorf("desktopview package %s imports forbidden package %s", path, imp)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("package %s missing", dvPrefix)
+	}
+}
+
 func TestDesktopProductionFilesStayWithinStructuralBudget(t *testing.T) {
 	root := desktopRoot(t)
 	const defaultMaxFileLines = 1200
 	for _, relDir := range []string{
 		filepath.Join("internal", "controller"),
-		filepath.Join("internal", "wails"),
+		filepath.Join("internal", "desktopview"),
+		filepath.Join("internal", "mygoui"),
 	} {
 		dir := filepath.Join(root, relDir)
 		entries, err := os.ReadDir(dir)
@@ -77,7 +105,7 @@ func TestDesktopProductionFilesStayWithinStructuralBudget(t *testing.T) {
 			t.Fatalf("read %s: %v", relDir, err)
 		}
 		for _, entry := range entries {
-			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".go") || strings.HasSuffix(entry.Name(), "_test.go") || strings.HasSuffix(entry.Name(), "_templ.go") {
+			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".go") || strings.HasSuffix(entry.Name(), "_test.go") {
 				continue
 			}
 			data, readErr := os.ReadFile(filepath.Join(dir, entry.Name()))
@@ -106,7 +134,15 @@ func TestDesktopDoesNotDependOnCLIOrSDK(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, forbidden := range []string{"charm.land/bubbletea", "charm.land/lipgloss", "charm.land/bubbles", "proton-sdk"} {
+	for _, forbidden := range []string{
+		"charm.land/bubbletea",
+		"charm.land/lipgloss",
+		"charm.land/bubbles",
+		"proton-sdk",
+		"github.com/wailsapp/wails",
+		"github.com/a-h/templ",
+		"github.com/yuin/goldmark",
+	} {
 		if strings.Contains(string(goMod), forbidden) {
 			t.Errorf("apps/desktop/go.mod must not require %s", forbidden)
 		}

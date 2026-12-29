@@ -1,12 +1,13 @@
 # Protonman Desktop
 
-Protonman Desktop is a Wails v3.2 + Templ + HTMX v4 frontend for the existing Protonman runtime. It does not embed a second agent loop. The Desktop starts or connects to `protonman --acp` and drives sessions through Agent Client Protocol (ACP) JSON-RPC over stdio.
+Protonman Desktop is a pure-Go (`CGO_ENABLED=0`) **MyGo Native UI** frontend (`github.com/egoist/mygo`) for the existing Protonman runtime. It renders directly on the GPU (Metal on macOS, Vulkan on Linux, D3D11 on Windows) with no WebView, HTML, JS, or Swift/CGo bridge. The Desktop starts or connects to `protonman --acp` and drives sessions through Agent Client Protocol (ACP) JSON-RPC over stdio.
 
 ## Architecture
 
 ```text
-protonman-desktop (Wails v3.2 + Templ + HTMX v4)
-  apps/desktop/internal/wails (routes + feature views + shared components)
+protonman-desktop (MyGo Native UI, CGO_ENABLED=0)
+  apps/desktop/internal/mygoui (reactive signal views + plugins/terminal)
+  apps/desktop/internal/desktopview (framework-neutral viewmodel + RuntimeController port)
   apps/desktop/internal/controller (framework-neutral ACP state)
             |
             | ACP JSON-RPC / stdio
@@ -100,8 +101,9 @@ Below the titlebar the workspace is split into three panes:
   non-Protonman/multi-agent sessions, diff stats, Plugins shortcut, recent tool
   rows, Terminal launcher/list, Inspector preview for Goal/TODO/Memory/Skills,
   live Subagents stack, and clickable Skills toggles) and `terminal` (multiple
-  interactive terminals per session via native SwiftTerm on macOS or embedded VT
-  fallback). State is persisted per session; sessions open by default unless
+  interactive terminals per session via Ghostty `libghostty-vt` loaded via
+  `purego` through `mygo/plugins/terminal`, wrapped around `terminalservice.Terminals`
+  using `Options.Conn`). State is persisted per session; sessions open by default unless
   explicitly closed (`UserClosed`).
 
 The vertical dividers beside the sidebar and workspace pane are draggable
@@ -149,9 +151,9 @@ clipboard content as local image files, then raw image data, then plain text;
 unsupported file lists fall back to text. The toolbar picker uses the native
 file dialog on macOS and Windows, and `zenity`/`kdialog` on Linux.
 
-External drag-and-drop and native file dialogs are provided by the Wails v3.2
-host bridge and OS WebView. On platforms without native drop integration, the
-toolbar picker and clipboard paste remain available.
+External drag-and-drop, clipboard transfers, and native file dialogs are
+provided directly by MyGo's desktop APIs (`mygo.Dialog.Open`,
+`c.Clipboard().Data(...)`, `Element.OnFileDrop`).
 
 ## Settings
 
@@ -265,27 +267,33 @@ inbox; notification parity is tracked separately.
 
 ## UI glyphs
 
-Desktop chrome icons are inline SVG symbols rendered from the shared
-`views/shared/icons.templ` sprite, including request-card status indicators,
+Desktop chrome icons are embedded SVG definitions rendered via `ui.ParseSVG`
+from `internal/mygoui/icons.go`, including request-card status indicators,
 todo state, and option selection controls. No external icon or font asset is
 downloaded at runtime.
 
 ## Build
 
-Desktop is guarded by the `desktop_wails` build tag so normal CLI builds do not acquire GUI dependencies.
-The package remains importable without the tag for tooling compatibility, but
-`wailsdesktop.Run` returns an explicit build-tag error until the desktop binary is
-built with `-tags desktop_wails`.
+Desktop is guarded by the `desktop_mygo` build tag so normal CLI builds do not
+acquire GUI dependencies. It builds with `CGO_ENABLED=0` and embeds no WebView.
 
 ```sh
-make templ-generate
+make vet-desktop
 make test-desktop
 make test-architecture-desktop
 make desktop
 make desktop-run
-make desktop-wails-app
+make desktop-app
 ./bin/protonman-desktop --version
 ```
+
+Release packaging bundles the SHA-256-verified `libghostty-vt` shared library
+alongside the app so packaged builds never download at runtime:
+
+- **macOS (`Protonman.app`):** `Contents/Resources/libghostty-vt.dylib` (ad-hoc
+  signed via `PROTONMAN_GHOSTTY_VT_LIB` in `scripts/package_macos_dmg.sh`).
+- **Linux tarball:** sibling `libghostty-vt.so` next to `protonman-desktop`
+  (`libexec/` remains strictly `protonman`-only).
 
 The desktop binary supports `--version` and `--help` without starting the GUI,
 so release smoke checks can verify the embedded tag without a display.

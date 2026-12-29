@@ -12,7 +12,7 @@ Protonman is a Go 1.27 autonomous coding agent with four inbound modes:
 - Bubble Tea interactive TUI
 - headless CLI for scripts and CI
 - ACP stdio server for editor/IDE integrations
-- Wails v3.2 + Templ + HTMX v4 desktop GUI (`protonman-desktop`), which drives the CLI runtime over ACP (build with `-tags desktop_wails`; see `docs/desktop.md` and `wails.yaml`)
+- MyGo Native UI desktop GUI (`protonman-desktop`), pure Go with `CGO_ENABLED=0`, which drives the CLI runtime over ACP (build with `-tags desktop_mygo`; see `docs/desktop.md`)
 
 The project prioritizes clean architecture, explicit capability boundaries,
 fail-closed security, bounded concurrency, structured tool contracts, and
@@ -51,11 +51,10 @@ apps/cli/                              CLI Go module (TUI, headless, ACP server)
   internal/feature/                    agent, memory, project, skill, and todo features
   internal/platform/                   checkpoint, sandbox, and telemetry infrastructure
   test/                                architecture/, e2e/, unit/
-apps/desktop/                          Wails v3.2 + Templ + HTMX v4 desktop Go module (`-tags desktop_wails`)
-  cmd/protonman-desktop-wails/         desktop composition root
-  internal/                            acpclient/, controller/, preferences/, runtimepolicy/, ssh/, sshconnection/, sshservice/, state/, terminal/, terminalservice/, wails/
-  native/macos/ProtonTermBridge/       SwiftTerm native NSView bridge
-  build/, packaging/, wails.yaml
+apps/desktop/                          MyGo Native UI desktop Go module (`-tags desktop_mygo`, `CGO_ENABLED=0`)
+  cmd/protonman-desktop-mygo/          desktop composition root
+  internal/                            acpclient/, codexbridge/, controller/, desktopview/, mygoui/, preferences/, runtimepolicy/, ssh/, sshconnection/, sshservice/, state/, terminal/, terminalservice/, updateservice/, worktree/
+  build/, packaging/
   test/                                architecture/, e2e/
 packages/
   proton-sdk/                          standalone provider-neutral model SDK Go module
@@ -114,7 +113,7 @@ Important application boundaries:
 
 Inbound adapters must not call config persistence, provider discovery, session
 filesystem stores, or coordinator methods directly. This rule covers the
-build-tag gated Wails desktop module as well (`apps/desktop/test/architecture/desktop_contract_test.go`
+build-tag gated MyGo desktop module as well (`apps/desktop/test/architecture/desktop_contract_test.go`
 enforces it).
 
 ### `packages/*`
@@ -720,7 +719,7 @@ go test ./...
 # E2E only
 make test-e2e
 
-# Wails desktop frontend tests (build-tag gated)
+# MyGo Native UI desktop frontend tests (build-tag gated, CGO_ENABLED=0)
 make test-desktop
 
 # Architecture guards with desktop packages visible
@@ -748,9 +747,8 @@ go test -race \
   ./internal/adapter/in/tui
 ```
 
-The Wails desktop implementation lives behind the `desktop_wails` build tag. The
-package keeps a no-tag import stub so tooling can resolve the import, but the
-stub returns a build-tag error when launched. Any change to the desktop
+The MyGo Native UI desktop implementation lives behind the `desktop_mygo` build
+tag (`CGO_ENABLED=0`). Any change to the desktop
 subsystem requires the tagged verifiers (`make test-desktop`,
 `make test-architecture-desktop`) instead of their untagged equivalents.
 
@@ -774,17 +772,16 @@ the bug was observable. Examples:
 
 ### Desktop frontend verification
 
-`make test-desktop` and `make test-architecture-desktop` are the gate for the Wails
-frontend. Because that subsystem is build-tag gated, `make lint` and `make test`
-(untagged `go vet ./...` and `go test ./...`) do **not** cover it. Always run
-both tagged targets after touching `apps/desktop/**` (and run
-`make templ-generate` after editing `.templ` files).
+`make test-desktop` and `make test-architecture-desktop` are the gate for the MyGo
+Native UI frontend. Because that subsystem is build-tag gated, `make lint` and
+`make test` (untagged `go vet ./...` and `go test ./...`) do **not** cover it.
+Always run both tagged targets after touching `apps/desktop/**`.
 
 For editor-level diagnostics, note that `gopls check` does not accept a `-tags`
 flag; pass build flags through the environment:
 
 ```sh
-GOFLAGS=-tags=desktop_wails gopls check -severity=error $(find apps/desktop -name '*.go')
+GOFLAGS=-tags=desktop_mygo gopls check -severity=error $(find apps/desktop -name '*.go')
 ```
 
 ## Change Placement Guide
@@ -802,7 +799,7 @@ When implementing a change, place it according to ownership:
 | permission execution pipeline | `internal/engine/toolcall` + `internal/core/permission` |
 | user/project JSON persistence | `internal/adapter/out/config`, exposed via `internal/app` |
 | terminal interaction/rendering | `internal/adapter/in/tui` |
-| desktop frontend/rendering | `apps/desktop/internal/wails` (`-tags desktop_wails`) |
+| desktop frontend/rendering | `apps/desktop/internal/mygoui` (`-tags desktop_mygo`, `internal/desktopview` shared projection) |
 | desktop presentation state | `internal/feature/desktop` |
 | ACP client for the desktop frontend | `internal/adapter/out/acpclient` |
 | provider model discovery/adaptation | `internal/adapter/out/model` |
@@ -811,7 +808,7 @@ When implementing a change, place it according to ownership:
 | session persistence | `internal/adapter/out/sessionfs` |
 | memory persistence and use cases | `internal/adapter/out/memoryfs` + `internal/feature/memory`, exposed via `internal/app.Memories` |
 | reusable low-level defaults/helpers | `internal/base/*` only if truly dependency-free |
-| composition/wiring | `cmd/protonman` (desktop: `cmd/protonman-desktop-wails`) |
+| composition/wiring | `cmd/protonman` (desktop: `cmd/protonman-desktop-mygo`) |
 
 ### Configuration invariants
 
@@ -911,7 +908,7 @@ Before declaring a task complete, verify the relevant subset of:
 
 For common investigations, begin here:
 
-- startup/wiring: `apps/cli/cmd/protonman/bootstrap.go` (desktop: `apps/desktop/cmd/protonman-desktop-wails/main.go`)
+- startup/wiring: `apps/cli/cmd/protonman/bootstrap.go` (desktop: `apps/desktop/cmd/protonman-desktop-mygo/main.go`)
 - architecture guardrails: `apps/cli/test/architecture/dependency_test.go` (desktop: `apps/desktop/test/architecture/desktop_contract_test.go`)
 - tool contracts: `internal/core/tool/`
 - default tools: `internal/adapter/out/tool/builtin/registry.go`
@@ -923,7 +920,7 @@ For common investigations, begin here:
 - subagent publication: `internal/adapter/out/tool/agent/capability_registry.go`
 - configuration: `internal/adapter/out/config/`
 - TUI commands/state: `internal/adapter/in/tui/`
-- desktop frontend: `apps/desktop/internal/wails/`, `apps/desktop/internal/controller/`, `apps/desktop/internal/state/` (`-tags desktop_wails`)
+- desktop frontend: `apps/desktop/internal/mygoui/`, `apps/desktop/internal/desktopview/`, `apps/desktop/internal/controller/`, `apps/desktop/internal/state/` (`-tags desktop_mygo`)
 - sessions: `internal/core/session/`, `internal/adapter/out/sessionfs/`
 - memory: `internal/core/memory/`, `internal/feature/memory/`, `internal/adapter/out/memoryfs/`
 - tasks: `internal/feature/todo/`, `internal/adapter/out/tool/todo/`

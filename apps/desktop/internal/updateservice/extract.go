@@ -242,6 +242,8 @@ func extractAndValidatePayload(ctx context.Context, archivePath, extractDir stri
 	}
 }
 
+const linuxGhosttyLibName = "libghostty-vt.so"
+
 func validateDualBinaryLayout(root, goos string) error {
 	entries, err := os.ReadDir(root)
 	if err != nil {
@@ -263,6 +265,13 @@ func validateDualBinaryLayout(root, goos string) error {
 				return errors.New("libexec entry must be a directory")
 			}
 			hasLibexec = true
+		case linuxGhosttyLibName:
+			if goos != "linux" {
+				return fmt.Errorf("unexpected desktop archive entry: %s", entry.Name())
+			}
+			if entry.IsDir() || entry.Type()&os.ModeSymlink != 0 {
+				return errors.New("libghostty-vt.so entry must be a regular file")
+			}
 		case "dev.protonman.desktop":
 			hasEntry = true
 		case "dev.protonman.desktop.svg":

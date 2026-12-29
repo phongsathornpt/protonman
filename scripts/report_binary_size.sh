@@ -41,19 +41,10 @@ build_cli
 print_size cli "$report_dir/protonman"
 
 if [ "$include_desktop" = 1 ]; then
-	desktop_tags="desktop_wails"
-	cgo_ldflags="${CGO_LDFLAGS:-}"
-	case "$goos" in
-		darwin)
-			swift_ldflags=$(swiftc -print-target-info 2>/dev/null | sed -n 's/^[[:space:]]*"\([^"]*\/swift\/macosx\)".*/-L\1/p' | sort -u | tr '\n' ' ')
-			if [ -n "$swift_ldflags" ]; then
-				cgo_ldflags="${cgo_ldflags:+$cgo_ldflags }$swift_ldflags"
-			fi
-			;;
-	esac
-	(cd "$repo_root/apps/desktop" && CGO_ENABLED=1 CGO_LDFLAGS="$cgo_ldflags" GOOS="$goos" GOARCH="$goarch" go build \
+	desktop_tags="desktop_mygo,production"
+	(cd "$repo_root/apps/desktop" && CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" go build \
 		-tags "$desktop_tags" -trimpath -ldflags "$ldflags" \
-		-o "$report_dir/protonman-desktop" ./cmd/protonman-desktop-wails)
+		-o "$report_dir/protonman-desktop" ./cmd/protonman-desktop-mygo)
 	print_size desktop "$report_dir/protonman-desktop"
 	mkdir -p "$report_dir/package/libexec"
 	cp "$report_dir/protonman" "$report_dir/package/libexec/protonman"

@@ -13,6 +13,7 @@ INSTALL_OS=""
 TMP_DIR=""
 INSTALL_TMP=""
 INSTALL_TMP_CLI=""
+INSTALL_TMP_GHOSTTY=""
 INSTALL_TMP_ENTRY=""
 INSTALL_TMP_ICON=""
 RELEASE_JSON=""
@@ -44,7 +45,7 @@ die() {
 }
 
 cleanup() {
-	for tmp in "$INSTALL_TMP" "$INSTALL_TMP_CLI" "$INSTALL_TMP_ENTRY" "$INSTALL_TMP_ICON"; do
+	for tmp in "$INSTALL_TMP" "$INSTALL_TMP_CLI" "$INSTALL_TMP_GHOSTTY" "$INSTALL_TMP_ENTRY" "$INSTALL_TMP_ICON"; do
 		if [ -n "$tmp" ]; then
 			rm -f "$tmp"
 		fi
@@ -197,6 +198,7 @@ verify_desktop_archive_layout() {
 		protonman-desktop) has_desktop=1 ;;
 		libexec/protonman) has_cli=1 ;;
 		libexec | libexec/) ;;
+		libghostty-vt.so) [ "$INSTALL_OS" = "linux" ] || die "unexpected desktop archive entry: $entry" ;;
 		dev.protonman.desktop) has_entry=1 ;;
 		dev.protonman.desktop.svg) has_icon=1 ;;
 		*) die "unexpected desktop archive entry: $entry" ;;
@@ -256,6 +258,13 @@ install_desktop_bundle() {
 	INSTALL_TMP_CLI="$destination_dir/libexec/.protonman.install.$$"
 	stage_file "$source_dir/protonman-desktop" "$INSTALL_TMP"
 	stage_file "$source_dir/libexec/protonman" "$INSTALL_TMP_CLI"
+
+	if [ "$INSTALL_OS" = "linux" ] && [ -f "$source_dir/libghostty-vt.so" ]; then
+		INSTALL_TMP_GHOSTTY="$destination_dir/.libghostty-vt.so.install.$$"
+		stage_file "$source_dir/libghostty-vt.so" "$INSTALL_TMP_GHOSTTY" 0644
+		mv -f "$INSTALL_TMP_GHOSTTY" "$destination_dir/libghostty-vt.so" || die "could not install libghostty-vt.so"
+		INSTALL_TMP_GHOSTTY=""
+	fi
 
 	mv -f "$INSTALL_TMP" "$destination_dir/protonman-desktop" || die "could not install protonman-desktop"
 	INSTALL_TMP=""

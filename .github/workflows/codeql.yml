@@ -29,24 +29,14 @@ jobs:
         with:
           go-version-file: apps/cli/go.mod
           cache: true
-      - name: Install Linux desktop dependencies
-        run: |
-          set -euo pipefail
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            gcc pkg-config libgtk-4-dev libwebkitgtk-6.0-dev
       - uses: github/codeql-action/init@v4
         with:
           languages: go
           build-mode: manual
-      - name: Install Templ CLI
-        run: go install github.com/a-h/templ/cmd/templ@v0.3.1070
-      - name: Generate Templ views
-        run: make templ-generate
       - name: Build default and desktop targets
         run: |
           (cd packages/proton-sdk && go build ./...)
           (cd packages/shared && go build ./...)
           (cd apps/cli && go build ./...)
-          (cd apps/desktop && CGO_ENABLED=1 go build -tags "desktop_wails" ./cmd/protonman-desktop-wails)
+          (cd apps/desktop && CGO_ENABLED=0 go build -tags "desktop_mygo" ./cmd/protonman-desktop-mygo)
       - uses: github/codeql-action/analyze@v4

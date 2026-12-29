@@ -50,8 +50,6 @@ jobs:
         with:
           go-version-file: apps/cli/go.mod
           cache: true
-      - name: Install Templ CLI
-        run: go install github.com/a-h/templ/cmd/templ@v0.3.1070
       - name: Test Desktop
         run: make test-desktop
       - name: Architecture (desktop packages visible)
@@ -118,8 +116,6 @@ jobs:
       matrix:
         include:
           - target: protonman-desktop-linux-amd64
-            # Build on the oldest supported Ubuntu LTS shipping GTK 4 and WebKitGTK 6.0
-            # so the CGO/GLIBC desktop binary stays compatible across current Linux releases.
             runner: ubuntu-24.04
             goos: linux
             goarch: amd64
@@ -142,24 +138,37 @@ jobs:
         with:
           go-version-file: apps/cli/go.mod
           cache: true
-      - name: Install Linux desktop dependencies
-        if: matrix.goos == 'linux'
+      - name: Download and verify libghostty-vt
         shell: bash
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
         run: |
           set -euo pipefail
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            gcc pkg-config libgtk-4-dev libwebkitgtk-6.0-dev
-      - name: Install Templ CLI
-        shell: bash
-        run: go install github.com/a-h/templ/cmd/templ@v0.3.1070
-      - name: Generate Templ views
-        shell: bash
-        run: make templ-generate
-      - name: Build macOS SwiftTerm native bridge
-        if: matrix.goos == 'darwin'
-        shell: bash
-        run: make native-term-macos
+          case "${GOOS}-${GOARCH}" in
+            linux-amd64)
+              url="https://github.com/egoist/mygo/releases/download/libghostty-vt-befcdfd2c3a1/libghostty-vt-linux-amd64.so"
+              expected_sha="9dcd8af0de67778a561f436cb673a9fb1738be8fa00849dad49606baed1e57d7"
+              out="$RUNNER_TEMP/libghostty-vt.so"
+              ;;
+            darwin-arm64)
+              url="https://github.com/egoist/mygo/releases/download/libghostty-vt-befcdfd2c3a1/libghostty-vt-darwin-arm64.dylib"
+              expected_sha="6f385d3221f8c776ba40530db9baf8c71478907897959849896eeb0ddbf16b41"
+              out="$RUNNER_TEMP/libghostty-vt.dylib"
+              ;;
+            *)
+              echo "unsupported desktop target: ${GOOS}-${GOARCH}" >&2
+              exit 1
+              ;;
+          esac
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 "$url" -o "$out"
+          if command -v sha256sum >/dev/null 2>&1; then
+            actual_sha="$(sha256sum "$out" | awk '{print $1}')"
+          else
+            actual_sha="$(shasum -a 256 "$out" | awk '{print $1}')"
+          fi
+          test "$actual_sha" = "$expected_sha" || { echo "libghostty-vt sha256 mismatch: got $actual_sha, want $expected_sha" >&2; exit 1; }
+          echo "PROTONMAN_GHOSTTY_VT_LIB=$out" >> "$GITHUB_ENV"
       - name: Build desktop artifact
         shell: bash
         env:
@@ -180,16 +189,7 @@ jobs:
             -o "../../dist/$package/libexec/protonman" \
             ./cmd/protonman)
 
-          desktop_tags="desktop_wails,production"
-          cgo_ldflags="${CGO_LDFLAGS:-}"
-          if [[ "$GOOS" == "darwin" ]]; then
-            swift_runtime_ldflags="$(swiftc -print-target-info 2>/dev/null | sed -n 's/^[[:space:]]*"\([^"]*\/swift\/macosx\)".*/-L\1/p' | sort -u | tr '\n' ' ' | sed 's/[[:space:]]*$//')"
-            if [[ -z "$swift_runtime_ldflags" ]]; then
-              echo "failed to resolve Swift macOS runtime library path via swiftc" >&2
-              exit 1
-            fi
-            cgo_ldflags="${cgo_ldflags:+$cgo_ldflags }${swift_runtime_ldflags}"
-          fi
+          desktop_tags="desktop_mygo,production"
           desktop_ldflags="-s -w -X github.com/phongsathornpt/protonman/packages/shared/buildinfo.version=$version"
           if [[ -z "$PROTONMAN_UPDATE_PUBLIC_KEYS" ]]; then
             echo "PROTONMAN_UPDATE_PUBLIC_KEYS repository variable is required for release desktop builds" >&2
@@ -197,20 +197,21 @@ jobs:
           fi
           pub_keys_b64="$(printf '%s' "$PROTONMAN_UPDATE_PUBLIC_KEYS" | base64 | tr -d '\n')"
           desktop_ldflags="$desktop_ldflags -X github.com/phongsathornpt/protonman/apps/desktop/internal/updateservice.trustedKeysRaw=$pub_keys_b64"
-          (cd apps/desktop && CGO_ENABLED=1 CGO_LDFLAGS="$cgo_ldflags" GOOS="$GOOS" GOARCH="$GOARCH" go build \
+          (cd apps/desktop && CGO_ENABLED=0 GOOS="$GOOS" GOARCH="$GOARCH" go build \
             -tags "$desktop_tags" \
             -trimpath \
             -ldflags "$desktop_ldflags" \
             -o "../../dist/$package/protonman-desktop" \
-            ./cmd/protonman-desktop-wails)
+            ./cmd/protonman-desktop-mygo)
 
           test "$("dist/$package/libexec/protonman" --version)" = "Protonman $plain_version"
           test "$("dist/$package/protonman-desktop" --version)" = "Protonman Desktop $plain_version"
           if [[ "$GOOS" == "linux" ]]; then
             cp apps/desktop/packaging/linux/dev.protonman.desktop "dist/$package/"
             cp apps/desktop/packaging/linux/dev.protonman.desktop.svg "dist/$package/"
+            cp "$PROTONMAN_GHOSTTY_VT_LIB" "dist/$package/libghostty-vt.so"
             (cd "dist/$package" && tar -czf "../${package}.tar.gz" \
-              protonman-desktop libexec \
+              protonman-desktop libghostty-vt.so libexec \
               dev.protonman.desktop dev.protonman.desktop.svg)
           else
             (cd "dist/$package" && tar -czf "../${package}.tar.gz" protonman-desktop libexec)
@@ -482,6 +483,7 @@ jobs:
           curl -fsSL --retry 6 --retry-all-errors --retry-delay 2 \
             "https://github.com/$release_repository/releases/download/$GITHUB_REF_NAME/install.sh" \
             | XDG_DATA_HOME="$data_home" sh -s -- --desktop --version "$GITHUB_REF_NAME" --bin-dir "$install_dir"
+          test -f "$install_dir/libghostty-vt.so"
           test "$("$install_dir/protonman-desktop" --version)" = "Protonman Desktop $plain_version"
           test "$("$install_dir/libexec/protonman" --version)" = "Protonman $plain_version"
           entry="$data_home/applications/dev.protonman.desktop"
@@ -530,6 +532,8 @@ jobs:
           trap 'hdiutil detach "$work/mount" >/dev/null 2>&1 || true' EXIT
           test -d "$work/mount/Protonman.app"
           test -L "$work/mount/Applications"
+          test -f "$work/mount/Protonman.app/Contents/Resources/AppIcon.icns"
+          test -f "$work/mount/Protonman.app/Contents/Resources/libghostty-vt.dylib"
           test "$("$work/mount/Protonman.app/Contents/MacOS/protonman-desktop" --version)" = "Protonman Desktop $plain_version"
           test "$("$work/mount/Protonman.app/Contents/MacOS/libexec/protonman" --version)" = "Protonman $plain_version"
           hdiutil detach "$work/mount" >/dev/null
@@ -547,5 +551,6 @@ jobs:
           mkdir -p "$work/ota-extract"
           tar -xzf "$work/$app_archive" -C "$work/ota-extract"
           codesign --verify --deep --strict "$work/ota-extract/Protonman.app"
+          test -f "$work/ota-extract/Protonman.app/Contents/Resources/libghostty-vt.dylib"
           test "$("$work/ota-extract/Protonman.app/Contents/MacOS/protonman-desktop" --version)" = "Protonman Desktop $plain_version"
           test "$("$work/ota-extract/Protonman.app/Contents/MacOS/libexec/protonman" --version)" = "Protonman $plain_version"
