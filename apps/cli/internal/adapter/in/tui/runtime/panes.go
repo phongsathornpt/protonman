@@ -72,47 +72,39 @@ type shortcutsPaneView struct{}
 func (*shortcutsPaneView) ID() string                             { return shortcutsViewID }
 func (*shortcutsPaneView) PresentationMode() panePresentationMode { return paneBelowComposer }
 
-func shortcutLine(keyLabel, desc string) string {
+func shortcutSpec(b key.Binding) staticpane.ShortcutSpec {
+	h := b.Help()
+	return staticpane.ShortcutSpec{Key: h.Key, Desc: h.Desc}
+}
+
+func shortcutLine(spec staticpane.ShortcutSpec) string {
+	desc := spec.Desc
 	if desc != "" {
 		desc = strings.ToUpper(desc[:1]) + desc[1:]
 	}
-	return tuistyle.FocusStyle.Render(textview.PadRight(keyLabel, 12)) + mutedStyle.Render(" "+desc)
-}
-
-func shortcutRow(binding key.Binding) string {
-	help := binding.Help()
-	return shortcutLine(help.Key, help.Desc)
+	return tuistyle.FocusStyle.Render(textview.PadRight(spec.Key, 12)) + mutedStyle.Render(" "+desc)
 }
 
 func (*shortcutsPaneView) Render(ctx paneRenderContext) string {
 	keys := newBubbleKeyMap()
 	setComposerNewlineHelp(&keys.Newline, ctx.keyboardCapability)
-	var rows []string
-	if ctx.height < 26 {
-		rows = []string{
-			shortcutRow(keys.Submit), shortcutRow(keys.Newline), shortcutRow(keys.ToggleModel),
-			shortcutRow(keys.Transcript), shortcutRow(keys.ToggleTodo), shortcutRow(keys.ToggleSkills),
-			shortcutRow(keys.CyclePermission), shortcutRow(keys.Quit),
-		}
-	} else {
-		rows = []string{
-			shortcutLine("/", "Open slash commands"), shortcutLine("?", "Keyboard shortcuts"),
-			shortcutRow(keys.Submit), shortcutRow(keys.Newline),
-			shortcutLine("!", "Workspace shell command"), shortcutLine("@", "Mention workspace files"),
-			shortcutLine("tab", "Complete"), shortcutRow(keys.CyclePermission),
-			shortcutRow(keys.ToggleModel), shortcutRow(keys.ToggleSkills),
-			shortcutRow(keys.ToggleTodo), shortcutRow(keys.Transcript),
-			shortcutLine("esc", "Go back / close"), shortcutRow(keys.Quit), shortcutLine("pgup/pgdn", "Scroll"),
-		}
+	specs := staticpane.ShortcutSpecs(
+		ctx.height >= 26,
+		shortcutSpec(keys.Submit), shortcutSpec(keys.Newline), shortcutSpec(keys.ToggleModel),
+		shortcutSpec(keys.Transcript), shortcutSpec(keys.ToggleTodo), shortcutSpec(keys.ToggleSkills),
+		shortcutSpec(keys.CyclePermission), shortcutSpec(keys.Quit),
+	)
+	rows := make([]string, 0, len(specs)+4)
+	for _, spec := range specs {
+		rows = append(rows, shortcutLine(spec))
 	}
-	count := len(rows)
 	if ctx.height >= 26 && layoutModeForHeight(ctx.height) == layoutNormal && ctx.subagentsEnabled {
 		rows = append(rows, "")
 		for _, line := range textview.WrapLines("Status: "+agentui.LegendCompact(), panecommon.PaneContentWidth(ctx.width)) {
 			rows = append(rows, mutedStyle.Render(line))
 		}
 	}
-	return renderModalRows(ctx, panecommon.ToneColor(panecommon.ToneAssistant), paneSection("Shortcuts", rows, paneKeyboardHelp(ctx.width-4, "esc/?", "Go Back"), fmt.Sprintf("%d shortcuts", count), ctx.width))
+	return renderModalRows(ctx, panecommon.ToneColor(panecommon.ToneAssistant), paneSection("Shortcuts", rows, paneKeyboardHelp(ctx.width-4, "esc/?", "Go Back"), fmt.Sprintf("%d shortcuts", len(specs)), ctx.width))
 }
 
 func (*shortcutsPaneView) HandlePaneKey(_ paneRenderContext, message tea.KeyPressMsg) paneKeyResult {
@@ -542,15 +534,10 @@ func (v *sessionResumePaneView) Render(ctx paneRenderContext) string {
 			currentTagPlain, currentTag = " [current]", " "+successStyle.Render("[current]")
 		}
 		prefixWidth := max(2, textview.Width(glyphPrompt))
-		meta := truncateWithEllipsis(sessionlogic.Meta(item.summary, now), max(10, contentWidth/2))
-		metaWidth, currentTagWidth := textview.Width(meta), textview.Width(currentTagPlain)
-		titleBudget := contentWidth - prefixWidth - currentTagWidth - metaWidth - 1
-		if titleBudget < 8 {
-			titleBudget = max(4, contentWidth-currentTagWidth-prefixWidth)
-			meta, metaWidth = "", 0
-		}
-		primary := truncateWithEllipsis(sessionlogic.ItemPrimary(item.summary), titleBudget)
-		gap := max(1, contentWidth-prefixWidth-textview.Width(primary)-currentTagWidth-metaWidth)
+		primary, meta, gap := sessionlogic.RowWidths(
+			sessionlogic.ItemPrimary(item.summary), sessionlogic.Meta(item.summary, now),
+			contentWidth, prefixWidth, textview.Width(currentTagPlain), textview.Width, truncateWithEllipsis,
+		)
 		row := prefix + style.Render(primary) + currentTag + strings.Repeat(" ", gap)
 		if meta != "" {
 			row += mutedStyle.Render(meta)
@@ -640,15 +627,10 @@ func (m *bubbleModel) loadSessionResumePane() *sessionResumePaneView {
 		view.err = err.Error()
 		return view
 	}
-	sessionlogic.SortSummaries(summaries)
-	items := make([]sessionListItem, 0, len(summaries))
-	initialIndex := 0
-	for _, s := range summaries {
-		isCurrent := m.sessionID != "" && s.ID == m.sessionID
-		if isCurrent {
-			initialIndex = len(items)
-		}
-		items = append(items, sessionListItem{summary: s, isCurrent: isCurrent})
+	entries, initialIndex := sessionlogic.PrepareEntries(summaries, m.sessionID)
+	items := make([]sessionListItem, len(entries))
+	for i, entry := range entries {
+		items[i] = sessionListItem{summary: entry.Summary, isCurrent: entry.IsCurrent}
 	}
 	view.items = items
 	if len(items) == 0 {
@@ -784,17 +766,8 @@ func (v *contextPaneView) HandlePaneKey(ctx paneRenderContext, message tea.KeyPr
 	if paneutil.IsCloseKey(message) || key.Matches(message, paneutil.Keys.Confirm) {
 		return closeResult(contextViewID)
 	}
-	if next, ok := paneutil.ApplyScrollKey(v.scrollOffset, ctx.height, message); ok {
+	if next, ok := paneutil.ApplyStepScrollKey(v.scrollOffset, ctx.height, message); ok {
 		v.scrollOffset = next
-		return paneKeyResult{handled: true}
-	}
-	switch message.String() {
-	case "up", "k":
-		v.scrollOffset = max(0, v.scrollOffset-1)
-	case "down", "j":
-		v.scrollOffset++
-	case "home":
-		v.scrollOffset = 0
 	}
 	return paneKeyResult{handled: true}
 }
@@ -871,22 +844,13 @@ func (v *mcpPaneView) HandlePaneKey(ctx paneRenderContext, message tea.KeyPressM
 		case paneutil.DraftCancel:
 			v.adding, v.addDraft, v.errorNote = false, "", ""
 		case paneutil.DraftSubmit:
-			name, command, args, err := mcplogic.ParseAddDraft(v.addDraft)
-			if err != nil {
-				v.errorNote = err.Error()
+			status, errMsg, ok := mcplogic.SubmitAddDraft(v.addDraft, v.addServer)
+			if !ok {
+				v.errorNote = errMsg
 				return paneKeyResult{handled: true}
 			}
-			if v.addServer != nil {
-				if err := v.addServer(name, command, args); err != nil {
-					v.errorNote = err.Error()
-					return paneKeyResult{handled: true}
-				}
-			}
-			if v.refresh != nil {
-				v.snapshot = v.refresh()
-			}
-			v.adding, v.addDraft, v.errorNote = false, "", ""
-			v.statusNote = "Saved MCP server " + name + " · restart session to connect"
+			v.refreshSnapshot()
+			v.adding, v.addDraft, v.errorNote, v.statusNote = false, "", "", status
 		default:
 			v.addDraft = next
 		}
@@ -927,16 +891,13 @@ func (v *mcpPaneView) HandlePaneKey(ctx paneRenderContext, message tea.KeyPressM
 			return paneKeyResult{handled: true}
 		}
 		target := v.snapshot.Servers[min(max(0, v.selected), len(v.snapshot.Servers)-1)]
-		if !target.Saved {
-			v.errorNote = target.Name + " is not a saved user integration"
-			return paneKeyResult{handled: true}
-		}
-		if err := v.deleteServer(target.Name); err != nil {
-			v.errorNote = err.Error()
+		status, errMsg, ok := mcplogic.DeleteSaved(target.Name, target.Saved, v.deleteServer)
+		if !ok {
+			v.errorNote = errMsg
 			return paneKeyResult{handled: true}
 		}
 		v.refreshSnapshot()
-		v.errorNote, v.statusNote = "", "Removed MCP server "+target.Name
+		v.errorNote, v.statusNote = "", status
 	case "r":
 		v.refreshSnapshot()
 	}
@@ -1024,37 +985,15 @@ func (v *permissionRulesPaneView) HandlePaneKey(ctx paneRenderContext, message t
 		case paneutil.DraftCancel:
 			v.adding, v.editingRule, v.addDraft, v.errorNote = false, nil, "", ""
 		case paneutil.DraftSubmit:
-			rule, err := ruleslogic.ParseDraft(activeAction, v.addDraft)
-			if err != nil {
-				v.errorNote = err.Error()
+			status, errMsg, updated, ok := ruleslogic.SaveDraft(activeAction, v.addDraft, v.editingRule, v.addRule, v.deleteRule, v.refresh)
+			if updated != nil {
+				v.rules = updated
+			}
+			if !ok {
+				v.errorNote = errMsg
 				return paneKeyResult{handled: true}
 			}
-			prev := v.editingRule
-			if v.addRule != nil {
-				if err := v.addRule(rule); err != nil {
-					v.errorNote = err.Error()
-					return paneKeyResult{handled: true}
-				}
-			}
-			// Fail-safe edit: remove the old rule only after saving the replacement succeeds.
-			if prev != nil && *prev != rule && v.deleteRule != nil {
-				if err := v.deleteRule(*prev); err != nil {
-					if v.refresh != nil {
-						v.rules = v.refresh()
-					}
-					v.errorNote = err.Error()
-					return paneKeyResult{handled: true}
-				}
-			}
-			if v.refresh != nil {
-				v.rules = v.refresh()
-			}
-			verb := "Added"
-			if prev != nil {
-				verb = "Updated"
-			}
-			v.adding, v.editingRule, v.addDraft, v.errorNote = false, nil, "", ""
-			v.statusNote = fmt.Sprintf("%s %s %s %s", verb, rule.Action.String(), rule.Tool, rule.Pattern)
+			v.adding, v.editingRule, v.addDraft, v.errorNote, v.statusNote = false, nil, "", "", status
 		default:
 			v.addDraft = next
 		}
@@ -1087,23 +1026,18 @@ func (v *permissionRulesPaneView) HandlePaneKey(ctx paneRenderContext, message t
 			v.adding, v.editingRule, v.addDraft, v.errorNote, v.statusNote = true, &target, ruleslogic.FormatDraft(target), "", ""
 		}
 	case "d":
-		if len(filtered) == 0 {
+		status, errMsg, updated, ok := ruleslogic.DeleteSelected(filtered, v.selected, v.deleteRule, v.refresh)
+		if !ok {
+			if errMsg != "" {
+				v.errorNote = errMsg
+			}
 			return paneKeyResult{handled: true}
 		}
-		target := filtered[min(max(0, v.selected), len(filtered)-1)]
-		if v.deleteRule != nil {
-			if err := v.deleteRule(target); err != nil {
-				v.errorNote = err.Error()
-				return paneKeyResult{handled: true}
-			}
+		if updated != nil {
+			v.rules = updated
 		}
-		if v.refresh != nil {
-			v.rules = v.refresh()
-		}
-		nextLen := len(permissionpane.RulesByAction(v.rules, activeAction))
-		v.selected = staticpane.ClampStep(v.selected, 0, nextLen)
-		v.errorNote = ""
-		v.statusNote = fmt.Sprintf("Deleted %s %s %s", target.Action.String(), target.Tool, target.Pattern)
+		v.selected = staticpane.ClampStep(v.selected, 0, len(permissionpane.RulesByAction(v.rules, activeAction)))
+		v.errorNote, v.statusNote = "", status
 	}
 	return paneKeyResult{handled: true}
 }

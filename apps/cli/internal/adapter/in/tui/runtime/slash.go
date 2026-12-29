@@ -56,26 +56,11 @@ func (v *slashPaneView) sync(ctx paneRenderContext) {
 
 func (v *slashPaneView) syncMatches(ctx paneRenderContext, matches []slashCommand) {
 	v.matches = append(v.matches[:0], matches...)
-	items := make([]list.Item, 0, len(matches))
-	for _, command := range matches {
-		items = append(items, slashListItem{command: command})
+	items := make([]list.Item, len(matches))
+	for i, command := range matches {
+		items[i] = slashListItem{command: command}
 	}
-	if !v.ready {
-		v.picker = paneutil.NewMinimalList(items, paneutil.NoopDelegate{}, slashPickerWidth(ctx.width), maxSlashRows)
-		v.picker.SetFilteringEnabled(false)
-		// Slash completion owns navigation through list.Update; help lives in the shared composer footer.
-		v.picker.InfiniteScrolling = true
-		v.ready = true
-	} else {
-		_ = v.picker.SetItems(items)
-	}
-	visibleRows := min(maxSlashRows, len(matches))
-	v.picker.SetSize(slashPickerWidth(ctx.width), max(1, visibleRows))
-	if len(matches) == 0 {
-		return
-	}
-	selected := max(0, min(v.picker.Index(), len(matches)-1))
-	v.picker.Select(selected)
+	paneutil.SyncCompletionPicker(&v.picker, &v.ready, items, slashPickerWidth(ctx.width), maxSlashRows)
 }
 
 // Render reads the last synced picker snapshot; callers must sync through the
@@ -97,47 +82,10 @@ func (v *slashPaneView) Render(ctx paneRenderContext) string {
 }
 
 func (v *slashPaneView) commandRows(ctx paneRenderContext) []string {
-	items := v.picker.VisibleItems()
-	if len(items) == 0 {
-		return nil
-	}
-	start, end := paneWindow(len(items), v.picker.Index(), maxSlashRows, layoutModeForHeight(ctx.height))
-	rows := make([]string, 0, end-start)
-	available := slashPickerWidth(ctx.width)
-	nameColumnWidth := 0
-	for i := start; i < end; i++ {
-		entry, ok := items[i].(slashListItem)
-		if !ok {
-			continue
-		}
-		nameColumnWidth = max(nameColumnWidth, textview.Width(entry.Title()))
-	}
-	for i := start; i < end; i++ {
-		entry, ok := items[i].(slashListItem)
-		if !ok {
-			continue
-		}
-		prefix := "  "
-		nameStyle := bodyStyle
-		descriptionStyle := mutedStyle
-		if i == v.picker.Index() {
-			prefix = tuistyle.SelectionStyle.Render(glyphPrompt)
-			nameStyle = tuistyle.SelectionStyle
-			descriptionStyle = systemStyle
-		}
-		name := entry.Title()
-		description := entry.Description()
-		nameWidth := textview.Width(name)
-		if description == "" || available-nameColumnWidth < 8 {
-			rows = append(rows, prefix+nameStyle.Render(truncateWithEllipsis(name, available)))
-			continue
-		}
-		descriptionWidth := max(1, available-nameColumnWidth-2)
-		description = truncateWithEllipsis(description, descriptionWidth)
-		gap := strings.Repeat(" ", max(2, nameColumnWidth-nameWidth+2))
-		rows = append(rows, prefix+nameStyle.Render(name)+gap+descriptionStyle.Render(description))
-	}
-	return rows
+	return paneutil.RenderDropdownRows(v.picker, maxSlashRows, slashPickerWidth(ctx.width), ctx.height, func(item list.Item) (string, string, bool) {
+		entry, ok := item.(slashListItem)
+		return entry.Title(), entry.Description(), ok
+	})
 }
 
 func slashPickerHelp(width int) string {
@@ -145,25 +93,7 @@ func slashPickerHelp(width int) string {
 }
 
 func (v *slashPaneView) selectionStatusText() string {
-	if len(v.matches) == 0 {
-		return ""
-	}
-	index := max(0, min(v.picker.GlobalIndex(), len(v.matches)-1))
-	total := len(v.matches)
-	indicator := ""
-	if total > maxSlashRows {
-		items := v.picker.VisibleItems()
-		start, end := paneWindow(len(items), v.picker.Index(), maxSlashRows, layoutNormal)
-		switch {
-		case start > 0 && end < total:
-			indicator = " ↕"
-		case start > 0:
-			indicator = " ↑"
-		case end < total:
-			indicator = " ↓"
-		}
-	}
-	return fmt.Sprintf("%d/%d%s", index+1, total, indicator)
+	return paneutil.DropdownStatusText(v.picker, len(v.matches), maxSlashRows)
 }
 
 func (v *slashPaneView) selectionStatus(width int) string {
@@ -413,25 +343,11 @@ func (v *mentionPaneView) sync(ctx paneRenderContext) {
 
 func (v *mentionPaneView) syncMatches(ctx paneRenderContext, matches []mentionview.Item) {
 	v.matches = append(v.matches[:0], matches...)
-	items := make([]list.Item, 0, len(matches))
-	for _, match := range matches {
-		items = append(items, newMentionListItem(match))
+	items := make([]list.Item, len(matches))
+	for i, match := range matches {
+		items[i] = newMentionListItem(match)
 	}
-	if !v.ready {
-		v.picker = paneutil.NewMinimalList(items, paneutil.NoopDelegate{}, mentionPickerWidth(ctx.width), maxMentionRows)
-		v.picker.SetFilteringEnabled(false)
-		v.picker.InfiniteScrolling = true
-		v.ready = true
-	} else {
-		_ = v.picker.SetItems(items)
-	}
-	visibleRows := min(maxMentionRows, len(matches))
-	v.picker.SetSize(mentionPickerWidth(ctx.width), max(1, visibleRows))
-	if len(matches) == 0 {
-		return
-	}
-	selected := max(0, min(v.picker.Index(), len(matches)-1))
-	v.picker.Select(selected)
+	paneutil.SyncCompletionPicker(&v.picker, &v.ready, items, mentionPickerWidth(ctx.width), maxMentionRows)
 }
 
 func (v *mentionPaneView) Render(ctx paneRenderContext) string {
@@ -451,47 +367,10 @@ func (v *mentionPaneView) Render(ctx paneRenderContext) string {
 }
 
 func (v *mentionPaneView) itemRows(ctx paneRenderContext) []string {
-	items := v.picker.VisibleItems()
-	if len(items) == 0 {
-		return nil
-	}
-	start, end := paneWindow(len(items), v.picker.Index(), maxMentionRows, layoutModeForHeight(ctx.height))
-	rows := make([]string, 0, end-start)
-	available := mentionPickerWidth(ctx.width)
-	nameColumnWidth := 0
-	for i := start; i < end; i++ {
-		entry, ok := items[i].(mentionListItem)
-		if !ok {
-			continue
-		}
-		nameColumnWidth = max(nameColumnWidth, textview.Width(entry.Title()))
-	}
-	for i := start; i < end; i++ {
-		entry, ok := items[i].(mentionListItem)
-		if !ok {
-			continue
-		}
-		prefix := "  "
-		nameStyle := bodyStyle
-		descriptionStyle := mutedStyle
-		if i == v.picker.Index() {
-			prefix = tuistyle.SelectionStyle.Render(glyphPrompt)
-			nameStyle = tuistyle.SelectionStyle
-			descriptionStyle = systemStyle
-		}
-		name := entry.Title()
-		description := entry.Description()
-		nameWidth := textview.Width(name)
-		if description == "" || available-nameColumnWidth < 8 {
-			rows = append(rows, prefix+nameStyle.Render(truncateWithEllipsis(name, available)))
-			continue
-		}
-		descriptionWidth := max(1, available-nameColumnWidth-2)
-		description = truncateWithEllipsis(description, descriptionWidth)
-		gap := strings.Repeat(" ", max(2, nameColumnWidth-nameWidth+2))
-		rows = append(rows, prefix+nameStyle.Render(name)+gap+descriptionStyle.Render(description))
-	}
-	return rows
+	return paneutil.RenderDropdownRows(v.picker, maxMentionRows, mentionPickerWidth(ctx.width), ctx.height, func(item list.Item) (string, string, bool) {
+		entry, ok := item.(mentionListItem)
+		return entry.Title(), entry.Description(), ok
+	})
 }
 
 func mentionPickerHelp(width int) string {
@@ -499,25 +378,7 @@ func mentionPickerHelp(width int) string {
 }
 
 func (v *mentionPaneView) selectionStatusText() string {
-	if len(v.matches) == 0 {
-		return ""
-	}
-	index := max(0, min(v.picker.GlobalIndex(), len(v.matches)-1))
-	total := len(v.matches)
-	indicator := ""
-	if total > maxMentionRows {
-		items := v.picker.VisibleItems()
-		start, end := paneWindow(len(items), v.picker.Index(), maxMentionRows, layoutNormal)
-		switch {
-		case start > 0 && end < total:
-			indicator = " ↕"
-		case start > 0:
-			indicator = " ↑"
-		case end < total:
-			indicator = " ↓"
-		}
-	}
-	return fmt.Sprintf("%d/%d%s", index+1, total, indicator)
+	return paneutil.DropdownStatusText(v.picker, len(v.matches), maxMentionRows)
 }
 
 func (v *mentionPaneView) selectionStatus(width int) string {
