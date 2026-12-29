@@ -4,7 +4,6 @@ import (
 	"image/color"
 	"strings"
 
-	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/phongsathornpt/protonman/apps/cli/internal/adapter/in/tui/runtime/diagnostic"
 	"github.com/phongsathornpt/protonman/apps/cli/internal/adapter/in/tui/runtime/execparse"
@@ -63,99 +62,6 @@ var (
 	markdownCodeStyle = tuistyle.MarkdownCodeStyle
 	markdownBoldStyle = tuistyle.MarkdownBoldStyle
 )
-
-type simpleANSIStyle struct{ inner textview.SimpleANSIStyle }
-
-func (s *simpleANSIStyle) writeTo(out *strings.Builder, style lipgloss.Style, text string) {
-	s.inner.WriteTo(out, style, text)
-}
-
-func renderMarkdownBodyWrapped(text string, width int) []string {
-	return textview.RenderMarkdownBodyWrapped(text, width)
-}
-
-func renderMarkdownWrapped(text string, width int, style lipgloss.Style) []string {
-	return textview.RenderMarkdownWrapped(text, width, style)
-}
-
-func wrapWords(text string, width int) string {
-	return textview.WrapWords(text, width)
-}
-
-func wrapLines(text string, width int) []string {
-	return textview.WrapLines(text, width)
-}
-
-func sanitizeBubbleText(text string) string {
-	return textview.Sanitize(text)
-}
-
-func overlayCenter(background, overlay string, width, height int) string {
-	if width <= 0 || height <= 0 {
-		return overlay
-	}
-	bgLines := strings.Split(background, "\n")
-	lines := make([]string, height)
-	for i := range lines {
-		line := ""
-		if i < len(bgLines) {
-			line = bgLines[i]
-		}
-		lines[i] = padVisual(line, width)
-	}
-	fgLines := strings.Split(strings.TrimRight(overlay, "\n"), "\n")
-	fgHeight := len(fgLines)
-	if fgHeight > height {
-		fgLines = fgLines[:height]
-		fgHeight = height
-	}
-	fgWidth := 0
-	for _, line := range fgLines {
-		if w := textview.Width(line); w > fgWidth {
-			fgWidth = w
-		}
-	}
-	if fgWidth > width {
-		fgWidth = width
-	}
-	top := (height - fgHeight) / 2
-	left := (width - fgWidth) / 2
-	if top < 0 {
-		top = 0
-	}
-	if left < 0 {
-		left = 0
-	}
-	for i := 0; i < fgHeight; i++ {
-		fg := textview.Truncate(fgLines[i], fgWidth)
-		if w := textview.Width(fg); w < fgWidth {
-			fg += strings.Repeat(" ", fgWidth-w)
-		}
-		lines[top+i] = spliceVisual(lines[top+i], fg, left, width)
-	}
-	return strings.Join(lines, "\n")
-}
-
-func padVisual(line string, width int) string {
-	return textview.FitLines(line, width)
-}
-
-func spliceVisual(dst, src string, left, width int) string {
-	if left < 0 {
-		left = 0
-	}
-	srcWidth := textview.Width(src)
-	if left+srcWidth > width {
-		src = textview.Truncate(src, max(0, width-left))
-		srcWidth = textview.Width(src)
-	}
-	prefix := textview.Cut(dst, 0, left)
-	suffix := ""
-	if end := left + srcWidth; end < width {
-		suffix = textview.Cut(dst, end, width)
-	}
-	return padVisual(prefix+src+suffix, width)
-}
 
 type ClassifiedError = diagnostic.Error
 
@@ -384,10 +290,6 @@ func paneToneColor(tone panecommon.Tone) color.Color {
 	return panecommon.ToneColor(tone)
 }
 
-func settingsCardInnerWidth(ctx paneRenderContext) int {
-	return paneutil.SettingsCardInnerWidth(ctx.width, ctx.height)
-}
-
 func settingsCardInnerWidthForSize(width, height int) int {
 	return paneutil.SettingsCardInnerWidth(width, height)
 }
@@ -398,14 +300,6 @@ func wideSettingsCardInnerWidth(ctx paneRenderContext) int {
 
 func alignSettingsLine(left, right string, width int) string {
 	return paneutil.AlignSettingsLine(left, right, width)
-}
-
-func renderSettingsCard(ctx paneRenderContext, border color.Color, rows []string) string {
-	return paneutil.RenderSettingsCard(ctx.width, ctx.height, border, rows)
-}
-
-func renderBlockingSettingsCard(ctx paneRenderContext, border color.Color, rows []string) string {
-	return paneutil.RenderBlockingSettingsCard(ctx.width, ctx.height, border, rows)
 }
 
 func renderWideSettingsCard(ctx paneRenderContext, border color.Color, rows []string) string {

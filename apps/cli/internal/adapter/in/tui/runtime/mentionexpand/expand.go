@@ -93,11 +93,46 @@ func ExtractMentionTokens(text string) []Token {
 func isAgentMention(token string) (agentprofile.Profile, bool) {
 	canonical := strings.ToLower(strings.TrimPrefix(token, "agent:"))
 	for _, p := range agentprofile.SupportedProfiles() {
+		if p == agentprofile.ProfileUniversal {
+			continue
+		}
 		if string(p) == canonical {
 			return p, true
 		}
 	}
 	return "", false
+}
+
+var xmlAttrEscaper = strings.NewReplacer(
+	"&", "&amp;",
+	`"`, "&quot;",
+	"<", "&lt;",
+	">", "&gt;",
+)
+
+func escapeClosingTag(text, tag string) string {
+	needle := "</" + strings.ToLower(tag) + ">"
+	lower := strings.ToLower(text)
+	if !strings.Contains(lower, needle) {
+		return text
+	}
+	var b strings.Builder
+	b.Grow(len(text) + 8)
+	pos := 0
+	for {
+		idx := strings.Index(lower[pos:], needle)
+		if idx < 0 {
+			b.WriteString(text[pos:])
+			return b.String()
+		}
+		matchStart := pos + idx
+		matchEnd := matchStart + len(needle)
+		b.WriteString(text[pos:matchStart])
+		b.WriteString("&lt;")
+		b.WriteString(text[matchStart+1 : matchEnd-1])
+		b.WriteString("&gt;")
+		pos = matchEnd
+	}
 }
 
 // IsImageFile returns true if the path has a supported image extension.
@@ -277,8 +312,8 @@ func readFileContentBounded(absPath, relPath string) (string, int, error) {
 	}
 
 	var contentBuilder strings.Builder
-	contentBuilder.WriteString(fmt.Sprintf("<file path=\"%s\">\n", relPath))
-	contentBuilder.WriteString(strings.Join(lines, "\n"))
+	contentBuilder.WriteString(fmt.Sprintf("<file path=\"%s\">\n", xmlAttrEscaper.Replace(relPath)))
+	contentBuilder.WriteString(escapeClosingTag(strings.Join(lines, "\n"), "file"))
 	if truncated {
 		contentBuilder.WriteString(fmt.Sprintf("\n[... truncated at %d lines; %d total lines. Use the 'read' tool to inspect the rest if needed ...]", len(lines), totalLines))
 	}
@@ -294,25 +329,27 @@ func readDirectoryListing(absPath, relPath string) (string, int, error) {
 	}
 
 	var names []string
+	totalVisible := 0
 	for _, entry := range entries {
 		name := entry.Name()
 		if strings.HasPrefix(name, ".") {
 			continue
 		}
+		totalVisible++
+		if len(names) >= maxDirectoryListItems {
+			continue
+		}
 		if entry.IsDir() {
 			name += "/"
 		}
-		names = append(names, name)
-		if len(names) >= maxDirectoryListItems {
-			break
-		}
+		names = append(names, escapeClosingTag(name, "directory"))
 	}
 
 	var builder strings.Builder
-	builder.WriteString(fmt.Sprintf("<directory path=\"%s\">\n", relPath))
+	builder.WriteString(fmt.Sprintf("<directory path=\"%s\">\n", xmlAttrEscaper.Replace(relPath)))
 	builder.WriteString(strings.Join(names, "\n"))
-	if len(entries) > maxDirectoryListItems {
-		builder.WriteString(fmt.Sprintf("\n[... truncated at %d items; %d total items ...]", maxDirectoryListItems, len(entries)))
+	if totalVisible > maxDirectoryListItems {
+		builder.WriteString(fmt.Sprintf("\n[... truncated at %d items; %d total items ...]", maxDirectoryListItems, totalVisible))
 	}
 	builder.WriteString("\n</directory>")
 

@@ -157,11 +157,3 @@ func providerInlineField(label, input, fieldError string, focused bool) string {
 	}
 	return row
 }
-
-func providerFieldLabel(label, fieldError string, focused bool) string {
-	styled := providerFieldStyle(focused).Render(label)
-	if fieldError == "" {
-		return styled
-	}
-	return styled + " " + tuistyle.ErrorStyle.Render("("+fieldError+")")
-}

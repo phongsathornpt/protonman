@@ -202,7 +202,7 @@ var providerEditorKeys = struct {
 	Protonman, OpenCode, OpenCodeGo key.Binding
 }{
 	NextField:     key.NewBinding(key.WithKeys("tab", "down")),
-	PreviousField: key.NewBinding(key.WithKeys("up")),
+	PreviousField: key.NewBinding(key.WithKeys("shift+tab", "up")),
 	Protonman:     key.NewBinding(key.WithKeys("alt+1", "alt+p")),
 	OpenCode:      key.NewBinding(key.WithKeys("alt+2", "alt+o")),
 	OpenCodeGo:    key.NewBinding(key.WithKeys("alt+3", "alt+g")),
@@ -274,9 +274,7 @@ func (v *providerPaneView) handleModelSelectKey(ctx paneRenderContext, message t
 		v.syncInputFocus()
 		return paneKeyResult{handled: true}
 	case message.Text >= "1" && message.Text <= "9":
-		pageOffset := v.modelPicker.Paginator.Page * v.modelPicker.Paginator.PerPage
-		idx := pageOffset + int(message.Text[0]-'1')
-		if idx >= 0 && idx < len(v.models) {
+		if idx, ok := paneutil.WindowIndex(len(v.models), v.modelPicker.Index(), maxProviderSelectRows, layoutModeForHeight(ctx.height), message.Text); ok {
 			v.modelPicker.Select(idx)
 		}
 		return paneKeyResult{handled: true}
@@ -339,13 +337,13 @@ func (v *providerPaneView) handleInputKey(ctx paneRenderContext, message tea.Key
 	switch {
 	case key.Matches(message, paneutil.Keys.Escape):
 		return paneKeyResult{handled: true, action: paneAction{kind: paneActionClose, paneID: providerViewID}}
-	case key.Matches(message, providerEditorKeys.Protonman):
+	case key.Matches(message, providerEditorKeys.Protonman) && !v.isEditing:
 		v.applyPreset(modelconfig.DefaultProtonmanName)
 		return paneKeyResult{handled: true}
-	case key.Matches(message, providerEditorKeys.OpenCode):
+	case key.Matches(message, providerEditorKeys.OpenCode) && !v.isEditing:
 		v.applyPreset(modelconfig.DefaultOpenCodeName)
 		return paneKeyResult{handled: true}
-	case key.Matches(message, providerEditorKeys.OpenCodeGo):
+	case key.Matches(message, providerEditorKeys.OpenCodeGo) && !v.isEditing:
 		v.applyPreset(modelconfig.DefaultOpenCodeGoName)
 		return paneKeyResult{handled: true}
 	case key.Matches(message, providerEditorKeys.NextField):
@@ -395,7 +393,13 @@ func (v *providerPaneView) updateFocusedInput(msg tea.Msg) tea.Cmd {
 		v.clearFieldError(providerFieldAPIKey)
 		v.apiKeyInput, cmd = v.apiKeyInput.Update(msg)
 		if strings.ContainsAny(v.apiKeyInput.Value(), " \t\r\n") {
-			v.apiKeyInput.SetValue(strings.TrimSpace(v.apiKeyInput.Value()))
+			cleaned := strings.Map(func(r rune) rune {
+				if r == ' ' || r == '\t' || r == '\r' || r == '\n' {
+					return -1
+				}
+				return r
+			}, v.apiKeyInput.Value())
+			v.apiKeyInput.SetValue(cleaned)
 		}
 		if err, ok := msg.(error); ok && err != nil {
 			v.fieldErrors[providerFieldAPIKey] = "clipboard unavailable (use terminal paste: Ctrl+Shift+V)"
@@ -623,9 +627,7 @@ func (v *providerPaneView) ensureModelPicker() {
 	}
 	items := providerEditorListItems(v)
 	if !v.modelPickerSet {
-		delegate := list.NewDefaultDelegate()
-		delegate.SetSpacing(0)
-		v.modelPicker = paneutil.NewMinimalList(items, delegate, panecommon.PaneContentWidth(defaultBubbleWidth), maxProviderSelectRows)
+		v.modelPicker = paneutil.NewMinimalList(items, paneutil.NoopDelegate{}, panecommon.PaneContentWidth(defaultBubbleWidth), maxProviderSelectRows)
 		v.modelPicker.SetFilteringEnabled(false)
 		v.modelPicker.SetStatusBarItemName("model", "models")
 		v.modelPicker.InfiniteScrolling = true

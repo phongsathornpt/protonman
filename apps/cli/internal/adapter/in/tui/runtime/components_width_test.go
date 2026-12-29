@@ -10,6 +10,7 @@ import (
 	"charm.land/bubbles/v2/key"
 	"charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/phongsathornpt/protonman/apps/cli/internal/adapter/in/tui/runtime/paneutil"
 	agentpane "github.com/phongsathornpt/protonman/apps/cli/internal/adapter/in/tui/view/pane/agent"
 	panecommon "github.com/phongsathornpt/protonman/apps/cli/internal/adapter/in/tui/view/pane/common"
 	permissionpane "github.com/phongsathornpt/protonman/apps/cli/internal/adapter/in/tui/view/pane/permission"
@@ -72,7 +73,7 @@ func TestModalAndSettingsCardsRespectActiveWidth(t *testing.T) {
 				t.Run(size.name, func(t *testing.T) {
 					ctx := paneRenderContext{width: size.width, height: size.height}
 					assertLinesWithinWidth(t, "modal", renderModalRows(ctx, color.RGBA{}, rows), size.width)
-					assertLinesWithinWidth(t, "settings card", renderSettingsCard(ctx, color.RGBA{}, rows), size.width)
+					assertLinesWithinWidth(t, "settings card", paneutil.RenderSettingsCard(ctx.width, ctx.height, color.RGBA{}, rows), size.width)
 					assertLinesWithinWidth(t, "wide settings card", renderWideSettingsCard(ctx, color.RGBA{}, rows), size.width)
 				})
 			}

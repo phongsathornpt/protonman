@@ -109,6 +109,7 @@ func (a *Adapter) handleTurnCompleted(raw json.RawMessage) {
 func (a *Adapter) handleTextDelta(raw json.RawMessage, updateKind string) {
 	var p struct {
 		ThreadID string `json:"threadId"`
+		TurnID   string `json:"turnId"`
 		ItemID   string `json:"itemId"`
 		Delta    string `json:"delta"`
 	}
@@ -116,7 +117,11 @@ func (a *Adapter) handleTextDelta(raw json.RawMessage, updateKind string) {
 		return
 	}
 	a.mu.Lock()
-	a.threadLocked(p.ThreadID).setStreamed(p.ItemID)
+	ts := a.threadLocked(p.ThreadID)
+	if id := strings.TrimSpace(p.TurnID); id != "" && ts.turnWaiter != nil && ts.activeTurnID == "" {
+		ts.activeTurnID = id
+	}
+	ts.setStreamed(p.ItemID)
 	a.mu.Unlock()
 	a.emit("session/update", map[string]any{
 		"sessionId": p.ThreadID,

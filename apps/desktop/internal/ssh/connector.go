@@ -1289,6 +1289,9 @@ func (t *remoteTerminal) Close() error {
 	t.once.Do(func() {
 		_ = t.stdin.Close()
 		err = t.session.Close()
+		if errors.Is(err, io.EOF) {
+			err = nil
+		}
 	})
 	return err
 }

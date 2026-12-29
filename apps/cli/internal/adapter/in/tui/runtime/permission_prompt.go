@@ -144,7 +144,7 @@ func (v *permissionPaneView) HandlePaneKey(ctx paneRenderContext, message tea.Ke
 	}
 }
 
-func (v *permissionPaneView) ensureInitialized(workDir string, resolver ReadResolver) {
+func (v *permissionPaneView) ensureInitialized(ctx context.Context, workDir string, resolver ReadResolver) {
 	if v.initialized {
 		return
 	}
@@ -184,7 +184,7 @@ func (v *permissionPaneView) ensureInitialized(workDir string, resolver ReadReso
 		case "patch":
 			v.describePatchAction(editInput)
 		case "write":
-			v.describeWriteAction(editInput, targetPath, workDir, resolver)
+			v.describeWriteAction(ctx, editInput, targetPath, workDir, resolver)
 		case "restore":
 			v.detailExtras = append(v.detailExtras, "Action: restore checkpoint")
 		}
@@ -253,9 +253,9 @@ func (v *permissionPaneView) describePatchAction(editInput permissionEditInput) 
 // describeWriteAction builds the write detail line and diff preview. It may
 // read the workspace via readExistingFileForDiff, so it must only run from
 // ensureInitialized at open time — never from Render/card.
-func (v *permissionPaneView) describeWriteAction(editInput permissionEditInput, targetPath, workDir string, resolver ReadResolver) {
+func (v *permissionPaneView) describeWriteAction(ctx context.Context, editInput permissionEditInput, targetPath, workDir string, resolver ReadResolver) {
 	if editInput.Content != "" || targetPath != "" {
-		existingBytes, exists := readExistingFileForDiff(workDir, targetPath, resolver)
+		existingBytes, exists := readExistingFileForDiff(ctx, workDir, targetPath, resolver)
 		var diff string
 		if exists {
 			diff = diffutil.UnifiedDiff(string(existingBytes), editInput.Content, targetPath, 1)
@@ -443,7 +443,7 @@ func (m *bubbleModel) openPermission(request permissionRequest) {
 	view := &permissionPaneView{pending: request}
 	// Initialize at the Update boundary: derivation may read the workspace
 	// (write-action diff preview), which must never happen during Render.
-	view.ensureInitialized(m.workDir, m.readResolver)
+	view.ensureInitialized(m.ctx, m.workDir, m.readResolver)
 	m.panes.bottom.push(view)
 	m.requestRelayout()
 	m.reconcileLayout()
@@ -548,13 +548,16 @@ func extractPatchTargets(patch string) []string {
 	return targets
 }
 
-func readExistingFileForDiff(workDir, targetPath string, resolver ReadResolver) ([]byte, bool) {
+func readExistingFileForDiff(ctx context.Context, workDir, targetPath string, resolver ReadResolver) ([]byte, bool) {
 	if strings.TrimSpace(targetPath) == "" {
 		return nil, false
 	}
 	var resolvedPath string
 	if resolver != nil {
-		p, err := resolver(context.Background(), targetPath)
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		p, err := resolver(ctx, targetPath)
 		if err != nil || strings.TrimSpace(p) == "" {
 			return nil, false
 		}

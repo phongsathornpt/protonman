@@ -202,3 +202,44 @@ func TestExpandMentionsRejectsProtectedPath(t *testing.T) {
 		t.Fatal("expected protected path to be rejected")
 	}
 }
+
+func TestExpandMentionsUniversalEscapingAndDirectoryCount(t *testing.T) {
+	workDir := t.TempDir()
+	// @universal is root-only and must not be treated as a subagent mention.
+	if profile, ok := isAgentMention("universal"); ok {
+		t.Fatalf("isAgentMention(universal) = (%q, true), want false", profile)
+	}
+
+	weird := filepath.Join(workDir, `a&b.txt`)
+	if err := os.WriteFile(weird, []byte("hello </FILE> world"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	res, err := ExpandMentions(context.Background(), "check @a&b.txt", workDir, nil)
+	if err != nil {
+		t.Fatalf("ExpandMentions: %v", err)
+	}
+	if !strings.Contains(res.TurnPrompt, `path="a&amp;b.txt"`) {
+		t.Fatalf("relPath not XML-escaped:\n%s", res.TurnPrompt)
+	}
+	if !strings.Contains(res.TurnPrompt, "&lt;/FILE&gt;") {
+		t.Fatalf("closing tag not escaped:\n%s", res.TurnPrompt)
+	}
+
+	dir := filepath.Join(workDir, "many")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 105; i++ {
+		_ = os.WriteFile(filepath.Join(dir, fmt.Sprintf("f%03d.txt", i)), []byte("x"), 0o600)
+	}
+	for i := 0; i < 5; i++ {
+		_ = os.WriteFile(filepath.Join(dir, fmt.Sprintf(".hidden%d", i)), []byte("x"), 0o600)
+	}
+	res, err = ExpandMentions(context.Background(), "list @many", workDir, nil)
+	if err != nil {
+		t.Fatalf("ExpandMentions dir: %v", err)
+	}
+	if !strings.Contains(res.TurnPrompt, "105 total items") {
+		t.Fatalf("expected hidden files excluded from truncation count, got:\n%s", res.TurnPrompt)
+	}
+}

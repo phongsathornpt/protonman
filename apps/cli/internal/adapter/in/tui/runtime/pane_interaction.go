@@ -528,6 +528,16 @@ func (v *questionPaneView) HandlePaneKey(_ paneRenderContext, message tea.KeyPre
 				}
 				return backtrack()
 			}
+			if item.Multiple {
+				selected := make([]string, 0, len(options)+1)
+				for i, opt := range options {
+					if v.selected != nil && v.selected[i] {
+						selected = append(selected, opt)
+					}
+				}
+				selected = append(selected, text)
+				return recordAnswerAndAdvance(strings.Join(selected, ", "), selected)
+			}
 			return recordAnswerAndAdvance(text, nil)
 		case message.String() == "backspace":
 			if len(v.writeInText) > 0 {
@@ -540,7 +550,7 @@ func (v *questionPaneView) HandlePaneKey(_ paneRenderContext, message tea.KeyPre
 			return paneKeyResult{handled: true}
 		default:
 			if text := message.Text; len(text) > 0 {
-				v.writeInText += text
+				v.writeInText += paneutil.SanitizeSingleLinePaste(text)
 				return paneKeyResult{handled: true}
 			}
 			return paneKeyResult{handled: true}
@@ -624,6 +634,14 @@ func (v *questionPaneView) HandlePaneKey(_ paneRenderContext, message tea.KeyPre
 	default:
 		return paneKeyResult{handled: true}
 	}
+}
+
+func (v *questionPaneView) HandlePanePaste(_ paneRenderContext, message tea.PasteMsg) paneKeyResult {
+	if !v.writeInMode {
+		return paneKeyResult{}
+	}
+	paneutil.AppendSingleLinePaste(&v.writeInText, message)
+	return paneKeyResult{handled: true}
 }
 
 func (m *bubbleModel) questionView() *questionPaneView {

@@ -239,38 +239,6 @@ func (m *bubbleModel) buildComposerBottomRail(totalWidth int, borderStyle lipglo
 	return borderStyle.Render(strings.Repeat(icons.CardHorizontal, totalWidth))
 }
 
-func (m *bubbleModel) modeChip() string {
-	mode := permission.ModeAsk
-	if m.service != nil {
-		mode = m.service.Mode()
-	}
-	return m.modeChipFor(mode)
-}
-
-func (m *bubbleModel) modeChipFor(mode permission.Mode) string {
-	if m.planMode {
-		return planStyle.Render("mode: plan · read-only")
-	}
-	if m.layoutProfile().Mode != layoutNormal {
-		switch mode {
-		case permission.ModeAlwaysApprove:
-			return warningStyle.Render("auto")
-		case permission.ModeDeny:
-			return errorStyle.Render("deny")
-		default:
-			return mutedStyle.Render("ask")
-		}
-	}
-	switch mode {
-	case permission.ModeAlwaysApprove:
-		return warningStyle.Render("mode: auto-approve")
-	case permission.ModeDeny:
-		return errorStyle.Render("mode: deny")
-	default:
-		return mutedStyle.Render("mode: ask")
-	}
-}
-
 type contextualHelp []key.Binding
 
 func (h contextualHelp) ShortHelp() []key.Binding  { return h }
@@ -511,10 +479,13 @@ func (m *bubbleModel) queueBarView() string {
 	if width < textview.Width(chipPlain)+rightW+4 {
 		line := chip
 		if preview != "" {
-			avail := max(0, width-textview.Width(chipPlain)-3)
+			avail := max(0, width-textview.Width(chipPlain)-4)
 			if avail > 3 {
 				line += " " + systemStyle.Render(`"`+truncateWithEllipsis(preview, avail)+`"`)
 			}
+		}
+		if textview.Width(line) > width {
+			return truncateWithEllipsis(line, width)
 		}
 		return line
 	}

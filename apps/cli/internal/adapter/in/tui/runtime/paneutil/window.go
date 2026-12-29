@@ -26,3 +26,17 @@ func Window(count, selected, maximum int, mode panecommon.LayoutMode) (int, int)
 	}
 	return start, start + visible
 }
+
+// WindowIndex maps a 1-based digit shortcut ('1'..'9') onto the absolute index
+// rendered in that visual slot of Window(...).
+func WindowIndex(count, selected, maximum int, mode panecommon.LayoutMode, digit string) (int, bool) {
+	if len(digit) != 1 || digit[0] < '1' || digit[0] > '9' || count <= 0 {
+		return 0, false
+	}
+	start, end := Window(count, selected, maximum, mode)
+	target := start + int(digit[0]-'1')
+	if target < start || target >= end || target >= count {
+		return 0, false
+	}
+	return target, true
+}

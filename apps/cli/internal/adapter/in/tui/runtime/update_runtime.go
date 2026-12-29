@@ -419,6 +419,18 @@ func (m *bubbleModel) updateRuntimeEvent(msg tea.Msg) (tea.Cmd, bool) {
 		return m.updateToolResult(message), true
 	case todoReloadedMsg:
 		return m.updateTodoReloaded(message), true
+	case todoStoreOpenedMsg:
+		m.updateTodoStoreOpened(message)
+		return nil, true
+	case diffTabLoadedMsg:
+		m.updateDiffTabLoaded(message)
+		return nil, true
+	case diffFullPatchLoadedMsg:
+		m.updateDiffFullPatchLoaded(message)
+		return nil, true
+	case artifactsLoadedMsg:
+		m.updateArtifactsLoaded(message)
+		return nil, true
 	case modelsFetchedMsg:
 		return m.updateModelsFetched(message), true
 	case providerSavedMsg:

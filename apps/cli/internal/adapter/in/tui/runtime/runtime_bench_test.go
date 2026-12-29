@@ -8,6 +8,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	tuistyle "github.com/phongsathornpt/protonman/apps/cli/internal/adapter/in/tui/view/style"
+	"github.com/phongsathornpt/protonman/apps/cli/internal/adapter/in/tui/view/textview"
 	adapteroutmodel "github.com/phongsathornpt/protonman/apps/cli/internal/adapter/out/model"
 	"github.com/phongsathornpt/protonman/apps/cli/internal/core/tool"
 	applicationturn "github.com/phongsathornpt/protonman/apps/cli/internal/engine/turn"
@@ -37,7 +38,7 @@ func BenchmarkSanitizeBubbleText(b *testing.B) {
 	b.ResetTimer()
 	b.ReportAllocs()
 	for b.Loop() {
-		_ = sanitizeBubbleText(input)
+		_ = textview.Sanitize(input)
 	}
 }
 

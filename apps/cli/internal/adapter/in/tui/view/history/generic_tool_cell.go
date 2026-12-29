@@ -73,7 +73,7 @@ func (c ToolCell) RenderWidth(width int) []string {
 	if showDetail {
 		if c.ShowDetail && strings.TrimSpace(c.Name) == tool.NameRead && !c.Denied && c.FailureCode == "" && c.Body != "" {
 			if excerpt := toolview.ExtractReadFileExcerpt(c.Body); excerpt != "" {
-				out = append(out, tuistyle.ToolExcerptStyle.Render("  ↳ "+excerpt))
+				out = append(out, wrapStyledLines(tuistyle.ToolExcerptStyle.Render("  ↳ "+excerpt), max(1, width))...)
 			}
 		}
 		if c.Preview != "" {
@@ -81,14 +81,14 @@ func (c ToolCell) RenderWidth(width int) []string {
 			if imageGlyph == "" {
 				imageGlyph = tuistyle.ASCIIImage
 			}
-			out = append(out, tuistyle.ToolExcerptStyle.Render("  ↳ "+strings.TrimSpace(imageGlyph)+" preview"))
+			out = append(out, wrapStyledLines(tuistyle.ToolExcerptStyle.Render("  ↳ "+strings.TrimSpace(imageGlyph)+" preview"), max(1, width))...)
 			previewLines := strings.Split(c.Preview, "\n")
 			for _, line := range previewLines {
-				out = append(out, tuistyle.ToolExcerptStyle.Render("  "+line))
+				out = append(out, wrapStyledLines(tuistyle.ToolExcerptStyle.Render("  "+line), max(1, width))...)
 			}
 		} else if c.ToolKind == tool.KindGrep || c.Name == "grep" {
 			for _, line := range toolview.FormatGrepView(c.bodyLines(), c.Target, width) {
-				out = append(out, "  "+line)
+				out = append(out, wrapStyledLines("  "+line, max(1, width))...)
 			}
 		} else {
 			bodyLines := c.bodyLines()

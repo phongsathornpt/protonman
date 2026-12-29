@@ -92,6 +92,9 @@ func (c AgentRunCell) RenderWidth(width int) []string {
 		foldIcon = icons.FoldExpanded
 	}
 	reserved := textview.Width(indicator) + textview.Width(foldIcon) + 1
+	if c.Highlighted {
+		reserved += 2
+	}
 	if durationText != "" {
 		reserved += textview.Width(durationText)
 	}

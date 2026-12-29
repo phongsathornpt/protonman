@@ -3,7 +3,6 @@ package runtime
 import (
 	"bufio"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -36,34 +35,6 @@ func (i slashListItem) FilterValue() string { return i.command.FilterValue() }
 func (i slashListItem) Title() string       { return i.command.Title() }
 func (i slashListItem) Description() string { return i.command.DisplayDescription() }
 
-type slashCommandDelegate struct{}
-
-func (slashCommandDelegate) Height() int                         { return 1 }
-func (slashCommandDelegate) Spacing() int                        { return 0 }
-func (slashCommandDelegate) Update(tea.Msg, *list.Model) tea.Cmd { return nil }
-func (slashCommandDelegate) Render(w io.Writer, m list.Model, index int, item list.Item) {
-	entry, ok := item.(slashListItem)
-	if !ok {
-		return
-	}
-	prefix := "  "
-	nameStyle := bodyStyle
-	if index == m.Index() {
-		prefix = tuistyle.SelectionStyle.Render(glyphPrompt)
-		nameStyle = tuistyle.SelectionStyle
-	}
-	name := entry.Title()
-	description := entry.Description()
-	available := max(1, m.Width()-2)
-	nameWidth := textview.Width(name)
-	if description == "" || available-nameWidth < 8 {
-		_, _ = fmt.Fprint(w, prefix+nameStyle.Render(truncateWithEllipsis(name, available)))
-		return
-	}
-	description = truncateWithEllipsis(description, max(1, available-nameWidth-2))
-	_, _ = fmt.Fprint(w, prefix+nameStyle.Render(name)+"  "+mutedStyle.Render(description))
-}
-
 // slashPickerWidth returns the list width for the slash completion picker. The
 // picker sits below the composer and uses a 4-cell horizontal inset.
 func slashPickerWidth(width int) int {
@@ -85,26 +56,11 @@ func (v *slashPaneView) sync(ctx paneRenderContext) {
 
 func (v *slashPaneView) syncMatches(ctx paneRenderContext, matches []slashCommand) {
 	v.matches = append(v.matches[:0], matches...)
-	items := make([]list.Item, 0, len(matches))
-	for _, command := range matches {
-		items = append(items, slashListItem{command: command})
+	items := make([]list.Item, len(matches))
+	for i, command := range matches {
+		items[i] = slashListItem{command: command}
 	}
-	if !v.ready {
-		v.picker = paneutil.NewMinimalList(items, slashCommandDelegate{}, slashPickerWidth(ctx.width), maxSlashRows)
-		v.picker.SetFilteringEnabled(false)
-		// Slash completion owns navigation through list.Update; help lives in the shared composer footer.
-		v.picker.InfiniteScrolling = true
-		v.ready = true
-	} else {
-		_ = v.picker.SetItems(items)
-	}
-	visibleRows := min(maxSlashRows, len(matches))
-	v.picker.SetSize(slashPickerWidth(ctx.width), max(1, visibleRows))
-	if len(matches) == 0 {
-		return
-	}
-	selected := max(0, min(v.picker.Index(), len(matches)-1))
-	v.picker.Select(selected)
+	paneutil.SyncCompletionPicker(&v.picker, &v.ready, items, slashPickerWidth(ctx.width), maxSlashRows)
 }
 
 // Render reads the last synced picker snapshot; callers must sync through the
@@ -126,47 +82,10 @@ func (v *slashPaneView) Render(ctx paneRenderContext) string {
 }
 
 func (v *slashPaneView) commandRows(ctx paneRenderContext) []string {
-	items := v.picker.VisibleItems()
-	if len(items) == 0 {
-		return nil
-	}
-	start, end := paneWindow(len(items), v.picker.Index(), maxSlashRows, layoutModeForHeight(ctx.height))
-	rows := make([]string, 0, end-start)
-	available := slashPickerWidth(ctx.width)
-	nameColumnWidth := 0
-	for i := start; i < end; i++ {
-		entry, ok := items[i].(slashListItem)
-		if !ok {
-			continue
-		}
-		nameColumnWidth = max(nameColumnWidth, textview.Width(entry.Title()))
-	}
-	for i := start; i < end; i++ {
-		entry, ok := items[i].(slashListItem)
-		if !ok {
-			continue
-		}
-		prefix := "  "
-		nameStyle := bodyStyle
-		descriptionStyle := mutedStyle
-		if i == v.picker.Index() {
-			prefix = tuistyle.SelectionStyle.Render(glyphPrompt)
-			nameStyle = tuistyle.SelectionStyle
-			descriptionStyle = systemStyle
-		}
-		name := entry.Title()
-		description := entry.Description()
-		nameWidth := textview.Width(name)
-		if description == "" || available-nameColumnWidth < 8 {
-			rows = append(rows, prefix+nameStyle.Render(truncateWithEllipsis(name, available)))
-			continue
-		}
-		descriptionWidth := max(1, available-nameColumnWidth-2)
-		description = truncateWithEllipsis(description, descriptionWidth)
-		gap := strings.Repeat(" ", max(2, nameColumnWidth-nameWidth+2))
-		rows = append(rows, prefix+nameStyle.Render(name)+gap+descriptionStyle.Render(description))
-	}
-	return rows
+	return paneutil.RenderDropdownRows(v.picker, maxSlashRows, slashPickerWidth(ctx.width), ctx.height, func(item list.Item) (string, string, bool) {
+		entry, ok := item.(slashListItem)
+		return entry.Title(), entry.Description(), ok
+	})
 }
 
 func slashPickerHelp(width int) string {
@@ -174,25 +93,7 @@ func slashPickerHelp(width int) string {
 }
 
 func (v *slashPaneView) selectionStatusText() string {
-	if len(v.matches) == 0 {
-		return ""
-	}
-	index := max(0, min(v.picker.GlobalIndex(), len(v.matches)-1))
-	total := len(v.matches)
-	indicator := ""
-	if total > maxSlashRows {
-		items := v.picker.VisibleItems()
-		start, end := paneWindow(len(items), v.picker.Index(), maxSlashRows, layoutNormal)
-		switch {
-		case start > 0 && end < total:
-			indicator = " ↕"
-		case start > 0:
-			indicator = " ↑"
-		case end < total:
-			indicator = " ↓"
-		}
-	}
-	return fmt.Sprintf("%d/%d%s", index+1, total, indicator)
+	return paneutil.DropdownStatusText(v.picker, len(v.matches), maxSlashRows)
 }
 
 func (v *slashPaneView) selectionStatus(width int) string {
@@ -423,34 +324,6 @@ func (i mentionListItem) Description() string {
 	return i.item.DisplayDescription()
 }
 
-type mentionItemDelegate struct{}
-
-func (mentionItemDelegate) Height() int                         { return 1 }
-func (mentionItemDelegate) Spacing() int                        { return 0 }
-func (mentionItemDelegate) Update(tea.Msg, *list.Model) tea.Cmd { return nil }
-func (mentionItemDelegate) Render(w io.Writer, m list.Model, index int, item list.Item) {
-	entry, ok := item.(mentionListItem)
-	if !ok {
-		return
-	}
-	prefix := "  "
-	nameStyle := bodyStyle
-	if index == m.Index() {
-		prefix = tuistyle.SelectionStyle.Render(glyphPrompt)
-		nameStyle = tuistyle.SelectionStyle
-	}
-	name := entry.Title()
-	description := entry.Description()
-	available := max(1, m.Width()-2)
-	nameWidth := textview.Width(name)
-	if description == "" || available-nameWidth < 8 {
-		_, _ = fmt.Fprint(w, prefix+nameStyle.Render(truncateWithEllipsis(name, available)))
-		return
-	}
-	description = truncateWithEllipsis(description, max(1, available-nameWidth-2))
-	_, _ = fmt.Fprint(w, prefix+nameStyle.Render(name)+"  "+mutedStyle.Render(description))
-}
-
 func mentionPickerWidth(width int) int {
 	return max(1, width-4)
 }
@@ -470,25 +343,11 @@ func (v *mentionPaneView) sync(ctx paneRenderContext) {
 
 func (v *mentionPaneView) syncMatches(ctx paneRenderContext, matches []mentionview.Item) {
 	v.matches = append(v.matches[:0], matches...)
-	items := make([]list.Item, 0, len(matches))
-	for _, match := range matches {
-		items = append(items, newMentionListItem(match))
+	items := make([]list.Item, len(matches))
+	for i, match := range matches {
+		items[i] = newMentionListItem(match)
 	}
-	if !v.ready {
-		v.picker = paneutil.NewMinimalList(items, mentionItemDelegate{}, mentionPickerWidth(ctx.width), maxMentionRows)
-		v.picker.SetFilteringEnabled(false)
-		v.picker.InfiniteScrolling = true
-		v.ready = true
-	} else {
-		_ = v.picker.SetItems(items)
-	}
-	visibleRows := min(maxMentionRows, len(matches))
-	v.picker.SetSize(mentionPickerWidth(ctx.width), max(1, visibleRows))
-	if len(matches) == 0 {
-		return
-	}
-	selected := max(0, min(v.picker.Index(), len(matches)-1))
-	v.picker.Select(selected)
+	paneutil.SyncCompletionPicker(&v.picker, &v.ready, items, mentionPickerWidth(ctx.width), maxMentionRows)
 }
 
 func (v *mentionPaneView) Render(ctx paneRenderContext) string {
@@ -508,47 +367,10 @@ func (v *mentionPaneView) Render(ctx paneRenderContext) string {
 }
 
 func (v *mentionPaneView) itemRows(ctx paneRenderContext) []string {
-	items := v.picker.VisibleItems()
-	if len(items) == 0 {
-		return nil
-	}
-	start, end := paneWindow(len(items), v.picker.Index(), maxMentionRows, layoutModeForHeight(ctx.height))
-	rows := make([]string, 0, end-start)
-	available := mentionPickerWidth(ctx.width)
-	nameColumnWidth := 0
-	for i := start; i < end; i++ {
-		entry, ok := items[i].(mentionListItem)
-		if !ok {
-			continue
-		}
-		nameColumnWidth = max(nameColumnWidth, textview.Width(entry.Title()))
-	}
-	for i := start; i < end; i++ {
-		entry, ok := items[i].(mentionListItem)
-		if !ok {
-			continue
-		}
-		prefix := "  "
-		nameStyle := bodyStyle
-		descriptionStyle := mutedStyle
-		if i == v.picker.Index() {
-			prefix = tuistyle.SelectionStyle.Render(glyphPrompt)
-			nameStyle = tuistyle.SelectionStyle
-			descriptionStyle = systemStyle
-		}
-		name := entry.Title()
-		description := entry.Description()
-		nameWidth := textview.Width(name)
-		if description == "" || available-nameColumnWidth < 8 {
-			rows = append(rows, prefix+nameStyle.Render(truncateWithEllipsis(name, available)))
-			continue
-		}
-		descriptionWidth := max(1, available-nameColumnWidth-2)
-		description = truncateWithEllipsis(description, descriptionWidth)
-		gap := strings.Repeat(" ", max(2, nameColumnWidth-nameWidth+2))
-		rows = append(rows, prefix+nameStyle.Render(name)+gap+descriptionStyle.Render(description))
-	}
-	return rows
+	return paneutil.RenderDropdownRows(v.picker, maxMentionRows, mentionPickerWidth(ctx.width), ctx.height, func(item list.Item) (string, string, bool) {
+		entry, ok := item.(mentionListItem)
+		return entry.Title(), entry.Description(), ok
+	})
 }
 
 func mentionPickerHelp(width int) string {
@@ -556,25 +378,7 @@ func mentionPickerHelp(width int) string {
 }
 
 func (v *mentionPaneView) selectionStatusText() string {
-	if len(v.matches) == 0 {
-		return ""
-	}
-	index := max(0, min(v.picker.GlobalIndex(), len(v.matches)-1))
-	total := len(v.matches)
-	indicator := ""
-	if total > maxMentionRows {
-		items := v.picker.VisibleItems()
-		start, end := paneWindow(len(items), v.picker.Index(), maxMentionRows, layoutNormal)
-		switch {
-		case start > 0 && end < total:
-			indicator = " ↕"
-		case start > 0:
-			indicator = " ↑"
-		case end < total:
-			indicator = " ↓"
-		}
-	}
-	return fmt.Sprintf("%d/%d%s", index+1, total, indicator)
+	return paneutil.DropdownStatusText(v.picker, len(v.matches), maxMentionRows)
 }
 
 func (v *mentionPaneView) selectionStatus(width int) string {
@@ -605,6 +409,7 @@ type workspaceFileCache struct {
 	items       []mentionview.Item
 	dirTag      string
 	lastIndexed time.Time
+	loaded      bool
 }
 
 const (
@@ -619,6 +424,10 @@ func scanWorkspaceFiles(workDir string) []mentionview.Item {
 	}
 
 	ignorePatterns := loadGitIgnore(workDir)
+	rootReal, rootErr := filepath.EvalSymlinks(workDir)
+	if rootErr == nil {
+		rootReal = filepath.Clean(rootReal)
+	}
 	var items []mentionview.Item
 
 	var walk func(dir string, depth int)
@@ -646,6 +455,20 @@ func scanWorkspaceFiles(workDir string) []mentionview.Item {
 
 			if matchesAnyPattern(relPath, name, ignorePatterns) {
 				continue
+			}
+
+			if entry.Type()&os.ModeSymlink != 0 {
+				if rootErr != nil {
+					continue
+				}
+				target, err := filepath.EvalSymlinks(fullPath)
+				if err != nil {
+					continue
+				}
+				rel, err := filepath.Rel(rootReal, filepath.Clean(target))
+				if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+					continue
+				}
 			}
 
 			if entry.IsDir() {
@@ -735,10 +558,10 @@ func (m *bubbleModel) getWorkspaceMentionItems() []mentionview.Item {
 		return nil
 	}
 	dirTag := strings.TrimSpace(tuistyle.OrUnicodeIcons(m.icons).Dir)
-	if m.mentionCache.workDir == m.workDir &&
+	if m.mentionCache.loaded &&
+		m.mentionCache.workDir == m.workDir &&
 		m.mentionCache.dirTag == dirTag &&
-		time.Since(m.mentionCache.lastIndexed) < workspaceCacheTTL &&
-		len(m.mentionCache.items) > 0 {
+		time.Since(m.mentionCache.lastIndexed) < workspaceCacheTTL {
 		return m.mentionCache.items
 	}
 
@@ -755,6 +578,7 @@ func (m *bubbleModel) getWorkspaceMentionItems() []mentionview.Item {
 		items:       items,
 		dirTag:      dirTag,
 		lastIndexed: time.Now(),
+		loaded:      true,
 	}
 	return items
 }

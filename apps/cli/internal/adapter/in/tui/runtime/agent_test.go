@@ -10,6 +10,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/phongsathornpt/protonman/apps/cli/internal/adapter/in/tui/state/agentui"
 	"github.com/phongsathornpt/protonman/apps/cli/internal/adapter/in/tui/view/mentionview"
+	agentpane "github.com/phongsathornpt/protonman/apps/cli/internal/adapter/in/tui/view/pane/agent"
 	"github.com/phongsathornpt/protonman/apps/cli/internal/adapter/in/tui/view/textview"
 	"github.com/phongsathornpt/protonman/apps/cli/internal/adapter/out/config"
 	"github.com/phongsathornpt/protonman/apps/cli/internal/adapter/out/model"
@@ -25,6 +26,16 @@ import (
 	"testing"
 	"time"
 )
+
+func agentInspectionRows(ctx paneRenderContext) []string {
+	return agentpane.AgentRows(populateAgentSnapshotMeta(agentpane.AgentsSnapshot{
+		Width:            ctx.width,
+		Height:           ctx.height,
+		Retained:         ctx.agentSnapshot,
+		SubagentsEnabled: ctx.subagentsEnabled,
+		Activity:         ctx.agentActivity,
+	}))
+}
 
 func TestAgentRuntimeStateSurvivesBubbleModelRestart(t *testing.T) {
 	coord := agent.NewCoordinator(nil, nil, nil, nil)

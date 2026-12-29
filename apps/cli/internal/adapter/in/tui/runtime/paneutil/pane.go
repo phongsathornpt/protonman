@@ -1,8 +1,11 @@
 package paneutil
 
 import (
+	"io"
+
 	"charm.land/bubbles/v2/key"
 	"charm.land/bubbles/v2/list"
+	tea "charm.land/bubbletea/v2"
 )
 
 type KeyMap struct {
@@ -39,3 +42,12 @@ func NewMinimalList(items []list.Item, delegate list.ItemDelegate, width, height
 	picker.Filter = SmartFilter
 	return picker
 }
+
+// NoopDelegate satisfies list.ItemDelegate for panes that render rows manually
+// instead of calling list.Model.View().
+type NoopDelegate struct{}
+
+func (NoopDelegate) Height() int                                  { return 1 }
+func (NoopDelegate) Spacing() int                                 { return 0 }
+func (NoopDelegate) Update(tea.Msg, *list.Model) tea.Cmd          { return nil }
+func (NoopDelegate) Render(io.Writer, list.Model, int, list.Item) {}

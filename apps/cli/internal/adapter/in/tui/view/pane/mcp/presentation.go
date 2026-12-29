@@ -41,6 +41,23 @@ func TotalTools(s Snapshot) int {
 	return total
 }
 
+// ClampSelection keeps selected within bounds and clears expanded if that server no longer exists.
+func ClampSelection(servers []Server, selected int, expanded string) (nextSelected int, nextExpanded string, resetScroll bool) {
+	if len(servers) == 0 {
+		return 0, "", true
+	}
+	nextSelected = min(max(0, selected), len(servers)-1)
+	if expanded == "" {
+		return nextSelected, "", false
+	}
+	for _, srv := range servers {
+		if srv.Name == expanded {
+			return nextSelected, expanded, false
+		}
+	}
+	return nextSelected, "", true
+}
+
 func formatToolPreview(tools []ToolEntry) string {
 	if len(tools) == 0 {
 		return "Tools: —"

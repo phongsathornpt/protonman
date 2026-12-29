@@ -335,10 +335,19 @@ func highlightYAML(line string, state *MarkdownState) string {
 	// Check if there is a key before ':'
 	colonIdx := -1
 	inQuote := rune(0)
+	inQuoteEscaped := false
 	for i := idx; i < n; i++ {
 		r := runes[i]
 		if inQuote != 0 {
-			if r == inQuote && runes[i-1] != '\\' {
+			if inQuoteEscaped {
+				inQuoteEscaped = false
+				continue
+			}
+			if r == '\\' {
+				inQuoteEscaped = true
+				continue
+			}
+			if r == inQuote {
 				inQuote = 0
 			}
 			continue
@@ -374,8 +383,20 @@ func highlightYAML(line string, state *MarkdownState) string {
 			start := idx
 			quote := r
 			idx++
+			escaped := false
 			for idx < n {
-				if runes[idx] == quote && runes[idx-1] != '\\' {
+				cur := runes[idx]
+				if escaped {
+					escaped = false
+					idx++
+					continue
+				}
+				if cur == '\\' {
+					escaped = true
+					idx++
+					continue
+				}
+				if cur == quote {
 					idx++
 					break
 				}
@@ -445,7 +466,7 @@ func highlightHTML(line string, state *MarkdownState) string {
 
 	for idx < n {
 		if runesHasPrefix(runes, idx, "<!--") {
-			closeIdx := runesIndexASCII(runes, idx, "-->")
+			closeIdx := runesIndexASCII(runes, idx+4, "-->")
 			if closeIdx == -1 {
 				renderToken(&b, tokComment, string(runes[idx:]))
 				if state != nil {
@@ -453,7 +474,7 @@ func highlightHTML(line string, state *MarkdownState) string {
 				}
 				break
 			}
-			end := idx + closeIdx + 3
+			end := idx + 4 + closeIdx + 3
 			renderToken(&b, tokComment, string(runes[idx:end]))
 			idx = end
 			continue
@@ -547,7 +568,7 @@ func highlightCSS(line string, state *MarkdownState) string {
 
 	for idx < n {
 		if runesHasPrefix(runes, idx, "/*") {
-			closeIdx := runesIndexASCII(runes, idx, "*/")
+			closeIdx := runesIndexASCII(runes, idx+2, "*/")
 			if closeIdx == -1 {
 				renderToken(&b, tokComment, string(runes[idx:]))
 				if state != nil {
@@ -555,7 +576,7 @@ func highlightCSS(line string, state *MarkdownState) string {
 				}
 				break
 			}
-			end := idx + closeIdx + 2
+			end := idx + 2 + closeIdx + 2
 			renderToken(&b, tokComment, string(runes[idx:end]))
 			idx = end
 			continue

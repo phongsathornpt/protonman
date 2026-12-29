@@ -76,3 +76,19 @@ func SortSummaries(summaries []app.SessionSummary) {
 		return summaries[i].UpdatedAt.After(summaries[j].UpdatedAt)
 	})
 }
+
+// StatusLine formats the footer status text for the session resume picker.
+func StatusLine(selected app.SessionSummary, hasSelected bool, start, end, visible, total int, truncate func(string, int) string) string {
+	if hasSelected {
+		detail := strings.TrimSpace(selected.Preview)
+		if detail == "" {
+			detail = ItemPrimary(selected)
+		}
+		return truncate(selected.ID, 32) + " · " + truncate(detail, 36)
+	}
+	status := fmt.Sprintf("%d sessions", total)
+	if visible > end-start {
+		return fmt.Sprintf("%d-%d of %d · %s", start+1, end, visible, status)
+	}
+	return status
+}

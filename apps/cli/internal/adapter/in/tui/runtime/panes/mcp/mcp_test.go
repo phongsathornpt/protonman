@@ -35,7 +35,10 @@ func TestBuildServersGroupsAndSorts(t *testing.T) {
 		{Name: "mcp.alpha.b_tool", Kind: tool.KindMCP, Mutability: tool.MutabilityMutating},
 		{Name: "mcp.alpha.a_tool", Kind: tool.KindMCP},
 	}
-	servers, hasSaved := BuildServers(context.Background(), defs, userstores.MCPIntegrations{})
+	servers, hasSaved, err := BuildServers(context.Background(), defs, userstores.MCPIntegrations{})
+	if err != nil {
+		t.Fatalf("BuildServers() error = %v", err)
+	}
 	if hasSaved {
 		t.Fatal("expected hasSaved = false")
 	}

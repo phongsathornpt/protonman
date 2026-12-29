@@ -274,6 +274,10 @@ func renderExecMetaLine(summary string, duration time.Duration, width int) strin
 		durationText = formatDuration(duration)
 	}
 	if durationText == "" {
+		maxTextWidth := max(1, width-2)
+		if textview.Width(text) > maxTextWidth {
+			text = textview.TruncateEllipsis(text, maxTextWidth)
+		}
 		return tuistyle.ToolSummaryStyle.Render("  " + text)
 	}
 	maxSummaryWidth := max(1, width-2-textview.Width(durationText)-2)
