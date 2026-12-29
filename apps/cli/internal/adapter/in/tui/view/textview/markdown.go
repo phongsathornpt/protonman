@@ -311,6 +311,7 @@ func parseInlineSpans(text string) []inlineSpan {
 							index = close + 2 + end + 1
 							continue
 						}
+						noLinkClose = true
 					}
 				} else {
 					noLinkClose = true

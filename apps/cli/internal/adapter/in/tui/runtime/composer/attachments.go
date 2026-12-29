@@ -26,6 +26,7 @@ type image struct {
 	placeholder string
 	path        string
 	temporary   bool
+	size        int64
 }
 
 // State holds the composer's staged image attachments in prompt order.
@@ -64,7 +65,11 @@ func (s *State) attach(prompt *textarea.Model, path string, temporary bool) {
 	value += placeholder
 	prompt.SetValue(value)
 	prompt.CursorEnd()
-	s.images = append(s.images, image{placeholder: placeholder, path: path, temporary: temporary})
+	var size int64
+	if fi, err := os.Stat(path); err == nil && fi.Size() > 0 {
+		size = fi.Size()
+	}
+	s.images = append(s.images, image{placeholder: placeholder, path: path, temporary: temporary, size: size})
 }
 
 // RemoveLast drops the most recent attachment and erases its placeholder from
@@ -173,8 +178,7 @@ func (s *State) RenderChips(width int, icons tuistyle.IconSet) string {
 	for _, img := range s.images {
 		name := filepath.Base(img.path)
 		meta := ""
-		if fi, err := os.Stat(img.path); err == nil && fi.Size() > 0 {
-			sz := fi.Size()
+		if sz := img.size; sz > 0 {
 			switch {
 			case sz >= 1024*1024:
 				meta = fmt.Sprintf("%.1f MB", float64(sz)/(1024*1024))

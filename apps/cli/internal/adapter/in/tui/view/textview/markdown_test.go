@@ -147,4 +147,9 @@ func TestParseInlineSpansHandlesManyUnmatchedDelimiters(t *testing.T) {
 	if rebuilt.String() != input {
 		t.Fatalf("rebuilt length = %d, want %d", rebuilt.Len(), len(input))
 	}
+
+	unclosedLinks := strings.Repeat("[a](b", 5000)
+	if got := parseInlineSpans(unclosedLinks); len(got) == 0 {
+		t.Fatal("expected spans for unclosed links")
+	}
 }

@@ -251,3 +251,32 @@ func TestRenderMarkdownLinesUnterminated(t *testing.T) {
 		t.Fatalf("expected unterminated footer '╰─ python (unterminated)', got %q", lastLine)
 	}
 }
+
+func TestHighlightEdgeCasesHTMLCSSYAML(t *testing.T) {
+	htmlState := &MarkdownState{}
+	_ = HighlightCodeLine("<!-->", "html", htmlState)
+	if !htmlState.inBlockComment {
+		t.Fatal("expected HTML <!--> to leave inBlockComment=true")
+	}
+
+	cssState := &MarkdownState{}
+	_ = HighlightCodeLine("/*/", "css", cssState)
+	if !cssState.inBlockComment {
+		t.Fatal("expected CSS /*/ to leave inBlockComment=true")
+	}
+
+	yamlLine := `key: "foo\\" # trailing comment`
+	got := ansi.Strip(HighlightCodeLine(yamlLine, "yaml", &MarkdownState{}))
+	if got != yamlLine {
+		t.Fatalf("yaml plain mismatch: got %q, want %q", got, yamlLine)
+	}
+	highlighted := HighlightCodeLine(yamlLine, "yaml", &MarkdownState{})
+	if !strings.Contains(highlighted, syntaxCommentStyle.Render("# trailing comment")) {
+		t.Fatalf("yaml escaped backslash broke string closing before comment: %q", highlighted)
+	}
+	yamlKey := `"k\\": "v"`
+	gotKey := HighlightCodeLine(yamlKey, "yaml", &MarkdownState{})
+	if !strings.Contains(gotKey, syntaxTypeStyle.Render(`"k\\"`)) {
+		t.Fatalf("yaml escaped backslash broke quoted key scan: %q", gotKey)
+	}
+}

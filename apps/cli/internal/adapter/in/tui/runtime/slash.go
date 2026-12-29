@@ -548,6 +548,7 @@ type workspaceFileCache struct {
 	items       []mentionview.Item
 	dirTag      string
 	lastIndexed time.Time
+	loaded      bool
 }
 
 const (
@@ -562,6 +563,10 @@ func scanWorkspaceFiles(workDir string) []mentionview.Item {
 	}
 
 	ignorePatterns := loadGitIgnore(workDir)
+	rootReal, rootErr := filepath.EvalSymlinks(workDir)
+	if rootErr == nil {
+		rootReal = filepath.Clean(rootReal)
+	}
 	var items []mentionview.Item
 
 	var walk func(dir string, depth int)
@@ -589,6 +594,20 @@ func scanWorkspaceFiles(workDir string) []mentionview.Item {
 
 			if matchesAnyPattern(relPath, name, ignorePatterns) {
 				continue
+			}
+
+			if entry.Type()&os.ModeSymlink != 0 {
+				if rootErr != nil {
+					continue
+				}
+				target, err := filepath.EvalSymlinks(fullPath)
+				if err != nil {
+					continue
+				}
+				rel, err := filepath.Rel(rootReal, filepath.Clean(target))
+				if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+					continue
+				}
 			}
 
 			if entry.IsDir() {
@@ -678,10 +697,10 @@ func (m *bubbleModel) getWorkspaceMentionItems() []mentionview.Item {
 		return nil
 	}
 	dirTag := strings.TrimSpace(tuistyle.OrUnicodeIcons(m.icons).Dir)
-	if m.mentionCache.workDir == m.workDir &&
+	if m.mentionCache.loaded &&
+		m.mentionCache.workDir == m.workDir &&
 		m.mentionCache.dirTag == dirTag &&
-		time.Since(m.mentionCache.lastIndexed) < workspaceCacheTTL &&
-		len(m.mentionCache.items) > 0 {
+		time.Since(m.mentionCache.lastIndexed) < workspaceCacheTTL {
 		return m.mentionCache.items
 	}
 
@@ -698,6 +717,7 @@ func (m *bubbleModel) getWorkspaceMentionItems() []mentionview.Item {
 		items:       items,
 		dirTag:      dirTag,
 		lastIndexed: time.Now(),
+		loaded:      true,
 	}
 	return items
 }

@@ -9,8 +9,11 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/phongsathornpt/protonman/apps/cli/internal/adapter/in/tui/runtime/workspaceio"
+	tuihistory "github.com/phongsathornpt/protonman/apps/cli/internal/adapter/in/tui/view/history"
+	artifactpane "github.com/phongsathornpt/protonman/apps/cli/internal/adapter/in/tui/view/pane/artifact"
 	diffpane "github.com/phongsathornpt/protonman/apps/cli/internal/adapter/in/tui/view/pane/diff"
 	"github.com/phongsathornpt/protonman/apps/cli/internal/core/permission"
+	"github.com/phongsathornpt/protonman/apps/cli/internal/core/tool"
 	"github.com/phongsathornpt/protonman/apps/cli/internal/feature/agent"
 	tododomain "github.com/phongsathornpt/protonman/apps/cli/internal/feature/todo"
 )
@@ -81,10 +84,14 @@ func TestArtifactPaneDiscoversPreviewsAndToggles(t *testing.T) {
 	m := newTestBubbleModel(t, permission.ModeAsk, emptyTodoItems())
 	m.workDir = dir
 	m.resize(120, 36)
-	_ = m.executeCommand("/artifact")
+	cmd := m.executeCommand("/artifact")
 	if !m.panes.bottom.has(artifactViewID) {
 		t.Fatal("expected /artifact to open artifact pane")
 	}
+	if cmd == nil {
+		t.Fatal("expected /artifact to return async discovery cmd")
+	}
+	m.Update(cmd())
 	m.reconcileLayout()
 	m.primeViewCaches()
 	plain := ansi.Strip(m.View().Content)
@@ -204,4 +211,87 @@ func TestOpenArtifactFileRefusesTraversalOutsideArtifacts(t *testing.T) {
 	if err := workspaceio.OpenArtifactFile(dir, "secret.txt"); err == nil {
 		t.Fatal("expected path outside artifacts/ to fail")
 	}
+}
+
+func TestAsyncStaleGenerationGuards(t *testing.T) {
+	m := newTestBubbleModel(t, permission.ModeAsk, emptyTodoItems())
+	m.resize(100, 30)
+	pv := &diffPaneView{tab: diffpane.TabCommits, loadGen: 2}
+	m.panes.bottom.push(pv)
+	m.updateDiffTabLoaded(diffTabLoadedMsg{tab: diffpane.TabCommits, gen: 1, files: []diffpane.FileSummary{{Path: "stale.go"}}})
+	if len(pv.files) != 0 {
+		t.Fatalf("stale diff generation applied: %+v", pv.files)
+	}
+	m.updateDiffTabLoaded(diffTabLoadedMsg{tab: diffpane.TabCommits, gen: 2, files: []diffpane.FileSummary{{Path: "fresh.go"}}})
+	if len(pv.files) != 1 || pv.files[0].Path != "fresh.go" {
+		t.Fatalf("fresh diff generation dropped: %+v", pv.files)
+	}
+
+	av := &artifactPaneView{loadGen: 2}
+	m.panes.bottom.push(av)
+	m.workDir = "/ws"
+	m.updateArtifactsLoaded(artifactsLoadedMsg{workDir: "/ws", gen: 1, entries: []artifactpane.Entry{{Name: "stale.md"}}})
+	if len(av.entries) != 0 {
+		t.Fatalf("stale artifacts applied: %+v", av.entries)
+	}
+
+	m.sessionID = "sess-active"
+	m.updateTodoStoreOpened(todoStoreOpenedMsg{sessionID: "sess-old", err: os.ErrNotExist})
+	if strings.Contains(plainTranscript(m), "TODO store") {
+		t.Fatal("stale session todo error leaked into active session")
+	}
+}
+
+func TestMentionCacheEmptyAndSymlinkSkip(t *testing.T) {
+	emptyDir := t.TempDir()
+	m := newTestBubbleModel(t, permission.ModeAsk, emptyTodoItems())
+	m.workDir = emptyDir
+	if items := m.getWorkspaceMentionItems(); len(items) != 0 {
+		t.Fatalf("expected empty scan, got %+v", items)
+	}
+	if !m.mentionCache.loaded {
+		t.Fatal("expected empty workspace scan to set mentionCache.loaded")
+	}
+
+	outsideDir := t.TempDir()
+	outsideFile := filepath.Join(outsideDir, "secret.txt")
+	if err := os.WriteFile(outsideFile, []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	insideDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(insideDir, "ok.txt"), []byte("ok"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outsideFile, filepath.Join(insideDir, "escape.txt")); err != nil {
+		t.Fatal(err)
+	}
+	scanned := scanWorkspaceFiles(insideDir)
+	for _, item := range scanned {
+		if item.Name == "escape.txt" {
+			t.Fatal("scanWorkspaceFiles leaked symlink escaping workspace")
+		}
+	}
+}
+
+func TestNarrowHistoryCellWidths(t *testing.T) {
+	const width = 28
+	assertLinesWithinWidth(t, "tool read excerpt", strings.Join((ToolCell{
+		Name: tool.NameRead, ToolKind: tool.KindRead, ShowDetail: true,
+		Body: strings.Repeat("long-read-content ", 6),
+	}).RenderWidth(width), "\n"), width)
+	assertLinesWithinWidth(t, "tool image preview", strings.Join((ToolCell{
+		Name: tool.NameRead, ToolKind: tool.KindRead, ShowDetail: true,
+		Preview: strings.Repeat("▀", 48),
+	}).RenderWidth(width), "\n"), width)
+	assertLinesWithinWidth(t, "patch collapsed fold", strings.Join((PatchCell{
+		Name: tool.NameEdit, Paths: []string{"a.go"}, Additions: 20, Deletions: 5,
+		Diff: "+a\n-b",
+	}).RenderWidth(width), "\n"), width)
+	assertLinesWithinWidth(t, "highlighted agent run", strings.Join((AgentRunCell{
+		AgentID: "a1", Profile: agent.ProfileStrength, Task: strings.Repeat("long task ", 5),
+		State: agent.StateRunning, Highlighted: true,
+	}).RenderWidth(width), "\n"), width)
+	assertLinesWithinWidth(t, "exec meta no duration", strings.Join((ExecCell{
+		Name: tool.NameBash, Command: "echo hi", Presentation: &tuihistory.ExecPresentation{Title: "$ echo hi", Summary: strings.Repeat("summary ", 8)},
+	}).RenderWidth(width), "\n"), width)
 }

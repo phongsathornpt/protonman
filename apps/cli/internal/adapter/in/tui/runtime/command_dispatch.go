@@ -1,16 +1,23 @@
 package runtime
 
 import (
+	"context"
 	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/phongsathornpt/protonman/apps/cli/internal/adapter/in/tui/runtime/cmdpolicy"
+	difflogic "github.com/phongsathornpt/protonman/apps/cli/internal/adapter/in/tui/runtime/panes/diff"
 	providerdomain "github.com/phongsathornpt/protonman/apps/cli/internal/adapter/in/tui/runtime/provider"
 	"github.com/phongsathornpt/protonman/apps/cli/internal/adapter/in/tui/runtime/transientnotice"
+	"github.com/phongsathornpt/protonman/apps/cli/internal/adapter/in/tui/runtime/workspaceio"
 	"github.com/phongsathornpt/protonman/apps/cli/internal/adapter/in/tui/state/runtimeui"
+	tuihistory "github.com/phongsathornpt/protonman/apps/cli/internal/adapter/in/tui/view/history"
+	artifactpane "github.com/phongsathornpt/protonman/apps/cli/internal/adapter/in/tui/view/pane/artifact"
+	diffpane "github.com/phongsathornpt/protonman/apps/cli/internal/adapter/in/tui/view/pane/diff"
 	"github.com/phongsathornpt/protonman/apps/cli/internal/adapter/in/tui/view/textview"
 	"github.com/phongsathornpt/protonman/apps/cli/internal/app"
 	"github.com/phongsathornpt/protonman/apps/cli/internal/core/modelcatalog"
@@ -57,9 +64,9 @@ func (m *bubbleModel) executeCommand(line string) tea.Cmd {
 	case cmdpolicy.KindMCP:
 		m.openMCPPane()
 	case cmdpolicy.KindDiff:
-		m.openDiffPane()
+		return m.openDiffPaneAsync()
 	case cmdpolicy.KindArtifact:
-		m.openArtifactPane()
+		return m.openArtifactPaneAsync()
 	case cmdpolicy.KindCall:
 		return m.startCall(cmd.Parts)
 	case cmdpolicy.KindQuit:
@@ -293,7 +300,7 @@ func (m *bubbleModel) resumeSession(targetID string) tea.Cmd {
 	m.saveOutgoingSession()
 	m.restoreSessionControls(detail)
 	m.restoreSessionSkills(detail)
-	m.rebindSessionTodo(detail)
+	todoCmd := m.rebindSessionTodo(detail)
 	m.rebindSessionAgents(detail.ID)
 	m.reloadSessionConversation(detail)
 
@@ -308,7 +315,7 @@ func (m *bubbleModel) resumeSession(targetID string) tea.Cmd {
 	m.appendMuted("resumed session " + detail.ID)
 	m.refreshViewport()
 	m.requestRelayout()
-	return nil
+	return todoCmd
 }
 
 // fetchSessionDetail loads the resume target ("latest" resolves within the
@@ -431,28 +438,198 @@ func (m *bubbleModel) restoreSessionSkills(detail *app.SessionDetail) {
 	}
 }
 
-// rebindSessionTodo swaps in the target session's TODO store and re-registers
-// its handler; a failed open reports an error and leaves the previous store untouched.
-func (m *bubbleModel) rebindSessionTodo(detail *app.SessionDetail) {
+type diffTabLoadedMsg struct {
+	tab   diffpane.Tab
+	gen   uint64
+	files []diffpane.FileSummary
+	err   error
+}
+
+type diffFullPatchLoadedMsg struct {
+	path  string
+	gen   uint64
+	patch string
+}
+
+type artifactsLoadedMsg struct {
+	workDir string
+	gen     uint64
+	entries []artifactpane.Entry
+}
+
+type todoStoreOpenedMsg struct {
+	sessionID string
+	store     tododomain.Repository
+	err       error
+}
+
+func (m *bubbleModel) loadDiffTabAsync(tab diffpane.Tab, gen uint64) tea.Cmd {
+	if tab == diffpane.TabPerTurn {
+		var out []diffpane.FileSummary
+		if m.historyState != nil {
+			for _, cell := range m.historyState.Cells() {
+				if pc, ok := cell.(*tuihistory.PatchCell); ok && pc != nil {
+					path := pc.Summary
+					if len(pc.Paths) > 0 {
+						path = pc.Paths[0]
+					}
+					out = append(out, diffpane.FileSummary{Status: "M", Path: path, Additions: pc.Additions, Deletions: pc.Deletions, Patch: pc.Diff})
+				}
+			}
+		}
+		return func() tea.Msg { return diffTabLoadedMsg{tab: tab, gen: gen, files: out} }
+	}
+	workDir := m.workDir
+	return func() tea.Msg {
+		if tab == diffpane.TabCommits {
+			entries, err := difflogic.LoadCommits(workspaceio.OSGitRunner{}, workDir, 8)
+			if err != nil {
+				return diffTabLoadedMsg{tab: tab, gen: gen, err: err}
+			}
+			out := make([]diffpane.FileSummary, 0, len(entries))
+			for _, e := range entries {
+				out = append(out, diffpane.FileSummary{Status: e.ShortHash, Path: e.Message, Patch: e.Stat})
+			}
+			return diffTabLoadedMsg{tab: tab, gen: gen, files: out}
+		}
+		entries, err := difflogic.LoadWorkingTree(workspaceio.OSGitRunner{}, workDir, 6, 24)
+		if err != nil {
+			return diffTabLoadedMsg{tab: tab, gen: gen, err: err}
+		}
+		out := make([]diffpane.FileSummary, 0, len(entries))
+		for _, e := range entries {
+			out = append(out, diffpane.FileSummary{Status: "M", Path: e.Path, Additions: e.Additions, Deletions: e.Deletions, Patch: e.Patch})
+		}
+		return diffTabLoadedMsg{tab: tab, gen: gen, files: out}
+	}
+}
+
+func (m *bubbleModel) openDiffPaneAsync() tea.Cmd {
+	if m.panes.bottom.has(diffViewID) {
+		m.panes.bottom.remove(diffViewID)
+		m.requestRelayout()
+		return nil
+	}
+	workDir := m.workDir
+	pv := &diffPaneView{
+		loadTabAsync: m.loadDiffTabAsync,
+		loadFullPatchAsync: func(path string, gen uint64) tea.Cmd {
+			return func() tea.Msg {
+				patch := difflogic.LoadFullPatch(workspaceio.OSGitRunner{}, workDir, path, 160, "… (diff truncated at 160 lines)")
+				return diffFullPatchLoadedMsg{path: path, gen: gen, patch: patch}
+			}
+		},
+		onComment: func(path, comment string) {
+			m.appendPromptNote(fmt.Sprintf("Review feedback on %s: %s", path, comment))
+		},
+	}
+	cmd := pv.switchTab(diffpane.TabWorkingTree)
+	m.panes.bottom.push(pv)
+	m.requestRelayout()
+	return cmd
+}
+
+func (m *bubbleModel) updateDiffTabLoaded(msg diffTabLoadedMsg) {
+	pv, _ := m.panes.bottom.find(diffViewID).(*diffPaneView)
+	if pv == nil || pv.tab != msg.tab || pv.loadGen != msg.gen {
+		return
+	}
+	pv.statusNote = ""
+	if msg.err != nil {
+		pv.files, pv.errorNote = nil, msg.err.Error()
+	} else {
+		pv.files, pv.errorNote = msg.files, ""
+	}
+	m.requestPaneRefresh()
+}
+
+func (m *bubbleModel) updateDiffFullPatchLoaded(msg diffFullPatchLoadedMsg) {
+	pv, _ := m.panes.bottom.find(diffViewID).(*diffPaneView)
+	if pv == nil || !pv.expanded || pv.loadGen != msg.gen || msg.patch == "" {
+		return
+	}
+	for i := range pv.files {
+		if pv.files[i].Path == msg.path {
+			pv.files[i].Patch = msg.patch
+			break
+		}
+	}
+	m.requestPaneRefresh()
+}
+
+func (m *bubbleModel) openArtifactPaneAsync() tea.Cmd {
+	if m.panes.bottom.has(artifactViewID) {
+		m.panes.bottom.remove(artifactViewID)
+		m.requestRelayout()
+		return nil
+	}
+	workDir := m.workDir
+	pv := &artifactPaneView{
+		loadGen:    1,
+		statusNote: "Scanning artifacts…",
+		openEntry:  func(relPath string) error { return workspaceio.OpenArtifactFile(workDir, relPath) },
+	}
+	m.panes.bottom.push(pv)
+	m.requestRelayout()
+	return func() tea.Msg {
+		found := workspaceio.DiscoverArtifacts(workDir, time.Now())
+		entries := make([]artifactpane.Entry, 0, len(found))
+		for _, f := range found {
+			entries = append(entries, artifactpane.Entry{
+				Name: f.Name, RelPath: f.RelPath, KindLabel: f.KindLabel,
+				SizeLabel: f.SizeLabel, UpdatedAgo: f.UpdatedAgo, PreviewLine: f.PreviewLine,
+			})
+		}
+		return artifactsLoadedMsg{workDir: workDir, gen: pv.loadGen, entries: entries}
+	}
+}
+
+func (m *bubbleModel) updateArtifactsLoaded(msg artifactsLoadedMsg) {
+	pv, _ := m.panes.bottom.find(artifactViewID).(*artifactPaneView)
+	if pv == nil || pv.loadGen != msg.gen || m.workDir != msg.workDir {
+		return
+	}
+	pv.entries, pv.showPreview, pv.statusNote, pv.selected, pv.scrollOffset = msg.entries, len(msg.entries) > 0, "", 0, 0
+	m.requestPaneRefresh()
+}
+
+// rebindSessionTodo asynchronously opens the target session's TODO store; a
+// failed or stale open leaves the previous store untouched.
+func (m *bubbleModel) rebindSessionTodo(detail *app.SessionDetail) tea.Cmd {
 	m.todoLifecycle = todoLifecycleState{}
-	todoStore, todoErr := m.sessions.OpenTodoStore(m.ctx, detail.ID, detail.ActiveGoal)
-	if todoErr != nil {
-		m.appendError(fmt.Sprintf("failed to open session TODO store: %v", todoErr))
+	ctx, sessions, sessionID, goal := m.runtimeCtx(), m.sessions, detail.ID, detail.ActiveGoal
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return func() tea.Msg {
+		store, err := sessions.OpenTodoStore(ctx, sessionID, goal)
+		return todoStoreOpenedMsg{sessionID: sessionID, store: store, err: err}
+	}
+}
+
+func (m *bubbleModel) updateTodoStoreOpened(msg todoStoreOpenedMsg) {
+	if msg.sessionID != m.sessionID {
 		return
 	}
-	if todoStore == nil {
+	if msg.err != nil {
+		m.appendError(fmt.Sprintf("failed to open session TODO store: %v", msg.err))
+		m.refreshViewport()
 		return
 	}
-	m.todoStore = todoStore
+	if msg.store == nil {
+		return
+	}
+	m.todoStore = msg.store
 	if m.todoHandlerFactory != nil {
-		handler := m.todoHandlerFactory(todoStore, detail.ID)
+		handler := m.todoHandlerFactory(msg.store, msg.sessionID)
 		if reg, ok := m.registry.(tool.Registrar); ok {
 			if err := reg.Register(handler); err != nil {
 				m.appendError(fmt.Sprintf("failed to register todo handler: %v", err))
 			}
 		}
 	}
-	m.applyTodoSnapshot(todoStore.Snapshot())
+	m.applyTodoSnapshot(msg.store.Snapshot())
+	m.requestRelayout()
 }
 
 // rebindSessionAgents repoints agent lifecycle state at the target session and

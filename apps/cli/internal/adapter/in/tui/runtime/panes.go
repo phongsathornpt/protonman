@@ -1143,62 +1143,25 @@ func (m *bubbleModel) openPermissionRulesPane() {
 const diffViewID = "diff"
 
 type diffPaneView struct {
-	tab           diffpane.Tab
-	files         []diffpane.FileSummary
-	selected      int
-	scrollOffset  int
-	expanded      bool
-	commenting    bool
-	commentDraft  string
-	statusNote    string
-	errorNote     string
-	loadTab       func(diffpane.Tab) ([]diffpane.FileSummary, error)
-	loadFullPatch func(path string) string
-	onComment     func(path, comment string)
+	tab                diffpane.Tab
+	files              []diffpane.FileSummary
+	selected           int
+	scrollOffset       int
+	expanded           bool
+	commenting         bool
+	commentDraft       string
+	statusNote         string
+	errorNote          string
+	loadGen            uint64
+	loadTab            func(diffpane.Tab) ([]diffpane.FileSummary, error)
+	loadTabAsync       func(diffpane.Tab, uint64) tea.Cmd
+	loadFullPatch      func(path string) string
+	loadFullPatchAsync func(path string, gen uint64) tea.Cmd
+	onComment          func(path, comment string)
 }
 
 func (*diffPaneView) ID() string                             { return diffViewID }
 func (*diffPaneView) PresentationMode() panePresentationMode { return paneBelowComposer }
-
-func (m *bubbleModel) loadDiffTab(tab diffpane.Tab) ([]diffpane.FileSummary, error) {
-	switch tab {
-	case diffpane.TabPerTurn:
-		if m.historyState == nil {
-			return nil, nil
-		}
-		var out []diffpane.FileSummary
-		for _, cell := range m.historyState.Cells() {
-			if pc, ok := cell.(*tuihistory.PatchCell); ok && pc != nil {
-				path := pc.Summary
-				if len(pc.Paths) > 0 {
-					path = pc.Paths[0]
-				}
-				out = append(out, diffpane.FileSummary{Status: "M", Path: path, Additions: pc.Additions, Deletions: pc.Deletions, Patch: pc.Diff})
-			}
-		}
-		return out, nil
-	case diffpane.TabCommits:
-		entries, err := difflogic.LoadCommits(workspaceio.OSGitRunner{}, m.workDir, 8)
-		if err != nil {
-			return nil, err
-		}
-		out := make([]diffpane.FileSummary, 0, len(entries))
-		for _, e := range entries {
-			out = append(out, diffpane.FileSummary{Status: e.ShortHash, Path: e.Message, Patch: e.Stat})
-		}
-		return out, nil
-	default:
-		entries, err := difflogic.LoadWorkingTree(workspaceio.OSGitRunner{}, m.workDir, 6, 24)
-		if err != nil {
-			return nil, err
-		}
-		out := make([]diffpane.FileSummary, 0, len(entries))
-		for _, e := range entries {
-			out = append(out, diffpane.FileSummary{Status: "M", Path: e.Path, Additions: e.Additions, Deletions: e.Deletions, Patch: e.Patch})
-		}
-		return out, nil
-	}
-}
 
 func (v *diffPaneView) Render(ctx paneRenderContext) string {
 	return renderWideSettingsCard(ctx, panecommon.ToneColor(panecommon.ToneAssistant), diffpane.RenderRows(diffpane.Snapshot{
@@ -1208,17 +1171,23 @@ func (v *diffPaneView) Render(ctx paneRenderContext) string {
 	}))
 }
 
-func (v *diffPaneView) switchTab(next diffpane.Tab) {
+func (v *diffPaneView) switchTab(next diffpane.Tab) tea.Cmd {
+	v.loadGen++
 	v.tab, v.selected, v.scrollOffset, v.statusNote, v.errorNote = next, 0, 0, "", ""
+	if v.loadTabAsync != nil {
+		v.files, v.statusNote = nil, "Loading…"
+		return v.loadTabAsync(next, v.loadGen)
+	}
 	if v.loadTab == nil {
-		return
+		return nil
 	}
 	files, err := v.loadTab(next)
 	if err != nil {
 		v.files, v.errorNote = nil, err.Error()
-		return
+		return nil
 	}
 	v.files = files
+	return nil
 }
 
 func (v *diffPaneView) HandlePaneKey(ctx paneRenderContext, message tea.KeyPressMsg) paneKeyResult {
@@ -1253,10 +1222,10 @@ func (v *diffPaneView) HandlePaneKey(ctx paneRenderContext, message tea.KeyPress
 		return closeResult(diffViewID)
 	case "left", "h":
 		v.expanded = false
-		v.switchTab((v.tab + 2) % 3)
+		return paneKeyResult{handled: true, cmd: v.switchTab((v.tab + 2) % 3)}
 	case "right", "l", "tab":
 		v.expanded = false
-		v.switchTab((v.tab + 1) % 3)
+		return paneKeyResult{handled: true, cmd: v.switchTab((v.tab + 1) % 3)}
 	case "up", "k":
 		v.selected, v.scrollOffset, v.expanded = staticpane.ClampStep(v.selected, -1, len(v.files)), 0, false
 	case "down", "j":
@@ -1266,14 +1235,18 @@ func (v *diffPaneView) HandlePaneKey(ctx paneRenderContext, message tea.KeyPress
 			v.commenting, v.commentDraft = true, ""
 		}
 	case "enter":
-		if len(v.files) > 0 && v.tab == diffpane.TabWorkingTree && v.loadFullPatch != nil {
+		if len(v.files) > 0 && v.tab == diffpane.TabWorkingTree && (v.loadFullPatchAsync != nil || v.loadFullPatch != nil) {
 			sel := min(max(0, v.selected), len(v.files)-1)
 			v.expanded, v.scrollOffset = !v.expanded, 0
 			if v.expanded {
-				if full := v.loadFullPatch(v.files[sel].Path); full != "" {
+				path := v.files[sel].Path
+				v.statusNote = "Showing full diff for " + path + " (enter collapses)"
+				if v.loadFullPatchAsync != nil {
+					return paneKeyResult{handled: true, cmd: v.loadFullPatchAsync(path, v.loadGen)}
+				}
+				if full := v.loadFullPatch(path); full != "" {
 					v.files[sel].Patch = full
 				}
-				v.statusNote = "Showing full diff for " + v.files[sel].Path + " (enter collapses)"
 			} else {
 				v.statusNote = ""
 			}
@@ -1294,22 +1267,6 @@ func (m *bubbleModel) appendPromptNote(note string) {
 	}
 }
 
-func (m *bubbleModel) openDiffPane() {
-	m.toggleBottomPane(diffViewID, func() bottomPaneView {
-		pv := &diffPaneView{
-			loadTab: m.loadDiffTab,
-			loadFullPatch: func(path string) string {
-				return difflogic.LoadFullPatch(workspaceio.OSGitRunner{}, m.workDir, path, 160, "… (diff truncated at 160 lines)")
-			},
-			onComment: func(path, comment string) {
-				m.appendPromptNote(fmt.Sprintf("Review feedback on %s: %s", path, comment))
-			},
-		}
-		pv.switchTab(diffpane.TabWorkingTree)
-		return pv
-	})
-}
-
 func (v *diffPaneView) HandlePanePaste(_ paneRenderContext, message tea.PasteMsg) paneKeyResult {
 	if !v.commenting {
 		return paneKeyResult{}
@@ -1327,6 +1284,7 @@ type artifactPaneView struct {
 	selected     int
 	showPreview  bool
 	scrollOffset int
+	loadGen      uint64
 	statusNote   string
 	errorNote    string
 	openEntry    func(relPath string) error
@@ -1369,24 +1327,6 @@ func (v *artifactPaneView) HandlePaneKey(ctx paneRenderContext, message tea.KeyP
 		}
 	}
 	return paneKeyResult{handled: true}
-}
-
-func (m *bubbleModel) openArtifactPane() {
-	m.toggleBottomPane(artifactViewID, func() bottomPaneView {
-		found := workspaceio.DiscoverArtifacts(m.workDir, time.Now())
-		entries := make([]artifactpane.Entry, 0, len(found))
-		for _, f := range found {
-			entries = append(entries, artifactpane.Entry{
-				Name: f.Name, RelPath: f.RelPath, KindLabel: f.KindLabel,
-				SizeLabel: f.SizeLabel, UpdatedAgo: f.UpdatedAgo, PreviewLine: f.PreviewLine,
-			})
-		}
-		return &artifactPaneView{
-			entries:     entries,
-			showPreview: len(entries) > 0,
-			openEntry:   func(relPath string) error { return workspaceio.OpenArtifactFile(m.workDir, relPath) },
-		}
-	})
 }
 
 // --- Goal & Plan Review Pane (/goal review) ---

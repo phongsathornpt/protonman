@@ -1,7 +1,6 @@
 package runtime
 
 import (
-	"slices"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -92,23 +91,30 @@ func normalizeViewportLines(lines []string) []string {
 	if len(lines) == 1 && textview.Width(lines[0]) == 0 {
 		return nil
 	}
-	for i := len(lines) - 1; i >= 0; i-- {
-		line := lines[i]
+	needsNorm := false
+	for _, line := range lines {
+		if strings.ContainsAny(line, "\t\r\n") {
+			needsNorm = true
+			break
+		}
+	}
+	if !needsNorm {
+		return lines
+	}
+	out := make([]string, 0, len(lines))
+	for _, line := range lines {
 		if strings.ContainsRune(line, '\t') {
 			line = strings.ReplaceAll(line, "\t", "    ")
 		}
 		if strings.ContainsAny(line, "\r\n") {
 			line = strings.ReplaceAll(line, "\r\n", "\n")
 			line = strings.ReplaceAll(line, "\r", "")
-			subLines := strings.Split(line, "\n")
-			if len(subLines) > 1 {
-				lines = slices.Insert(lines, i+1, subLines[1:]...)
-				line = subLines[0]
-			}
+			out = append(out, strings.Split(line, "\n")...)
+			continue
 		}
-		lines[i] = line
+		out = append(out, line)
 	}
-	return lines
+	return out
 }
 
 func (m *bubbleModel) finishSetViewportContent(fullHistory bool) {
@@ -118,7 +124,7 @@ func (m *bubbleModel) finishSetViewportContent(fullHistory bool) {
 	if m.historyState != nil {
 		m.conversationViewport.committedRevision, m.conversationViewport.activeRevision = m.historyState.Revisions()
 	}
-	if !fullHistory || m.historyState == nil {
+	if !fullHistory || m.historyState == nil || m.conversationViewport.following() {
 		return
 	}
 	historyAnchors := m.historyState.ScrollAnchors()

@@ -225,7 +225,7 @@ func (c PatchCell) RenderWidth(width int) []string {
 					totalLines = len(strings.Split(c.Diff, "\n"))
 				}
 				foldMsg := tuistyle.ToolFoldStyle.Render(fmt.Sprintf("  %sdiff (%d lines) · [click or Enter to expand]", foldIcon, totalLines))
-				out = append(out, foldMsg)
+				out = append(out, wrapStyledLines(foldMsg, max(1, width))...)
 			} else {
 				maxPreview := 5
 				if c.Expanded != nil && *c.Expanded {

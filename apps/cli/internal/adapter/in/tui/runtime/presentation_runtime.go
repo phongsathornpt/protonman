@@ -479,10 +479,13 @@ func (m *bubbleModel) queueBarView() string {
 	if width < textview.Width(chipPlain)+rightW+4 {
 		line := chip
 		if preview != "" {
-			avail := max(0, width-textview.Width(chipPlain)-3)
+			avail := max(0, width-textview.Width(chipPlain)-4)
 			if avail > 3 {
 				line += " " + systemStyle.Render(`"`+truncateWithEllipsis(preview, avail)+`"`)
 			}
+		}
+		if textview.Width(line) > width {
+			return truncateWithEllipsis(line, width)
 		}
 		return line
 	}
