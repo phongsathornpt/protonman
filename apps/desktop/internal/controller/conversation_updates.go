@@ -171,9 +171,13 @@ func (c *controller) handleACPEventFrom(source agentTransport, event acpclient.E
 	childSubagentID := ""
 	if _, exists := SessionByID(c.state, payload.SessionID, agentID); !exists {
 		if parentID := parentSessionIDForSubagent(c.state, agentID, payload.SessionID); parentID != "" {
-			if update.Kind == "tool_call" || update.Kind == "tool_call_update" {
-				childSubagentID = strings.TrimSpace(payload.SessionID)
+			if update.Kind != "tool_call" && update.Kind != "tool_call_update" {
+				// Child thought/message/meta chunks belong to the subagent run,
+				// not the parent Protonman transcript.
+				c.mu.Unlock()
+				return
 			}
+			childSubagentID = strings.TrimSpace(payload.SessionID)
 			payload.SessionID = parentID
 			update.SessionID = parentID
 		}
@@ -215,9 +219,9 @@ func (c *controller) handleACPEventFrom(source agentTransport, event acpclient.E
 		title, titlePresent, titleNull, updatedAt, updatedPresent := parseSessionInfoUpdate(event.Params)
 		if sess := desktopstateSessionPointer(&c.state, payload.SessionID, session.AgentID); sess != nil {
 			if titlePresent {
-				trimmed := strings.TrimSpace(title)
+				trimmed := cleanSessionTitle(title)
 				if titleNull || trimmed == "" {
-					sess.Title = "Session " + shortID(sess.ID)
+					sess.Title = "Session " + sessionShortID(sess.ID)
 				} else {
 					sess.Title = trimmed
 				}
@@ -447,6 +451,10 @@ func (c *controller) eventsForSessionUpdateLocked(payload sessionUpdatePayload, 
 		if agentID == "" {
 			return desktopstate.Event{}, false
 		}
+		runtimeID := ""
+		if run := c.delegatedRuns[agentID]; run != nil {
+			runtimeID = run.targetAgentID
+		}
 		return desktopstate.Event{
 			Kind:      desktopstate.EventSubagentUpserted,
 			AgentID:   update.AgentID,
@@ -454,6 +462,7 @@ func (c *controller) eventsForSessionUpdateLocked(payload sessionUpdatePayload, 
 			Subagent: desktopstate.SubagentState{
 				ID:      agentID,
 				Profile: strings.ToLower(strings.TrimSpace(profile)),
+				Runtime: runtimeID,
 				Task:    strings.TrimSpace(task),
 				Summary: summary,
 				Status:  strings.TrimSpace(status),

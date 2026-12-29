@@ -50,6 +50,7 @@ type delegateProgressParams struct {
 	AgentID    string `json:"agentId"`
 	Kind       string `json:"kind"`
 	Text       string `json:"text,omitempty"`
+	ToolCallID string `json:"toolCallId,omitempty"`
 	ToolName   string `json:"toolName,omitempty"`
 	ToolTitle  string `json:"toolTitle,omitempty"`
 	ToolStatus string `json:"toolStatus,omitempty"`
@@ -107,6 +108,7 @@ func (s *Server) dispatchSubagentProgress(_ context.Context, request RPCRequest)
 		cb(agent.ExternalProgress{
 			Kind:       strings.TrimSpace(params.Kind),
 			Text:       params.Text,
+			ToolCallID: strings.TrimSpace(params.ToolCallID),
 			ToolName:   params.ToolName,
 			ToolTitle:  params.ToolTitle,
 			ToolStatus: params.ToolStatus,

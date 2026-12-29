@@ -28,6 +28,8 @@ func classifyProviderFailure(err error) (classifiedFailure, bool) {
 		code = failure.CodeModelPermission
 	case domain.ErrorRateLimit:
 		code = failure.CodeModelRateLimited
+	case domain.ErrorQuota:
+		code = failure.CodeModelQuotaExceeded
 	case domain.ErrorModelNotFound:
 		code = failure.CodeModelUnavailable
 	case domain.ErrorContextLength:
@@ -53,6 +55,8 @@ func providerFailureSummary(code failure.Code) string {
 		return "permission denied"
 	case failure.CodeModelRateLimited:
 		return "rate limited"
+	case failure.CodeModelQuotaExceeded:
+		return "quota exceeded"
 	case failure.CodeModelUnavailable:
 		return "model unavailable"
 	case failure.CodeModelContextLimit:

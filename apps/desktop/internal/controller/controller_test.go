@@ -211,6 +211,27 @@ func TestShortIDPreservesUTF8(t *testing.T) {
 	}
 }
 
+func TestSessionShortIDStripsWorkspacePrefix(t *testing.T) {
+	got := sessionShortID("workspace-bd3be76e23805a62-20261229-124125")
+	if got != "bd3be76e" {
+		t.Fatalf("sessionShortID = %q, want bd3be76e", got)
+	}
+	if got := sessionShortID("abc123"); got != "abc123" {
+		t.Fatalf("sessionShortID short = %q, want abc123", got)
+	}
+}
+
+func TestCleanSessionTitleStripsImageMarkers(t *testing.T) {
+	got := cleanSessionTitle("[IMAGE_TURN] ช่วยตรวจภาพ [Attached Image: image/png]")
+	if got != "[IMAGE_TURN] ช่วยตรวจภาพ" {
+		t.Fatalf("cleanSessionTitle = %q", got)
+	}
+	got = cleanSessionTitle("Check [Attached Resource Image: file:///a.png (image/png)] layout")
+	if got != "Check layout" {
+		t.Fatalf("cleanSessionTitle resource = %q", got)
+	}
+}
+
 func TestWorkspaceKeyCanonicalizesSymlinkedPaths(t *testing.T) {
 	// macOS exposes /var as a symlink to /private/var. The child canonicalizes
 	// through EvalSymlinks before hashing, so the desktop must agree or the
@@ -624,5 +645,15 @@ func TestDescribePromptFailurePreservesNonRateLimitDetail(t *testing.T) {
 	}
 	if !strings.HasPrefix(presentation.StatusLine, "Prompt failed · ") {
 		t.Fatalf("fallback status line = %q", presentation.StatusLine)
+	}
+}
+
+func TestDescribePromptFailureAuthUsesFailedBanner(t *testing.T) {
+	presentation := describePromptFailure(errors.New("ACP error -32603: stream model round 1: mockopenai error (authentication, invalid_api_key): Incorrect API key"))
+	if presentation.Title != "Authentication failed" || presentation.Status != "failed" {
+		t.Fatalf("auth presentation = %+v", presentation)
+	}
+	if !strings.Contains(presentation.Text, "Settings → Model Providers") {
+		t.Fatalf("auth guidance missing: %q", presentation.Text)
 	}
 }

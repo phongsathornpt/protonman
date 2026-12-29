@@ -90,6 +90,7 @@ type SubagentStepState struct {
 type SubagentState struct {
 	ID      string
 	Profile string
+	Runtime string
 	Task    string
 	Summary string
 	Status  string
@@ -217,16 +218,17 @@ type PermissionOption struct {
 
 // PermissionRequest is the desktop projection of an ACP server-to-client permission request.
 type PermissionRequest struct {
-	RequestID string
-	AgentID   string
-	SessionID string
-	Title     string
-	Detail    string
-	ToolName  string
-	Command   string
-	Risk      string
-	RawJSON   string
-	Options   []PermissionOption
+	RequestID     string
+	AgentID       string
+	OriginAgentID string
+	SessionID     string
+	Title         string
+	Detail        string
+	ToolName      string
+	Command       string
+	Risk          string
+	RawJSON       string
+	Options       []PermissionOption
 }
 
 // QuestionItemState defines a single question in an interactive question request.
@@ -738,6 +740,9 @@ func upsertSubagent(session *SessionState, next SubagentState) {
 				previous := session.Subagents[i]
 				if next.Profile == "" {
 					next.Profile = previous.Profile
+				}
+				if next.Runtime == "" {
+					next.Runtime = previous.Runtime
 				}
 				if next.Task == "" {
 					next.Task = previous.Task

@@ -161,7 +161,7 @@ func (s *stream) Next(ctx context.Context) (domain.Event, error) {
 				}
 				return domain.Event{}, io.EOF
 			}
-			return domain.Event{}, fmt.Errorf("read stream: %w", err)
+			return domain.Event{}, domain.NewTransportError(s.provider, fmt.Errorf("read stream: %w", err))
 		}
 		if err := s.processLine(line); err != nil {
 			if len(s.queue) > 0 {
@@ -325,6 +325,10 @@ func (s *stream) processResponses(payload string) error {
 			reason = domain.FinishToolCalls
 		}
 		s.finish(reason)
+	case "response.failed":
+		return providerStreamError(s.provider, "response_failed", "server_error", "provider response failed", nil)
+	case "response.incomplete":
+		return fmt.Errorf("%w: provider response was incomplete", domain.ErrIncompleteStream)
 	}
 	return nil
 }

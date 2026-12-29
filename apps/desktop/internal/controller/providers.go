@@ -81,10 +81,16 @@ func (c *controller) RefreshProviders() {
 
 	var result acpProvidersListResult
 	if err := client.Call(callCtx, "_protonman/providers/list", map[string]any{}, &result); err != nil {
+		c.mu.Lock()
+		c.providerError = compactError(err)
+		c.revision++
+		c.mu.Unlock()
+		c.notify()
 		return
 	}
 
 	c.mu.Lock()
+	c.providerError = ""
 	providers := make([]desktopstate.ProviderState, 0, len(result.Providers))
 	for _, p := range result.Providers {
 		providers = append(providers, desktopstate.ProviderState{
@@ -267,6 +273,11 @@ func (c *controller) FetchProviderModels(providerID, baseURL, apiKey, providerTy
 		}, &result)
 
 		if err != nil {
+			c.mu.Lock()
+			c.providerError = compactError(err)
+			c.revision++
+			c.mu.Unlock()
+			c.notify()
 			if onDone != nil {
 				onDone(nil, err)
 			}

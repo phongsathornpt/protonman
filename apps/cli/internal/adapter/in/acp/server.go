@@ -17,6 +17,8 @@ import (
 	"github.com/phongsathornpt/protonman/apps/cli/internal/engine/toolcall"
 	"github.com/phongsathornpt/protonman/apps/cli/internal/feature/agent"
 	"github.com/phongsathornpt/protonman/apps/cli/internal/feature/skill"
+	"github.com/phongsathornpt/protonman/packages/proton-sdk/domain"
+	"github.com/phongsathornpt/protonman/packages/shared/failure"
 	"github.com/phongsathornpt/protonman/packages/shared/userstores"
 )
 
@@ -445,7 +447,70 @@ func rpcErrorFor(err error) *RPCError {
 	case errors.Is(err, errSessionNotFound):
 		return &RPCError{Code: CodeResourceNotFound, Message: err.Error()}
 	default:
+		var providerErr *domain.ProviderError
+		if errors.As(err, &providerErr) && providerErr != nil {
+			return providerRPCError(err, providerErr)
+		}
 		return &RPCError{Code: CodeInternalError, Message: err.Error()}
+	}
+}
+
+func providerRPCError(err error, providerErr *domain.ProviderError) *RPCError {
+	code := failure.CodeModelError
+	switch providerErr.Kind {
+	case domain.ErrorAuthentication:
+		code = failure.CodeModelAuthentication
+	case domain.ErrorPermission:
+		code = failure.CodeModelPermission
+	case domain.ErrorRateLimit:
+		code = failure.CodeModelRateLimited
+	case domain.ErrorQuota:
+		code = failure.CodeModelQuotaExceeded
+	case domain.ErrorModelNotFound:
+		code = failure.CodeModelUnavailable
+	case domain.ErrorContextLength:
+		code = failure.CodeModelContextLimit
+	case domain.ErrorOverloaded:
+		code = failure.CodeModelOverloaded
+	case domain.ErrorTransport:
+		code = failure.CodeNetworkUnavailable
+	case domain.ErrorProtocol:
+		code = failure.CodeModelProtocol
+	case domain.ErrorInvalidRequest:
+		code = failure.CodeModelInvalidRequest
+	}
+	data := map[string]any{
+		"code":      string(code),
+		"kind":      string(providerErr.Kind),
+		"retryable": providerErr.Retryable,
+	}
+	if providerErr.Provider != "" {
+		data["provider"] = providerErr.Provider
+	}
+	if providerErr.ModelID != "" {
+		data["model"] = providerErr.ModelID
+	}
+	if providerErr.StatusCode > 0 {
+		data["statusCode"] = providerErr.StatusCode
+	}
+	if providerErr.RequestID != "" {
+		data["requestId"] = providerErr.RequestID
+	}
+	if providerErr.Message != "" {
+		data["message"] = providerErr.Message
+	}
+	if providerErr.RateLimit != nil {
+		if providerErr.RateLimit.RetryAfter > 0 {
+			data["retryAfterMs"] = providerErr.RateLimit.RetryAfter.Milliseconds()
+		}
+		if !providerErr.RateLimit.ResetAt.IsZero() {
+			data["resetAt"] = providerErr.RateLimit.ResetAt.UTC().Format("2006-01-02T15:04:05Z07:00")
+		}
+	}
+	return &RPCError{
+		Code:    CodeInternalError,
+		Message: err.Error(),
+		Data:    data,
 	}
 }
 

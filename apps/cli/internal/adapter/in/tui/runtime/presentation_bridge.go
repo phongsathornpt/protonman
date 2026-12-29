@@ -87,10 +87,23 @@ func ClassifyOpenCodeError(err error, activeProvider, activeModel string) Classi
 }
 
 func errorCellFromDiagnostic(classified ClassifiedError) *tuihistory.ErrorCell {
+	showInline := false
+	switch classified.Kind {
+	case ErrorKindRateLimit,
+		ErrorKindAuthentication,
+		ErrorKindForbidden,
+		ErrorKindModelNotFound,
+		ErrorKindContextOverflow,
+		ErrorKindQuotaExceeded,
+		ErrorKindMCPFailed,
+		diagnostic.KindConfigInvalid,
+		ErrorKindConfigTypo:
+		showInline = true
+	}
 	return &tuihistory.ErrorCell{
 		ErrorKind:      string(classified.Kind),
 		ErrorCodeLabel: diagnostic.UserCode(classified.Kind),
-		ShowInlineText: classified.Kind == ErrorKindRateLimit,
+		ShowInlineText: showInline,
 		Title:          classified.Title,
 		Badge:          classified.Badge,
 		Text:           classified.Message,

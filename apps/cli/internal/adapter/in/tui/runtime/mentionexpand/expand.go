@@ -243,16 +243,21 @@ func ExpandMentions(ctx context.Context, text string, workDir string, resolve Re
 		})
 	}
 
-	runes := []rune(displayText)
-	for i := len(displayReplacements) - 1; i >= 0; i-- {
-		r := displayReplacements[i]
-		if r.start >= 0 && r.end <= len(runes) && r.start <= r.end {
-			before := runes[:r.start]
-			after := runes[r.end:]
-			runes = append(before, append([]rune(r.text), after...)...)
+	if len(displayReplacements) > 0 {
+		runes := []rune(displayText)
+		out := make([]rune, 0, len(runes)+len(displayReplacements)*16)
+		cursor := 0
+		for _, r := range displayReplacements {
+			if r.start < cursor || r.end < r.start || r.end > len(runes) {
+				continue
+			}
+			out = append(out, runes[cursor:r.start]...)
+			out = append(out, []rune(r.text)...)
+			cursor = r.end
 		}
+		out = append(out, runes[cursor:]...)
+		displayText = string(out)
 	}
-	displayText = string(runes)
 
 	var turnPromptParts []string
 	if len(mentionedAgents) > 0 {

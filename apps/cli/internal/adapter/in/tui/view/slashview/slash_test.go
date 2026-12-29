@@ -115,6 +115,9 @@ func TestLowConcurrencyArgumentMatches(t *testing.T) {
 	if len(matches) != 1 || matches[0].Name != "auto" {
 		t.Fatalf("matches = %#v, want auto", matches)
 	}
+	if got := matches[0].Title(); got != "auto" {
+		t.Fatalf("low option Title = %q, want %q", got, "auto")
+	}
 }
 
 func TestCommandPresentation(t *testing.T) {

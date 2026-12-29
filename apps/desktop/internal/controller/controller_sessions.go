@@ -771,6 +771,7 @@ func (c *controller) newSessionInProject(requestedProjectID, requestedAgentID st
 		}
 		c.revision++
 		c.mu.Unlock()
+		c.refreshProjectAvailability()
 		c.RefreshActiveSession(true)
 	})
 }

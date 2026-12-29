@@ -602,3 +602,153 @@ func TestCommittedBackingStaysBoundedAfterManyTrims(t *testing.T) {
 		t.Fatalf("LineCount=%d exceeds cap 100", state.LineCount())
 	}
 }
+
+func TestCompleteToolCallSkipsEagerRebuildForNonRoutineCells(t *testing.T) {
+	state := NewHistoryState(1000)
+	state.Append(&ExecCell{CallID: "exec-1", Name: "bash", Command: "echo 1", Running: true})
+	state.Append(&ExecCell{CallID: "exec-2", Name: "bash", Command: "echo 2", Running: true})
+	trailing := make([]*countingCell, 20)
+	for i := range trailing {
+		trailing[i] = &countingCell{text: fmt.Sprintf("after-%d", i)}
+		state.Append(trailing[i])
+	}
+	_ = state.RenderContent()
+	before := totalRenders(trailing)
+
+	state.CompleteToolCall("exec-1", "bash", &ExecCell{CallID: "exec-1", Name: "bash", Command: "echo 1", Stdout: "1\n"})
+	state.CompleteToolCall("exec-2", "bash", &ExecCell{CallID: "exec-2", Name: "bash", Command: "echo 2", Stdout: "2\n"})
+	if !state.committedLinesValid {
+		t.Fatal("expected committedLinesValid to stay true for non-routine completions")
+	}
+	if delta := totalRenders(trailing) - before; delta != 0 {
+		t.Fatalf("CompleteToolCall eagerly re-rendered trailing cells %d times, want 0", delta)
+	}
+	_ = state.RenderContent()
+	if got := state.LineCount(); got <= 0 {
+		t.Fatalf("expected positive LineCount, got %d", got)
+	}
+}
+
+func TestCompleteToolCallRebuildsRoutineGroupSafely(t *testing.T) {
+	state := NewHistoryState(1000)
+	state.Append(&ToolCell{Name: "read", ToolKind: tool.KindRead, Target: "a.go"})
+	state.Append(&ToolCell{CallID: "read-2", Name: "read", ToolKind: tool.KindRead, Target: "b.go", Running: true})
+	state.Append(&SystemCell{Text: "tail"})
+	_ = state.RenderContent()
+
+	state.CompleteToolCall("read-2", "read", &ToolCell{CallID: "read-2", Name: "read", ToolKind: tool.KindRead, Target: "b.go"})
+
+	fresh := NewHistoryState(1000)
+	for _, cell := range state.Committed() {
+		fresh.Append(cell)
+	}
+	if got, want := state.RenderContent(), fresh.RenderContent(); got != want {
+		t.Fatalf("routine group completion render mismatch\ngot:  %q\nwant: %q", got, want)
+	}
+	if got, want := state.LineCount(), fresh.LineCount(); got != want {
+		t.Fatalf("routine group completion LineCount=%d, want %d", got, want)
+	}
+}
+
+func TestRenderTailContentAtAlternateWidthAvoidsFullAltRender(t *testing.T) {
+	state := NewHistoryState(1000)
+	state.SetWidth(80)
+	cells := make([]*countingCell, 40)
+	for i := range cells {
+		cells[i] = &countingCell{text: fmt.Sprintf("cell-%02d", i)}
+		state.Append(cells[i])
+	}
+	_ = state.RenderContent()
+	before := make([]int, len(cells))
+	for i, c := range cells {
+		before[i] = c.renders
+	}
+
+	got, truncated := state.RenderTailContentAt(76, 5)
+	if !truncated || got != "cell-37\n\ncell-38\n\ncell-39" {
+		t.Fatalf("alt-width tail=(%q, %v), want (%q, true)", got, truncated, "cell-37\n\ncell-38\n\ncell-39")
+	}
+	if state.altRenderValid {
+		t.Fatal("tail render at alternate width built full altRender cache")
+	}
+	rendered := 0
+	for i, c := range cells {
+		if c.renders > before[i] {
+			rendered++
+		}
+	}
+	if rendered > 3 {
+		t.Fatalf("alt-width tail render touched %d cells, want at most 3", rendered)
+	}
+
+	afterFirst := totalRenders(cells)
+	got2, truncated2 := state.RenderTailContentAt(76, 5)
+	if !truncated2 || got2 != got {
+		t.Fatalf("second alt-width tail=(%q, %v), want (%q, true)", got2, truncated2, got)
+	}
+	if totalRenders(cells) != afterFirst {
+		t.Fatal("second alt-width tail render did not hit tailRender cache")
+	}
+}
+
+func TestUpdateAgentRunSkipsInvalidationWhenUnchanged(t *testing.T) {
+	state := NewHistoryState(1000)
+	run := &AgentRunCell{AgentID: "a1", Profile: agent.ProfileStrength, Task: "work", State: agent.StateRunning, Activity: "searching"}
+	state.Append(run)
+	trailing := &countingCell{text: "after"}
+	state.Append(trailing)
+	_ = state.RenderContent()
+	rev, _ := state.Revisions()
+	before := trailing.renders
+
+	if !state.UpdateAgentRun("a1", func(*AgentRunCell) bool { return false }) {
+		t.Fatal("expected agent run to be found")
+	}
+	revAfter, _ := state.Revisions()
+	if revAfter != rev {
+		t.Fatalf("unchanged UpdateAgentRun bumped committedRevision from %d to %d", rev, revAfter)
+	}
+	_ = state.RenderContent()
+	if trailing.renders != before {
+		t.Fatalf("unchanged UpdateAgentRun re-rendered trailing cell")
+	}
+
+	if !state.UpdateAgentRun("a1", func(c *AgentRunCell) bool {
+		c.Activity = "editing"
+		return true
+	}) {
+		t.Fatal("expected agent run to be found")
+	}
+	revChanged, _ := state.Revisions()
+	if revChanged <= rev {
+		t.Fatalf("changed UpdateAgentRun did not bump committedRevision")
+	}
+}
+
+func TestRetryPatchCellCompactsMultipleRecoveryReads(t *testing.T) {
+	state := NewHistoryState(1000)
+	patch := &PatchCell{CallID: "p1", Name: "edit", Paths: []string{"a.go"}, Retrying: true, Attempts: 1}
+	state.Append(patch)
+	state.Append(&ToolCell{Name: "read", ToolKind: tool.KindRead, Target: "a.go"})
+	state.Append(&SystemCell{Text: "keep-me"})
+	state.Append(&ToolCell{Name: "read", ToolKind: tool.KindRead, Target: "a.go"})
+	state.Append(&ToolCell{Name: "read", ToolKind: tool.KindRead, Target: "b.go"})
+
+	retried, ok := state.RetryPatchCell("p2", "edit", []string{"a.go"})
+	if !ok || retried != patch || patch.Attempts != 2 || patch.CallID != "p2" {
+		t.Fatalf("RetryPatchCell=(%v, %v), attempts=%d callID=%q", retried, ok, patch.Attempts, patch.CallID)
+	}
+	committed := state.Committed()
+	if len(committed) != 3 {
+		t.Fatalf("committed len=%d, want 3 (patch, keep-me, read b.go)", len(committed))
+	}
+	if _, ok := committed[1].(*SystemCell); !ok {
+		t.Fatalf("committed[1] = %T, want *SystemCell", committed[1])
+	}
+	if tc, ok := committed[2].(*ToolCell); !ok || tc.Target != "b.go" {
+		t.Fatalf("committed[2] = %#v, want read b.go", committed[2])
+	}
+	if len(state.committedCounts) != len(committed) {
+		t.Fatalf("committedCounts len=%d != committed len=%d", len(state.committedCounts), len(committed))
+	}
+}

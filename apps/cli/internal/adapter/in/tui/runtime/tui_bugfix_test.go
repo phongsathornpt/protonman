@@ -124,6 +124,20 @@ func TestReadExistingFileForDiffConfinedToWorkspace(t *testing.T) {
 	}
 }
 
+func TestTranscriptNavExitsWhenNoCollapsiblesRemain(t *testing.T) {
+	m := newTestBubbleModel(t, permission.ModeAsk, emptyTodoItems())
+	m.resize(80, 24)
+	m.navMode = true
+	m.focusedCellIndex = 4
+	handled, _ := m.handleTranscriptNavKey(tea.KeyPressMsg{Code: 'x', Text: "x"})
+	if handled {
+		t.Fatal("expected unhandled key to pass through")
+	}
+	if m.navMode {
+		t.Fatal("expected stale transcript nav mode to exit when no collapsibles exist")
+	}
+}
+
 func TestRestoreSessionControlsResetsPlanReasoningAndNavBounds(t *testing.T) {
 	m := newTestBubbleModel(t, permission.ModeAlwaysApprove, emptyTodoItems())
 	m.setPlanEnabled(true)

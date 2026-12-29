@@ -516,6 +516,9 @@ templ TimelineContent(vm model.ViewModel) {
 								if sa.Profile != "" {
 									<span class="sub-kind">{ sa.Profile }</span>
 								}
+								if sa.Runtime != "" {
+									<span class="ag-pill info">{ model.NonEmpty(sa.RuntimeName, sa.Runtime) }</span>
+								}
 								<span class="ag-head-right"><span class="turn-meta">{ subagentMetaLabel(sa) }</span></span>
 							</summary>
 							if len(sa.Steps) > 0 || sa.Summary != "" {

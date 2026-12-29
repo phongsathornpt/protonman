@@ -61,23 +61,25 @@ type delegatedSubagentResponse struct {
 }
 
 type delegatedSubagentRun struct {
-	mu              sync.Mutex
-	agentID         string
-	rootTurnID      string
-	parentAgentID   string
-	parentSessionID string
-	parentClient    agentTransport
-	targetAgentID   string
-	childClient     agentTransport
-	childSessionID  string
-	profile         string
-	mutating        bool
-	cancel          context.CancelFunc
-	finalText       strings.Builder
-	evidence        []delegatedSubagentEvidence
-	seenEvidence    map[string]struct{}
-	changedTargets  []string
-	seenChanges     map[string]struct{}
+	mu                sync.Mutex
+	agentID           string
+	rootTurnID        string
+	parentAgentID     string
+	parentDisplayName string
+	parentSessionID   string
+	parentClient      agentTransport
+	targetAgentID     string
+	targetDisplayName string
+	childClient       agentTransport
+	childSessionID    string
+	profile           string
+	mutating          bool
+	cancel            context.CancelFunc
+	finalText         strings.Builder
+	evidence          []delegatedSubagentEvidence
+	seenEvidence      map[string]struct{}
+	changedTargets    []string
+	seenChanges       map[string]struct{}
 }
 
 func delegatedSessionKey(targetAgentID, childSessionID string) string {
@@ -221,20 +223,32 @@ func (c *controller) executeDelegatedRun(ctx context.Context, callerAgentID stri
 	}
 	c.applyDelegatedSessionOptions(execCtx, childClient, childSessionID, params.Profile, params.Runtime, params.ReasoningEffort)
 
+	targetName := strings.TrimSpace(targetProfile.DisplayName)
+	if targetName == "" {
+		targetName = params.Runtime
+	}
+	parentName := caller
+	c.mu.RLock()
+	if rt := c.cliAgents[caller]; rt != nil && strings.TrimSpace(rt.profile.DisplayName) != "" {
+		parentName = strings.TrimSpace(rt.profile.DisplayName)
+	}
+	c.mu.RUnlock()
 	run := &delegatedSubagentRun{
-		agentID:         params.AgentID,
-		rootTurnID:      params.RootTurnID,
-		parentAgentID:   caller,
-		parentSessionID: params.SessionID,
-		parentClient:    parentClient,
-		targetAgentID:   params.Runtime,
-		childClient:     childClient,
-		childSessionID:  childSessionID,
-		profile:         params.Profile,
-		mutating:        params.Mutating,
-		cancel:          execCancel,
-		seenEvidence:    make(map[string]struct{}),
-		seenChanges:     make(map[string]struct{}),
+		agentID:           params.AgentID,
+		rootTurnID:        params.RootTurnID,
+		parentAgentID:     caller,
+		parentDisplayName: parentName,
+		parentSessionID:   params.SessionID,
+		parentClient:      parentClient,
+		targetAgentID:     params.Runtime,
+		targetDisplayName: targetName,
+		childClient:       childClient,
+		childSessionID:    childSessionID,
+		profile:           params.Profile,
+		mutating:          params.Mutating,
+		cancel:            execCancel,
+		seenEvidence:      make(map[string]struct{}),
+		seenChanges:       make(map[string]struct{}),
 	}
 	sessKey := delegatedSessionKey(params.Runtime, childSessionID)
 	c.mu.Lock()
@@ -249,8 +263,9 @@ func (c *controller) executeDelegatedRun(ctx context.Context, callerAgentID stri
 			Subagent: desktopstate.SubagentState{
 				ID:      params.AgentID,
 				Profile: params.Profile,
+				Runtime: params.Runtime,
 				Task:    params.Task,
-				Summary: fmt.Sprintf("%s → %s · Running…", caller, targetProfile.DisplayName),
+				Summary: fmt.Sprintf("%s → %s · Running…", parentName, targetName),
 				Status:  "running",
 			},
 		})
@@ -336,6 +351,7 @@ func (c *controller) executeDelegatedRun(ctx context.Context, callerAgentID stri
 			Subagent: desktopstate.SubagentState{
 				ID:      params.AgentID,
 				Profile: params.Profile,
+				Runtime: params.Runtime,
 				Task:    params.Task,
 				Summary: summary,
 				Status:  resp.Status,
@@ -539,6 +555,9 @@ func (c *controller) handleDelegatedSessionUpdate(run *delegatedSubagentRun, pay
 		progress["text"] = text
 	case "tool_call":
 		progress["kind"] = "tool_call"
+		if tid := strings.TrimSpace(u.ToolCallID); tid != "" {
+			progress["toolCallId"] = tid
+		}
 		progress["toolName"] = delegatedToolName(u.Title, run.targetAgentID)
 		progress["toolTitle"] = strings.TrimSpace(u.Title)
 		progress["toolStatus"] = "in_progress"
@@ -569,6 +588,9 @@ func (c *controller) handleDelegatedSessionUpdate(run *delegatedSubagentRun, pay
 			run.mu.Unlock()
 		}
 		progress["kind"] = "tool_result"
+		if tid := strings.TrimSpace(u.ToolCallID); tid != "" {
+			progress["toolCallId"] = tid
+		}
 		progress["toolName"] = toolName
 		progress["toolTitle"] = strings.TrimSpace(u.Title)
 		progress["toolStatus"] = status
@@ -589,6 +611,14 @@ func (c *controller) handleDelegatedSessionUpdate(run *delegatedSubagentRun, pay
 		if u.Kind == "tool_call_update" && strings.TrimSpace(u.Status) != "" {
 			statusLabel = strings.TrimSpace(u.Status)
 		}
+		parentName := run.parentDisplayName
+		if parentName == "" {
+			parentName = run.parentAgentID
+		}
+		targetName := run.targetDisplayName
+		if targetName == "" {
+			targetName = run.targetAgentID
+		}
 		c.mu.Lock()
 		desktopstate.Apply(&c.state, desktopstate.Event{
 			Kind:      desktopstate.EventSubagentUpserted,
@@ -597,10 +627,21 @@ func (c *controller) handleDelegatedSessionUpdate(run *delegatedSubagentRun, pay
 			Subagent: desktopstate.SubagentState{
 				ID:      run.agentID,
 				Profile: run.profile,
-				Summary: fmt.Sprintf("%s → %s · %s (%s)", run.parentAgentID, run.targetAgentID, label, statusLabel),
+				Runtime: run.targetAgentID,
+				Summary: fmt.Sprintf("%s → %s · %s (%s)", parentName, targetName, label, statusLabel),
 				Status:  "running",
 			},
 		})
+		if live := desktopstateSessionPointer(&c.state, run.parentSessionID, run.parentAgentID); live != nil {
+			stepUpdate := u
+			if strings.TrimSpace(stepUpdate.Title) == "" {
+				stepUpdate.Title = label
+			}
+			c.upsertSubagentStepLocked(live, run.agentID, stepUpdate, desktopstate.SessionUpdate{
+				Kind:   u.Kind,
+				Status: u.Status,
+			})
+		}
 		c.revision++
 		c.timelineRevision++
 		c.mu.Unlock()

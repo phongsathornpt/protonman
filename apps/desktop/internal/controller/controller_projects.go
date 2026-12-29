@@ -45,12 +45,12 @@ func projectSessions(current desktopstate.State, agentID string, remoteSessions 
 			session.LastActivityAt = updatedAt
 		}
 		previousTitle := session.Title
-		session.Title = strings.TrimSpace(remote.Title)
+		session.Title = cleanSessionTitle(remote.Title)
 		if session.Title == "" {
-			session.Title = previousTitle
+			session.Title = cleanSessionTitle(previousTitle)
 		}
 		if session.Title == "" {
-			session.Title = "Session " + shortID(remote.ID)
+			session.Title = "Session " + sessionShortID(remote.ID)
 		}
 		previousWorkspace := session.Workspace
 		session.Workspace = strings.TrimSpace(remote.Cwd)
@@ -280,7 +280,7 @@ func addLocalSession(state desktopstate.State, sessionID, workspace, agentID str
 		ID:             sessionID,
 		AgentID:        agentID,
 		ProjectID:      projectID,
-		Title:          "Session " + shortID(sessionID),
+		Title:          "Session " + sessionShortID(sessionID),
 		Workspace:      workspace,
 		WorkspaceKey:   wsKey,
 		WorkspaceName:  wsName,
@@ -514,7 +514,7 @@ func workspaceName(workspace, sessionID string) string {
 	if workspace = strings.TrimSpace(workspace); workspace != "" {
 		return filepath.Base(filepath.Clean(workspace))
 	}
-	return "Session " + shortID(sessionID)
+	return "Session " + sessionShortID(sessionID)
 }
 
 func sessionWorkspaceKey(workDir string) string {

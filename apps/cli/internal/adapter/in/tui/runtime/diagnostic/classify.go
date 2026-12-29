@@ -25,6 +25,9 @@ func Classify(err error, activeProvider string, activeModel string) Error {
 	if out, ok := classifyRuntimeError(err, raw); ok {
 		return out
 	}
+	if out, ok := classifyTypedProviderError(err, raw, activeProvider, activeModel); ok {
+		return out
+	}
 
 	statusCode := parseStatusCode(raw)
 	parsed, hasParsed := extractParsedBody(raw)

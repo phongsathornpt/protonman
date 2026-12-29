@@ -237,14 +237,22 @@ func (m *bubbleModel) handleTranscriptNavKey(message tea.KeyPressMsg) (bool, tea
 		m.exitTranscriptNavMode()
 		return false, nil
 	}
-
-	m.focusedCellIndex = min(max(0, m.focusedCellIndex), len(collapsibles)-1)
 	keyStr := message.String()
-	switch {
-	case message.Code == tea.KeyEsc || keyStr == "i":
+	isExit := message.Code == tea.KeyEsc || keyStr == "i"
+	isDown := keyStr == "j" || message.Code == tea.KeyDown
+	isUp := keyStr == "k" || message.Code == tea.KeyUp
+	isToggle := keyStr == " " || keyStr == "space" || message.Code == ' ' || message.Code == tea.KeySpace || message.Code == tea.KeyEnter
+	if !isExit && !isDown && !isUp && !isToggle {
+		return false, nil
+	}
+	if isExit {
 		m.exitTranscriptNavMode()
 		return true, nil
-	case keyStr == "j" || message.Code == tea.KeyDown:
+	}
+
+	m.focusedCellIndex = min(max(0, m.focusedCellIndex), len(collapsibles)-1)
+	switch {
+	case isDown:
 		if m.focusedCellIndex < len(collapsibles)-1 {
 			m.focusedCellIndex++
 		}
@@ -252,7 +260,7 @@ func (m *bubbleModel) handleTranscriptNavKey(message tea.KeyPressMsg) (bool, tea
 		m.refreshViewport()
 		m.requestRelayout()
 		return true, nil
-	case keyStr == "k" || message.Code == tea.KeyUp:
+	case isUp:
 		if m.focusedCellIndex > 0 {
 			m.focusedCellIndex--
 		}
@@ -260,13 +268,12 @@ func (m *bubbleModel) handleTranscriptNavKey(message tea.KeyPressMsg) (bool, tea
 		m.refreshViewport()
 		m.requestRelayout()
 		return true, nil
-	case keyStr == " " || keyStr == "space" || message.Code == ' ' || message.Code == tea.KeySpace || message.Code == tea.KeyEnter:
-		if m.focusedCellIndex >= 0 && m.focusedCellIndex < len(collapsibles) {
-			collapsibles[m.focusedCellIndex].ToggleExpanded()
-			m.ensureHistoryState().InvalidateCache()
-			m.refreshViewport()
-			m.requestRelayout()
-		}
+	case isToggle:
+		target := collapsibles[m.focusedCellIndex]
+		target.ToggleExpanded()
+		m.ensureHistoryState().InvalidateCell(target)
+		m.refreshViewport()
+		m.requestRelayout()
 		return true, nil
 	}
 	return false, nil

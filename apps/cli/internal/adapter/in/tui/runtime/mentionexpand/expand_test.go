@@ -243,3 +243,21 @@ func TestExpandMentionsUniversalEscapingAndDirectoryCount(t *testing.T) {
 		t.Fatalf("expected hidden files excluded from truncation count, got:\n%s", res.TurnPrompt)
 	}
 }
+
+func TestExpandMentionsMultipleReplacementsWithUnicode(t *testing.T) {
+	workDir := t.TempDir()
+	for _, name := range []string{"a.txt", "b.txt", "c.txt"} {
+		if err := os.WriteFile(filepath.Join(workDir, name), []byte("l1\nl2"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	prompt := "ตรวจ @a.txt, และ @b.txt! ต่อด้วย @c.txt จบ"
+	res, err := ExpandMentions(context.Background(), prompt, workDir, nil)
+	if err != nil {
+		t.Fatalf("ExpandMentions: %v", err)
+	}
+	want := "ตรวจ @a.txt (2 lines), และ @b.txt (2 lines)! ต่อด้วย @c.txt (2 lines) จบ"
+	if res.DisplayText != want {
+		t.Fatalf("DisplayText = %q, want %q", res.DisplayText, want)
+	}
+}

@@ -121,12 +121,14 @@ type SubagentStepView struct {
 }
 
 type SubagentView struct {
-	ID      string
-	Profile string
-	Task    string
-	Summary string
-	Status  string
-	Steps   []SubagentStepView
+	ID          string
+	Profile     string
+	Runtime     string
+	RuntimeName string
+	Task        string
+	Summary     string
+	Status      string
+	Steps       []SubagentStepView
 }
 
 func (sa SubagentView) IsActive() bool {
@@ -178,6 +180,18 @@ func SubagentProfileTone(profile string) string {
 	default:
 		return ""
 	}
+}
+
+func BusyStatusLabel(status string) string {
+	s := strings.TrimSpace(status)
+	if s == "" {
+		return "Working"
+	}
+	lower := strings.ToLower(s)
+	if strings.HasPrefix(lower, "delegating") || strings.HasPrefix(lower, "routing") || strings.HasPrefix(lower, "permission") {
+		return s
+	}
+	return "Working"
 }
 
 func ActiveSubagents(items []SubagentView) []SubagentView {
@@ -641,6 +655,7 @@ type ViewModel struct {
 	TotalTimelineItems      int
 	Subagents               []SubagentView
 	SessionBusy             bool
+	Status                  string
 	CanSteer                bool
 	SessionsLoading         bool
 	CreatingSession         bool

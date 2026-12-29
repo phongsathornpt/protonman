@@ -297,7 +297,7 @@ func (c *MCPServerConfig) UnmarshalJSON(data []byte) error {
 	if err != nil {
 		return err
 	}
-	*c = MCPServerConfig{Meta: wire.Meta, Type: wire.Type, Name: wire.Name, Command: wire.Command, Args: wire.Args, Env: env}
+	*c = MCPServerConfig{MetaCarrier: MetaCarrier{Meta: wire.Meta}, Type: wire.Type, Name: wire.Name, Command: wire.Command, Args: wire.Args, Env: env}
 	return nil
 }
 

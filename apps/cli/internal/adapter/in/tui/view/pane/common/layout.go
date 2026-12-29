@@ -147,6 +147,8 @@ func RenderModal(width, height int, border color.Color, rows []string) string {
 	}
 	// Lipgloss truncates MaxWidth with grapheme-cell helpers. Clip with the
 	// active renderer width method instead so Thai clusters and ZWJ emoji
-	// measure exactly as Bubble Tea draws them.
-	return textview.TruncateLines(style.Render(strings.Join(rows, "\n")), maxWidth)
+	// measure exactly as Bubble Tea draws them, while accounting for the
+	// modal's own horizontal frame (padding/border) so inner rows stay intact.
+	outerMax := min(max(1, width), maxWidth+style.GetHorizontalFrameSize())
+	return textview.TruncateLines(style.Render(strings.Join(rows, "\n")), outerMax)
 }

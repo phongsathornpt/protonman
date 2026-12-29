@@ -343,16 +343,22 @@ templ ProfilesTab(vm model.ViewModel) {
 								</div>
 								<div class="prof-model-stack" data-profile-llm-field={ sp.Profile } hidden?={ isExternal }>
 									<div class="prof-model-pair">
-										<select class="q-input" name={ "provider_" + sp.Profile } data-profile-provider={ sp.Profile } aria-label={ roleTitle + " provider override" } disabled?={ isExternal }>
-											<option value="" selected?={ sp.Provider == "" }>Inherit Universal</option>
-											if missingProvider {
-												<option value={ sp.Provider } selected>{ sp.Provider + " (missing)" }</option>
-											}
-											for _, p := range vm.Providers.Items {
-												<option value={ p.ID } selected?={ strings.EqualFold(sp.Provider, p.ID) }>{ fmt.Sprintf("%s (%s)", p.Name, p.ID) }</option>
-											}
-										</select>
-										@profileModelSelect("model_"+sp.Profile, sp.Model, provModels, "Inherit Universal", isExternal, sp.Profile, "protonman")
+										<label class="prof-sub-field">
+											<span class="prof-sub-label">Provider</span>
+											<select class="q-input" name={ "provider_" + sp.Profile } data-profile-provider={ sp.Profile } aria-label={ roleTitle + " provider override" } disabled?={ isExternal }>
+												<option value="" selected?={ sp.Provider == "" }>Inherit provider (Universal)</option>
+												if missingProvider {
+													<option value={ sp.Provider } selected>{ sp.Provider + " (missing)" }</option>
+												}
+												for _, p := range vm.Providers.Items {
+													<option value={ p.ID } selected?={ strings.EqualFold(sp.Provider, p.ID) }>{ fmt.Sprintf("%s (%s)", p.Name, p.ID) }</option>
+												}
+											</select>
+										</label>
+										<label class="prof-sub-field">
+											<span class="prof-sub-label">Model</span>
+											@profileModelSelect("model_"+sp.Profile, sp.Model, provModels, "Inherit model", isExternal, sp.Profile, "protonman")
+										</label>
 									</div>
 									if missingProvider {
 										<small class="field-help tone-danger">Provider not configured — pick another or Inherit.</small>

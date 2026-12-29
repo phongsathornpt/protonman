@@ -28,9 +28,11 @@
   var lastNativeRectKey = "";
   var nativeRectRAF = 0;
   var openToolIDs = new Set();
+  var liveAgentsCollapsed = false;
   var dirtyFormsSelector = "#providerDetailForm, #mcpDetailForm, #agentDetailForm, #remoteDetailForm, #projectForm, #profilesForm";
   var escapeDiscardTimer = null;
   var escapeDiscardArmed = false;
+  var bypassDirtyClickOnce = false;
   var suggestTimer = null;
   var suggestAbort = null;
   var suggestStart = -1;
@@ -397,6 +399,59 @@
     }
   }
 
+  function guardDirtyModalDismiss(message) {
+    var dirtyForm = document.querySelector(".modal-scrim form[data-dirty]:not([data-dirty='false'])");
+    if (!dirtyForm) {
+      escapeDiscardArmed = false;
+      if (escapeDiscardTimer) {
+        clearTimeout(escapeDiscardTimer);
+        escapeDiscardTimer = null;
+      }
+      return false;
+    }
+    if (escapeDiscardArmed) {
+      escapeDiscardArmed = false;
+      if (escapeDiscardTimer) {
+        clearTimeout(escapeDiscardTimer);
+        escapeDiscardTimer = null;
+      }
+      return false;
+    }
+    escapeDiscardArmed = true;
+    var paneScroll = dirtyForm.closest(".pane-scroll-ref") || dirtyForm.parentElement;
+    if (paneScroll) {
+      var existingWarn = paneScroll.querySelector("[data-unsaved-esc='true']");
+      if (!existingWarn) {
+        existingWarn = document.createElement("div");
+        existingWarn.className = "sb-notice modal-status-banner";
+        existingWarn.setAttribute("data-unsaved-esc", "true");
+        existingWarn.setAttribute("role", "status");
+        paneScroll.insertBefore(existingWarn, paneScroll.firstChild);
+      }
+      existingWarn.textContent = message;
+    }
+    if (escapeDiscardTimer) clearTimeout(escapeDiscardTimer);
+    escapeDiscardTimer = setTimeout(function () {
+      escapeDiscardArmed = false;
+      escapeDiscardTimer = null;
+      document.querySelectorAll("[data-unsaved-esc='true']").forEach(function (el) { el.remove(); });
+    }, 4000);
+    return true;
+  }
+
+  document.addEventListener("click", function (e) {
+    if (bypassDirtyClickOnce) {
+      bypassDirtyClickOnce = false;
+      return;
+    }
+    var dismissTarget = e.target && e.target.closest ? e.target.closest("#btnCloseModal, #modalBackdrop, #btnDetailBack") : null;
+    if (!dismissTarget) return;
+    if (guardDirtyModalDismiss("Unsaved changes — press Esc or click again to discard.")) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    }
+  }, true);
+
   document.addEventListener("keydown", function (e) {
     // Sidebar search keyboard navigation (IME-safe).
     if (e.target && e.target.id === "sbSearchInput") {
@@ -594,36 +649,16 @@
       var detailBack = document.getElementById("btnDetailBack");
       var modalBackdrop = document.getElementById("modalBackdrop");
       if (detailBack || modalBackdrop) {
-        var dirtyForm = document.querySelector(".modal-scrim form[data-dirty]:not([data-dirty='false'])");
-        if (dirtyForm && !escapeDiscardArmed) {
-          escapeDiscardArmed = true;
-          var paneScroll = dirtyForm.closest(".pane-scroll-ref") || dirtyForm.parentElement;
-          if (paneScroll && !paneScroll.querySelector("[data-unsaved-esc='true']")) {
-            var warn = document.createElement("div");
-            warn.className = "sb-notice modal-status-banner";
-            warn.setAttribute("data-unsaved-esc", "true");
-            warn.setAttribute("role", "status");
-            warn.textContent = "Unsaved changes — press Esc again to discard.";
-            paneScroll.insertBefore(warn, paneScroll.firstChild);
-          }
-          if (escapeDiscardTimer) clearTimeout(escapeDiscardTimer);
-          escapeDiscardTimer = setTimeout(function () {
-            escapeDiscardArmed = false;
-            escapeDiscardTimer = null;
-            document.querySelectorAll("[data-unsaved-esc='true']").forEach(function (el) { el.remove(); });
-          }, 4000);
+        if (guardDirtyModalDismiss("Unsaved changes — press Esc again to discard.")) {
           return;
         }
-        escapeDiscardArmed = false;
-        if (escapeDiscardTimer) {
-          clearTimeout(escapeDiscardTimer);
-          escapeDiscardTimer = null;
-        }
         if (detailBack) {
+          bypassDirtyClickOnce = true;
           detailBack.click();
           return;
         }
         if (modalBackdrop) {
+          bypassDirtyClickOnce = true;
           modalBackdrop.click();
           return;
         }
@@ -1223,6 +1258,7 @@
     }
     var focusLiveBtn = e.target && e.target.closest ? e.target.closest("[data-focus-live-agents]") : null;
     if (focusLiveBtn) {
+      liveAgentsCollapsed = false;
       var liveList = document.getElementById("liveAgentsList");
       var liveToggle = document.getElementById("btnLiveAgentsToggle");
       if (liveList) liveList.hidden = false;
@@ -1239,6 +1275,7 @@
       if (laList) {
         var laOpen = laList.hidden;
         laList.hidden = !laOpen;
+        liveAgentsCollapsed = !laOpen;
         liveHeadBtn.setAttribute("aria-expanded", laOpen ? "true" : "false");
       }
       return;
@@ -1769,10 +1806,17 @@
       if (sid !== lastSessionID) {
         lastSessionID = sid;
         openToolIDs.clear();
+        liveAgentsCollapsed = false;
         closeSuggest();
         scrollTimelineToBottom(tl);
       } else if (touchedTL) {
         restoreOpenTools(tl);
+        if (liveAgentsCollapsed) {
+          var morphedLiveList = document.getElementById("liveAgentsList");
+          var morphedLiveBtn = document.getElementById("btnLiveAgentsToggle");
+          if (morphedLiveList) morphedLiveList.hidden = true;
+          if (morphedLiveBtn) morphedLiveBtn.setAttribute("aria-expanded", "false");
+        }
         if (loadEarlierState) {
           var delta = tl.scrollHeight - loadEarlierState.height;
           if (delta > 0) tl.scrollTop = loadEarlierState.top + delta;

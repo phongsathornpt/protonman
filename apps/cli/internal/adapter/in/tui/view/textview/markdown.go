@@ -256,6 +256,7 @@ func parseInlineSpans(text string) []inlineSpan {
 	noDoubleStar := false
 	noSingleStar := false
 	noLinkClose := false
+	nextCloseBracket := -1
 	for index := 0; index < len(text); {
 		plainStart := index
 		for index < len(text) && text[index] != '`' && text[index] != '*' && text[index] != '[' {
@@ -303,8 +304,17 @@ func parseInlineSpans(text string) []inlineSpan {
 			}
 		case text[index] == '[':
 			if !noLinkClose {
-				if close := strings.IndexByte(text[index+1:], ']'); close >= 0 {
-					close += index + 1
+				// Cache the next ']' position so repeated '[' before a distant
+				// ']' without '(' stay linear instead of rescanning every time.
+				if nextCloseBracket <= index {
+					if rel := strings.IndexByte(text[index+1:], ']'); rel >= 0 {
+						nextCloseBracket = index + 1 + rel
+					} else {
+						noLinkClose = true
+					}
+				}
+				if !noLinkClose && nextCloseBracket > index {
+					close := nextCloseBracket
 					if close+1 < len(text) && text[close+1] == '(' {
 						if end := strings.IndexByte(text[close+2:], ')'); end >= 0 {
 							spans = append(spans, inlineSpan{kind: spanLink, text: text[index+1 : close]})
@@ -313,8 +323,6 @@ func parseInlineSpans(text string) []inlineSpan {
 						}
 						noLinkClose = true
 					}
-				} else {
-					noLinkClose = true
 				}
 			}
 		}
@@ -381,8 +389,23 @@ func wrapStyledMarkdown(text string, width int, baseStyle lipgloss.Style) []stri
 	for _, line := range wrapped {
 		lineStart := cursor
 		if line != "" {
-			if idx := strings.Index(plain[cursor:], line); idx >= 0 {
-				lineStart = cursor + idx
+			// Skip whitespace/ZWSP dropped by wrapping before checking a
+			// prefix match, keeping normal lines O(len(line)) and avoiding an
+			// unbounded scan across the remainder of plain on misses.
+			for lineStart < len(plain) && isWrapSkippedPrefix(plain, lineStart) {
+				if strings.HasPrefix(plain[lineStart:], "\u200b") {
+					lineStart += len("\u200b")
+				} else {
+					lineStart++
+				}
+			}
+			if !strings.HasPrefix(plain[lineStart:], line) {
+				searchEnd := min(len(plain), lineStart+len(line)+64)
+				if idx := strings.Index(plain[lineStart:searchEnd], line); idx >= 0 {
+					lineStart += idx
+				} else {
+					lineStart = cursor
+				}
 			}
 		}
 		lineEnd := lineStart + len(line)
@@ -433,6 +456,17 @@ func emphasisEndStatus(text string, open int) (int, bool) {
 		}
 	}
 	return -1, true
+}
+
+func isWrapSkippedPrefix(s string, i int) bool {
+	switch s[i] {
+	case ' ', '\t', '\r', '\n':
+		return true
+	case 0xe2:
+		return strings.HasPrefix(s[i:], "\u200b")
+	default:
+		return false
+	}
 }
 
 func TrimTrailingBlankLines(lines []string) []string {

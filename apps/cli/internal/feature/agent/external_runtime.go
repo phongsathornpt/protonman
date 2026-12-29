@@ -66,6 +66,7 @@ type ExternalRequest struct {
 type ExternalProgress struct {
 	Kind       string // "thought" | "text" | "tool_call" | "tool_result"
 	Text       string
+	ToolCallID string
 	ToolName   string
 	ToolTitle  string
 	ToolStatus string

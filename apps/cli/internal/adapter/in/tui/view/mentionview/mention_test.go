@@ -1,6 +1,8 @@
 package mentionview
 
 import (
+	"fmt"
+	"sort"
 	"testing"
 )
 
@@ -90,5 +92,52 @@ func TestMatchesRanking(t *testing.T) {
 	dirItem := Item{Kind: ItemKindDir, Name: "internal/adapter"}
 	if got := dirItem.InsertionText(); got != "@internal/adapter/" {
 		t.Errorf("dir insertion text = %q, want @internal/adapter/", got)
+	}
+}
+
+func TestMatchesTopKMatchesFullStableSort(t *testing.T) {
+	agents := DefaultAgents()
+	files := make([]Item, 0, 220)
+	for i := 0; i < 220; i++ {
+		name := fmt.Sprintf("pkg/z_%03d.go", 220-i)
+		if i%7 == 0 {
+			name = fmt.Sprintf("pkg/match_%03d.go", i)
+		}
+		if i%13 == 0 {
+			name = "pkg/dup.go"
+		}
+		files = append(files, Item{Kind: ItemKindFile, Name: name, Description: "Go source"})
+	}
+	ctx, ok := ParseContext("@match")
+	if !ok {
+		t.Fatal("expected valid mention context")
+	}
+	got := Matches(ctx, agents, files)
+
+	var expected []scoredItem
+	for _, item := range files {
+		score := scoreMatch(item.Name, ctx.Query)
+		if score == 0 && !FuzzyContains(item.Description, ctx.Query) {
+			continue
+		}
+		if score == 0 {
+			score = 50
+		}
+		expected = append(expected, scoredItem{item: item, score: score})
+	}
+	sort.SliceStable(expected, func(i, j int) bool {
+		if expected[i].score != expected[j].score {
+			return expected[i].score > expected[j].score
+		}
+		return expected[i].item.Name < expected[j].item.Name
+	})
+	limit := min(maxMentionResults, len(expected))
+	if len(got) != limit {
+		t.Fatalf("Matches len=%d, want %d", len(got), limit)
+	}
+	for i := 0; i < limit; i++ {
+		if got[i] != expected[i].item {
+			t.Fatalf("index %d: got %+v, want %+v", i, got[i], expected[i].item)
+		}
 	}
 }

@@ -44,6 +44,54 @@ func TestSlashDropdownFiltersAndTabAccepts(t *testing.T) {
 	}
 }
 
+func TestSlashEnterOpensArgumentPaneImmediately(t *testing.T) {
+	model := newTestBubbleModel(t, permission.ModeAsk, emptyTodoItems())
+	model.resize(120, 36)
+	model.panes.bottom.prompt().SetValue("/permission")
+	applied, _ := model.acceptSlash(true)
+	if !applied {
+		t.Fatal("expected acceptSlash(true) to apply /permission")
+	}
+	if !model.panes.bottom.has(permissionModeViewID) {
+		t.Fatal("expected /permission Enter to open permission pane in one press")
+	}
+	if got := model.panes.bottom.prompt().Value(); got != "" {
+		t.Fatalf("expected prompt cleared after opening /permission, got %q", got)
+	}
+
+	// Tab still inserts a trailing space for argument typing.
+	model.panes.bottom.remove(permissionModeViewID)
+	model.panes.bottom.prompt().SetValue("/permission")
+	applied, _ = model.acceptSlash(false)
+	if !applied {
+		t.Fatal("expected acceptSlash(false) to complete /permission")
+	}
+	if got := model.panes.bottom.prompt().Value(); got != "/permission " {
+		t.Fatalf("expected tab accept value %q, got %q", "/permission ", got)
+	}
+
+	// /call requires arguments, so Enter still completes with a trailing space.
+	model.panes.bottom.prompt().SetValue("/call")
+	applied, _ = model.acceptSlash(true)
+	if !applied {
+		t.Fatal("expected acceptSlash(true) to complete /call")
+	}
+	if got := model.panes.bottom.prompt().Value(); got != "/call " {
+		t.Fatalf("expected /call Enter value %q, got %q", "/call ", got)
+	}
+
+	// /goal takes free-text goal text, so Enter keeps typing instead of
+	// dispatching a bare goal inspection.
+	model.panes.bottom.prompt().SetValue("/goal")
+	applied, _ = model.acceptSlash(true)
+	if !applied {
+		t.Fatal("expected acceptSlash(true) to complete /goal")
+	}
+	if got := model.panes.bottom.prompt().Value(); got != "/goal " {
+		t.Fatalf("expected /goal Enter value %q, got %q", "/goal ", got)
+	}
+}
+
 func TestTUICommandSurfaceIsCanonical(t *testing.T) {
 	model := newTestBubbleModel(t, permission.ModeAsk, emptyTodoItems())
 	model.executeCommand("/help")

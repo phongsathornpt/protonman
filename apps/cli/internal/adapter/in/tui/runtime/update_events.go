@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/phongsathornpt/protonman/apps/cli/internal/adapter/in/tui/state/agentui"
 	tuihistory "github.com/phongsathornpt/protonman/apps/cli/internal/adapter/in/tui/view/history"
 	"github.com/phongsathornpt/protonman/apps/cli/internal/core/permission"
 	questiontool "github.com/phongsathornpt/protonman/apps/cli/internal/core/question"
@@ -16,24 +17,13 @@ func (m *bubbleModel) updateAgentLifecycle(message agentLifecycleMsg) tea.Cmd {
 	if m.agentActivity == nil {
 		m.agentActivity = make(map[string]AgentActivity)
 	}
+	var activity AgentActivity
 	var deliveredActivity AgentActivity
 	switch message.event.Kind {
 	case agent.EventAgentQueued, agent.EventAgentStarted, agent.EventAgentProgress, agent.EventAgentResultAvailable:
-		activity := agentActivityFromEvent(message.event)
+		activity = agentActivityFromEvent(message.event)
 		if activity.String() != "" {
 			m.agentActivity[message.event.AgentID] = activity
-			if run := m.ensureHistoryState().AgentRun(message.event.AgentID); run != nil {
-				run.Activity = activity.String()
-				if message.event.Call != nil {
-					run.AppendStep(tuihistory.AgentStepRecord{
-						ToolName: message.event.Call.Name,
-						Summary:  activity.String(),
-						Duration: message.event.Duration,
-						Err:      message.event.Err,
-					})
-				}
-				m.ensureHistoryState().TouchAgentRun(message.event.AgentID)
-			}
 		}
 	case agent.EventAgentResultConsumed:
 		if message.event.Err == nil {
@@ -44,14 +34,82 @@ func (m *bubbleModel) updateAgentLifecycle(message agentLifecycleMsg) tea.Cmd {
 		delete(m.agentActivity, message.event.AgentID)
 	}
 	m.syncAgentSnapshot()
-	m.syncAgentRunSnapshot(message.event.AgentID)
-	m.syncTodoSnapshot()
-	if deliveredActivity.String() != "" {
-		if run := m.ensureHistoryState().AgentRun(message.event.AgentID); run != nil {
-			run.Activity = deliveredActivity.String()
-			m.ensureHistoryState().TouchAgentRun(message.event.AgentID)
+	var status *agent.AgentStatus
+	for i := range m.agentSnapshot {
+		if m.agentSnapshot[i].ID == message.event.AgentID {
+			status = &m.agentSnapshot[i]
+			break
 		}
 	}
+	// Apply activity, step, snapshot fields, and delivery activity in a single
+	// history scan and cache invalidation instead of up to 3 round trips.
+	m.ensureHistoryState().UpdateAgentRun(message.event.AgentID, func(run *tuihistory.AgentRunCell) bool {
+		changed := false
+		if act := activity.String(); act != "" {
+			if run.Activity != act {
+				run.Activity = act
+				changed = true
+			}
+			if message.event.Call != nil {
+				run.AppendStep(tuihistory.AgentStepRecord{
+					ToolName: message.event.Call.Name,
+					Summary:  act,
+					Duration: message.event.Duration,
+					Err:      message.event.Err,
+				})
+				changed = true
+			}
+		}
+		if status != nil {
+			previousState := run.State
+			if run.Profile != status.Profile {
+				run.Profile = status.Profile
+				changed = true
+			}
+			if strings.TrimSpace(status.Task) != "" && run.Task != status.Task {
+				run.Task = status.Task
+				changed = true
+			}
+			if run.State != status.State {
+				run.State = status.State
+				changed = true
+			}
+			if run.Reason != status.Reason {
+				run.Reason = status.Reason
+				changed = true
+			}
+			startedAt := status.StartedAt
+			if startedAt.IsZero() {
+				startedAt = status.StartTime
+			}
+			if !startedAt.IsZero() && !run.StartedAt.Equal(startedAt) {
+				run.StartedAt = startedAt
+				changed = true
+			}
+			if !status.FinishedAt.IsZero() && !run.FinishedAt.Equal(status.FinishedAt) {
+				run.FinishedAt = status.FinishedAt
+				changed = true
+			}
+			if status.State.Terminal() {
+				if run.Activity != "" {
+					run.Activity = ""
+					changed = true
+				}
+			} else if previousState != status.State || strings.TrimSpace(run.Activity) == "" {
+				nextAct := agentui.ActivityForState(status.Profile, status.State).String()
+				if run.Activity != nextAct {
+					run.Activity = nextAct
+					changed = true
+				}
+			}
+		}
+		if act := deliveredActivity.String(); act != "" && run.Activity != act {
+			run.Activity = act
+			changed = true
+		}
+		return changed
+	})
+	m.syncTodoSnapshot()
 	m.requestRelayout()
 	nextCmd := m.nextAgentEvent()
 	if strings.TrimSpace(message.event.TaskID) != "" {

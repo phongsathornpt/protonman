@@ -216,22 +216,9 @@ func (m *bubbleModel) slashOpen() bool {
 	return len(m.slashMatches()) > 0
 }
 
-func (m *bubbleModel) clampSlashIndex() {
-	m.syncSlashView()
-	if view := m.slashState(); view != nil {
-		view.syncMatches(m.basePaneRenderContext(), m.slashMatches())
-	}
-}
-
 func (m *bubbleModel) acceptSlash(run bool) (applied bool, command tea.Cmd) {
 	m.syncSlashView()
 	view := m.slashState()
-	matches := m.slashMatches()
-	if view == nil || len(matches) == 0 {
-		return false, nil
-	}
-	m.clampSlashIndex()
-	view = m.slashState()
 	if view == nil || len(view.matches) == 0 {
 		return false, nil
 	}
@@ -243,7 +230,7 @@ func (m *bubbleModel) acceptSlash(run bool) (applied bool, command tea.Cmd) {
 		insertion = context.Lead + selected.Name
 	} else {
 		insertion = context.Prefix + selected.Name
-		if selected.Argument != slashview.ArgumentNone {
+		if selected.Argument != slashview.ArgumentNone && (!run || selected.TypedArgument || selected.EchoUser) {
 			insertion += " "
 			prompt.SetValue(insertion)
 			prompt.CursorEnd()
@@ -694,22 +681,9 @@ func (m *bubbleModel) mentionOpen() bool {
 	return m.panes.bottom != nil && m.panes.bottom.has(mentionViewID)
 }
 
-func (m *bubbleModel) clampMentionIndex() {
-	m.syncMentionView()
-	if view := m.mentionState(); view != nil {
-		view.syncMatches(m.basePaneRenderContext(), m.mentionMatches())
-	}
-}
-
 func (m *bubbleModel) acceptMention() (applied bool, command tea.Cmd) {
 	m.syncMentionView()
 	view := m.mentionState()
-	matches := m.mentionMatches()
-	if view == nil || len(matches) == 0 {
-		return false, nil
-	}
-	m.clampMentionIndex()
-	view = m.mentionState()
 	if view == nil || len(view.matches) == 0 {
 		return false, nil
 	}

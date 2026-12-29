@@ -1048,3 +1048,19 @@ func TestErrorCellRateLimitShowsFriendlyInlineGuidance(t *testing.T) {
 		t.Fatalf("inline rate-limit guidance missing: %q", rendered)
 	}
 }
+
+func TestErrorCellAuthShowsInlineGuidanceAndSuggestion(t *testing.T) {
+	cell := errorCellFromDiagnostic(ClassifiedError{
+		Kind:        ErrorKindAuthentication,
+		Title:       "Authentication Required",
+		Message:     "Provider authentication failed. The API key is missing, invalid, or expired.",
+		Suggestions: []string{"Run /provider to configure your API key"},
+	})
+	rendered := ansi.Strip(strings.Join(cell.RenderWidth(80), "\n"))
+	if !strings.Contains(rendered, "Provider authentication failed") {
+		t.Fatalf("auth diagnostic missing inline message: %q", rendered)
+	}
+	if !strings.Contains(rendered, "Run /provider to configure your API key") {
+		t.Fatalf("auth diagnostic missing primary suggestion: %q", rendered)
+	}
+}
