@@ -3,7 +3,6 @@ package runtime
 import (
 	"fmt"
 	"github.com/phongsathornpt/protonman/apps/cli/internal/adapter/in/tui/runtime/paneutil"
-	"io"
 	"strings"
 
 	"charm.land/bubbles/v2/key"
@@ -117,11 +116,6 @@ func (i providerSelectItem) markerLabel() string {
 	return providerdomain.Marker(i.selectionEntry())
 }
 
-type providerSelectDelegate struct{}
-
-func (providerSelectDelegate) Height() int                         { return 1 }
-func (providerSelectDelegate) Spacing() int                        { return 0 }
-func (providerSelectDelegate) Update(tea.Msg, *list.Model) tea.Cmd { return nil }
 func renderProviderSelectRow(row string, marker string, selected bool, lineWidth int) string {
 	prefix := "  "
 	textStyle := bodyStyle
@@ -169,19 +163,6 @@ func providerSelectVisibleRows(height int) int {
 	}
 }
 
-func (providerSelectDelegate) Render(w io.Writer, m list.Model, index int, item list.Item) {
-	entry, ok := item.(providerSelectItem)
-	if !ok {
-		return
-	}
-	_, _ = fmt.Fprint(w, renderProviderSelectRow(
-		entry.rowLabelText(),
-		entry.markerLabel(),
-		index == m.Index(),
-		max(1, m.Width()-2),
-	))
-}
-
 type providerSelectPaneView struct {
 	picker        list.Model
 	pickerReady   bool
@@ -197,7 +178,7 @@ func (v *providerSelectPaneView) initPicker() {
 	for _, item := range v.items {
 		items = append(items, item)
 	}
-	v.picker = paneutil.NewMinimalList(items, providerSelectDelegate{}, defaultBubbleWidth-8, defaultBubbleHeight-8)
+	v.picker = paneutil.NewMinimalList(items, paneutil.NoopDelegate{}, defaultBubbleWidth-8, defaultBubbleHeight-8)
 	v.picker.SetStatusBarItemName("provider", "providers")
 	v.picker.FilterInput.Prompt = "Search: "
 	v.picker.InfiniteScrolling = false
@@ -358,7 +339,7 @@ func (v *providerSelectPaneView) HandlePaneMsg(_ paneRenderContext, msg tea.Msg)
 	return paneKeyResult{}
 }
 
-func (v *providerSelectPaneView) HandlePaneKey(_ paneRenderContext, message tea.KeyPressMsg) paneKeyResult {
+func (v *providerSelectPaneView) HandlePaneKey(ctx paneRenderContext, message tea.KeyPressMsg) paneKeyResult {
 	v.initPicker()
 	if v.deleteConfirm {
 		item, ok := v.selectedItem()
@@ -388,6 +369,12 @@ func (v *providerSelectPaneView) HandlePaneKey(_ paneRenderContext, message tea.
 		}
 	}
 	switch {
+	case key.Matches(message, paneutil.Keys.Escape):
+		if v.picker.IsFiltered() {
+			v.picker.ResetFilter()
+			return paneKeyResult{handled: true}
+		}
+		return paneKeyResult{handled: true, action: paneAction{kind: paneActionClose, paneID: providerSelectViewID}}
 	case key.Matches(message, paneutil.Keys.Close):
 		return paneKeyResult{handled: true, action: paneAction{kind: paneActionClose, paneID: providerSelectViewID}}
 	case key.Matches(message, providerSelectKeys.Add):
@@ -421,9 +408,7 @@ func (v *providerSelectPaneView) HandlePaneKey(_ paneRenderContext, message tea.
 		return paneKeyResult{handled: true, cmd: cmd}
 	case message.Text >= "1" && message.Text <= "9":
 		items := v.picker.VisibleItems()
-		pageStart := v.picker.Paginator.Page * v.picker.Paginator.PerPage
-		target := pageStart + int(message.Text[0]-'1')
-		if target >= pageStart && target < pageStart+v.picker.Paginator.PerPage && target < len(items) {
+		if target, ok := paneutil.WindowIndex(len(items), v.picker.Index(), providerSelectVisibleRows(ctx.height), layoutModeForHeight(ctx.height), message.Text); ok {
 			if _, ok := items[target].(providerSelectItem); ok {
 				v.picker.Select(target)
 			}
@@ -441,6 +426,14 @@ func (v *providerSelectPaneView) HandlePaneKey(_ paneRenderContext, message tea.
 	default:
 		return paneKeyResult{}
 	}
+}
+
+func (v *providerSelectPaneView) HandlePanePaste(_ paneRenderContext, message tea.PasteMsg) paneKeyResult {
+	if !v.picker.SettingFilter() {
+		return paneKeyResult{}
+	}
+	paneutil.AppendFilterPaste(&v.picker, message)
+	return paneKeyResult{handled: true}
 }
 
 func saveActiveProviderCmd(providers app.Providers, operationID asyncOperationID, gate *asyncOperationGate, providerName, reconciledModel string) tea.Cmd {

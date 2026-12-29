@@ -38,3 +38,15 @@ func ClampStep(idx, delta, count int) int {
 	}
 	return next
 }
+
+// EffectiveStatus formats the low-concurrency effective status line.
+func EffectiveStatus(effective bool, modelID string) string {
+	if modelID == "" {
+		return "Effective  off · no active model"
+	}
+	state := "off"
+	if effective {
+		state = "on"
+	}
+	return "Effective  " + state + " · " + modelID
+}

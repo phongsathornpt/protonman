@@ -225,23 +225,23 @@ func (v *agentsPaneView) HandlePaneKey(ctx paneRenderContext, message tea.KeyPre
 		return paneKeyResult{handled: true, action: paneAction{kind: paneActionClose, paneID: agentsViewID}}
 	}
 	switch message.String() {
-	case "up":
+	case "up", "k":
 		if v.selected > 0 {
 			v.selected--
 		}
 		v.statusNote = ""
 		return paneKeyResult{handled: true}
-	case "down":
+	case "down", "j":
 		if v.selected < len(all)-1 {
 			v.selected++
 		}
 		v.statusNote = ""
 		return paneKeyResult{handled: true}
 	case "pgup":
-		v.scrollOffset = max(0, v.scrollOffset-max(1, ctx.height/3))
+		v.scrollOffset = max(0, v.scrollOffset-paneutil.PageStep(ctx.height))
 		return paneKeyResult{handled: true}
 	case "pgdown":
-		v.scrollOffset += max(1, ctx.height/3)
+		v.scrollOffset += paneutil.PageStep(ctx.height)
 		return paneKeyResult{handled: true}
 	case "enter":
 		if len(all) == 0 {
@@ -255,7 +255,7 @@ func (v *agentsPaneView) HandlePaneKey(ctx paneRenderContext, message tea.KeyPre
 			v.expandedID = id
 		}
 		return paneKeyResult{handled: true}
-	case "k":
+	case "x":
 		if len(all) == 0 {
 			return paneKeyResult{handled: true}
 		}
@@ -287,6 +287,14 @@ func (v *agentsPaneView) HandlePaneKey(ctx paneRenderContext, message tea.KeyPre
 	return paneKeyResult{handled: true}
 }
 
+func (v *agentsPaneView) HandlePanePaste(_ paneRenderContext, message tea.PasteMsg) paneKeyResult {
+	if !v.messaging {
+		return paneKeyResult{}
+	}
+	paneutil.AppendSingleLinePaste(&v.messageDraft, message)
+	return paneKeyResult{handled: true}
+}
+
 func (v *agentsPaneView) Render(ctx paneRenderContext) string {
 	statusNote := v.statusNote
 	if v.messaging {
@@ -311,9 +319,9 @@ func (v *agentsPaneView) Render(ctx paneRenderContext) string {
 		help := ""
 		if len(ctx.agentSnapshot) > 0 {
 			help = tuistyle.BodyStyle.Bold(true).Render("Keyboard: ") +
-				tuistyle.FocusStyle.Render("↑/↓") + mutedStyle.Render(" navigate  ") +
+				tuistyle.FocusStyle.Render("↑/↓/j/k") + mutedStyle.Render(" navigate  ") +
 				tuistyle.FocusStyle.Render("enter") + mutedStyle.Render(" inspect  ") +
-				tuistyle.FocusStyle.Render("k") + mutedStyle.Render(" cancel  ") +
+				tuistyle.FocusStyle.Render("x") + mutedStyle.Render(" cancel  ") +
 				tuistyle.FocusStyle.Render("m") + mutedStyle.Render(" message  ") +
 				tuistyle.FocusStyle.Render("esc/q") + mutedStyle.Render(" back")
 		} else {
@@ -322,10 +330,6 @@ func (v *agentsPaneView) Render(ctx paneRenderContext) string {
 		rows = append(rows, "", help)
 	}
 	return renderWideSettingsCard(ctx, accentAssistant, rows)
-}
-
-func agentInspectionRows(ctx paneRenderContext) []string {
-	return agentpane.AgentRows(populateAgentSnapshotMeta(agentpane.AgentsSnapshot{Width: ctx.width, Height: ctx.height, Retained: ctx.agentSnapshot, SubagentsEnabled: ctx.subagentsEnabled, Activity: ctx.agentActivity}))
 }
 
 func (m *bubbleModel) openAgentsPane() tea.Cmd {

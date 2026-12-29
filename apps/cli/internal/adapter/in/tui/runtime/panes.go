@@ -3,7 +3,6 @@ package runtime
 import (
 	"context"
 	"fmt"
-	"io"
 	"strings"
 	"time"
 
@@ -73,36 +72,37 @@ type shortcutsPaneView struct{}
 func (*shortcutsPaneView) ID() string                             { return shortcutsViewID }
 func (*shortcutsPaneView) PresentationMode() panePresentationMode { return paneBelowComposer }
 
-func shortcutRow(binding key.Binding) string {
-	help := binding.Help()
-	desc := help.Desc
+func shortcutLine(keyLabel, desc string) string {
 	if desc != "" {
 		desc = strings.ToUpper(desc[:1]) + desc[1:]
 	}
-	return tuistyle.FocusStyle.Render(textview.PadRight(help.Key, 12)) + mutedStyle.Render(" "+desc)
+	return tuistyle.FocusStyle.Render(textview.PadRight(keyLabel, 12)) + mutedStyle.Render(" "+desc)
+}
+
+func shortcutRow(binding key.Binding) string {
+	help := binding.Help()
+	return shortcutLine(help.Key, help.Desc)
 }
 
 func (*shortcutsPaneView) Render(ctx paneRenderContext) string {
 	keys := newBubbleKeyMap()
 	setComposerNewlineHelp(&keys.Newline, ctx.keyboardCapability)
-	rows := []string{
-		shortcutRow(keys.Submit), shortcutRow(keys.Newline), shortcutRow(keys.ToggleModel),
-		shortcutRow(keys.Transcript), shortcutRow(keys.ToggleTodo), shortcutRow(keys.ToggleSkills),
-		shortcutRow(keys.CyclePermission), shortcutRow(keys.Quit),
-	}
-	if ctx.height >= 26 {
+	var rows []string
+	if ctx.height < 26 {
 		rows = []string{
-			tuistyle.FocusStyle.Render(textview.PadRight("/", 12)) + mutedStyle.Render(" Open slash commands"),
-			tuistyle.FocusStyle.Render(textview.PadRight("?", 12)) + mutedStyle.Render(" Keyboard shortcuts"),
+			shortcutRow(keys.Submit), shortcutRow(keys.Newline), shortcutRow(keys.ToggleModel),
+			shortcutRow(keys.Transcript), shortcutRow(keys.ToggleTodo), shortcutRow(keys.ToggleSkills),
+			shortcutRow(keys.CyclePermission), shortcutRow(keys.Quit),
+		}
+	} else {
+		rows = []string{
+			shortcutLine("/", "Open slash commands"), shortcutLine("?", "Keyboard shortcuts"),
 			shortcutRow(keys.Submit), shortcutRow(keys.Newline),
-			tuistyle.FocusStyle.Render(textview.PadRight("!", 12)) + mutedStyle.Render(" Workspace shell command"),
-			tuistyle.FocusStyle.Render(textview.PadRight("@", 12)) + mutedStyle.Render(" Mention workspace files"),
-			tuistyle.FocusStyle.Render(textview.PadRight("tab", 12)) + mutedStyle.Render(" Complete"),
-			shortcutRow(keys.CyclePermission), shortcutRow(keys.ToggleModel), shortcutRow(keys.ToggleSkills),
+			shortcutLine("!", "Workspace shell command"), shortcutLine("@", "Mention workspace files"),
+			shortcutLine("tab", "Complete"), shortcutRow(keys.CyclePermission),
+			shortcutRow(keys.ToggleModel), shortcutRow(keys.ToggleSkills),
 			shortcutRow(keys.ToggleTodo), shortcutRow(keys.Transcript),
-			tuistyle.FocusStyle.Render(textview.PadRight("esc", 12)) + mutedStyle.Render(" Go back / close"),
-			shortcutRow(keys.Quit),
-			tuistyle.FocusStyle.Render(textview.PadRight("pgup/pgdn", 12)) + mutedStyle.Render(" Scroll"),
+			shortcutLine("esc", "Go back / close"), shortcutRow(keys.Quit), shortcutLine("pgup/pgdn", "Scroll"),
 		}
 	}
 	count := len(rows)
@@ -112,8 +112,7 @@ func (*shortcutsPaneView) Render(ctx paneRenderContext) string {
 			rows = append(rows, mutedStyle.Render(line))
 		}
 	}
-	help := paneKeyboardHelp(ctx.width-4, "esc/?", "Go Back")
-	return renderModalRows(ctx, panecommon.ToneColor(panecommon.ToneAssistant), paneSection("Shortcuts", rows, help, fmt.Sprintf("%d shortcuts", count), ctx.width))
+	return renderModalRows(ctx, panecommon.ToneColor(panecommon.ToneAssistant), paneSection("Shortcuts", rows, paneKeyboardHelp(ctx.width-4, "esc/?", "Go Back"), fmt.Sprintf("%d shortcuts", count), ctx.width))
 }
 
 func (*shortcutsPaneView) HandlePaneKey(_ paneRenderContext, message tea.KeyPressMsg) paneKeyResult {
@@ -142,15 +141,7 @@ func (*lowConcurrencyPaneView) PresentationMode() panePresentationMode { return 
 
 func (v *lowConcurrencyPaneView) Render(ctx paneRenderContext) string {
 	rows := renderChoiceRows(staticpane.LowConcurrencyChoices(), v.index, 6)
-	state := "off"
-	if v.effective {
-		state = "on"
-	}
-	if v.modelID != "" {
-		rows = append(rows, "", mutedStyle.Render(fmt.Sprintf("Effective  %s · %s", state, v.modelID)))
-	} else {
-		rows = append(rows, "", mutedStyle.Render("Effective  off · no active model"))
-	}
+	rows = append(rows, "", mutedStyle.Render(staticpane.EffectiveStatus(v.effective, v.modelID)))
 	if layoutModeForHeight(ctx.height) == layoutNormal {
 		rows = append(rows, mutedStyle.Render("Setting is session-scoped and cannot change while a turn is running."))
 	}
@@ -305,24 +296,12 @@ func (i skillListItem) Title() string {
 	return "[ ] " + i.name
 }
 
-type skillSetupDelegate struct{}
-
-func (skillSetupDelegate) Height() int                         { return 1 }
-func (skillSetupDelegate) Spacing() int                        { return 0 }
-func (skillSetupDelegate) Update(tea.Msg, *list.Model) tea.Cmd { return nil }
-func (skillSetupDelegate) Render(w io.Writer, m list.Model, index int, item list.Item) {
-	entry, ok := item.(skillListItem)
-	if !ok {
-		return
+func skillPaneVisibleRows(height int) int {
+	maxVisible := max(3, min(8, height-6))
+	if layoutModeForHeight(height) == layoutTiny {
+		return min(2, maxVisible)
 	}
-	prefix := "  "
-	style := bodyStyle
-	if index == m.Index() {
-		prefix = tuistyle.SelectionStyle.Render(glyphPrompt)
-		style = tuistyle.SelectionStyle
-	}
-	prefixWidth := max(2, textview.Width(glyphPrompt))
-	_, _ = fmt.Fprint(w, prefix+style.Render(truncateWithEllipsis(entry.Title(), max(1, m.Width()-prefixWidth))))
+	return maxVisible
 }
 
 type skillsPaneView struct {
@@ -337,7 +316,7 @@ func (v *skillsPaneView) ensurePicker(ctx paneRenderContext) {
 	if v.initialized {
 		return
 	}
-	v.picker = paneutil.NewMinimalList(skillListItems(ctx.skillItems), skillSetupDelegate{}, panecommon.PaneContentWidth(ctx.width), max(4, min(8, ctx.height-6)))
+	v.picker = paneutil.NewMinimalList(skillListItems(ctx.skillItems), paneutil.NoopDelegate{}, panecommon.PaneContentWidth(ctx.width), max(4, min(8, ctx.height-6)))
 	v.picker.InfiniteScrolling = true
 	v.picker.SetStatusBarItemName("skill", "skills")
 	v.picker.AdditionalShortHelpKeys = func() []key.Binding {
@@ -396,11 +375,7 @@ func (v *skillsPaneView) Render(ctx paneRenderContext) string {
 		help = paneKeyboardHelp(ctx.width-4, "↑/↓", "Navigate", "enter/space", "Toggle", "/", "Filter", "esc", "Close")
 	}
 	items := v.picker.VisibleItems()
-	maxVisible := max(3, min(8, ctx.height-6))
-	if layoutModeForHeight(ctx.height) == layoutTiny {
-		maxVisible = min(2, maxVisible)
-	}
-	start, end := paneWindow(len(items), v.picker.Index(), maxVisible, layoutModeForHeight(ctx.height))
+	start, end := paneWindow(len(items), v.picker.Index(), skillPaneVisibleRows(ctx.height), layoutModeForHeight(ctx.height))
 	listRows := make([]string, 0, end-start+1)
 	if v.picker.SettingFilter() || v.picker.IsFiltered() {
 		listRows = append(listRows, mutedStyle.Render("Search: ")+userStyle.Render(v.picker.FilterValue()))
@@ -457,8 +432,9 @@ func (v *skillsPaneView) HandlePaneKey(ctx paneRenderContext, message tea.KeyPre
 			}
 			return paneKeyResult{handled: true, action: paneAction{kind: paneActionToggleSkill, skillName: selected.name}}
 		}
-	case message.Text >= "1" && message.Text <= "9":
-		if index := int(message.Text[0] - '1'); index < len(v.picker.Items()) {
+	case message.Text >= "1" && message.Text <= "9" && !v.picker.SettingFilter():
+		items := v.picker.VisibleItems()
+		if index, ok := paneutil.WindowIndex(len(items), v.picker.Index(), skillPaneVisibleRows(ctx.height), layoutModeForHeight(ctx.height), message.Text); ok {
 			v.picker.Select(index)
 			v.syncTitle(ctx)
 		}
@@ -478,6 +454,14 @@ func (v *skillsPaneView) HandlePaneKey(ctx paneRenderContext, message tea.KeyPre
 	return paneKeyResult{handled: true, cmd: cmd}
 }
 
+func (v *skillsPaneView) HandlePanePaste(_ paneRenderContext, message tea.PasteMsg) paneKeyResult {
+	if !v.picker.SettingFilter() {
+		return paneKeyResult{}
+	}
+	paneutil.AppendFilterPaste(&v.picker, message)
+	return paneKeyResult{handled: true}
+}
+
 func (v *skillsPaneView) refreshItems(ctx paneRenderContext) tea.Cmd {
 	cmd := v.picker.SetItems(skillListItems(ctx.skillItems))
 	v.syncTitle(ctx)
@@ -488,13 +472,6 @@ func (v *skillsPaneView) refreshItems(ctx paneRenderContext) tea.Cmd {
 
 const sessionResumeViewID = "session-resume"
 const maxSessionResumeRows = 7
-
-type sessionResumeDelegate struct{}
-
-func (sessionResumeDelegate) Height() int                                  { return 1 }
-func (sessionResumeDelegate) Spacing() int                                 { return 0 }
-func (sessionResumeDelegate) Update(tea.Msg, *list.Model) tea.Cmd          { return nil }
-func (sessionResumeDelegate) Render(io.Writer, list.Model, int, list.Item) {}
 
 type sessionListItem struct {
 	summary   app.SessionSummary
@@ -586,17 +563,8 @@ func (v *sessionResumePaneView) Render(ctx paneRenderContext) string {
 			mutedStyle.Render("Clear the search with esc, then filter by title, workspace, profile, or preview."),
 		)
 	}
-	status := fmt.Sprintf("%d sessions", len(v.items))
-	if len(items) > end-start {
-		status = fmt.Sprintf("%d-%d of %d · %s", start+1, end, len(items), status)
-	}
-	if selected, ok := v.selectedItem(); ok {
-		detail := strings.TrimSpace(selected.summary.Preview)
-		if detail == "" {
-			detail = sessionlogic.ItemPrimary(selected.summary)
-		}
-		status = truncateWithEllipsis(selected.summary.ID, 32) + " · " + truncateWithEllipsis(detail, 36)
-	}
+	sel, hasSel := v.selectedItem()
+	status := sessionlogic.StatusLine(sel.summary, hasSel, start, end, len(items), len(v.items), truncateWithEllipsis)
 	return renderModalRows(ctx, panecommon.ToneColor(panecommon.ToneAssistant), paneSection("Sessions", listRows, help, status, ctx.width))
 }
 
@@ -653,6 +621,14 @@ func (v *sessionResumePaneView) HandlePaneKey(_ paneRenderContext, message tea.K
 	return paneKeyResult{handled: true, cmd: cmd}
 }
 
+func (v *sessionResumePaneView) HandlePanePaste(_ paneRenderContext, message tea.PasteMsg) paneKeyResult {
+	if !v.picker.SettingFilter() {
+		return paneKeyResult{}
+	}
+	paneutil.AppendFilterPaste(&v.picker, message)
+	return paneKeyResult{handled: true}
+}
+
 func (m *bubbleModel) loadSessionResumePane() *sessionResumePaneView {
 	view := &sessionResumePaneView{initialized: true}
 	if m == nil || m.sessions == nil {
@@ -682,7 +658,7 @@ func (m *bubbleModel) loadSessionResumePane() *sessionResumePaneView {
 	for _, item := range items {
 		listItems = append(listItems, item)
 	}
-	picker := paneutil.NewMinimalList(listItems, sessionResumeDelegate{}, defaultBubbleWidth-8, 7)
+	picker := paneutil.NewMinimalList(listItems, paneutil.NoopDelegate{}, defaultBubbleWidth-8, 7)
 	picker.InfiniteScrolling = true
 	picker.Select(initialIndex)
 	view.picker = picker
@@ -805,18 +781,19 @@ func (v *contextPaneView) Render(ctx paneRenderContext) string {
 }
 
 func (v *contextPaneView) HandlePaneKey(ctx paneRenderContext, message tea.KeyPressMsg) paneKeyResult {
-	switch {
-	case key.Matches(message, paneutil.Keys.Close, paneutil.Keys.Confirm) || message.String() == "q":
+	if paneutil.IsCloseKey(message) || key.Matches(message, paneutil.Keys.Confirm) {
 		return closeResult(contextViewID)
-	case message.String() == "up" || message.String() == "k":
+	}
+	if next, ok := paneutil.ApplyScrollKey(v.scrollOffset, ctx.height, message); ok {
+		v.scrollOffset = next
+		return paneKeyResult{handled: true}
+	}
+	switch message.String() {
+	case "up", "k":
 		v.scrollOffset = max(0, v.scrollOffset-1)
-	case message.String() == "down" || message.String() == "j":
+	case "down", "j":
 		v.scrollOffset++
-	case message.String() == "pgup":
-		v.scrollOffset = max(0, v.scrollOffset-max(1, ctx.height/3))
-	case message.String() == "pgdown":
-		v.scrollOffset += max(1, ctx.height/3)
-	case message.String() == "home":
+	case "home":
 		v.scrollOffset = 0
 	}
 	return paneKeyResult{handled: true}
@@ -847,6 +824,13 @@ type mcpPaneView struct {
 func (*mcpPaneView) ID() string                             { return mcpViewID }
 func (*mcpPaneView) PresentationMode() panePresentationMode { return paneBelowComposer }
 
+func (m *bubbleModel) runtimeCtx() context.Context {
+	if m != nil && m.ctx != nil {
+		return m.ctx
+	}
+	return context.Background()
+}
+
 func (m *bubbleModel) buildMCPSnapshot() mcppane.Snapshot {
 	snap := mcppane.Snapshot{Source: "active session registry"}
 	if m == nil {
@@ -856,7 +840,10 @@ func (m *bubbleModel) buildMCPSnapshot() mcppane.Snapshot {
 	if m.registry != nil {
 		defs = m.registry.Definitions()
 	}
-	servers, hasSaved := mcplogic.BuildServers(context.Background(), defs, m.application.MCPIntegrations)
+	servers, hasSaved, loadErr := mcplogic.BuildServers(m.runtimeCtx(), defs, m.application.MCPIntegrations)
+	if loadErr != nil {
+		snap.ErrorNote = "Could not load saved MCP servers: " + loadErr.Error()
+	}
 	if hasSaved {
 		snap.Source = app.DefaultDisplayPaths().UserConfig
 	}
@@ -905,23 +892,26 @@ func (v *mcpPaneView) HandlePaneKey(ctx paneRenderContext, message tea.KeyPressM
 		}
 		return paneKeyResult{handled: true}
 	}
+	if next, ok := paneutil.ApplyScrollKey(v.scrollOffset, ctx.height, message); ok {
+		v.scrollOffset = next
+		return paneKeyResult{handled: true}
+	}
 	switch message.String() {
 	case "esc", "q":
 		return closeResult(mcpViewID)
 	case "up", "k":
-		v.selected = staticpane.ClampStep(v.selected, -1, len(v.snapshot.Servers))
+		if next := staticpane.ClampStep(v.selected, -1, len(v.snapshot.Servers)); next != v.selected {
+			v.selected, v.scrollOffset = next, 0
+		}
 	case "down", "j":
-		v.selected = staticpane.ClampStep(v.selected, 1, len(v.snapshot.Servers))
-	case "pgup":
-		v.scrollOffset = max(0, v.scrollOffset-max(1, ctx.height/3))
-	case "pgdown":
-		v.scrollOffset += max(1, ctx.height/3)
+		if next := staticpane.ClampStep(v.selected, 1, len(v.snapshot.Servers)); next != v.selected {
+			v.selected, v.scrollOffset = next, 0
+		}
 	case "home":
 		v.scrollOffset = 0
 	case "enter":
 		if v.selected >= 0 && v.selected < len(v.snapshot.Servers) {
-			name := v.snapshot.Servers[v.selected].Name
-			if v.expanded == name {
+			if name := v.snapshot.Servers[v.selected].Name; v.expanded == name {
 				v.expanded = ""
 			} else {
 				v.expanded = name
@@ -945,27 +935,35 @@ func (v *mcpPaneView) HandlePaneKey(ctx paneRenderContext, message tea.KeyPressM
 			v.errorNote = err.Error()
 			return paneKeyResult{handled: true}
 		}
-		if v.refresh != nil {
-			v.snapshot = v.refresh()
-		}
-		v.clampSelection()
-		v.errorNote = ""
-		v.statusNote = "Removed MCP server " + target.Name
+		v.refreshSnapshot()
+		v.errorNote, v.statusNote = "", "Removed MCP server "+target.Name
 	case "r":
-		if v.refresh != nil {
-			v.snapshot = v.refresh()
-			v.clampSelection()
-		}
+		v.refreshSnapshot()
 	}
 	return paneKeyResult{handled: true}
 }
 
-func (v *mcpPaneView) clampSelection() {
-	if len(v.snapshot.Servers) == 0 {
-		v.selected, v.expanded, v.scrollOffset = 0, "", 0
-	} else if v.selected >= len(v.snapshot.Servers) {
-		v.selected = len(v.snapshot.Servers) - 1
+func (v *mcpPaneView) refreshSnapshot() {
+	if v.refresh != nil {
+		v.snapshot = v.refresh()
+		v.clampSelection()
 	}
+}
+
+func (v *mcpPaneView) clampSelection() {
+	var reset bool
+	v.selected, v.expanded, reset = mcppane.ClampSelection(v.snapshot.Servers, v.selected, v.expanded)
+	if reset {
+		v.scrollOffset = 0
+	}
+}
+
+func (v *mcpPaneView) HandlePanePaste(_ paneRenderContext, message tea.PasteMsg) paneKeyResult {
+	if !v.adding {
+		return paneKeyResult{}
+	}
+	paneutil.AppendSingleLinePaste(&v.addDraft, message)
+	return paneKeyResult{handled: true}
 }
 
 func (m *bubbleModel) openMCPPane() {
@@ -973,11 +971,12 @@ func (m *bubbleModel) openMCPPane() {
 		var addFn func(name, command string, args []string) error
 		var delFn func(name string) error
 		if m.application.MCPIntegrations.Available() {
+			ctx := m.runtimeCtx()
 			addFn = func(name, command string, args []string) error {
-				return mcplogic.UpsertServer(context.Background(), m.application.MCPIntegrations, name, command, args)
+				return mcplogic.UpsertServer(ctx, m.application.MCPIntegrations, name, command, args)
 			}
 			delFn = func(name string) error {
-				return mcplogic.DeleteServer(context.Background(), m.application.MCPIntegrations, name)
+				return mcplogic.DeleteServer(ctx, m.application.MCPIntegrations, name)
 			}
 		}
 		return &mcpPaneView{snapshot: m.buildMCPSnapshot(), addServer: addFn, deleteServer: delFn, refresh: m.buildMCPSnapshot}
@@ -1063,6 +1062,10 @@ func (v *permissionRulesPaneView) HandlePaneKey(ctx paneRenderContext, message t
 	}
 
 	filtered := permissionpane.RulesByAction(v.rules, activeAction)
+	if next, ok := paneutil.ApplyScrollKey(v.scrollOffset, ctx.height, message); ok {
+		v.scrollOffset = next
+		return paneKeyResult{handled: true}
+	}
 	switch message.String() {
 	case "esc", "q":
 		return closeResult(permissionRulesViewID)
@@ -1073,13 +1076,9 @@ func (v *permissionRulesPaneView) HandlePaneKey(ctx paneRenderContext, message t
 		v.tabIndex = (v.tabIndex + 1) % len(ruleslogic.Tabs)
 		v.selected, v.scrollOffset, v.statusNote, v.errorNote = 0, 0, "", ""
 	case "up", "k":
-		v.selected = staticpane.ClampStep(v.selected, -1, len(filtered))
+		v.selected, v.scrollOffset = staticpane.ClampStep(v.selected, -1, len(filtered)), 0
 	case "down", "j":
-		v.selected = staticpane.ClampStep(v.selected, 1, len(filtered))
-	case "pgup":
-		v.scrollOffset = max(0, v.scrollOffset-max(1, ctx.height/3))
-	case "pgdown":
-		v.scrollOffset += max(1, ctx.height/3)
+		v.selected, v.scrollOffset = staticpane.ClampStep(v.selected, 1, len(filtered)), 0
 	case "a":
 		v.adding, v.editingRule, v.addDraft, v.errorNote, v.statusNote = true, nil, "", "", ""
 	case "e":
@@ -1106,6 +1105,14 @@ func (v *permissionRulesPaneView) HandlePaneKey(ctx paneRenderContext, message t
 		v.errorNote = ""
 		v.statusNote = fmt.Sprintf("Deleted %s %s %s", target.Action.String(), target.Tool, target.Pattern)
 	}
+	return paneKeyResult{handled: true}
+}
+
+func (v *permissionRulesPaneView) HandlePanePaste(_ paneRenderContext, message tea.PasteMsg) paneKeyResult {
+	if !v.adding {
+		return paneKeyResult{}
+	}
+	paneutil.AppendSingleLinePaste(&v.addDraft, message)
 	return paneKeyResult{handled: true}
 }
 
@@ -1222,11 +1229,14 @@ func (v *diffPaneView) HandlePaneKey(ctx paneRenderContext, message tea.KeyPress
 			v.commenting, v.commentDraft = false, ""
 		case paneutil.DraftSubmit:
 			text := strings.TrimSpace(v.commentDraft)
-			if text != "" && len(v.files) > 0 && v.onComment != nil {
-				sel := min(max(0, v.selected), len(v.files)-1)
-				v.onComment(v.files[sel].Path, text)
-				v.statusNote = "Review comment inserted into composer for " + v.files[sel].Path
+			if text == "" || len(v.files) == 0 || v.onComment == nil {
+				v.commenting, v.commentDraft = false, ""
+				v.statusNote = "Empty comment discarded"
+				return paneKeyResult{handled: true}
 			}
+			sel := min(max(0, v.selected), len(v.files)-1)
+			v.onComment(v.files[sel].Path, text)
+			v.statusNote = "Review comment inserted into composer for " + v.files[sel].Path
 			v.commenting, v.commentDraft = false, ""
 			return closeResult(diffViewID)
 		default:
@@ -1234,21 +1244,23 @@ func (v *diffPaneView) HandlePaneKey(ctx paneRenderContext, message tea.KeyPress
 		}
 		return paneKeyResult{handled: true}
 	}
+	if next, ok := paneutil.ApplyScrollKey(v.scrollOffset, ctx.height, message); ok {
+		v.scrollOffset = next
+		return paneKeyResult{handled: true}
+	}
 	switch message.String() {
 	case "esc", "q":
 		return closeResult(diffViewID)
 	case "left", "h":
+		v.expanded = false
 		v.switchTab((v.tab + 2) % 3)
 	case "right", "l", "tab":
+		v.expanded = false
 		v.switchTab((v.tab + 1) % 3)
 	case "up", "k":
-		v.selected = staticpane.ClampStep(v.selected, -1, len(v.files))
+		v.selected, v.scrollOffset, v.expanded = staticpane.ClampStep(v.selected, -1, len(v.files)), 0, false
 	case "down", "j":
-		v.selected = staticpane.ClampStep(v.selected, 1, len(v.files))
-	case "pgup":
-		v.scrollOffset = max(0, v.scrollOffset-max(1, ctx.height/3))
-	case "pgdown":
-		v.scrollOffset += max(1, ctx.height/3)
+		v.selected, v.scrollOffset, v.expanded = staticpane.ClampStep(v.selected, 1, len(v.files)), 0, false
 	case "c":
 		if len(v.files) > 0 {
 			v.commenting, v.commentDraft = true, ""
@@ -1270,26 +1282,40 @@ func (v *diffPaneView) HandlePaneKey(ctx paneRenderContext, message tea.KeyPress
 	return paneKeyResult{handled: true}
 }
 
+func (m *bubbleModel) appendPromptNote(note string) {
+	if m.panes.bottom == nil || m.panes.bottom.prompt() == nil {
+		return
+	}
+	p := m.panes.bottom.prompt()
+	if cur := strings.TrimSpace(p.Value()); cur != "" {
+		p.SetValue(cur + "\n\n" + note)
+	} else {
+		p.SetValue(note)
+	}
+}
+
 func (m *bubbleModel) openDiffPane() {
 	m.toggleBottomPane(diffViewID, func() bottomPaneView {
 		pv := &diffPaneView{
 			loadTab: m.loadDiffTab,
 			loadFullPatch: func(path string) string {
-				raw, err := (workspaceio.OSGitRunner{}).Run(m.workDir, "diff", "--no-color", "-U3", "--", path)
-				if err != nil {
-					return ""
-				}
-				return difflogic.ClipLines(raw, 160, "… (diff truncated at 160 lines)")
+				return difflogic.LoadFullPatch(workspaceio.OSGitRunner{}, m.workDir, path, 160, "… (diff truncated at 160 lines)")
 			},
 			onComment: func(path, comment string) {
-				if m.panes.bottom != nil && m.panes.bottom.prompt() != nil {
-					m.panes.bottom.prompt().SetValue(fmt.Sprintf("Review feedback on %s: %s", path, comment))
-				}
+				m.appendPromptNote(fmt.Sprintf("Review feedback on %s: %s", path, comment))
 			},
 		}
 		pv.switchTab(diffpane.TabWorkingTree)
 		return pv
 	})
+}
+
+func (v *diffPaneView) HandlePanePaste(_ paneRenderContext, message tea.PasteMsg) paneKeyResult {
+	if !v.commenting {
+		return paneKeyResult{}
+	}
+	paneutil.AppendSingleLinePaste(&v.commentDraft, message)
+	return paneKeyResult{handled: true}
 }
 
 // --- Generated Files Review Pane (/artifact) ---
@@ -1317,13 +1343,17 @@ func (v *artifactPaneView) Render(ctx paneRenderContext) string {
 }
 
 func (v *artifactPaneView) HandlePaneKey(ctx paneRenderContext, message tea.KeyPressMsg) paneKeyResult {
+	if next, ok := paneutil.ApplyScrollKey(v.scrollOffset, ctx.height, message); ok {
+		v.scrollOffset = next
+		return paneKeyResult{handled: true}
+	}
 	switch message.String() {
 	case "esc", "q":
 		return closeResult(artifactViewID)
 	case "up", "k":
-		v.selected = staticpane.ClampStep(v.selected, -1, len(v.entries))
+		v.selected, v.scrollOffset = staticpane.ClampStep(v.selected, -1, len(v.entries)), 0
 	case "down", "j":
-		v.selected = staticpane.ClampStep(v.selected, 1, len(v.entries))
+		v.selected, v.scrollOffset = staticpane.ClampStep(v.selected, 1, len(v.entries)), 0
 	case "p":
 		if len(v.entries) > 0 {
 			v.showPreview, v.scrollOffset = !v.showPreview, 0
@@ -1337,10 +1367,6 @@ func (v *artifactPaneView) HandlePaneKey(ctx paneRenderContext, message tea.KeyP
 				v.errorNote, v.statusNote = "", "Opened "+entry.Name
 			}
 		}
-	case "pgup":
-		v.scrollOffset = max(0, v.scrollOffset-max(1, ctx.height/3))
-	case "pgdown":
-		v.scrollOffset += max(1, ctx.height/3)
 	}
 	return paneKeyResult{handled: true}
 }
@@ -1390,6 +1416,10 @@ func (v *goalPlanPaneView) Render(ctx paneRenderContext) string {
 }
 
 func (v *goalPlanPaneView) HandlePaneKey(ctx paneRenderContext, message tea.KeyPressMsg) paneKeyResult {
+	if next, ok := paneutil.ApplyScrollKey(v.scrollOffset, ctx.height, message); ok {
+		v.scrollOffset = next
+		return paneKeyResult{handled: true}
+	}
 	switch message.String() {
 	case "esc", "q":
 		return closeResult(goalPlanViewID)
@@ -1397,10 +1427,6 @@ func (v *goalPlanPaneView) HandlePaneKey(ctx paneRenderContext, message tea.KeyP
 		v.actionIndex = staticpane.ClampStep(v.actionIndex, -1, len(goalplanpane.Actions))
 	case "down", "j":
 		v.actionIndex = staticpane.ClampStep(v.actionIndex, 1, len(goalplanpane.Actions))
-	case "pgup":
-		v.scrollOffset = max(0, v.scrollOffset-max(1, ctx.height/3))
-	case "pgdown":
-		v.scrollOffset += max(1, ctx.height/3)
 	case "enter":
 		var cmd tea.Cmd
 		if v.onAction != nil {
@@ -1418,13 +1444,8 @@ func (m *bubbleModel) openGoalPlanPane() {
 			tasks = append(tasks, goalplanpane.TaskLine{Done: string(item.Status) == "completed", Text: item.Text, Status: string(item.Status)})
 		}
 		var changes []goalplanpane.ChangeLine
-		if raw, err := (workspaceio.OSGitRunner{}).Run(m.workDir, "diff", "--numstat", "--no-color"); err == nil {
-			for _, f := range workspaceio.ParseGitNumstat(raw) {
-				if len(changes) >= 4 {
-					break
-				}
-				changes = append(changes, goalplanpane.ChangeLine{Verb: "edit", Target: f.Path, Additions: f.Additions, Deletions: f.Deletions})
-			}
+		for _, f := range difflogic.LoadNumstatLimit(workspaceio.OSGitRunner{}, m.workDir, 4) {
+			changes = append(changes, goalplanpane.ChangeLine{Verb: "edit", Target: f.Path, Additions: f.Additions, Deletions: f.Deletions})
 		}
 		return &goalPlanPaneView{
 			goal: m.activeGoal, planMode: m.planMode, todoRevision: m.todoRevision, tasks: tasks, changes: changes,
@@ -1439,9 +1460,7 @@ func (m *bubbleModel) openGoalPlanPane() {
 					m.setPlanEnabled(true)
 					m.appendMuted("plan approved · staying in read-only plan mode")
 				case 2:
-					if m.panes.bottom != nil && m.panes.bottom.prompt() != nil {
-						m.panes.bottom.prompt().SetValue("Revise plan: ")
-					}
+					m.appendPromptNote("Revise plan: ")
 				}
 				return nil
 			},

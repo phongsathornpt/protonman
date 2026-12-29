@@ -3,7 +3,6 @@ package runtime
 import (
 	"context"
 	"fmt"
-	"io"
 	"strings"
 	"sync"
 	"time"
@@ -190,37 +189,6 @@ func (i modelListItem) Metadata() []string {
 	return i.presentation.get().Metadata
 }
 
-type modelSetupDelegate struct{}
-
-func (modelSetupDelegate) Height() int                         { return 1 }
-func (modelSetupDelegate) Spacing() int                        { return 0 }
-func (modelSetupDelegate) Update(tea.Msg, *list.Model) tea.Cmd { return nil }
-func (modelSetupDelegate) Render(w io.Writer, m list.Model, index int, item list.Item) {
-	entry, ok := item.(modelListItem)
-	if !ok {
-		return
-	}
-	prefix := "  "
-	style := bodyStyle
-	if index == m.Index() {
-		prefix = brandStyle.Render(glyphPrompt)
-		style = bodyStyle.Bold(true)
-	}
-	width := max(1, m.Width()-2)
-	label := truncateWithEllipsis(entry.Title(), width)
-	if entry.current {
-		const marker = "(current)"
-		markerWidth := textview.Width(marker)
-		labelWidth := textview.Width(label)
-		if gap := width - labelWidth - markerWidth; gap >= 2 {
-			label += strings.Repeat(" ", gap) + mutedStyle.Render(marker)
-		} else {
-			label = truncateWithEllipsis(label, max(1, width-markerWidth-2)) + "  " + mutedStyle.Render(marker)
-		}
-	}
-	_, _ = fmt.Fprint(w, prefix+style.Render(label))
-}
-
 func (i modelListItem) Description() string {
 	if i.presentation == nil {
 		return modelsetup.Description(i.projection())
@@ -241,7 +209,7 @@ func (v *modelSetupPaneView) initPicker() {
 	if v == nil || v.pickerReady {
 		return
 	}
-	v.picker = paneutil.NewMinimalList(nil, modelSetupDelegate{}, defaultBubbleWidth-8, maxModelSetupRows)
+	v.picker = paneutil.NewMinimalList(nil, paneutil.NoopDelegate{}, defaultBubbleWidth-8, maxModelSetupRows)
 	v.picker.SetStatusBarItemName("model", "models")
 	v.picker.FilterInput.Prompt = "Search: "
 	v.picker.SetShowFilter(false)
@@ -640,12 +608,15 @@ func (v *modelSetupPaneView) selectionStatusText() string {
 	return status
 }
 
-func (v *modelSetupPaneView) selectionStatus(width int) string {
-	status := v.selectionStatusText()
-	if status == "" {
-		return ""
+func (v *modelSetupPaneView) HandlePanePaste(_ paneRenderContext, message tea.PasteMsg) paneKeyResult {
+	if !v.picker.SettingFilter() {
+		return paneKeyResult{}
 	}
-	return paneRightStatus(width, status)
+	if paneutil.AppendFilterPaste(&v.picker, message) {
+		v.syncPickerProjection()
+		v.syncReasoningForSelection(v.reasoningPreference)
+	}
+	return paneKeyResult{handled: true}
 }
 
 func (v *modelSetupPaneView) HandlePaneMsg(_ paneRenderContext, msg tea.Msg) paneKeyResult {
@@ -664,7 +635,7 @@ func (v *modelSetupPaneView) HandlePaneMsg(_ paneRenderContext, msg tea.Msg) pan
 	return paneKeyResult{}
 }
 
-func (v *modelSetupPaneView) HandlePaneKey(_ paneRenderContext, message tea.KeyPressMsg) paneKeyResult {
+func (v *modelSetupPaneView) HandlePaneKey(ctx paneRenderContext, message tea.KeyPressMsg) paneKeyResult {
 	v.initPicker()
 	if v.picker.SettingFilter() {
 		switch {
@@ -755,9 +726,7 @@ func (v *modelSetupPaneView) HandlePaneKey(_ paneRenderContext, message tea.KeyP
 		return paneKeyResult{handled: true, cmd: cmd}
 	case message.Text >= "1" && message.Text <= "9":
 		items := v.picker.VisibleItems()
-		pageOffset := v.picker.Paginator.Page * v.picker.Paginator.PerPage
-		targetIdx := int(message.Text[0]-'1') + pageOffset
-		if targetIdx >= 0 && targetIdx < len(items) {
+		if targetIdx, ok := paneutil.WindowIndex(len(items), v.picker.Index(), modelSetupVisibleRows(ctx.height), layoutModeForHeight(ctx.height), message.Text); ok {
 			item, ok := items[targetIdx].(modelListItem)
 			if !ok {
 				return paneKeyResult{handled: true}

@@ -10,14 +10,17 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	crashview "github.com/phongsathornpt/protonman/apps/cli/internal/adapter/in/tui/runtime/crash"
+	"github.com/phongsathornpt/protonman/apps/cli/internal/adapter/in/tui/runtime/crash"
 	mcppane "github.com/phongsathornpt/protonman/apps/cli/internal/adapter/in/tui/runtime/panes/mcp"
 	"github.com/phongsathornpt/protonman/apps/cli/internal/adapter/in/tui/runtime/questionbridge"
 	turnmsg "github.com/phongsathornpt/protonman/apps/cli/internal/adapter/in/tui/runtime/turn"
+	diffpane "github.com/phongsathornpt/protonman/apps/cli/internal/adapter/in/tui/view/pane/diff"
+	mcppaneview "github.com/phongsathornpt/protonman/apps/cli/internal/adapter/in/tui/view/pane/mcp"
 	"github.com/phongsathornpt/protonman/apps/cli/internal/app"
 	"github.com/phongsathornpt/protonman/apps/cli/internal/core/permission"
 	questiontool "github.com/phongsathornpt/protonman/apps/cli/internal/core/question"
 	"github.com/phongsathornpt/protonman/apps/cli/internal/core/tool"
+	"github.com/phongsathornpt/protonman/apps/cli/internal/feature/agent"
 	"github.com/phongsathornpt/protonman/packages/shared/userstores"
 )
 
@@ -110,13 +113,13 @@ func TestReadExistingFileForDiffConfinedToWorkspace(t *testing.T) {
 	if err := os.Symlink(outsideFile, linkFile); err != nil {
 		t.Fatal(err)
 	}
-	if data, ok := readExistingFileForDiff(ws, "ok.txt", nil); !ok || string(data) != "inside" {
+	if data, ok := readExistingFileForDiff(context.Background(), ws, "ok.txt", nil); !ok || string(data) != "inside" {
 		t.Fatalf("inside read = (%q, %v), want inside", data, ok)
 	}
-	if _, ok := readExistingFileForDiff(ws, outsideFile, nil); ok {
+	if _, ok := readExistingFileForDiff(context.Background(), ws, outsideFile, nil); ok {
 		t.Fatal("outside absolute path must be rejected")
 	}
-	if _, ok := readExistingFileForDiff(ws, "escape.txt", nil); ok {
+	if _, ok := readExistingFileForDiff(context.Background(), ws, "escape.txt", nil); ok {
 		t.Fatal("symlink escaping workspace must be rejected")
 	}
 }
@@ -153,7 +156,7 @@ func TestRestoreSessionControlsResetsPlanReasoningAndNavBounds(t *testing.T) {
 }
 
 func TestCrashReportRedactsSecretsAndMCPUpsertPreservesEnv(t *testing.T) {
-	report := crashview.BuildCrashReport("Authorization: Bearer sk-ant-secret-1234567890abcdef", "sk-proj-9999999999999999999999")
+	report := crash.BuildCrashReport("Authorization: Bearer sk-ant-secret-1234567890abcdef", "sk-proj-9999999999999999999999")
 	if strings.Contains(report, "sk-ant-secret-1234567890abcdef") || strings.Contains(report, "sk-proj-9999999999999999999999") {
 		t.Fatalf("crash report leaked secret:\n%s", report)
 	}
@@ -168,16 +171,208 @@ func TestCrashReportRedactsSecretsAndMCPUpsertPreservesEnv(t *testing.T) {
 }
 
 type fakeMCPStore struct {
-	items []userstores.MCPIntegration
+	items   []userstores.MCPIntegration
+	loadErr error
 }
 
 func (f *fakeMCPStore) Available() bool { return true }
 func (f *fakeMCPStore) Load(context.Context) ([]userstores.MCPIntegration, error) {
+	if f.loadErr != nil {
+		return nil, f.loadErr
+	}
 	return f.items, nil
 }
 func (f *fakeMCPStore) Save(_ context.Context, items []userstores.MCPIntegration) error {
 	f.items = items
 	return nil
+}
+
+func TestAgentsPaneKNavigatesXCancelAndPasteDraft(t *testing.T) {
+	canceled := ""
+	pv := &agentsPaneView{
+		selected:    1,
+		cancelAgent: func(id string) error { canceled = id; return nil },
+		sendMessage: func(string, string) tea.Cmd { return nil },
+	}
+	ctx := paneRenderContext{
+		width:  100,
+		height: 30,
+		agentSnapshot: []agent.AgentStatus{
+			{ID: "a-1", Profile: agent.ProfileAgility, State: agent.StateRunning},
+			{ID: "a-2", Profile: agent.ProfileStrength, State: agent.StateRunning},
+		},
+	}
+	pv.HandlePaneKey(ctx, tea.KeyPressMsg{Text: "k", Code: 'k'})
+	if pv.selected != 0 || canceled != "" {
+		t.Fatalf("k key got selected=%d canceled=%q, want selected=0 canceled=\"\"", pv.selected, canceled)
+	}
+	pv.HandlePaneKey(ctx, tea.KeyPressMsg{Text: "x", Code: 'x'})
+	if canceled != "a-1" {
+		t.Fatalf("x key canceled=%q, want a-1", canceled)
+	}
+	pv.HandlePaneKey(ctx, tea.KeyPressMsg{Text: "m", Code: 'm'})
+	res := pv.HandlePanePaste(ctx, tea.PasteMsg{Content: "hello\nworld"})
+	if !res.handled || pv.messageDraft != "hello world" {
+		t.Fatalf("paste got handled=%v draft=%q, want true/hello world", res.handled, pv.messageDraft)
+	}
+}
+
+func TestProviderSelectEscClearsFilterAndScrolledDigitSelect(t *testing.T) {
+	items := make([]providerSelectItem, 10)
+	for i := range items {
+		items[i] = providerSelectItem{name: string(rune('a' + i)), displayName: "prov-" + string(rune('a'+i))}
+	}
+	pv := &providerSelectPaneView{items: items}
+	pv.initPicker()
+	ctx := paneRenderContext{width: 100, height: 32}
+	pv.picker.Select(7)
+	pv.HandlePaneKey(ctx, tea.KeyPressMsg{Text: "1", Code: '1'})
+	// Window of 6 with selected=7 in count=10 is [2, 8).
+	if got := pv.picker.Index(); got != 2 {
+		t.Fatalf("digit 1 after scroll selected %d, want 2", got)
+	}
+	pv.picker.SetFilterText("prov-a")
+	res := pv.HandlePaneKey(ctx, tea.KeyPressMsg{Code: tea.KeyEscape})
+	if res.action.kind == paneActionClose || pv.picker.IsFiltered() {
+		t.Fatalf("esc should clear filter before closing: action=%+v filtered=%v", res.action, pv.picker.IsFiltered())
+	}
+	res = pv.HandlePaneKey(ctx, tea.KeyPressMsg{Code: tea.KeyEscape})
+	if res.action.kind != paneActionClose {
+		t.Fatalf("second esc should close pane, got %+v", res.action)
+	}
+
+	sv := &skillsPaneView{}
+	sctx := paneRenderContext{
+		width:  100,
+		height: 30,
+		skillItems: []skillListItem{
+			{name: "alpha"},
+			{name: "beta"},
+		},
+	}
+	sv.ensurePicker(sctx)
+	sv.HandlePaneKey(sctx, tea.KeyPressMsg{Text: "/", Code: '/'})
+	sv.HandlePanePaste(sctx, tea.PasteMsg{Content: "be\n"})
+	if sv.picker.FilterValue() != "be" || !sv.picker.SettingFilter() {
+		t.Fatalf("skills paste got filter=%q setting=%v", sv.picker.FilterValue(), sv.picker.SettingFilter())
+	}
+	sv.HandlePaneKey(sctx, tea.KeyPressMsg{Text: "1", Code: '1'})
+	if sv.picker.FilterValue() != "be1" {
+		t.Fatalf("skills digit while filtering was intercepted: filter=%q", sv.picker.FilterValue())
+	}
+}
+
+func TestQuestionMultiSelectWriteInMergesOptionsAndPaste(t *testing.T) {
+	qv := &questionPaneView{
+		items: []questiontool.QuestionItem{{
+			Question: "Choose items",
+			Multiple: true,
+			Options:  []string{"One", "Two"},
+		}},
+		selected:    map[int]bool{0: true},
+		index:       2,
+		writeInMode: true,
+	}
+	ctx := paneRenderContext{width: 80, height: 24}
+	res := qv.HandlePanePaste(ctx, tea.PasteMsg{Content: "Custom\nChoice"})
+	if !res.handled || qv.writeInText != "Custom Choice" {
+		t.Fatalf("paste got handled=%v text=%q", res.handled, qv.writeInText)
+	}
+	res = qv.HandlePaneKey(ctx, tea.KeyPressMsg{Code: tea.KeyEnter})
+	if res.action.kind != paneActionQuestionResolve {
+		t.Fatalf("expected resolve action after answering, got %+v", res.action)
+	}
+	if res.action.questionResponse.Answer != "One, Custom Choice" {
+		t.Fatalf("answer = %q, want %q", res.action.questionResponse.Answer, "One, Custom Choice")
+	}
+	if got := strings.Join(res.action.questionResponse.SelectedOptions, "|"); got != "One|Custom Choice" {
+		t.Fatalf("selectedOptions = %q, want One|Custom Choice", got)
+	}
+}
+
+func TestProviderEditorShiftTabPresetGuardAndAPIKeyWhitespace(t *testing.T) {
+	pv := newProviderPaneView()
+	pv.isEditing = true
+	pv.nameInput.SetValue("custom")
+	pv.focusIndex = 1
+	pv.syncInputFocus()
+	ctx := paneRenderContext{width: 100, height: 32}
+
+	pv.HandlePaneKey(ctx, tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift})
+	if pv.focusIndex != 0 {
+		t.Fatalf("shift+tab focusIndex = %d, want 0", pv.focusIndex)
+	}
+	pv.HandlePaneKey(ctx, tea.KeyPressMsg{Code: '1', Mod: tea.ModAlt})
+	if pv.nameInput.Value() != "custom" {
+		t.Fatalf("alt+1 overwrote edited provider name: %q", pv.nameInput.Value())
+	}
+	pv.focusIndex = int(providerFieldAPIKey)
+	pv.syncInputFocus()
+	pv.HandlePanePaste(ctx, tea.PasteMsg{Content: "sk-1234 \t\r\nabcd 5678"})
+	if got := pv.apiKeyInput.Value(); got != "sk-1234abcd5678" {
+		t.Fatalf("apiKeyInput = %q, want internal whitespace stripped", got)
+	}
+}
+
+func TestDiffPaneExpandedResetEmptyCommentAndDraftPreserved(t *testing.T) {
+	m := newTestBubbleModel(t, permission.ModeAsk, emptyTodoItems())
+	m.resize(100, 30)
+	m.panes.bottom.prompt().SetValue("existing draft")
+	m.appendPromptNote("Review feedback on a.go: check err")
+	if got := m.panes.bottom.prompt().Value(); got != "existing draft\n\nReview feedback on a.go: check err" {
+		t.Fatalf("composer draft overwritten: %q", got)
+	}
+
+	pv := &diffPaneView{
+		files:         []diffpane.FileSummary{{Path: "a.go"}, {Path: "b.go"}},
+		expanded:      true,
+		scrollOffset:  4,
+		commenting:    true,
+		commentDraft:  "   ",
+		loadFullPatch: func(string) string { return "full" },
+		onComment:     func(string, string) {},
+	}
+	ctx := paneRenderContext{width: 100, height: 30}
+	res := pv.HandlePaneKey(ctx, tea.KeyPressMsg{Code: tea.KeyEnter})
+	if res.action.kind == paneActionClose || pv.commenting || pv.statusNote != "Empty comment discarded" {
+		t.Fatalf("empty comment submit got action=%+v commenting=%v note=%q", res.action, pv.commenting, pv.statusNote)
+	}
+	pv.HandlePaneKey(ctx, tea.KeyPressMsg{Code: tea.KeyDown})
+	if pv.expanded || pv.scrollOffset != 0 || pv.selected != 1 {
+		t.Fatalf("down failed to reset expanded/scroll: expanded=%v scroll=%d sel=%d", pv.expanded, pv.scrollOffset, pv.selected)
+	}
+	pv.expanded = true
+	pv.HandlePaneKey(ctx, tea.KeyPressMsg{Code: tea.KeyTab})
+	if pv.expanded {
+		t.Fatal("tab switch did not reset expanded")
+	}
+}
+
+func TestMCPPaneDeleteExpandedClearsExpandedAndLoadErrorSurfaced(t *testing.T) {
+	pv := &mcpPaneView{
+		snapshot: mcppaneview.Snapshot{Servers: []mcppaneview.Server{
+			{Name: "alpha", Saved: true, Status: "saved"},
+			{Name: "beta", Saved: true, Status: "saved"},
+		}},
+		selected:     0,
+		expanded:     "alpha",
+		scrollOffset: 3,
+		deleteServer: func(string) error { return nil },
+		refresh: func() mcppaneview.Snapshot {
+			return mcppaneview.Snapshot{Servers: []mcppaneview.Server{{Name: "beta", Saved: true, Status: "saved"}}}
+		},
+	}
+	pv.HandlePaneKey(paneRenderContext{width: 100, height: 30}, tea.KeyPressMsg{Text: "d", Code: 'd'})
+	if pv.expanded != "" || pv.scrollOffset != 0 {
+		t.Fatalf("delete expanded left stale state: expanded=%q scroll=%d", pv.expanded, pv.scrollOffset)
+	}
+
+	m := newTestBubbleModel(t, permission.ModeAsk, emptyTodoItems())
+	m.application.MCPIntegrations = userstores.NewMCPIntegrations(&fakeMCPStore{loadErr: errors.New("corrupt config")})
+	snap := m.buildMCPSnapshot()
+	if !strings.Contains(snap.ErrorNote, "corrupt config") {
+		t.Fatalf("buildMCPSnapshot ErrorNote = %q, want corrupt config", snap.ErrorNote)
+	}
 }
 
 // Keep unused tool import avoided if permission rule helpers change later.

@@ -2,7 +2,6 @@ package runtime
 
 import (
 	"fmt"
-	"io"
 	"strings"
 
 	"charm.land/bubbles/v2/key"
@@ -144,29 +143,6 @@ func todoStatusGlyph(status tododomain.Status, icons tuistyle.IconSet) string {
 	}
 }
 
-type todoSetupDelegate struct{}
-
-func (todoSetupDelegate) Height() int                         { return 1 }
-func (todoSetupDelegate) Spacing() int                        { return 0 }
-func (todoSetupDelegate) Update(tea.Msg, *list.Model) tea.Cmd { return nil }
-func (todoSetupDelegate) Render(w io.Writer, m list.Model, index int, item list.Item) {
-	entry, ok := item.(todoListItem)
-	if !ok {
-		return
-	}
-	icons := tuistyle.OrUnicodeIcons(entry.icons)
-	prefix := "  "
-	textStyle := bodyStyle
-	if index == m.Index() {
-		prefix = tuistyle.SelectionStyle.Render(icons.Prompt)
-		textStyle = tuistyle.TodoSelectedStyle
-	}
-	glyph := todoStatusGlyph(entry.item.Status, icons)
-	availWidth := max(1, m.Width()-4)
-	text := textStyle.Render(truncateWithEllipsis(entry.item.Text, availWidth))
-	_, _ = fmt.Fprint(w, prefix+glyph+text)
-}
-
 type todoPaneView struct {
 	picker      list.Model
 	initialized bool
@@ -182,7 +158,7 @@ func (v *todoPaneView) ensurePicker(ctx paneRenderContext) {
 		return
 	}
 	v.icons = tuistyle.OrUnicodeIcons(v.icons)
-	v.picker = paneutil.NewMinimalList(todoListItems(ctx.todos, v.icons), todoSetupDelegate{}, panecommon.PaneContentWidth(ctx.width), max(1, min(14, ctx.height-4)))
+	v.picker = paneutil.NewMinimalList(todoListItems(ctx.todos, v.icons), paneutil.NoopDelegate{}, panecommon.PaneContentWidth(ctx.width), max(1, min(14, ctx.height-4)))
 	v.picker.SetFilteringEnabled(false)
 	v.picker.SetStatusBarItemName("task", "tasks")
 	v.lastItems = tododomain.CloneItems(ctx.todos)

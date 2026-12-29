@@ -114,8 +114,8 @@ func TestPlanModeBlocksBashBeforeAlwaysApprove(t *testing.T) {
 	if !model.planMode {
 		t.Fatal("plan mode was not enabled")
 	}
-	if !strings.Contains(model.modeChip(), "read-only") {
-		t.Fatalf("plan chip does not communicate read-only behavior: %q", model.modeChip())
+	if !strings.Contains(testPlain(model.promptView()), "plan · read-only") {
+		t.Fatalf("plan view does not communicate read-only behavior: %q", testPlain(model.promptView()))
 	}
 	call, err := tool.NewCall("plan-bash", "bash", []byte(`{"command":"rm -f tmp"}`))
 	if err != nil {
@@ -678,7 +678,7 @@ func TestMultilinePromptUpMovesCursorInsteadOfRecallingHistory(t *testing.T) {
 func TestAssistantMarkdownAndWrapping(t *testing.T) {
 	cell := AssistantCell{Text: "# Heading\n\n- item one\n\n```go\nfmt.Println(\"a long line that must wrap\")\n```"}
 	lines := cell.RenderWidth(28)
-	plain := sanitizeBubbleText(strings.Join(lines, "\n"))
+	plain := textview.Sanitize(strings.Join(lines, "\n"))
 	if strings.Contains(plain, "# Heading") {
 		t.Fatalf("heading marker was not rendered: %q", plain)
 	}
@@ -701,9 +701,9 @@ func TestSimpleANSIStyleMatchesLipglossRender(t *testing.T) {
 	}{{name: "code", style: markdownCodeStyle}, {name: "bold", style: markdownBoldStyle}, {name: "link", style: commandStyle}}
 	for _, test := range styles {
 		t.Run(test.name, func(t *testing.T) {
-			var fast simpleANSIStyle
+			var fast textview.SimpleANSIStyle
 			var out strings.Builder
-			fast.writeTo(&out, test.style, "alpha β")
+			fast.WriteTo(&out, test.style, "alpha β")
 			if got, want := out.String(), test.style.Render("alpha β"); got != want {
 				t.Fatalf("fast style mismatch\nwant: %q\n got: %q", want, got)
 			}
@@ -713,8 +713,8 @@ func TestSimpleANSIStyleMatchesLipglossRender(t *testing.T) {
 
 func TestMarkdownBodyFastPathMatchesLipglossBodyRender(t *testing.T) {
 	text := "plain **bold** `code` [link](https://example.com) trailing text"
-	got := strings.Join(renderMarkdownBodyWrapped(text, 24), "\n")
-	want := strings.Join(renderMarkdownWrapped(text, 24, bodyStyle), "\n")
+	got := strings.Join(textview.RenderMarkdownBodyWrapped(text, 24), "\n")
+	want := strings.Join(textview.RenderMarkdownWrapped(text, 24, bodyStyle), "\n")
 	if got != want {
 		t.Fatalf("markdown body fast path mismatch\nwant: %q\n got: %q", want, got)
 	}
@@ -722,11 +722,11 @@ func TestMarkdownBodyFastPathMatchesLipglossBodyRender(t *testing.T) {
 
 func TestWrapLinesPreservesLongTokens(t *testing.T) {
 	path := "/workspace/project/very-long-dangerous-command-suffix"
-	wrapped := strings.Join(wrapLines(path, 12), "")
+	wrapped := strings.Join(textview.WrapLines(path, 12), "")
 	if wrapped != path {
 		t.Fatalf("long token was dropped or changed: %q", wrapped)
 	}
-	if got := strings.Join(strings.Fields(wrapWords("alpha beta", 5)), " "); got != "alpha beta" {
+	if got := strings.Join(strings.Fields(textview.WrapWords("alpha beta", 5)), " "); got != "alpha beta" {
 		t.Fatalf("word wrapping changed text: %q", got)
 	}
 }

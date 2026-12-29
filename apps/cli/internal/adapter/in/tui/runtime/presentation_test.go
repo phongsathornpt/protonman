@@ -1077,7 +1077,7 @@ func TestSessionHeaderSitsAtTopWithoutFloatingBox(t *testing.T) {
 	model := newTestBubbleModel(t, permission.ModeAsk, emptyTodoItems())
 	model.resize(80, 24)
 	view := testPlain(model.View().Content)
-	plain := sanitizeBubbleText(view)
+	plain := textview.Sanitize(view)
 	if idx := strings.Index(plain, `/\`); idx < 0 || idx > 8 {
 		t.Fatalf("session header is not at the top of the view: %q", plain[:min(80, len(plain))])
 	}
@@ -1359,7 +1359,7 @@ func TestBubbleModelHistoryUsesTextarea(t *testing.T) {
 }
 
 func TestSanitizeBubbleTextRemovesControlCharacters(t *testing.T) {
-	got := sanitizeBubbleText("hello\x1b[31m\nworld")
+	got := textview.Sanitize("hello\x1b[31m\nworld")
 	if strings.ContainsRune(got, '\x1b') {
 		t.Fatalf("sanitized text contains escape: %q", got)
 	}

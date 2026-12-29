@@ -26,7 +26,7 @@ type Server struct {
 }
 
 // BuildServers combines registered MCP tool definitions with saved user integrations.
-func BuildServers(ctx context.Context, defs []tool.Definition, port userstores.MCPIntegrations) (servers []Server, hasSaved bool) {
+func BuildServers(ctx context.Context, defs []tool.Definition, port userstores.MCPIntegrations) (servers []Server, hasSaved bool, loadErr error) {
 	byServer := make(map[string][]Tool)
 	for _, def := range defs {
 		if def.Kind != tool.KindMCP {
@@ -41,7 +41,10 @@ func BuildServers(ctx context.Context, defs []tool.Definition, port userstores.M
 	}
 	savedByName := make(map[string]userstores.MCPIntegration)
 	if port.Available() {
-		if saved, err := port.Load(ctx); err == nil {
+		saved, err := port.Load(ctx)
+		if err != nil {
+			loadErr = err
+		} else {
 			if len(saved) > 0 {
 				hasSaved = true
 			}
@@ -82,7 +85,7 @@ func BuildServers(ctx context.Context, defs []tool.Definition, port userstores.M
 			Tools:   tools,
 		})
 	}
-	return servers, hasSaved
+	return servers, hasSaved, loadErr
 }
 
 // UpsertServer saves or replaces a named MCP server integration.

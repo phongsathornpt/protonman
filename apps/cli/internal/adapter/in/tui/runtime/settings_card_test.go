@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/charmbracelet/x/ansi"
+	"github.com/phongsathornpt/protonman/apps/cli/internal/adapter/in/tui/runtime/paneutil"
 	tuistyle "github.com/phongsathornpt/protonman/apps/cli/internal/adapter/in/tui/view/style"
 	"github.com/phongsathornpt/protonman/apps/cli/internal/adapter/in/tui/view/textview"
 )
@@ -18,7 +19,7 @@ func TestSettingsCardCentersAndWrapsRows(t *testing.T) {
 		"",
 		"footer",
 	}
-	rendered := ansi.Strip(renderSettingsCard(ctx, color.RGBA{}, rows))
+	rendered := ansi.Strip(paneutil.RenderSettingsCard(ctx.width, ctx.height, color.RGBA{}, rows))
 	lines := strings.Split(rendered, "\n")
 	if len(lines) < 4 {
 		t.Fatalf("rendered lines = %d, want card and content", len(lines))
@@ -38,7 +39,7 @@ func TestSettingsCardCentersAndWrapsRows(t *testing.T) {
 
 func TestSettingsCardTinyFallbackHasNoBorderOverflow(t *testing.T) {
 	ctx := paneRenderContext{width: 24, height: 12}
-	rendered := ansi.Strip(renderSettingsCard(ctx, color.RGBA{}, []string{
+	rendered := ansi.Strip(paneutil.RenderSettingsCard(ctx.width, ctx.height, color.RGBA{}, []string{
 		"Providers",
 		strings.Repeat("long row ", 6),
 	}))
@@ -92,7 +93,7 @@ func TestWideSettingsCardMatchesTerminalWidthWithoutClipping(t *testing.T) {
 
 func TestBlockingSettingsCardCentersVertically(t *testing.T) {
 	ctx := paneRenderContext{width: 120, height: 36}
-	rendered := ansi.Strip(renderBlockingSettingsCard(ctx, color.RGBA{}, []string{
+	rendered := ansi.Strip(paneutil.RenderBlockingSettingsCard(ctx.width, ctx.height, color.RGBA{}, []string{
 		"Add provider", "Provider name", "Endpoint (base URL)", "API key",
 	}))
 	cardHeight := 0

@@ -3,7 +3,6 @@ package runtime
 import (
 	"bufio"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -36,34 +35,6 @@ func (i slashListItem) FilterValue() string { return i.command.FilterValue() }
 func (i slashListItem) Title() string       { return i.command.Title() }
 func (i slashListItem) Description() string { return i.command.DisplayDescription() }
 
-type slashCommandDelegate struct{}
-
-func (slashCommandDelegate) Height() int                         { return 1 }
-func (slashCommandDelegate) Spacing() int                        { return 0 }
-func (slashCommandDelegate) Update(tea.Msg, *list.Model) tea.Cmd { return nil }
-func (slashCommandDelegate) Render(w io.Writer, m list.Model, index int, item list.Item) {
-	entry, ok := item.(slashListItem)
-	if !ok {
-		return
-	}
-	prefix := "  "
-	nameStyle := bodyStyle
-	if index == m.Index() {
-		prefix = tuistyle.SelectionStyle.Render(glyphPrompt)
-		nameStyle = tuistyle.SelectionStyle
-	}
-	name := entry.Title()
-	description := entry.Description()
-	available := max(1, m.Width()-2)
-	nameWidth := textview.Width(name)
-	if description == "" || available-nameWidth < 8 {
-		_, _ = fmt.Fprint(w, prefix+nameStyle.Render(truncateWithEllipsis(name, available)))
-		return
-	}
-	description = truncateWithEllipsis(description, max(1, available-nameWidth-2))
-	_, _ = fmt.Fprint(w, prefix+nameStyle.Render(name)+"  "+mutedStyle.Render(description))
-}
-
 // slashPickerWidth returns the list width for the slash completion picker. The
 // picker sits below the composer and uses a 4-cell horizontal inset.
 func slashPickerWidth(width int) int {
@@ -90,7 +61,7 @@ func (v *slashPaneView) syncMatches(ctx paneRenderContext, matches []slashComman
 		items = append(items, slashListItem{command: command})
 	}
 	if !v.ready {
-		v.picker = paneutil.NewMinimalList(items, slashCommandDelegate{}, slashPickerWidth(ctx.width), maxSlashRows)
+		v.picker = paneutil.NewMinimalList(items, paneutil.NoopDelegate{}, slashPickerWidth(ctx.width), maxSlashRows)
 		v.picker.SetFilteringEnabled(false)
 		// Slash completion owns navigation through list.Update; help lives in the shared composer footer.
 		v.picker.InfiniteScrolling = true
@@ -423,34 +394,6 @@ func (i mentionListItem) Description() string {
 	return i.item.DisplayDescription()
 }
 
-type mentionItemDelegate struct{}
-
-func (mentionItemDelegate) Height() int                         { return 1 }
-func (mentionItemDelegate) Spacing() int                        { return 0 }
-func (mentionItemDelegate) Update(tea.Msg, *list.Model) tea.Cmd { return nil }
-func (mentionItemDelegate) Render(w io.Writer, m list.Model, index int, item list.Item) {
-	entry, ok := item.(mentionListItem)
-	if !ok {
-		return
-	}
-	prefix := "  "
-	nameStyle := bodyStyle
-	if index == m.Index() {
-		prefix = tuistyle.SelectionStyle.Render(glyphPrompt)
-		nameStyle = tuistyle.SelectionStyle
-	}
-	name := entry.Title()
-	description := entry.Description()
-	available := max(1, m.Width()-2)
-	nameWidth := textview.Width(name)
-	if description == "" || available-nameWidth < 8 {
-		_, _ = fmt.Fprint(w, prefix+nameStyle.Render(truncateWithEllipsis(name, available)))
-		return
-	}
-	description = truncateWithEllipsis(description, max(1, available-nameWidth-2))
-	_, _ = fmt.Fprint(w, prefix+nameStyle.Render(name)+"  "+mutedStyle.Render(description))
-}
-
 func mentionPickerWidth(width int) int {
 	return max(1, width-4)
 }
@@ -475,7 +418,7 @@ func (v *mentionPaneView) syncMatches(ctx paneRenderContext, matches []mentionvi
 		items = append(items, newMentionListItem(match))
 	}
 	if !v.ready {
-		v.picker = paneutil.NewMinimalList(items, mentionItemDelegate{}, mentionPickerWidth(ctx.width), maxMentionRows)
+		v.picker = paneutil.NewMinimalList(items, paneutil.NoopDelegate{}, mentionPickerWidth(ctx.width), maxMentionRows)
 		v.picker.SetFilteringEnabled(false)
 		v.picker.InfiniteScrolling = true
 		v.ready = true

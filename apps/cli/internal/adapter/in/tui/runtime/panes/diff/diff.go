@@ -86,3 +86,31 @@ func LoadWorkingTree(git workspaceio.GitRunner, workDir string, maxPreviews, pre
 	}
 	return out, nil
 }
+
+// LoadFullPatch returns a clipped unified diff for a single working-tree path.
+func LoadFullPatch(git workspaceio.GitRunner, workDir, path string, maxLines int, truncationNotice string) string {
+	if git == nil {
+		git = workspaceio.OSGitRunner{}
+	}
+	raw, err := git.Run(workDir, "diff", "--no-color", "-U3", "--", path)
+	if err != nil {
+		return ""
+	}
+	return ClipLines(raw, maxLines, truncationNotice)
+}
+
+// LoadNumstatLimit returns up to limit git diff numstat entries.
+func LoadNumstatLimit(git workspaceio.GitRunner, workDir string, limit int) []workspaceio.GitFileStat {
+	if git == nil {
+		git = workspaceio.OSGitRunner{}
+	}
+	raw, err := git.Run(workDir, "diff", "--numstat", "--no-color")
+	if err != nil {
+		return nil
+	}
+	stats := workspaceio.ParseGitNumstat(raw)
+	if limit > 0 && len(stats) > limit {
+		return stats[:limit]
+	}
+	return stats
+}
