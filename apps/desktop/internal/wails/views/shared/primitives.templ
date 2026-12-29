@@ -98,7 +98,7 @@ templ KvIconCopyRow(iconID string, label string, path string) {
 			<span class="kv-icon-tile" aria-hidden="true">@Icon(iconID, "ic ic-xs")</span>
 			<div class="kv-copy-main">
 				<strong>{ label }</strong>
-				<small class="mono-sub kv-path-text">{ path }</small>
+				<small class="mono-sub kv-path-text" title={ path }>{ path }</small>
 			</div>
 		</div>
 		<button class="btn-ref sm copy-btn-ref" type="button" data-copy-text={ path } aria-label={ "Copy " + label + " path" }>

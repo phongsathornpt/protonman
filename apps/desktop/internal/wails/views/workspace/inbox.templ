@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/wails/views/model"
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/wails/views/shared"
@@ -80,7 +81,7 @@ templ InboxCards(vm model.ViewModel) {
 							<span class={ "risk-pill", "risk-" + perm.Risk }>{ perm.Risk }</span>
 						}
 					</div>
-					if perm.Detail != "" {
+					if perm.Detail != "" && !(perm.RawJSON != "" && strings.HasPrefix(perm.Detail, "Tool request:\n")) {
 						<p class="perm-detail">{ perm.Detail }</p>
 					}
 					if perm.Command != "" {

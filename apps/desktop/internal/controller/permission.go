@@ -92,6 +92,7 @@ func (c *controller) handlePermissionRequestFrom(source agentTransport, ctx cont
 			c.mu.Unlock()
 			return rejectPermissionOptionResponse(item.Options), nil
 		}
+		item.OriginAgentID = run.targetAgentID
 		item.AgentID = run.parentAgentID
 		item.SessionID = run.parentSessionID
 		params.SessionID = run.parentSessionID
@@ -280,6 +281,36 @@ func isDestructiveCommand(cmd string) bool {
 func permissionDetail(toolCall map[string]any) string {
 	if len(toolCall) == 0 {
 		return "Tool details were not provided by the runtime."
+	}
+	var summary []string
+	addKV := func(label string, val any) {
+		if s, ok := val.(string); ok {
+			if trimmed := strings.TrimSpace(s); trimmed != "" {
+				summary = append(summary, label+": "+trimmed)
+			}
+		}
+	}
+	if rawInput, ok := toolCall["rawInput"].(map[string]any); ok && len(rawInput) > 0 {
+		addKV("Action", rawInput["action"])
+		addKV("File", rawInput["filePath"])
+		if _, hasFile := rawInput["filePath"]; !hasFile {
+			addKV("Path", rawInput["path"])
+		}
+		addKV("Scope", toolCall["scope"])
+		addKV("Effect", toolCall["effect"])
+		if len(summary) > 0 {
+			text := strings.Join(summary, " · ")
+			if len(text) > maxPermissionDetailBytes {
+				text = strings.TrimSpace(truncateUTF8Prefix(text, maxPermissionDetailBytes-len(permissionTruncationMark))) + permissionTruncationMark
+			}
+			return text
+		}
+	}
+	addKV("Effect", toolCall["effect"])
+	addKV("Kind", toolCall["kind"])
+	addKV("Scope", toolCall["scope"])
+	if _, hasRawInput := toolCall["rawInput"]; hasRawInput && len(summary) > 0 {
+		return strings.Join(summary, " · ")
 	}
 	payload, err := json.MarshalIndent(toolCall, "", "  ")
 	if err != nil {

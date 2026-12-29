@@ -61,6 +61,7 @@ func registerShellRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiState
 		ui.closePopoversLocked()
 		ui.searchOpen = false
 		ui.query = ""
+		ui.resetSyncDigestsLocked()
 		ui.mu.Unlock()
 		renderComponent(w, r, http.StatusOK, views.PartialResponse(ui.buildViewModel(ctrl), true))
 	})

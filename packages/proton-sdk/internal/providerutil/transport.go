@@ -87,17 +87,29 @@ func ExecuteStream(ctx context.Context, req StreamRequest) (port.Stream, error) 
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
-			lastErr = domain.NewTransportError(req.ProviderName, requestErr)
+			transportErr := domain.NewTransportError(req.ProviderName, requestErr)
+			transportErr.ModelID = req.ModelID
+			lastErr = transportErr
 		} else {
 			if resp.StatusCode == http.StatusOK {
 				return req.OnSuccess(resp)
 			}
 			body, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
 			resp.Body.Close()
+			var providerErr *domain.ProviderError
 			if req.ParseError != nil {
-				lastErr = req.ParseError(resp.StatusCode, body, resp.Header)
+				providerErr = req.ParseError(resp.StatusCode, body, resp.Header)
 			} else {
-				lastErr = domain.NewProviderError(req.ProviderName, resp.StatusCode, "", string(body))
+				providerErr = domain.NewProviderError(req.ProviderName, resp.StatusCode, "", string(body))
+			}
+			if providerErr != nil {
+				if providerErr.ModelID == "" {
+					providerErr.ModelID = req.ModelID
+				}
+				if providerErr.RequestID == "" {
+					providerErr.RequestID = ExtractRequestID(resp.Header)
+				}
+				lastErr = providerErr
 			}
 		}
 
@@ -108,14 +120,19 @@ func ExecuteStream(ctx context.Context, req StreamRequest) (port.Stream, error) 
 		if !decision.Retry {
 			return nil, lastErr
 		}
-		domain.ObserveRetry(ctx, domain.RetryEvent{
+		retryEvent := domain.RetryEvent{
 			Provider:   req.ProviderName,
 			ModelID:    req.ModelID,
 			Reason:     string(decision.Reason),
 			Attempt:    attempt + 1,
 			MaxRetries: req.MaxRetries,
 			Delay:      decision.Delay,
-		})
+		}
+		if providerErr, ok := lastErr.(*domain.ProviderError); ok && providerErr != nil {
+			retryEvent.StatusCode = providerErr.StatusCode
+			retryEvent.RequestID = providerErr.RequestID
+		}
+		domain.ObserveRetry(ctx, retryEvent)
 		if err := domain.WaitForRetry(ctx, decision.Delay); err != nil {
 			return nil, err
 		}

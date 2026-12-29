@@ -4,6 +4,7 @@ package controller
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/acpclient"
@@ -557,12 +558,44 @@ type promptFailurePresentation struct {
 	StatusLine string
 }
 
+type acpProviderErrorData struct {
+	Code         string `json:"code,omitempty"`
+	Kind         string `json:"kind,omitempty"`
+	Provider     string `json:"provider,omitempty"`
+	Model        string `json:"model,omitempty"`
+	StatusCode   int    `json:"statusCode,omitempty"`
+	Retryable    bool   `json:"retryable,omitempty"`
+	RetryAfterMs int64  `json:"retryAfterMs,omitempty"`
+	ResetAt      string `json:"resetAt,omitempty"`
+	RequestID    string `json:"requestId,omitempty"`
+	Message      string `json:"message,omitempty"`
+}
+
+func parseACPProviderErrorData(err error) (acpProviderErrorData, bool) {
+	var rpcErr *acpclient.RPCError
+	if !errors.As(err, &rpcErr) || rpcErr == nil || len(rpcErr.Data) == 0 {
+		return acpProviderErrorData{}, false
+	}
+	var data acpProviderErrorData
+	if err := json.Unmarshal(rpcErr.Data, &data); err != nil {
+		return acpProviderErrorData{}, false
+	}
+	if strings.TrimSpace(data.Kind) == "" && strings.TrimSpace(data.Code) == "" {
+		return acpProviderErrorData{}, false
+	}
+	return data, true
+}
+
 // describePromptFailure maps provider/ACP failures onto clean timeline copy.
-// Rate-limit and usage-limit errors otherwise arrive wrapped in ACP transport
-// text and raw provider payloads, which are too noisy for the conversation card.
+// Structured provider error payloads in ACP RPCError.Data are preferred over
+// raw transport text so Desktop shows consistent titles, retry hints, and
+// request IDs without payload noise.
 func describePromptFailure(err error) promptFailurePresentation {
 	if err == nil {
 		return promptFailurePresentation{Text: "Prompt failed: unknown error", StatusLine: "Prompt failed · unknown error"}
+	}
+	if data, ok := parseACPProviderErrorData(err); ok {
+		return describeStructuredProviderFailure(err, data)
 	}
 	if notice, ok := failure.ClassifyRateLimit(err.Error()); ok {
 		return promptFailurePresentation{
@@ -572,9 +605,114 @@ func describePromptFailure(err error) promptFailurePresentation {
 			StatusLine: "Prompt failed · " + notice.Title,
 		}
 	}
+	lower := strings.ToLower(err.Error())
+	if isACPReauthenticationRequired(err) ||
+		strings.Contains(lower, "invalid_api_key") ||
+		strings.Contains(lower, "incorrect api key") ||
+		strings.Contains(lower, "authentication") ||
+		strings.Contains(lower, "status 401") ||
+		strings.Contains(lower, "http 401") {
+		return promptFailurePresentation{
+			Title:      "Authentication failed",
+			Text:       promptFailureDetail(err) + "\nCheck your API key or sign in again in Settings → Model Providers or Authentication.",
+			Status:     "failed",
+			StatusLine: "Prompt failed · Authentication failed",
+		}
+	}
 	return promptFailurePresentation{
 		Text:       "Prompt failed: " + promptFailureDetail(err),
 		StatusLine: "Prompt failed · " + compactError(err) + promptFailureHint(err),
+	}
+}
+
+func describeStructuredProviderFailure(err error, data acpProviderErrorData) promptFailurePresentation {
+	detail := strings.TrimSpace(data.Message)
+	if detail == "" {
+		detail = promptFailureDetail(err)
+	}
+	if data.RequestID != "" {
+		detail += fmt.Sprintf(" (request %s)", data.RequestID)
+	}
+
+	switch data.Kind {
+	case "rate_limit":
+		if notice, ok := failure.ClassifyRateLimit(err.Error()); ok && notice.Class != failure.RateLimitTransient {
+			return promptFailurePresentation{
+				Title:      notice.Title,
+				Text:       notice.Message,
+				Status:     "failed",
+				StatusLine: "Prompt failed · " + notice.Title,
+			}
+		}
+		waitHint := ""
+		if data.RetryAfterMs > 0 {
+			secs := (data.RetryAfterMs + 999) / 1000
+			waitHint = fmt.Sprintf(" Try again in ~%ds.", secs)
+		}
+		return promptFailurePresentation{
+			Title:      "Rate limit exceeded",
+			Text:       detail + waitHint + "\nWait a moment and retry, or switch models in Settings → Model Providers.",
+			Status:     "failed",
+			StatusLine: "Prompt failed · Rate limit exceeded" + waitHint,
+		}
+	case "quota":
+		return promptFailurePresentation{
+			Title:      "Quota exceeded",
+			Text:       detail + "\nCheck your provider billing/quota, or switch to another model in Settings → Model Providers.",
+			Status:     "failed",
+			StatusLine: "Prompt failed · Quota exceeded",
+		}
+	case "authentication":
+		return promptFailurePresentation{
+			Title:      "Authentication failed",
+			Text:       detail + "\nCheck your API key or sign in again in Settings → Model Providers or Authentication.",
+			Status:     "failed",
+			StatusLine: "Prompt failed · Authentication failed",
+		}
+	case "permission":
+		return promptFailurePresentation{
+			Title:      "Access forbidden",
+			Text:       detail + "\nVerify your account permissions or switch models in Settings → Model Providers.",
+			Status:     "failed",
+			StatusLine: "Prompt failed · Access forbidden",
+		}
+	case "model_not_found":
+		return promptFailurePresentation{
+			Title:      "Model unavailable",
+			Text:       detail + "\nRefresh models or select a supported model in Settings → Model Providers.",
+			Status:     "failed",
+			StatusLine: "Prompt failed · Model unavailable",
+		}
+	case "context_length":
+		return promptFailurePresentation{
+			Title:      "Context window exceeded",
+			Text:       detail + "\nStart a new session or switch to a model with a larger context window.",
+			Status:     "failed",
+			StatusLine: "Prompt failed · Context window exceeded",
+		}
+	case "overloaded":
+		return promptFailurePresentation{
+			Title:      "Provider overloaded",
+			Text:       detail + "\nThe upstream provider is temporarily busy. Retry shortly or switch models.",
+			Status:     "failed",
+			StatusLine: "Prompt failed · Provider overloaded",
+		}
+	case "transport":
+		hint := "Check your network connection or provider endpoint URL and retry."
+		if !data.Retryable {
+			hint = "Check your provider Base URL and TLS/certificate configuration in Settings → Model Providers."
+		}
+		return promptFailurePresentation{
+			Title:      "Provider connection failed",
+			Text:       detail + "\n" + hint,
+			Status:     "failed",
+			StatusLine: "Prompt failed · Provider connection failed",
+		}
+	default:
+		return promptFailurePresentation{
+			Text:       "Prompt failed: " + detail,
+			StatusLine: "Prompt failed · " + compactError(err) + promptFailureHint(err),
+		}
 	}
 }
 
@@ -616,6 +754,42 @@ func shortID(id string) string {
 		return id
 	}
 	return string(runes[:8])
+}
+
+// sessionShortID derives a compact readable suffix for default session titles,
+// stripping the "workspace-" prefix so generated IDs do not truncate to "workspac".
+func sessionShortID(id string) string {
+	trimmed := strings.TrimSpace(id)
+	if strings.HasPrefix(trimmed, "workspace-") {
+		trimmed = strings.TrimPrefix(trimmed, "workspace-")
+	}
+	return shortID(trimmed)
+}
+
+// cleanSessionTitle strips ACP inline image placeholders from display titles
+// while leaving normal text untouched.
+func cleanSessionTitle(raw string) string {
+	title := strings.TrimSpace(raw)
+	if title == "" {
+		return ""
+	}
+	for _, prefix := range []string{"[Attached Image:", "[Attached Resource Image:"} {
+		for {
+			start := strings.Index(title, prefix)
+			if start < 0 {
+				break
+			}
+			end := strings.IndexByte(title[start:], ']')
+			if end < 0 {
+				break
+			}
+			title = strings.TrimSpace(title[:start] + " " + title[start+end+1:])
+		}
+	}
+	if strings.Contains(title, "  ") {
+		title = strings.Join(strings.Fields(title), " ")
+	}
+	return title
 }
 
 func (c *controller) isCurrentClient(client agentTransport) bool {

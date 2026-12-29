@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
@@ -48,7 +49,11 @@ func (c *Coordinator) executeExternal(ctx context.Context, req Request, runtimeI
 	if ws := c.executionWorkspace(ctx).ws; ws != nil {
 		cwd = ws.Root()
 	}
-	var callSeq uint64
+	var (
+		callSeq    uint64
+		pendingMu  sync.Mutex
+		pendingIDs = make(map[string][]string)
+	)
 	onProgress := func(p ExternalProgress) {
 		switch p.Kind {
 		case "thought", "text":
@@ -63,7 +68,16 @@ func (c *Coordinator) executeExternal(ctx context.Context, req Request, runtimeI
 			if name == "" {
 				name = runtimeID + "_tool"
 			}
-			callID := fmt.Sprintf("%s-ext-%d", req.ID, atomic.AddUint64(&callSeq, 1))
+			rawID := strings.TrimSpace(p.ToolCallID)
+			var callID string
+			if rawID != "" {
+				callID = fmt.Sprintf("%s-ext-%s", req.ID, rawID)
+			} else {
+				callID = fmt.Sprintf("%s-ext-%d", req.ID, atomic.AddUint64(&callSeq, 1))
+				pendingMu.Lock()
+				pendingIDs[name] = append(pendingIDs[name], callID)
+				pendingMu.Unlock()
+			}
 			args, _ := json.Marshal(map[string]string{"title": p.ToolTitle})
 			call, err := tool.NewCall(callID, name, args)
 			if err != nil {
@@ -79,11 +93,21 @@ func (c *Coordinator) executeExternal(ctx context.Context, req Request, runtimeI
 			if name == "" {
 				name = runtimeID + "_tool"
 			}
-			seq := atomic.LoadUint64(&callSeq)
-			if seq == 0 {
-				seq = atomic.AddUint64(&callSeq, 1)
+			rawID := strings.TrimSpace(p.ToolCallID)
+			var callID string
+			if rawID != "" {
+				callID = fmt.Sprintf("%s-ext-%s", req.ID, rawID)
+			} else {
+				pendingMu.Lock()
+				if q := pendingIDs[name]; len(q) > 0 {
+					callID = q[0]
+					pendingIDs[name] = q[1:]
+				}
+				pendingMu.Unlock()
+				if callID == "" {
+					callID = fmt.Sprintf("%s-ext-%d", req.ID, atomic.AddUint64(&callSeq, 1))
+				}
 			}
-			callID := fmt.Sprintf("%s-ext-%d", req.ID, seq)
 			args, _ := json.Marshal(map[string]string{"title": p.ToolTitle})
 			call, err := tool.NewCall(callID, name, args)
 			if err != nil {

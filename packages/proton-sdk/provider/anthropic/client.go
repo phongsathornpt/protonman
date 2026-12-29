@@ -42,7 +42,9 @@ func (m *LanguageModel) Stream(ctx context.Context, request domain.Request) (por
 		},
 		ParseError: func(status int, body []byte, headers http.Header) *domain.ProviderError {
 			err := anthropicHTTPError(status, body)
-			err.RateLimit = providerutil.ParseRateLimitHeaders(headers, time.Now())
+			if err.Kind == domain.ErrorRateLimit || err.Kind == domain.ErrorOverloaded {
+				err.RateLimit = providerutil.ParseRateLimitHeaders(headers, time.Now())
+			}
 			return err
 		},
 		OnSuccess: func(resp *http.Response) (port.Stream, error) {

@@ -2977,7 +2977,7 @@ label.q-num { cursor: pointer; }
   display: flex;
   flex-direction: column;
   gap: 1px;
-  max-height: 248px;
+  max-height: min(340px, 50vh);
   overflow-y: auto;
 }
 .comp-pop-group-label {
@@ -3082,6 +3082,9 @@ label.q-num { cursor: pointer; }
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+.composer-suggest-card .comp-popover-list {
+  max-height: min(304px, 46vh);
 }
 .comp-suggest-item {
   min-height: 30px;
@@ -3504,8 +3507,8 @@ label.q-num { cursor: pointer; }
   justify-content: center;
 }
 .kv-icon-tile.lg { width: 34px; height: 34px; flex: 0 0 34px; border-radius: 9px; }
-.kv-copy-main { min-width: 0; flex: 1; }
-.kv-path-text { overflow-wrap: anywhere; }
+.kv-copy-main { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 1px; }
+.kv-path-text { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .prec-chain-inline { display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; }
 .chain-arrow { color: var(--faint); font-size: 11px; }
 .row-list-ref { display: flex; flex-direction: column; gap: 8px; }
@@ -3699,7 +3702,7 @@ label.q-num { cursor: pointer; }
 .mode-card-ref.risk:has(input:checked) .mode-radio { border-color: var(--warn); }
 .mode-card-ref.risk:has(input:checked) .mode-radio::after { background: var(--warn); }
 .mode-desc-ref { font-size: 11.5px; color: var(--muted); line-height: 1.45; }
-.preset-grid-ref { display: grid; grid-template-columns: repeat(auto-fill, minmax(175px, 1fr)); gap: 8px; }
+.preset-grid-ref { display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: 8px; }
 .preset-card-ref {
   display: flex;
   align-items: center;
@@ -3945,8 +3948,8 @@ label.q-num { cursor: pointer; }
 .about-title-ref { font-size: 16px; font-weight: 600; color: var(--fg); letter-spacing: -0.01em; }
 .about-heap-note { display: inline-flex; align-items: center; gap: 6px; }
 .folder-setting-row { flex-wrap: wrap; gap: 10px; }
-.folder-setting-main { display: flex; align-items: center; gap: 10px; min-width: 180px; flex: 1 1 220px; }
-.folder-setting-path { overflow-wrap: anywhere; }
+.folder-setting-main { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1 1 220px; overflow: hidden; }
+.folder-setting-path { display: block; min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .folder-setting-controls { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 
 /* Agent Profile Routing Matrix (UNI / STR / AGI / INT) */
@@ -4242,6 +4245,19 @@ label.q-num { cursor: pointer; }
   grid-template-columns: 1fr;
   gap: 6px;
   min-width: 0;
+}
+.prof-sub-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.prof-sub-label {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--faint);
 }
 .prof-model-pick {
   display: flex;
@@ -5170,8 +5186,16 @@ details[open] > .activity-head .ag-toggle-all { display: inline-flex; }
     overflow-y: hidden;
     border-right: 0;
     border-bottom: 1px solid var(--outline-var);
-    padding: 8px 10px;
+    padding: 8px 28px 8px 10px;
     gap: 4px;
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent 100%);
+    mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent 100%);
+  }
+  .jump-btn {
+    left: auto;
+    right: 16px;
+    transform: none;
+    bottom: 14px;
   }
   .modal-nav-title-ref,
   .nav-group-label,

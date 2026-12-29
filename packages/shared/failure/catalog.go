@@ -41,6 +41,7 @@ const (
 	CodeModelAuthentication        Code = "model_authentication_failed"
 	CodeModelPermission            Code = "model_permission_denied"
 	CodeModelRateLimited           Code = "model_rate_limited"
+	CodeModelQuotaExceeded         Code = "model_quota_exceeded"
 	CodeModelUnavailable           Code = "model_unavailable"
 	CodeModelContextLimit          Code = "model_context_limit"
 	CodeModelOverloaded            Code = "model_overloaded"
@@ -81,6 +82,7 @@ var catalog = map[Code]Traits{
 	CodeModelAuthentication:        {Domain: DomainModel, UserFix: true},
 	CodeModelPermission:            {Domain: DomainModel, UserFix: true},
 	CodeModelRateLimited:           {Domain: DomainModel, Retryable: true, Temporary: true},
+	CodeModelQuotaExceeded:         {Domain: DomainModel, UserFix: true},
 	CodeModelUnavailable:           {Domain: DomainModel, UserFix: true},
 	CodeModelContextLimit:          {Domain: DomainModel, UserFix: true},
 	CodeModelOverloaded:            {Domain: DomainModel, Retryable: true, Temporary: true},
@@ -104,7 +106,7 @@ func Codes() []Code {
 		CodeStaleContinuation, CodeConflict, CodePreexistingWorkspaceChange,
 		CodeWorkspaceStateUnavailable, CodeSandboxUnavailable, CodeExecution,
 		CodeModelInvalidRequest, CodeModelAuthentication, CodeModelPermission,
-		CodeModelRateLimited, CodeModelUnavailable, CodeModelContextLimit,
+		CodeModelRateLimited, CodeModelQuotaExceeded, CodeModelUnavailable, CodeModelContextLimit,
 		CodeModelOverloaded, CodeModelProtocol, CodeNetworkUnavailable, CodeModelError,
 	}
 }

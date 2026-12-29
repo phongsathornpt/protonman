@@ -2,8 +2,11 @@ package domain
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
 	"fmt"
+	"math/rand/v2"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -22,6 +25,7 @@ const (
 	ErrorAuthentication ErrorKind = "authentication"
 	ErrorPermission     ErrorKind = "permission"
 	ErrorRateLimit      ErrorKind = "rate_limit"
+	ErrorQuota          ErrorKind = "quota"
 	ErrorInvalidRequest ErrorKind = "invalid_request"
 	ErrorModelNotFound  ErrorKind = "model_not_found"
 	ErrorContextLength  ErrorKind = "context_length"
@@ -33,10 +37,12 @@ const (
 
 type ProviderError struct {
 	Provider   string
+	ModelID    string
 	Kind       ErrorKind
 	StatusCode int
 	Code       string
 	Message    string
+	RequestID  string
 	Retryable  bool
 	RateLimit  *RateLimitInfo
 	Cause      error
@@ -69,13 +75,12 @@ func (e *ProviderError) Unwrap() error {
 func NewProviderError(provider string, statusCode int, code, message string) *ProviderError {
 	provider = strings.TrimSpace(provider)
 	code = strings.TrimSpace(code)
-	message = strings.TrimSpace(message)
-	kind := classifyHTTPError(statusCode, code, message)
+	rawMessage := strings.TrimSpace(message)
+	kind := classifyHTTPError(statusCode, code, rawMessage)
+	cleanMessage := sanitizeProviderMessage(statusCode, rawMessage)
 	retryable := false
 	switch kind {
-	case ErrorRateLimit, ErrorOverloaded:
-		retryable = true
-	case ErrorTransport:
+	case ErrorRateLimit, ErrorOverloaded, ErrorTransport:
 		retryable = true
 	}
 	return &ProviderError{
@@ -83,7 +88,7 @@ func NewProviderError(provider string, statusCode int, code, message string) *Pr
 		Kind:       kind,
 		StatusCode: statusCode,
 		Code:       code,
-		Message:    message,
+		Message:    cleanMessage,
 		Retryable:  retryable,
 	}
 }
@@ -98,9 +103,44 @@ func NewTransportError(provider string, cause error) *ProviderError {
 		Provider:  provider,
 		Kind:      ErrorTransport,
 		Message:   message,
-		Retryable: true,
+		Retryable: isRetryableTransportCause(cause),
 		Cause:     cause,
 	}
+}
+
+func isRetryableTransportCause(cause error) bool {
+	if cause == nil {
+		return true
+	}
+	var unknownAuth x509.UnknownAuthorityError
+	var certInvalid x509.CertificateInvalidError
+	var hostErr x509.HostnameError
+	var sysRoots x509.SystemRootsError
+	if errors.As(cause, &unknownAuth) || errors.As(cause, &certInvalid) || errors.As(cause, &hostErr) || errors.As(cause, &sysRoots) {
+		return false
+	}
+	var urlErr *url.Error
+	if errors.As(cause, &urlErr) && urlErr != nil {
+		lower := strings.ToLower(urlErr.Error())
+		if strings.Contains(lower, "unsupported protocol scheme") ||
+			strings.Contains(lower, "missing protocol scheme") ||
+			strings.Contains(lower, "invalid url") ||
+			strings.Contains(lower, "stopped after") {
+			return false
+		}
+	}
+	return true
+}
+
+func sanitizeProviderMessage(status int, message string) string {
+	lower := strings.ToLower(message)
+	if strings.Contains(lower, "<!doctype html") || strings.Contains(lower, "<html") {
+		if status > 0 {
+			return fmt.Sprintf("upstream gateway returned HTML error page (HTTP %d)", status)
+		}
+		return "upstream gateway returned HTML error page"
+	}
+	return message
 }
 
 func classifyHTTPError(status int, code, message string) ErrorKind {
@@ -116,6 +156,8 @@ func classifyHTTPError(status int, code, message string) ErrorKind {
 		return ErrorAuthentication
 	case strings.Contains(value, "permission"):
 		return ErrorPermission
+	case isQuotaExhaustedError(code, value):
+		return ErrorQuota
 	case strings.Contains(value, "rate_limit"):
 		return ErrorRateLimit
 	case strings.Contains(value, "providerheadertimeouterror"),
@@ -135,6 +177,8 @@ func classifyHTTPError(status int, code, message string) ErrorKind {
 		return ErrorPermission
 	case 404:
 		return ErrorModelNotFound
+	case 408:
+		return ErrorTransport
 	case 413:
 		return ErrorContextLength
 	case 429:
@@ -146,6 +190,24 @@ func classifyHTTPError(status int, code, message string) ErrorKind {
 		return ErrorOverloaded
 	}
 	return ErrorUnknown
+}
+
+func isQuotaExhaustedError(code, value string) bool {
+	for _, candidate := range []string{
+		"insufficient_quota",
+		"billing_hard_limit_reached",
+		"credit balance is too low",
+		"exceeded your current quota",
+	} {
+		if strings.Contains(value, candidate) {
+			return true
+		}
+	}
+	lowerCode := strings.ToLower(strings.TrimSpace(code))
+	if strings.Contains(lowerCode, "rate_limit") {
+		return false
+	}
+	return strings.Contains(value, "quota_exceeded") || strings.Contains(value, "quota exceeded")
 }
 
 func isOverloadedMessage(value string) bool {
@@ -213,6 +275,10 @@ type RetryPolicy struct {
 	// RetryDelays, when provided, is the exact 1-based retry schedule. Once
 	// the schedule is exhausted, its final delay is reused.
 	RetryDelays []time.Duration
+	// JitterRatio applies symmetric bounded jitter in [1-ratio, 1+ratio]
+	// (clamped to [0, 0.5]) when > 0 to avoid synchronized retries across
+	// concurrent subagents.
+	JitterRatio float64
 }
 
 type RetryDecision struct {
@@ -244,24 +310,25 @@ func RetryDelay(retryIndex int, policy RetryPolicy) time.Duration {
 		retryIndex = 1
 	}
 	policy = normalizeRetryPolicy(policy)
+	var delay time.Duration
 	if len(policy.RetryDelays) > 0 {
 		index := retryIndex - 1
 		if index >= len(policy.RetryDelays) {
 			index = len(policy.RetryDelays) - 1
 		}
-		delay := policy.RetryDelays[index]
+		delay = policy.RetryDelays[index]
 		if delay <= 0 {
 			return 0
 		}
 		if delay >= policy.MaxBackoff {
-			return policy.MaxBackoff
+			delay = policy.MaxBackoff
 		}
-		return delay
+		return applyJitter(delay, policy.JitterRatio, policy.MaxBackoff)
 	}
 	if policy.BaseBackoff >= policy.MaxBackoff {
-		return policy.MaxBackoff
+		return applyJitter(policy.MaxBackoff, policy.JitterRatio, policy.MaxBackoff)
 	}
-	delay := policy.BaseBackoff
+	delay = policy.BaseBackoff
 	for i := 1; i < retryIndex && delay < policy.MaxBackoff; i++ {
 		if delay > policy.MaxBackoff/2 {
 			delay = policy.MaxBackoff
@@ -276,7 +343,26 @@ func RetryDelay(retryIndex int, policy RetryPolicy) time.Duration {
 			delay += policy.PostFirstRetryGap
 		}
 	}
-	return delay
+	return applyJitter(delay, policy.JitterRatio, policy.MaxBackoff)
+}
+
+func applyJitter(delay time.Duration, ratio float64, maxBackoff time.Duration) time.Duration {
+	if delay <= 0 || ratio <= 0 {
+		return delay
+	}
+	if ratio > 0.5 {
+		ratio = 0.5
+	}
+	// Symmetric jitter in [1-ratio, 1+ratio].
+	factor := (1 - ratio) + rand.Float64()*(2*ratio)
+	jittered := time.Duration(float64(delay) * factor)
+	if jittered < 0 {
+		jittered = 0
+	}
+	if maxBackoff > 0 && jittered > maxBackoff {
+		jittered = maxBackoff
+	}
+	return jittered
 }
 
 func normalizeRetryPolicy(policy RetryPolicy) RetryPolicy {
@@ -331,6 +417,8 @@ type RetryEvent struct {
 	Provider   string
 	ModelID    string
 	Reason     string
+	StatusCode int
+	RequestID  string
 	Attempt    int
 	MaxRetries int
 	Phase      RetryPhase
@@ -383,5 +471,6 @@ func ObserveRetry(ctx context.Context, event RetryEvent) {
 	event.Provider = strings.TrimSpace(event.Provider)
 	event.ModelID = strings.TrimSpace(event.ModelID)
 	event.Reason = strings.TrimSpace(event.Reason)
+	event.RequestID = strings.TrimSpace(event.RequestID)
 	observer(ctx, event)
 }

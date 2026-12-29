@@ -75,7 +75,7 @@ func (s *stream) Next(ctx context.Context) (domain.Event, error) {
 				}
 				continue
 			}
-			return domain.Event{}, fmt.Errorf("read anthropic stream: %w", err)
+			return domain.Event{}, domain.NewTransportError("anthropic", fmt.Errorf("read anthropic stream: %w", err))
 		}
 		if err := s.processLine(line); err != nil {
 			if len(s.queue) > 0 {
@@ -222,7 +222,12 @@ func (s *stream) processLine(line string) error {
 		s.done = true
 	case "error":
 		if event.Error != nil {
-			return domain.NewProviderError("anthropic", 0, event.Error.Type, event.Error.Message)
+			err := domain.NewProviderError("anthropic", 0, event.Error.Type, event.Error.Message)
+			if err.Kind == domain.ErrorUnknown && strings.EqualFold(strings.TrimSpace(event.Error.Type), "api_error") {
+				err.Kind = domain.ErrorOverloaded
+				err.Retryable = true
+			}
+			return err
 		}
 		return domain.NewProviderError("anthropic", 0, "stream_error", "anthropic stream error")
 	case "ping":

@@ -47,6 +47,20 @@ func NormalizeModelIDLeaf(id string) string {
 	return lower
 }
 
+// ExtractRequestID returns the first non-empty provider request identifier
+// from standard response headers (request-id, x-request-id, cf-ray).
+func ExtractRequestID(headers http.Header) string {
+	if headers == nil {
+		return ""
+	}
+	for _, key := range []string{"request-id", "x-request-id", "cf-ray"} {
+		if value := strings.TrimSpace(headers.Get(key)); value != "" {
+			return value
+		}
+	}
+	return ""
+}
+
 // SetUserAgent sets User-Agent on req when userAgent is non-empty.
 func SetUserAgent(req *http.Request, userAgent string) {
 	if req != nil && strings.TrimSpace(userAgent) != "" {

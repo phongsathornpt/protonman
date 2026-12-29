@@ -1024,6 +1024,23 @@ func TestPermissionDetailIsBounded(t *testing.T) {
 	}
 }
 
+func TestPermissionDetailSummarizesStructuredToolCall(t *testing.T) {
+	detail := permissionDetail(map[string]any{
+		"name":     "edit",
+		"kind":     "edit",
+		"effect":   "mutating",
+		"rawInput": map[string]any{"action": "replace", "filePath": "internal/server/router.go"},
+	})
+	if strings.Contains(detail, "{") || strings.Contains(detail, "Tool request:") {
+		t.Fatalf("expected concise summary without raw JSON, got %q", detail)
+	}
+	for _, want := range []string{"Action: replace", "File: internal/server/router.go", "Effect: mutating"} {
+		if !strings.Contains(detail, want) {
+			t.Fatalf("summary %q missing %q", detail, want)
+		}
+	}
+}
+
 func TestLogSessionLoadTimingReportsServerStages(t *testing.T) {
 	t.Setenv(envconfig.Timing, "1")
 	var buf bytes.Buffer

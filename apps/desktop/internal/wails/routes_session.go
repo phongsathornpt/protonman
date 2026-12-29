@@ -178,6 +178,7 @@ func registerSessionRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSta
 		ui.query = ""
 		ui.setDraftErrorLocked(draftKeyFor(agentID, sessID), "")
 		ui.timelineLimit = defaultTimelinePageSize
+		ui.resetSyncDigestsLocked()
 		ui.mu.Unlock()
 		if shouldPersist {
 			ctrl.SetExpandedProjects(persistIDs)
@@ -252,6 +253,7 @@ func registerSessionRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSta
 		ui.closePopoversLocked()
 		ui.setDraftErrorLocked(newDraftKey, "")
 		ui.timelineLimit = defaultTimelinePageSize
+		ui.resetSyncDigestsLocked()
 		ui.mu.Unlock()
 		if shouldPersist {
 			ctrl.SetExpandedProjects(persistIDs)
@@ -327,6 +329,7 @@ func registerSessionRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSta
 					if err != nil {
 						ui.setDraftError(key, err.Error())
 						w.Header().Set("X-Proton-Keep-Draft", "1")
+						ui.resetSyncDigests()
 						renderComponent(w, r, http.StatusOK, views.SyncResponse(ui.buildViewModel(ctrl)))
 						return
 					}
@@ -340,11 +343,13 @@ func registerSessionRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSta
 			ui.setDraftError(key, "")
 			ctrl.SendExpandedPrompt(expanded)
 		}
+		ui.resetSyncDigests()
 		renderComponent(w, r, http.StatusOK, views.SyncResponse(ui.buildViewModel(ctrl)))
 	})
 
 	mux.HandleFunc("POST /actions/prompt/cancel", func(w http.ResponseWriter, r *http.Request) {
 		ctrl.CancelPrompt()
+		ui.resetSyncDigests()
 		renderComponent(w, r, http.StatusOK, views.SyncResponse(ui.buildViewModel(ctrl)))
 	})
 
@@ -357,6 +362,7 @@ func registerSessionRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSta
 		if sessID != "" && skillName != "" {
 			ctrl.ToggleSkill(sessID, skillName)
 		}
+		ui.resetSyncDigests()
 		renderComponent(w, r, http.StatusOK, views.SyncResponse(ui.buildViewModel(ctrl)))
 	})
 
@@ -369,6 +375,7 @@ func registerSessionRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSta
 		if reqID != "" && optID != "" {
 			ctrl.ResolvePermission(reqID, optID)
 		}
+		ui.resetSyncDigests()
 		renderComponent(w, r, http.StatusOK, views.SyncResponse(ui.buildViewModel(ctrl)))
 	})
 
@@ -446,6 +453,7 @@ func registerSessionRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSta
 				}
 			}
 		}
+		ui.resetSyncDigests()
 		renderComponent(w, r, http.StatusOK, views.SyncResponse(ui.buildViewModel(ctrl)))
 	})
 
@@ -467,6 +475,7 @@ func registerSessionRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSta
 			ui.composerMenu = name
 		}
 		ui.mu.Unlock()
+		ui.resetSyncDigests()
 		renderComponent(w, r, http.StatusOK, views.ComposerMenuResponse(ui.buildViewModelNoTimeline(ctrl)))
 	})
 
@@ -488,6 +497,7 @@ func registerSessionRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSta
 		if modelName != "" {
 			ctrl.SetRuntimeModel(provider, modelName)
 		}
+		ui.resetSyncDigests()
 		renderComponent(w, r, http.StatusOK, views.RuntimeActionResponse(ui.buildViewModel(ctrl)))
 	})
 
@@ -501,6 +511,7 @@ func registerSessionRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSta
 		if val := strings.TrimSpace(r.FormValue("reasoning")); val != "" {
 			ctrl.SetRuntimeReasoning(val)
 		}
+		ui.resetSyncDigests()
 		renderComponent(w, r, http.StatusOK, views.RuntimeActionResponse(ui.buildViewModel(ctrl)))
 	})
 
@@ -514,12 +525,14 @@ func registerSessionRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSta
 		if mode := strings.TrimSpace(r.FormValue("mode")); mode != "" {
 			ctrl.SetRuntimePermissionMode(mode)
 		}
+		ui.resetSyncDigests()
 		renderComponent(w, r, http.StatusOK, views.RuntimeActionResponse(ui.buildViewModel(ctrl)))
 	})
 
 	mux.HandleFunc("POST /actions/timeline/more", func(w http.ResponseWriter, r *http.Request) {
 		ui.mu.Lock()
 		ui.timelineLimit = min(maxTimelinePageSize, ui.timelineLimit+defaultTimelinePageSize)
+		ui.resetSyncDigestsLocked()
 		ui.mu.Unlock()
 		renderComponent(w, r, http.StatusOK, views.SyncResponse(ui.buildViewModel(ctrl)))
 	})

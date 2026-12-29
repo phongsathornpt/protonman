@@ -543,6 +543,7 @@ func buildViewModelFromSnapshot(snap controller.Snapshot, ui uiViewSnapshot, now
 					switch it.Kind {
 					case desktopstate.TimelineAssistant:
 						thinking, prose, thinkActive := extractThinking(it.Text, it.Streaming)
+						prose = stripACPHandoffBlocks(prose)
 						entry.Thinking = truncateDisplayText(thinking, maxThinkingDisplayLines, maxThinkingDisplayBytes)
 						entry.ThinkActive = thinkActive
 						if thinkActive && entry.Duration == "" {
@@ -611,13 +612,20 @@ func buildViewModelFromSnapshot(snap controller.Snapshot, ui uiViewSnapshot, now
 							Status: st.Status,
 						})
 					}
+					rtID := strings.TrimSpace(sa.Runtime)
+					rtName := agentNames[rtID]
+					if rtName == "" {
+						rtName = rtID
+					}
 					subViews = append(subViews, model.SubagentView{
-						ID:      sa.ID,
-						Profile: sa.Profile,
-						Task:    sa.Task,
-						Summary: truncateDisplayText(sa.Summary, maxToolOutputLines, maxToolOutputBytes),
-						Status:  sa.Status,
-						Steps:   steps,
+						ID:          sa.ID,
+						Profile:     sa.Profile,
+						Runtime:     rtID,
+						RuntimeName: rtName,
+						Task:        sa.Task,
+						Summary:     truncateDisplayText(sa.Summary, maxToolOutputLines, maxToolOutputBytes),
+						Status:      sa.Status,
+						Steps:       steps,
 					})
 				}
 			}
@@ -631,7 +639,10 @@ func buildViewModelFromSnapshot(snap controller.Snapshot, ui uiViewSnapshot, now
 		for _, o := range p.Options {
 			opts = append(opts, model.PermissionOptionView{ID: o.ID, Name: o.Name, Kind: o.Kind})
 		}
-		permAgent := strings.TrimSpace(p.AgentID)
+		permAgent := strings.TrimSpace(p.OriginAgentID)
+		if permAgent == "" {
+			permAgent = strings.TrimSpace(p.AgentID)
+		}
 		if permAgent == "" {
 			permAgent = controller.ProtonmanAgentID
 		}
@@ -985,6 +996,7 @@ func buildViewModelFromSnapshot(snap controller.Snapshot, ui uiViewSnapshot, now
 		TotalTimelineItems:      totalTimeline,
 		Subagents:               subViews,
 		SessionBusy:             busy,
+		Status:                  snap.Status,
 		CanSteer:                canSteer,
 		SessionsLoading:         snap.SessionsLoading,
 		CreatingSession:         snap.CreatingSession,

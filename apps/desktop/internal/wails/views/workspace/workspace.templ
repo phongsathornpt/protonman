@@ -646,6 +646,9 @@ templ LiveSubagentsDock(vm model.ViewModel) {
 									if sa.Profile != "" {
 										<span class="ag-pill neutral">{ sa.Profile }</span>
 									}
+									if sa.Runtime != "" {
+										<span class="ag-pill info">{ model.NonEmpty(sa.RuntimeName, sa.Runtime) }</span>
+									}
 								</div>
 								if len(sa.Steps) > 0 {
 									<div class="live-sa-step"><span class="shimmer">{ sa.Steps[len(sa.Steps)-1].Title }</span></div>

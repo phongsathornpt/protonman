@@ -92,7 +92,7 @@ templ ProjectSettingsPane(vm model.ViewModel) {
 						<input type="hidden" name="folderPath" value={ fPath }/>
 						<div class="folder-setting-main">
 							<span class="kv-icon-tile" aria-hidden="true">@shared.Icon("i-folder", "ic ic-xs")</span>
-							<span class="mono-sub folder-setting-path">{ fPath }</span>
+							<span class="mono-sub folder-setting-path" title={ fPath }>{ fPath }</span>
 						</div>
 						<div class="folder-setting-controls">
 							if !f.Available {

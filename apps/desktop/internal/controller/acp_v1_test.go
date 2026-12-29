@@ -4,7 +4,6 @@ package controller
 
 import (
 	"encoding/json"
-	"strings"
 	"testing"
 
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/acpclient"
@@ -70,7 +69,7 @@ func TestHandleACPCurrentModeUpdateReadsCurrentModeId(t *testing.T) {
 	}
 }
 
-func TestHandleACPChildSessionUpdatesRouteToParent(t *testing.T) {
+func TestHandleACPChildSessionUpdatesDoNotPolluteParentTimeline(t *testing.T) {
 	controller := newTestController()
 	controller.state.ActiveSessionID = "session-1"
 	controller.handleACPEvent(sessionUpdateEvent(t, "session-1", map[string]any{
@@ -79,6 +78,10 @@ func TestHandleACPChildSessionUpdatesRouteToParent(t *testing.T) {
 		"title":         "Agility",
 		"description":   "Inspect code",
 		"state":         map[string]any{"state": "running"},
+	}))
+	controller.handleACPEvent(sessionUpdateEvent(t, "child-1", map[string]any{
+		"sessionUpdate": "agent_thought_chunk",
+		"content":       map[string]any{"type": "text", "text": "child internal thought"},
 	}))
 	controller.handleACPEvent(sessionUpdateEvent(t, "child-1", map[string]any{
 		"sessionUpdate": "agent_message_chunk",
@@ -93,13 +96,8 @@ func TestHandleACPChildSessionUpdatesRouteToParent(t *testing.T) {
 	controller.flushMessageStreamsLocked("session-1")
 	timeline := controller.state.Sessions[0].Timeline
 	controller.mu.Unlock()
-	var texts []string
-	for _, item := range timeline {
-		texts = append(texts, item.Text)
-	}
-	joined := strings.Join(texts, "\n")
-	if !strings.Contains(joined, "child result") || !strings.Contains(joined, "incoming task") {
-		t.Fatalf("parent timeline missing child updates: %q", joined)
+	if len(timeline) != 0 {
+		t.Fatalf("parent timeline = %#v, want child thought/message chunks isolated from parent transcript", timeline)
 	}
 }
 

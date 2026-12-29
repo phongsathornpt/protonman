@@ -436,12 +436,8 @@ templ SidebarTree(vm model.ViewModel) {
 				</button>
 			}
 		</div>
-		return
-	}
-	if vm.ProjectsCollapsed {
-		return
-	}
-	if len(vm.Host.Projects) == 0 {
+	} else if vm.ProjectsCollapsed {
+	} else if len(vm.Host.Projects) == 0 {
 		if vm.SessionsLoading {
 			<div class="sb-skel-list" role="status" aria-label="Loading projects and sessions">
 				<div class="sb-skel-row"><span class="sb-skel-ic"></span><span class="sb-skel-bar w-68"></span></div>
@@ -454,9 +450,8 @@ templ SidebarTree(vm model.ViewModel) {
 		} else {
 			<div class="sb-notice">{ "No projects on " + vm.Host.Name + " yet." }</div>
 		}
-		return
-	}
-	{{ multiAgent := len(model.EnabledAgents(vm.Agents)) > 1 }}
+	} else {
+		{{ multiAgent := len(model.EnabledAgents(vm.Agents)) > 1 }}
 	for idx, p := range vm.Host.Projects {
 		{{ pLabel := p.DisplayName }}
 		if pLabel == "" {
@@ -578,16 +573,17 @@ templ SidebarTree(vm model.ViewModel) {
 			</div>
 		}
 	}
-	if vm.Host.Remote && vm.Host.State == "online" {
-		<button
-			class="add-proj-inline"
-			type="button"
-			hx-get={ "/modals/remote-picker?agent=" + url.QueryEscape(vm.Host.ID) + "&path=/" }
-			hx-swap="none"
-		>
-			@shared.Icon("i-plus", "ic ic-xs")
-			<span>Add project</span>
-		</button>
+		if vm.Host.Remote && vm.Host.State == "online" {
+			<button
+				class="add-proj-inline"
+				type="button"
+				hx-get={ "/modals/remote-picker?agent=" + url.QueryEscape(vm.Host.ID) + "&path=/" }
+				hx-swap="none"
+			>
+				@shared.Icon("i-plus", "ic ic-xs")
+				<span>Add project</span>
+			</button>
+		}
 	}
 }
 

@@ -2834,3 +2834,137 @@ func TestWorktreeSessionActionAndBranchChipRendering(t *testing.T) {
 		t.Fatalf("worktreeCalls=%v newSessionCalls=%d, want 1 call for p1", ctrl.worktreeCalls, newCalls)
 	}
 }
+
+func TestSidebarTreeNoReturnLeakAndStopsOnEmptySearch(t *testing.T) {
+	ctrl := newFakeController()
+	ctrl.snap.State.Projects = nil
+	ctrl.snap.State.Sessions = nil
+	ui := newUIState("mocha")
+	h := newHandler(ctrl, ui)
+
+	// Empty project list must not render literal "return".
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/partials/sidebar", nil))
+	body := rec.Body.String()
+	if strings.Contains(body, ">return<") || strings.Contains(body, "yet.</div>return") || strings.Contains(body, "\nreturn") || strings.Contains(body, "return<") {
+		t.Fatalf("empty sidebar leaked literal return: %s", body)
+	}
+	if !strings.Contains(body, "No projects on This Mac yet.") {
+		t.Fatalf("empty sidebar missing notice: %s", body)
+	}
+
+	// Search with zero matches must not render project rows underneath.
+	ctrl.snap.State.Projects = []desktopstate.ProjectState{
+		{ID: "p1", Name: "proton-demo", Folders: []desktopstate.ProjectFolder{{Path: "/work/proton-demo"}}},
+	}
+	ctrl.snap.State.Sessions = []desktopstate.SessionState{
+		{ID: "s1", AgentID: controller.ProtonmanAgentID, ProjectID: "p1", Title: "Alpha"},
+	}
+	ui.searchOpen = true
+	ui.query = "NoSuchSession"
+	searchRec := httptest.NewRecorder()
+	h.ServeHTTP(searchRec, httptest.NewRequest(http.MethodGet, "/partials/search?q=NoSuchSession", nil))
+	searchBody := searchRec.Body.String()
+	if strings.Contains(searchBody, "proj-wrap") || strings.Contains(searchBody, "proton-demo") {
+		t.Fatalf("empty search rendered project rows underneath: %s", searchBody)
+	}
+	if strings.Contains(searchBody, "</div>return") || strings.Contains(searchBody, "return") {
+		t.Fatalf("empty search leaked literal return: %s", searchBody)
+	}
+}
+
+func TestPromptSendResetsSyncDigestsBeforeFailureSync(t *testing.T) {
+	ctrl := newFakeController()
+	ctrl.snap.Revision = 1
+	ctrl.snap.State.Sessions[0].Status = desktopstate.TaskIdle
+	ui := newUIState("mocha")
+	ui.view = "session"
+	h := newHandler(ctrl, ui)
+
+	// Initial delta sync records idle digests.
+	sync1 := httptest.NewRecorder()
+	h.ServeHTTP(sync1, httptest.NewRequest(http.MethodGet, "/partials/sync", nil))
+	if sync1.Code != http.StatusOK {
+		t.Fatalf("initial sync status = %d, want 200", sync1.Code)
+	}
+
+	// Out-of-band prompt send must invalidate cached sync digests.
+	sendReq := httptest.NewRequest(http.MethodPost, "/actions/prompt/send", strings.NewReader("prompt=hi"))
+	sendReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	sendRec := httptest.NewRecorder()
+	h.ServeHTTP(sendRec, sendReq)
+	if sendRec.Code != http.StatusOK {
+		t.Fatalf("prompt send status = %d, want 200", sendRec.Code)
+	}
+
+	// Prompt fails quickly back to non-busy status; next delta sync must re-emit idle chrome.
+	ctrl.mu.Lock()
+	ctrl.snap.Revision = 2
+	ctrl.snap.State.Sessions[0].Status = desktopstate.TaskFailed
+	ctrl.snap.State.Sessions[0].Timeline = append(ctrl.snap.State.Sessions[0].Timeline, desktopstate.TimelineItem{
+		ID: "err-1", Kind: desktopstate.TimelineStatus, Title: "Authentication failed", Text: "401", Status: "failed",
+	})
+	ctrl.mu.Unlock()
+
+	sync2 := httptest.NewRecorder()
+	h.ServeHTTP(sync2, httptest.NewRequest(http.MethodGet, "/partials/sync", nil))
+	if sync2.Code != http.StatusOK {
+		t.Fatalf("post-failure sync status = %d, want 200", sync2.Code)
+	}
+	body := sync2.Body.String()
+	for _, want := range []string{
+		`hx-target="#topbar"`,
+		`hx-target="#composer-submit"`,
+		`hx-target="#composer-busy-hint"`,
+		`class="composer-busy-hint idle"`,
+		`Authentication failed`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("post-failure sync missing %q in body", want)
+		}
+	}
+}
+
+func TestOpenProjectModalRefreshesAvailability(t *testing.T) {
+	ctrl := newFakeController()
+	ui := newUIState("mocha")
+	h := newHandler(ctrl, ui)
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/modals/project?id=p1", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("open project modal status = %d, want 200", rec.Code)
+	}
+	ctrl.mu.Lock()
+	refreshes := ctrl.projRefreshes
+	ctrl.mu.Unlock()
+	if refreshes == 0 {
+		t.Fatal("opening project modal did not refresh folder availability")
+	}
+}
+
+func TestPermissionCardSuppressesRedundantToolRequestJSON(t *testing.T) {
+	ctrl := newFakeController()
+	ctrl.snap.State.PermissionInbox = []desktopstate.PermissionRequest{{
+		RequestID: "req-1",
+		SessionID: "s1",
+		AgentID:   controller.ProtonmanAgentID,
+		Title:     "edit · router.go",
+		Detail:    "Tool request:\n{\"name\":\"edit\"}",
+		RawJSON:   "{\n  \"name\": \"edit\"\n}",
+		Options:   []desktopstate.PermissionOption{{ID: "allow", Name: "Allow once", Kind: "allow_once"}},
+	}}
+	ui := newUIState("mocha")
+	ui.view = "session"
+	h := newHandler(ctrl, ui)
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	body := rec.Body.String()
+	if strings.Contains(body, `class="perm-detail"`) {
+		t.Fatalf("redundant Tool request JSON detail was rendered alongside RawJSON")
+	}
+	if !strings.Contains(body, `Show raw parameters (JSON)`) {
+		t.Fatalf("expected collapsible raw parameters section")
+	}
+}

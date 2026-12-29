@@ -352,6 +352,12 @@ func (u *uiState) expandedIDsListLocked() []string {
 	return out
 }
 
+func (u *uiState) resetSyncDigests() {
+	u.mu.Lock()
+	u.resetSyncDigestsLocked()
+	u.mu.Unlock()
+}
+
 func (u *uiState) resetSyncDigestsLocked() {
 	u.syncGen++
 	u.syncDigests = syncDigestSet{}

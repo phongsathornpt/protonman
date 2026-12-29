@@ -332,63 +332,68 @@ templ RightBarOverview(vm model.ViewModel) {
 				</div>
 			</div>
 		</div>
-		if activeSAs := model.ActiveSubagents(vm.Subagents); len(activeSAs) > 0 {
-			<div class="rb-section">
-				<div class="rb-sec-head">
-					<span>Subagents</span>
-					<span class="rb-count">{ fmt.Sprintf("%d live", len(activeSAs)) }</span>
-				</div>
-				<div class="rb-sub-stack">
-					for _, sa := range activeSAs {
-						<div class={ "rb-sub-card", templ.KV("is-blocked", sa.Status == "queued" || sa.Status == "pending") }>
-							<div class="rb-sub-top">
-								if sa.Status == "queued" || sa.Status == "pending" {
-									<span class="step-dot warn" aria-hidden="true"></span>
-								} else {
-									<span class="tb-spinner goal-mini-spin" aria-hidden="true"></span>
-								}
-								<span class={ "sa-profile", model.SubagentProfileTone(sa.Profile) }>{ model.SubagentProfileCode(sa.Profile) }</span>
-								<span class="rb-sub-title">{ model.NonEmpty(sa.Task, sa.ID) }</span>
-							</div>
-							if len(sa.Steps) > 0 {
-								<div class="rb-sub-step">{ sa.Steps[len(sa.Steps)-1].Title }</div>
+	}
+	if activeSAs := model.ActiveSubagents(vm.Subagents); len(activeSAs) > 0 {
+		<div class="rb-section" id="rb-subagents">
+			<div class="rb-sec-head">
+				<span>Subagents</span>
+				<span class="rb-count">{ fmt.Sprintf("%d live", len(activeSAs)) }</span>
+			</div>
+			<div class="rb-sub-stack">
+				for _, sa := range activeSAs {
+					<div class={ "rb-sub-card", templ.KV("is-blocked", sa.Status == "queued" || sa.Status == "pending") }>
+						<div class="rb-sub-top">
+							if sa.Status == "queued" || sa.Status == "pending" {
+								<span class="step-dot warn" aria-hidden="true"></span>
 							} else {
-								<div class="rb-sub-step">{ sa.Status }</div>
+								<span class="tb-spinner goal-mini-spin" aria-hidden="true"></span>
 							}
+							<span class={ "sa-profile", model.SubagentProfileTone(sa.Profile) }>{ model.SubagentProfileCode(sa.Profile) }</span>
+							if sa.Runtime != "" {
+								<span class="ag-pill info">{ model.NonEmpty(sa.RuntimeName, sa.Runtime) }</span>
+							}
+							<span class="rb-sub-title">{ model.NonEmpty(sa.Task, sa.ID) }</span>
 						</div>
-					}
-				</div>
+						if len(sa.Steps) > 0 {
+							<div class="rb-sub-step">{ sa.Steps[len(sa.Steps)-1].Title }</div>
+						} else if sa.Summary != "" {
+							<div class="rb-sub-step">{ sa.Summary }</div>
+						} else {
+							<div class="rb-sub-step">{ sa.Status }</div>
+						}
+					</div>
+				}
 			</div>
-		}
-		if len(vm.Inspector.Skills) > 0 {
-			<div class="rb-section">
-				<div class="rb-sec-head">
-					<span>Skills</span>
-					<span class="rb-count">{ fmt.Sprintf("%d", len(vm.Inspector.Skills)) }</span>
-				</div>
-				<div class="rb-skill-list">
-					for _, sk := range vm.Inspector.Skills {
-						<button
-							class={ "rb-skill-row", templ.KV("active", sk.Active) }
-							type="button"
-							aria-pressed={ shared.BoolStr(sk.Active) }
-							title={ sk.Description }
-							hx-post="/actions/skills/toggle"
-							hx-vals={ fmt.Sprintf(`{"name":%q}`, sk.Name) }
-							hx-swap="none"
-						>
-							<span class={ "dot", templ.KV("dot-ok", sk.Active), templ.KV("dot-off", !sk.Active) }></span>
-							<span class="rb-skill-name">{ sk.Name }</span>
-							if sk.Active {
-								<span class="rb-skill-pill active">active</span>
-							} else if sk.Scope != "" {
-								<span class="rb-skill-pill">{ sk.Scope }</span>
-							}
-						</button>
-					}
-				</div>
+		</div>
+	}
+	if !isThirdParty && len(vm.Inspector.Skills) > 0 {
+		<div class="rb-section">
+			<div class="rb-sec-head">
+				<span>Skills</span>
+				<span class="rb-count">{ fmt.Sprintf("%d", len(vm.Inspector.Skills)) }</span>
 			</div>
-		}
+			<div class="rb-skill-list">
+				for _, sk := range vm.Inspector.Skills {
+					<button
+						class={ "rb-skill-row", templ.KV("active", sk.Active) }
+						type="button"
+						aria-pressed={ shared.BoolStr(sk.Active) }
+						title={ sk.Description }
+						hx-post="/actions/skills/toggle"
+						hx-vals={ fmt.Sprintf(`{"name":%q}`, sk.Name) }
+						hx-swap="none"
+					>
+						<span class={ "dot", templ.KV("dot-ok", sk.Active), templ.KV("dot-off", !sk.Active) }></span>
+						<span class="rb-skill-name">{ sk.Name }</span>
+						if sk.Active {
+							<span class="rb-skill-pill active">active</span>
+						} else if sk.Scope != "" {
+							<span class="rb-skill-pill">{ sk.Scope }</span>
+						}
+					</button>
+				}
+			</div>
+		</div>
 	}
 }
 

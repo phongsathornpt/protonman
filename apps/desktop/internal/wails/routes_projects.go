@@ -15,6 +15,7 @@ import (
 
 func registerProjectRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiState) {
 	openProjectModal := func(w http.ResponseWriter, r *http.Request, projID string) {
+		ctrl.RefreshProjectAvailability()
 		ui.mu.Lock()
 		ui.modal = "project"
 		ui.settingsTab = "project"
@@ -26,6 +27,7 @@ func registerProjectRoutes(mux *http.ServeMux, ctrl runtimeController, ui *uiSta
 		ui.remotePicker = nil
 		ui.imageID = ""
 		ui.closePopoversLocked()
+		ui.resetSyncDigestsLocked()
 		ui.mu.Unlock()
 		renderComponent(w, r, http.StatusOK, views.PartialResponse(ui.buildViewModelNoTimeline(ctrl), false))
 	}

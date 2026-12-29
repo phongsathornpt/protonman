@@ -117,9 +117,123 @@ func writeCodeCardNode(w util.BufWriter, n ast.Node, source []byte, lang string)
 	_, _ = w.Write(buf.Bytes())
 }
 
+// stripACPHandoffBlocks removes <proton-acp-call ...>...</proton-acp-call>
+// protocol blocks (and trailing partial opening tags while streaming) outside
+// fenced code blocks so internal mesh delegation tags never leak into chat prose.
+func stripACPHandoffBlocks(source string) string {
+	if !strings.Contains(source, "<proton-acp-call") {
+		return source
+	}
+	var out strings.Builder
+	out.Grow(len(source))
+	lines := strings.Split(source, "\n")
+	var plainBuf strings.Builder
+	flushPlain := func() {
+		if plainBuf.Len() == 0 {
+			return
+		}
+		out.WriteString(stripRawHandoffTags(plainBuf.String()))
+		plainBuf.Reset()
+	}
+	fenceChar := byte(0)
+	fenceLen := 0
+	for i, line := range lines {
+		trimmed := strings.TrimLeft(line, " \t")
+		if fenceChar == 0 {
+			if fc, fl := detectMarkdownFence(trimmed); fc != 0 {
+				flushPlain()
+				fenceChar = fc
+				fenceLen = fl
+				out.WriteString(line)
+				if i+1 < len(lines) {
+					out.WriteByte('\n')
+				}
+				continue
+			}
+			plainBuf.WriteString(line)
+			if i+1 < len(lines) {
+				plainBuf.WriteByte('\n')
+			}
+		} else {
+			out.WriteString(line)
+			if i+1 < len(lines) {
+				out.WriteByte('\n')
+			}
+			if fc, fl := detectMarkdownFence(trimmed); fc == fenceChar && fl >= fenceLen && strings.TrimSpace(trimmed[fl:]) == "" {
+				fenceChar = 0
+				fenceLen = 0
+			}
+		}
+	}
+	flushPlain()
+	return strings.TrimSpace(out.String())
+}
+
+func detectMarkdownFence(trimmed string) (byte, int) {
+	if len(trimmed) < 3 {
+		return 0, 0
+	}
+	ch := trimmed[0]
+	if ch != '`' && ch != '~' {
+		return 0, 0
+	}
+	count := 0
+	for count < len(trimmed) && trimmed[count] == ch {
+		count++
+	}
+	if count >= 3 {
+		return ch, count
+	}
+	return 0, 0
+}
+
+func stripRawHandoffTags(s string) string {
+	const openTag = "<proton-acp-call"
+	const closeTag = "</proton-acp-call>"
+	if !strings.Contains(s, openTag) {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	pos := 0
+	for pos < len(s) {
+		rel := strings.Index(s[pos:], openTag)
+		if rel < 0 {
+			b.WriteString(s[pos:])
+			break
+		}
+		start := pos + rel
+		after := start + len(openTag)
+		if after < len(s) {
+			nextCh := s[after]
+			if nextCh != ' ' && nextCh != '\t' && nextCh != '\n' && nextCh != '\r' && nextCh != '>' {
+				b.WriteString(s[pos:after])
+				pos = after
+				continue
+			}
+		}
+		b.WriteString(s[pos:start])
+		closeRel := strings.Index(s[after:], closeTag)
+		if closeRel < 0 {
+			// Incomplete streaming tag at tail: hide until closed.
+			break
+		}
+		pos = after + closeRel + len(closeTag)
+		// Trim at most one trailing newline left by the removed block.
+		if pos < len(s) && s[pos] == '\r' {
+			pos++
+		}
+		if pos < len(s) && s[pos] == '\n' {
+			pos++
+		}
+	}
+	return b.String()
+}
+
 // renderAssistantHTML converts untrusted assistant markdown into safe HTML using
 // a pooled bytes.Buffer and strict memory caps (no retained Go HTML/AST cache).
 func renderAssistantHTML(source string) string {
+	source = stripACPHandoffBlocks(source)
 	trimmed := strings.TrimSpace(source)
 	if trimmed == "" {
 		return ""

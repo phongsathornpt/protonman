@@ -79,7 +79,7 @@ templ Topbar(vm model.ViewModel) {
 				<span class={ "status-pill", templ.KV("is-working", vm.SessionBusy) } title={ vm.ActiveAgent.DisplayName + " · " + model.NonEmpty(vm.ActiveAgent.Version, "ACP v1") }>
 					if vm.SessionBusy {
 						<span class="tb-spinner" aria-hidden="true"></span>
-						<span>Working</span>
+						<span>{ model.BusyStatusLabel(vm.Status) }</span>
 					} else if vm.ActiveAgent.State == "starting" {
 						<span class="tb-spinner" aria-hidden="true"></span>
 						<span>Starting…</span>
@@ -93,7 +93,7 @@ templ Topbar(vm model.ViewModel) {
 			<span class={ "status-pill", templ.KV("is-working", vm.SessionBusy && vm.View == "session") } title={ vm.Host.Target }>
 				if vm.SessionBusy && vm.View == "session" {
 					<span class="tb-spinner" aria-hidden="true"></span>
-					<span>Working</span>
+					<span>{ model.BusyStatusLabel(vm.Status) }</span>
 				} else {
 					<span class={ "dot", model.DotClass(vm.Host.State) }></span>
 					<span>
