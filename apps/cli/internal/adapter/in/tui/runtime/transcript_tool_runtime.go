@@ -49,29 +49,28 @@ func (m *bubbleModel) applyToolResult(name string, result tool.Result, err error
 			state.CompleteToolCall(result.CallID, name, completed)
 			return
 		}
+		running := m.runningToolCell(result.CallID, name)
 		if (name == "edit" || m.isEditTool(name)) && !result.Denied {
-			if running := m.runningToolCell(result.CallID, name); running != nil {
-				if patch, ok := running.(*tuihistory.PatchCell); ok {
-					completed := *patch
-					completed.Running = false
-					completed.Retrying = true
-					completed.FailureCode = result.Failure.Code
-					completed.LastError = result.Failure.Message
-					if strings.TrimSpace(result.Failure.Diagnostic) != "" {
-						completed.LastError = result.Failure.Diagnostic
-					}
-					completed.Body = body
-					completed.Truncated = result.Truncated
-					completed.Denied = result.Denied
-					if result.CheckpointID != "" {
-						completed.CheckpointID = result.CheckpointID
-					}
-					state.CompleteToolCall(result.CallID, name, &completed)
-					return
+			if patch, ok := running.(*tuihistory.PatchCell); ok {
+				completed := *patch
+				completed.Running = false
+				completed.Retrying = true
+				completed.FailureCode = result.Failure.Code
+				completed.LastError = result.Failure.Message
+				if strings.TrimSpace(result.Failure.Diagnostic) != "" {
+					completed.LastError = result.Failure.Diagnostic
 				}
+				completed.Body = body
+				completed.Truncated = result.Truncated
+				completed.Denied = result.Denied
+				if result.CheckpointID != "" {
+					completed.CheckpointID = result.CheckpointID
+				}
+				state.CompleteToolCall(result.CallID, name, &completed)
+				return
 			}
 		}
-		target := m.runningToolTarget(result.CallID, name)
+		target := toolCellTarget(running)
 		suggestions := transcriptutil.ToolFailureSuggestions(name, target, result.Failure)
 		title := tool.DisplayName(name)
 		badge := string(result.Failure.Code)
@@ -135,6 +134,10 @@ func (m *bubbleModel) finalizeRunningTools(err error) {
 }
 
 func (m *bubbleModel) completedToolCell(callID string, name string, body string, result tool.Result) tuihistory.HistoryCell {
+	return m.completedToolCellFromRunning(m.runningToolCell(callID, name), callID, name, body, result)
+}
+
+func (m *bubbleModel) completedToolCellFromRunning(running tuihistory.HistoryCell, callID string, name string, body string, result tool.Result) tuihistory.HistoryCell {
 	var failureCode tool.ErrorCode
 	if result.Failure != nil {
 		failureCode = result.Failure.Code
@@ -142,7 +145,7 @@ func (m *bubbleModel) completedToolCell(callID string, name string, body string,
 	var target string
 	var toolKind tool.Kind
 	icons := m.icons
-	if running := m.runningToolCell(callID, name); running != nil {
+	if running != nil {
 		switch typed := running.(type) {
 		case *tuihistory.ExecCell:
 			duration := time.Duration(0)
@@ -206,7 +209,7 @@ func (m *bubbleModel) completedToolCell(callID string, name string, body string,
 		}
 		qText := target
 		if qText == "" {
-			qText = m.runningToolTarget(callID, name)
+			qText = toolCellTarget(running)
 		}
 		ans := resp.Answer
 		if ans == "" {
@@ -224,7 +227,11 @@ func (m *bubbleModel) completedToolCell(callID string, name string, body string,
 }
 
 func (m *bubbleModel) runningToolTarget(callID, name string) string {
-	switch cell := m.runningToolCell(callID, name).(type) {
+	return toolCellTarget(m.runningToolCell(callID, name))
+}
+
+func toolCellTarget(cell tuihistory.HistoryCell) string {
+	switch cell := cell.(type) {
 	case *tuihistory.ToolCell:
 		return cell.Target
 	case *tuihistory.AgentToolCell:

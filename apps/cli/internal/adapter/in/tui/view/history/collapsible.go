@@ -99,6 +99,29 @@ func (s *HistoryState) SetHighlightedCell(target CollapsibleCell) {
 	}
 }
 
+// InvalidateCell invalidates cached rendering starting at target while
+// preserving the rendered prefix before it.
+func (s *HistoryState) InvalidateCell(target HistoryCell) bool {
+	if s == nil || target == nil {
+		return false
+	}
+	if s.active != nil && sameHistoryCell(s.active, target) {
+		s.TouchActive()
+		return true
+	}
+	for i := len(s.committed) - 1; i >= 0; i-- {
+		if !sameHistoryCell(s.committed[i], target) {
+			continue
+		}
+		s.ensureCounts()
+		s.committedCounts[i] = -1
+		s.touchCommitted()
+		s.markCacheDirtyFrom(i)
+		return true
+	}
+	return false
+}
+
 // ActiveReasoning returns the currently active ReasoningCell, if any.
 func (s *HistoryState) ActiveReasoning() *ReasoningCell {
 	if s == nil {

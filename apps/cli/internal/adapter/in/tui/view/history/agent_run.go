@@ -2,41 +2,59 @@ package history
 
 import "strings"
 
-// AgentRun returns a mutable delegated-run cell regardless of whether it is
-// still the active tail or has already been committed by later root activity.
-func (s *HistoryState) AgentRun(agentID string) *AgentRunCell {
+func (s *HistoryState) findAgentRun(agentID string) (*AgentRunCell, int, bool) {
 	if s == nil || strings.TrimSpace(agentID) == "" {
-		return nil
+		return nil, -1, false
 	}
 	if cell, ok := s.active.(*AgentRunCell); ok && cell.AgentID == agentID {
-		return cell
+		return cell, -1, true
 	}
 	for i := len(s.committed) - 1; i >= 0; i-- {
 		if cell, ok := s.committed[i].(*AgentRunCell); ok && cell.AgentID == agentID {
-			return cell
+			return cell, i, false
 		}
 	}
-	return nil
+	return nil, -1, false
+}
+
+// AgentRun returns a mutable delegated-run cell regardless of whether it is
+// still the active tail or has already been committed by later root activity.
+func (s *HistoryState) AgentRun(agentID string) *AgentRunCell {
+	cell, _, _ := s.findAgentRun(agentID)
+	return cell
+}
+
+// UpdateAgentRun locates agentID in a single scan, calls mutate, and
+// invalidates only the affected cache suffix when mutate reports a change.
+func (s *HistoryState) UpdateAgentRun(agentID string, mutate func(*AgentRunCell) bool) bool {
+	cell, idx, isActive := s.findAgentRun(agentID)
+	if cell == nil {
+		return false
+	}
+	if mutate != nil && !mutate(cell) {
+		return true
+	}
+	s.invalidateAgentRunAt(idx, isActive)
+	return true
 }
 
 // TouchAgentRun invalidates cached rendering after an in-place lifecycle update.
 func (s *HistoryState) TouchAgentRun(agentID string) bool {
-	cell := s.AgentRun(agentID)
+	cell, idx, isActive := s.findAgentRun(agentID)
 	if cell == nil {
 		return false
 	}
-	if active, ok := s.active.(*AgentRunCell); ok && active == cell {
+	s.invalidateAgentRunAt(idx, isActive)
+	return true
+}
+
+func (s *HistoryState) invalidateAgentRunAt(idx int, isActive bool) {
+	if isActive {
 		s.TouchActive()
-		return true
+		return
 	}
 	s.touchCommitted()
-	for i := len(s.committed) - 1; i >= 0; i-- {
-		if committed, ok := s.committed[i].(*AgentRunCell); ok && committed == cell {
-			s.ensureCounts()
-			s.committedCounts[i] = -1
-			s.markCacheDirtyFrom(i)
-			break
-		}
-	}
-	return true
+	s.ensureCounts()
+	s.committedCounts[idx] = -1
+	s.markCacheDirtyFrom(idx)
 }

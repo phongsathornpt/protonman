@@ -85,6 +85,7 @@ func RenderRows(snap Snapshot) []string {
 	headerRow := tuistyle.PaneTitleStyle.Render("Diff") + "    " + strings.Join(tabParts, "    ") + "   " + tuistyle.MutedStyle.Render("(←/→ switch view)")
 
 	var body []string
+	var patchLines []string
 	if errNote := strings.TrimSpace(snap.ErrorNote); errNote != "" {
 		body = append(body, tuistyle.ErrorStyle.Render(textview.TruncateEllipsis(errNote, contentWidth)))
 	} else if len(snap.Files) == 0 {
@@ -134,20 +135,38 @@ func RenderRows(snap Snapshot) []string {
 			body = append(body, "  "+tuistyle.MutedStyle.Render(fmt.Sprintf("… +%d more", extra)))
 		}
 		if patch := strings.TrimSpace(snap.Files[sel].Patch); patch != "" {
-			body = append(body, "")
-			for _, pl := range strings.Split(patch, "\n") {
-				body = append(body, "  "+colorPatchLine(pl, max(1, contentWidth-2)))
-			}
+			// Slice before styling so scrolling a large patch only truncates
+			// and ANSI-styles the visible rows.
+			patchLines = strings.Split(patch, "\n")
 		}
 	}
 
 	maxBodyRows := max(4, snap.Height-16)
-	maxOffset := max(0, len(body)-maxBodyRows)
+	headerRows := len(body)
+	patchStart := headerRows
+	totalBody := headerRows
+	if len(patchLines) > 0 {
+		patchStart = headerRows + 1 // blank separator row before patch
+		totalBody = patchStart + len(patchLines)
+	}
+	maxOffset := max(0, totalBody-maxBodyRows)
 	offset := min(max(0, snap.ScrollOffset), maxOffset)
-	visible := body
-	if len(body) > maxBodyRows {
-		end := min(len(body), offset+maxBodyRows)
-		visible = body[offset:end]
+	visEnd := min(totalBody, offset+maxBodyRows)
+
+	visible := make([]string, 0, max(0, visEnd-offset))
+	if offset < headerRows {
+		visible = append(visible, body[offset:min(headerRows, visEnd)]...)
+	}
+	if len(patchLines) > 0 {
+		if offset <= headerRows && visEnd > headerRows {
+			visible = append(visible, "")
+		}
+		pStart := max(0, offset-patchStart)
+		pEnd := max(0, min(len(patchLines), visEnd-patchStart))
+		patchWidth := max(1, contentWidth-2)
+		for i := pStart; i < pEnd; i++ {
+			visible = append(visible, "  "+colorPatchLine(patchLines[i], patchWidth))
+		}
 	}
 
 	rows := []string{textview.TruncateEllipsis(headerRow, contentWidth), ""}

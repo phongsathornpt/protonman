@@ -72,4 +72,7 @@ func TestDiscoverSystemContextItems(t *testing.T) {
 			t.Fatalf("missing %q in %q", want, joined)
 		}
 	}
+	if strings.Contains(joined, "skills//") {
+		t.Fatalf("unexpected double slash in system context items: %q", joined)
+	}
 }

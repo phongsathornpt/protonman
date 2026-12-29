@@ -155,13 +155,7 @@ func assistantIncrementalText(text string) string {
 
 // assistantRenderParts splits a full render into the cached stable prefix,
 // the freshly-rendered incomplete tail, and the unterminated-fence marker.
-// incremental=true means the cache path was used (stable lines are shared,
-// never copied); false is the '\r' fallback where tail holds every line.
-func (c *AssistantCell) assistantRenderParts(text string, width int) (stable []string, tail []string, marker string, incremental bool) {
-	if strings.ContainsRune(text, '\r') {
-		c.renderCache = assistantRenderCache{}
-		return nil, decorateAssistantLines(textview.RenderMarkdownLines(text, width), 0), "", false
-	}
+func (c *AssistantCell) assistantRenderParts(text string, width int) (stable []string, tail []string, marker string) {
 	cache, completeEnd := c.updateAssistantRenderCache(text, width)
 	stableLen := len(cache.decorated)
 	state := cache.state
@@ -183,14 +177,11 @@ func (c *AssistantCell) assistantRenderParts(text string, width int) (stable []s
 		markerText := tuistyle.MarkdownCodeGutterStyle.Render("  ╰─ " + label + " (unterminated)")
 		marker = assistantDecoratedLine(markerText, stableLen+len(tail))
 	}
-	return stable, tail, marker, true
+	return stable, tail, marker
 }
 
 func (c *AssistantCell) renderAssistantIncremental(text string, width int) []string {
-	stable, tail, marker, incremental := c.assistantRenderParts(text, width)
-	if !incremental {
-		return tail
-	}
+	stable, tail, marker := c.assistantRenderParts(text, width)
 	if len(tail) == 0 && marker == "" {
 		return stable
 	}
@@ -209,14 +200,7 @@ func (c *AssistantCell) renderTailWidth(width int, maxLines int) ([]string, int)
 	if text == "" || maxLines <= 0 {
 		return nil, 0
 	}
-	stable, tail, marker, incremental := c.assistantRenderParts(text, max(1, width-2))
-	if !incremental {
-		total := len(tail)
-		if total > maxLines {
-			tail = tail[total-maxLines:]
-		}
-		return tail, total
-	}
+	stable, tail, marker := c.assistantRenderParts(text, max(1, width-2))
 	total := len(stable) + len(tail)
 	if marker != "" {
 		total++
@@ -257,7 +241,10 @@ func (c *AssistantCell) updateAssistantRenderCache(text string, width int) (*ass
 				break
 			}
 			end := offset + relativeEnd
-			lines := textview.RenderMarkdownLine(segment[offset:end], width, &cache.state)
+			// Match RenderMarkdownLines' CRLF normalization without mutating
+			// c.Text (RawLines stays intact) or discarding the incremental cache.
+			rawLine := strings.TrimSuffix(segment[offset:end], "\r")
+			lines := textview.RenderMarkdownLine(rawLine, width, &cache.state)
 			start := len(cache.lines)
 			cache.lines = append(cache.lines, lines...)
 			cache.decorated = appendAssistantDecoratedLines(cache.decorated, lines, start)

@@ -64,7 +64,7 @@ func (i ActivityIntent) Label() string {
 
 // LegendCompact returns a single-line summary of the status labels for help and pane displays.
 func LegendCompact() string {
-	return "W8 queued · Roam explore · Farm read · Skill think · Gank search · Push edit · Defend test · B cancel · Ready done"
+	return "W8 queued · Roam map · Farm read · Skill plan · Gank grep · Push edit · Defend test · B stop · Ready done"
 }
 
 type Activity struct {

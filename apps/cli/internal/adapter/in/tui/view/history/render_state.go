@@ -335,14 +335,7 @@ func (s *HistoryState) RenderTailContentAt(width, maxLines int) (string, bool) {
 }
 
 func (s *HistoryState) renderTailSlices(width, maxLines int) ([]string, bool, []string, bool) {
-	var committed []string
-	committedOmitted := false
-	if width == s.renderWidth {
-		committed, committedOmitted = s.committedTailLines(width, maxLines)
-	} else {
-		s.buildAlternateRenderCache(width)
-		committed = s.altRender
-	}
+	committed, committedOmitted := s.committedTailLines(width, maxLines)
 	var activeLines []string
 	activeTotal := 0
 	if s.active != nil {
@@ -387,16 +380,23 @@ func (s *HistoryState) renderTailSlices(width, maxLines int) ([]string, bool, []
 
 // committedTailLines returns the newest up to maxLines rendered committed
 // lines and reports whether older committed lines were omitted. It renders
-// cells from the tail and memoizes the bounded suffix, so tail-only streaming
-// views can refresh after a width change without building the full scrollback
-// cache. It must only be called at the state's render width.
+// cells from the tail and memoizes the bounded suffix at any width, so
+// tail-only streaming views (including the narrower transcript overlay) avoid
+// building a full scrollback cache.
 func (s *HistoryState) committedTailLines(width, maxLines int) ([]string, bool) {
 	if maxLines <= 0 {
 		return nil, len(s.committed) > 0
 	}
-	if s.cacheValid && s.cachedWidth == width && s.cachePrefixCells == len(s.committed) &&
+	if width == s.renderWidth && s.cacheValid && s.cachedWidth == width && s.cachePrefixCells == len(s.committed) &&
 		len(s.cachedRender) == len(s.cachedAnchors) {
 		lines := s.cachedRender
+		if len(lines) > maxLines {
+			return lines[len(lines)-maxLines:], true
+		}
+		return lines, false
+	}
+	if width != s.renderWidth && s.altRenderValid && s.altRenderWidth == width {
+		lines := s.altRender
 		if len(lines) > maxLines {
 			return lines[len(lines)-maxLines:], true
 		}

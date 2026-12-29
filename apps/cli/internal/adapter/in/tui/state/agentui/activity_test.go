@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/phongsathornpt/protonman/apps/cli/internal/core/tool"
 	"github.com/phongsathornpt/protonman/apps/cli/internal/feature/agent"
@@ -88,5 +89,8 @@ func TestLegendCompactCoversKeyIntents(t *testing.T) {
 	compact := LegendCompact()
 	if !strings.Contains(compact, "W8 queued") || !strings.Contains(compact, "Ready done") {
 		t.Fatalf("LegendCompact() missing expected phrases: %q", compact)
+	}
+	if w := utf8.RuneCountInString("Status: " + compact); w > 116 {
+		t.Fatalf("Status legend overflows 120-col content width (%d > 116): %q", w, compact)
 	}
 }
