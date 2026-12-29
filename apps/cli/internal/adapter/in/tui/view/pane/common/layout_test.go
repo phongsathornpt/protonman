@@ -1,6 +1,12 @@
 package common
 
-import "testing"
+import (
+	"strings"
+	"testing"
+
+	"github.com/charmbracelet/x/ansi"
+	tuistyle "github.com/phongsathornpt/protonman/apps/cli/internal/adapter/in/tui/view/style"
+)
 
 func TestModeForSize(t *testing.T) {
 	tests := []struct {
@@ -97,5 +103,16 @@ func TestResolveFrameGeometry(t *testing.T) {
 				t.Fatalf("invalid geometry: %+v", got)
 			}
 		})
+	}
+}
+
+func TestRenderModalPreservesWideContentWithoutClippingSuffix(t *testing.T) {
+	line := strings.Repeat("a", WideContentWidth(120)-1) + ")"
+	rendered := ansi.Strip(RenderModal(120, 36, tuistyle.ColorBorder, []string{line}))
+	if !strings.Contains(rendered, line) {
+		t.Fatalf("RenderModal clipped content suffix: got %q (len=%d)", rendered, len(rendered))
+	}
+	if len(rendered) > 120 {
+		t.Fatalf("RenderModal exceeded terminal width: len=%d", len(rendered))
 	}
 }

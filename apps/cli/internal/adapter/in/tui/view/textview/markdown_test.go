@@ -152,4 +152,26 @@ func TestParseInlineSpansHandlesManyUnmatchedDelimiters(t *testing.T) {
 	if got := parseInlineSpans(unclosedLinks); len(got) == 0 {
 		t.Fatal("expected spans for unclosed links")
 	}
+
+	// Repeated '[' before a single distant ']' without '(' must stay linear
+	// while still matching a later valid link.
+	manyOpen := strings.Repeat("[", 20000) + "x] [ok](https://example.com)"
+	spans = parseInlineSpans(manyOpen)
+	foundLink := false
+	for _, sp := range spans {
+		if sp.kind == spanLink && sp.text == "ok" {
+			foundLink = true
+		}
+	}
+	if !foundLink {
+		t.Fatal("expected trailing valid link after unmatched '[' run to parse")
+	}
+}
+
+func BenchmarkParseInlineSpansManyOpenBrackets(b *testing.B) {
+	input := strings.Repeat("[", 10000) + "x]"
+	b.ReportAllocs()
+	for b.Loop() {
+		_ = parseInlineSpans(input)
+	}
 }

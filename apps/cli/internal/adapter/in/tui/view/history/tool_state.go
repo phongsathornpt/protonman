@@ -115,6 +115,8 @@ func (s *HistoryState) CompleteToolCall(callID string, name string, completed Hi
 		}
 		s.ensureCounts()
 		oldCount := s.ensureCount(i)
+		oldKey := routineToolAggregationKey(s.committed[i])
+		newKey := routineToolAggregationKey(completed)
 		s.committed[i] = completed
 		newCount := s.effectiveCount(completed)
 		s.committedCounts[i] = newCount
@@ -123,11 +125,31 @@ func (s *HistoryState) CompleteToolCall(callID string, name string, completed Hi
 			s.committedLines = 0
 		}
 		s.touchCommitted()
-		s.markCacheDirtyFrom(i)
+		if oldKey != "" || newKey != "" {
+			s.markCacheDirtyFrom(s.routineGroupStart(i, oldKey, newKey))
+		} else {
+			s.markCacheDirtyFrom(i)
+			// Neither cell participates in routine-tool aggregation, so
+			// committedLines remains exact and trim() does not need to trigger
+			// an immediate buildCommittedCache().
+			s.committedLinesValid = true
+		}
 		s.trim()
 		return
 	}
 	s.Append(completed)
+}
+
+func (s *HistoryState) routineGroupStart(index int, oldKey, newKey string) int {
+	start := index
+	for start > 0 {
+		prevKey := routineToolAggregationKey(s.committed[start-1])
+		if prevKey == "" || (prevKey != oldKey && prevKey != newKey) {
+			break
+		}
+		start--
+	}
+	return start
 }
 
 // RunningTool identifies one currently running tool call without exposing cell internals.
@@ -267,13 +289,33 @@ func (s *HistoryState) RetryPatchCell(callID string, name string, paths []string
 		if !ok || !patch.Retrying || !matchPaths(patch.Paths, paths) {
 			continue
 		}
-		// If an intermediate trailing cell is a recovery read of the same file, discard it
-		if len(paths) == 1 {
+		// If intermediate trailing cells are recovery reads of the same file,
+		// compact them out in a single pass instead of shifting repeatedly.
+		if len(paths) == 1 && i+1 < len(s.committed) {
 			targetPath := paths[0]
-			for j := len(s.committed) - 1; j > i; j-- {
-				if tc, ok := s.committed[j].(*ToolCell); ok && tc.Target == targetPath && (tc.ToolKind == tool.KindRead || tc.Name == "read") {
-					s.deleteCommittedAt(j)
+			s.ensureCounts()
+			writeIdx := i + 1
+			for readIdx := i + 1; readIdx < len(s.committed); readIdx++ {
+				if tc, ok := s.committed[readIdx].(*ToolCell); ok && tc.Target == targetPath && (tc.ToolKind == tool.KindRead || tc.Name == "read") {
+					s.committedLines -= s.ensureCount(readIdx)
+					continue
 				}
+				if writeIdx != readIdx {
+					s.committed[writeIdx] = s.committed[readIdx]
+					s.committedCounts[writeIdx] = s.committedCounts[readIdx]
+				}
+				writeIdx++
+			}
+			if writeIdx < len(s.committed) {
+				clear(s.committed[writeIdx:])
+				for k := writeIdx; k < len(s.committedCounts); k++ {
+					s.committedCounts[k] = -1
+				}
+				s.committed = s.committed[:writeIdx]
+				s.committedCounts = s.committedCounts[:writeIdx]
+			}
+			if s.committedLines < 0 {
+				s.committedLines = 0
 			}
 		}
 

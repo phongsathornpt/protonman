@@ -19,9 +19,14 @@ type Command struct {
 	Name        string
 	Description string
 	Argument    ArgumentMode
-	EchoUser    bool
-	PrefixTag   string
-	Scope       string
+	// TypedArgument marks commands whose argument is free-form user text
+	// rather than a pane selection, so completing from the picker keeps the
+	// composer ready for typing instead of executing the bare command.
+	TypedArgument bool
+	EchoUser      bool
+	PrefixTag     string
+	Scope         string
+	NoSlash       bool
 }
 
 func (c Command) FilterValue() string {
@@ -31,6 +36,9 @@ func (c Command) FilterValue() string {
 func (c Command) Title() string {
 	if c.PrefixTag != "" {
 		return c.PrefixTag + " " + c.Name
+	}
+	if c.NoSlash {
+		return c.Name
 	}
 	return "/" + c.Name
 }
@@ -55,11 +63,11 @@ func Catalog() []Command {
 		{Name: "mcp", Description: "inspect connected MCP servers and tools"},
 		{Name: "diff", Description: "review working tree, turn, or commit diffs"},
 		{Name: "artifact", Description: "browse and preview generated files"},
-		{Name: "goal", Description: "show, set, and execute the active goal", Argument: ArgumentRest},
+		{Name: "goal", Description: "show, set, and execute the active goal", Argument: ArgumentRest, TypedArgument: true},
 		{Name: "todo", Description: "show the TODO pane", Argument: ArgumentWord},
 		{Name: "clear", Description: "clear conversation history while preserving session settings"},
 		{Name: "resume", Description: "resume a previous session or open session picker", Argument: ArgumentRest},
-		{Name: "call", Description: "run a registered tool", Argument: ArgumentRest},
+		{Name: "call", Description: "run a registered tool", Argument: ArgumentRest, TypedArgument: true},
 		{Name: "quit", Description: "leave Protonman"},
 	}
 }
@@ -145,9 +153,9 @@ func Matches(context Context, catalog []Command, skills []Skill, icons tuistyle.
 	icons = tuistyle.OrUnicodeIcons(icons)
 	if context.Kind == ContextLowConcurrency {
 		options := []Command{
-			{Name: "auto", Description: "use provider/model recommendation"},
-			{Name: "on", Description: "force low concurrency for this model"},
-			{Name: "off", Description: "disable low concurrency"},
+			{Name: "auto", Description: "use provider/model recommendation", NoSlash: true},
+			{Name: "on", Description: "force low concurrency for this model", NoSlash: true},
+			{Name: "off", Description: "disable low concurrency", NoSlash: true},
 		}
 		matches := make([]Command, 0, len(options))
 		for _, option := range options {

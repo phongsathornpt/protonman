@@ -97,7 +97,7 @@ func DiscoverSystemContextItems(probe ContextProbe) []string {
 		items = append(items, filepath.Join(paths.UserMemory, "workspace-notes.md"))
 	}
 	if probe.ActiveSkills > 0 {
-		items = append(items, fmt.Sprintf("%s/ (%d active)", paths.UserSkills, probe.ActiveSkills))
+		items = append(items, fmt.Sprintf("%s (%d active)", paths.UserSkills, probe.ActiveSkills))
 	}
 	if goal := strings.TrimSpace(probe.ActiveGoal); goal != "" {
 		if probe.TruncateGoal != nil {

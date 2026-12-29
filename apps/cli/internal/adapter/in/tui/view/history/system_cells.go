@@ -79,11 +79,17 @@ func (c ErrorCell) renderCompactDiagnostic(width int) []string {
 		}
 	}
 	lines := styledWrappedLines(header, width, tuistyle.ErrorStyle)
-	// Actionable diagnostics (such as rate limits) opt into showing their concise
-	// message inline instead of keeping it only in raw transcript details.
+	// Actionable diagnostics (such as rate limits and auth/config errors) opt
+	// into showing their concise message and primary recovery step inline
+	// instead of hiding them only in raw transcript details.
 	if c.ShowInlineText {
 		if text := strings.TrimSpace(c.Text); text != "" {
 			lines = append(lines, indentedMutedLines(text, width, "  ", "  ")...)
+		}
+		if len(c.Suggestions) > 0 {
+			if first := strings.TrimSpace(c.Suggestions[0]); first != "" {
+				lines = append(lines, indentedMutedLines(first, width, "  ↳ ", "    ")...)
+			}
 		}
 	}
 	return lines

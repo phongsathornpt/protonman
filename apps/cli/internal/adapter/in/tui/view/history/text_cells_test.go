@@ -204,3 +204,35 @@ func TestProseCellsNormalizeThaiDisplayOnly(t *testing.T) {
 		t.Fatalf("MemoryActivityCell RawLines altered text: got %q", got)
 	}
 }
+
+func TestAssistantIncrementalMarkdownKeepsCacheWarmWithCR(t *testing.T) {
+	chunks := []string{
+		"# Title\r",
+		"\nfirst **bold** line\r\n",
+		"second line\r\r\n",
+		"```go\r\nfmt.Println(1)\r\n```\r\n",
+		"tail",
+	}
+	cell := &AssistantCell{}
+	var full strings.Builder
+	prevProcessed := 0
+	for i, chunk := range chunks {
+		full.WriteString(chunk)
+		cell.appendDelta(chunk)
+		got := cell.RenderWidth(60)
+		want := decorateAssistantLines(textview.RenderMarkdownLines(full.String(), 58), 0)
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("chunk %d CRLF render mismatch\ngot:  %#v\nwant: %#v", i, got, want)
+		}
+		if cell.renderCache.processed < prevProcessed {
+			t.Fatalf("chunk %d reset incremental cache: processed %d < %d", i, cell.renderCache.processed, prevProcessed)
+		}
+		prevProcessed = cell.renderCache.processed
+	}
+	if prevProcessed == 0 {
+		t.Fatal("expected incremental cache to advance for CRLF content")
+	}
+	if !strings.Contains(cell.Text, "\r\n") {
+		t.Fatalf("expected raw cell text to retain CRLF, got %q", cell.Text)
+	}
+}

@@ -203,3 +203,30 @@ func TestHistoryStateCollapsibleNavigation(t *testing.T) {
 		t.Fatal("expected collapsible cell at line 0")
 	}
 }
+
+func TestInvalidateCellPreservesEarlierCachedPrefix(t *testing.T) {
+	state := NewHistoryState(1000)
+	prefix := make([]*countingCell, 20)
+	for i := range prefix {
+		prefix[i] = &countingCell{text: "prefix"}
+		state.Append(prefix[i])
+	}
+	patch := &PatchCell{
+		Name:      "edit",
+		Paths:     []string{"large.go"},
+		Additions: 10,
+		Diff:      "@@ -1,1 +1,10 @@\n+1\n+2\n+3\n+4\n+5\n+6\n+7\n+8\n+9\n+10",
+	}
+	state.Append(patch)
+	_ = state.RenderContent()
+	before := totalRenders(prefix)
+
+	patch.ToggleExpanded()
+	if !state.InvalidateCell(patch) {
+		t.Fatal("expected InvalidateCell to locate committed patch")
+	}
+	_ = state.RenderContent()
+	if delta := totalRenders(prefix) - before; delta != 0 {
+		t.Fatalf("InvalidateCell re-rendered %d earlier cells, want 0", delta)
+	}
+}

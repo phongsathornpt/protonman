@@ -258,7 +258,7 @@ func (m *bubbleModel) updateMouseEvent(message tea.MouseMsg) tea.Cmd {
 		renderedLine := relY + m.viewport.YOffset()
 		if cell := m.ensureHistoryState().CollapsibleCellAtLine(renderedLine); cell != nil {
 			cell.ToggleExpanded()
-			m.ensureHistoryState().InvalidateCache()
+			m.ensureHistoryState().InvalidateCell(cell)
 			m.refreshViewport()
 			m.requestRelayout()
 			return nil

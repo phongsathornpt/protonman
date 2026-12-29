@@ -110,24 +110,31 @@ func (s historyRunStore) AppendRun(rec agentui.RunRecord) {
 		FinishedAt: rec.FinishedAt,
 	}
 	s.state.Append(cell)
-	s.state.TouchAgentRun(rec.AgentID)
 }
 
 func (s historyRunStore) UpdateRun(rec agentui.RunRecord) {
-	cell := s.state.AgentRun(rec.AgentID)
-	if cell == nil {
+	updated := s.state.UpdateAgentRun(rec.AgentID, func(cell *tuihistory.AgentRunCell) bool {
+		changed := cell.Profile != rec.Profile ||
+			cell.Task != rec.Task ||
+			cell.State != rec.State ||
+			cell.Summary != rec.Summary ||
+			cell.Reason != rec.Reason ||
+			cell.Activity != rec.Activity ||
+			!cell.StartedAt.Equal(rec.StartedAt) ||
+			!cell.FinishedAt.Equal(rec.FinishedAt)
+		cell.Profile = rec.Profile
+		cell.Task = rec.Task
+		cell.State = rec.State
+		cell.Summary = rec.Summary
+		cell.Reason = rec.Reason
+		cell.Activity = rec.Activity
+		cell.StartedAt = rec.StartedAt
+		cell.FinishedAt = rec.FinishedAt
+		return changed
+	})
+	if !updated {
 		s.AppendRun(rec)
-		return
 	}
-	cell.Profile = rec.Profile
-	cell.Task = rec.Task
-	cell.State = rec.State
-	cell.Summary = rec.Summary
-	cell.Reason = rec.Reason
-	cell.Activity = rec.Activity
-	cell.StartedAt = rec.StartedAt
-	cell.FinishedAt = rec.FinishedAt
-	s.state.TouchAgentRun(rec.AgentID)
 }
 
 func (s historyRunStore) DiscardToolCall(callID string, name string) {
@@ -148,10 +155,6 @@ func (m *bubbleModel) touchAgentOperation(name string, call tool.Call) {
 
 func (m *bubbleModel) applyAgentToolResult(name string, result tool.Result, body string) bool {
 	return m.agentHistory.ApplyToolResult(name, result, body, historyRunStore{state: m.ensureHistoryState()})
-}
-
-func (m *bubbleModel) syncAgentRunSnapshot(agentID string) {
-	m.agentHistory.SyncSnapshot(agentID, m.agentSnapshot, historyRunStore{state: m.ensureHistoryState()})
 }
 
 func (m *bubbleModel) applyAgentToolFailure(name string, result tool.Result, err error) bool {

@@ -198,36 +198,55 @@ func Matches(context Context, agents []Item, workspaceItems []Item) []Item {
 		}
 	}
 
-	var scoredFiles []scoredItem
-	for _, item := range workspaceItems {
-		score := scoreMatch(item.Name, query)
-		if score == 0 && query != "" && !FuzzyContains(item.Description, query) {
-			continue
-		}
-		if score == 0 {
-			score = 50
-		}
-		scoredFiles = append(scoredFiles, scoredItem{item: item, score: score})
-	}
-
-	sort.SliceStable(scoredFiles, func(i, j int) bool {
-		if scoredFiles[i].score != scoredFiles[j].score {
-			return scoredFiles[i].score > scoredFiles[j].score
-		}
-		return scoredFiles[i].item.Name < scoredFiles[j].item.Name
-	})
-
-	results := make([]Item, 0, len(agentMatches)+len(scoredFiles))
-	results = append(results, agentMatches...)
-
-	remainingCap := maxMentionResults - len(results)
+	remainingCap := maxMentionResults - len(agentMatches)
 	if remainingCap < 0 {
 		remainingCap = 0
 	}
-	limit := min(remainingCap, len(scoredFiles))
-	for i := 0; i < limit; i++ {
-		results = append(results, scoredFiles[i].item)
+
+	var topFiles []scoredItem
+	if remainingCap > 0 {
+		topFiles = make([]scoredItem, 0, min(remainingCap, len(workspaceItems)))
+		for _, item := range workspaceItems {
+			score := scoreMatch(item.Name, query)
+			if score == 0 && query != "" && !FuzzyContains(item.Description, query) {
+				continue
+			}
+			if score == 0 {
+				score = 50
+			}
+			topFiles = insertTopScored(topFiles, remainingCap, scoredItem{item: item, score: score})
+		}
+	}
+
+	results := make([]Item, 0, len(agentMatches)+len(topFiles))
+	results = append(results, agentMatches...)
+	for _, entry := range topFiles {
+		results = append(results, entry.item)
 	}
 
 	return results
+}
+
+func insertTopScored(top []scoredItem, limit int, item scoredItem) []scoredItem {
+	if limit <= 0 {
+		return top
+	}
+	better := func(a, b scoredItem) bool {
+		if a.score != b.score {
+			return a.score > b.score
+		}
+		return a.item.Name < b.item.Name
+	}
+	if len(top) == limit && !better(item, top[len(top)-1]) {
+		return top
+	}
+	pos := sort.Search(len(top), func(i int) bool {
+		return better(item, top[i])
+	})
+	if len(top) < limit {
+		top = append(top, scoredItem{})
+	}
+	copy(top[pos+1:], top[pos:len(top)-1])
+	top[pos] = item
+	return top
 }
