@@ -226,6 +226,10 @@ func TestCodexBridgeHelperProcess(t *testing.T) {
 			go func() {
 				if strings.Contains(text, "hang") {
 					send(map[string]any{
+						"method": "turn/started",
+						"params": map[string]any{"threadId": p.ThreadID, "turn": map[string]any{"id": lastTurnID, "status": "inProgress"}},
+					})
+					send(map[string]any{
 						"method": "item/agentMessage/delta",
 						"params": map[string]any{"threadId": p.ThreadID, "turnId": lastTurnID, "itemId": "m-hang", "delta": "hang-started"},
 					})
