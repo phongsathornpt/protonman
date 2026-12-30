@@ -43,17 +43,7 @@ jobs:
           go-version-file: packages/shared/go.mod
           work-dir: packages/shared
           go-package: ./...
-      - name: Install Linux desktop dependencies
-        run: |
-          set -euo pipefail
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            gcc pkg-config libgtk-4-dev libwebkitgtk-6.0-dev
-      - name: Install Templ CLI
-        run: go install github.com/a-h/templ/cmd/templ@v0.3.1070
-      - name: Generate Templ views
-        run: make templ-generate
-      - name: govulncheck (desktop_wails build tag)
+      - name: govulncheck (desktop_mygo build tag)
         env:
-          CGO_ENABLED: "1"
-        run: cd apps/desktop && go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 -tags "desktop_wails" ./...
+          CGO_ENABLED: "0"
+        run: cd apps/desktop && go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 -tags "desktop_mygo" ./...

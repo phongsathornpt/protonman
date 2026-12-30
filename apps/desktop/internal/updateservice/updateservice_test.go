@@ -296,6 +296,80 @@ func TestValidateDualBinaryLayout(t *testing.T) {
 	if err := validateDualBinaryLayout(dir, "linux"); err != nil {
 		t.Fatalf("complete linux layout unexpected error: %v", err)
 	}
+	// Optional sibling libghostty-vt.so is allowed on Linux only (not darwin, not inside libexec/).
+	ghosttyPath := filepath.Join(dir, linuxGhosttyLibName)
+	_ = os.WriteFile(ghosttyPath, []byte("so-bytes"), 0o644)
+	if err := validateDualBinaryLayout(dir, "linux"); err != nil {
+		t.Fatalf("linux layout with sibling libghostty-vt.so rejected: %v", err)
+	}
+	if err := validateDualBinaryLayout(dir, "darwin"); err == nil {
+		t.Fatal("darwin dual-binary layout must reject libghostty-vt.so")
+	}
+	_ = os.Remove(ghosttyPath)
+	_ = os.Symlink("/etc/passwd", ghosttyPath)
+	if err := validateDualBinaryLayout(dir, "linux"); err == nil {
+		t.Fatal("symlink libghostty-vt.so must be rejected")
+	}
+	_ = os.Remove(ghosttyPath)
+	_ = os.WriteFile(filepath.Join(dir, "libexec", linuxGhosttyLibName), []byte("bad"), 0o644)
+	if err := validateDualBinaryLayout(dir, "linux"); err == nil {
+		t.Fatal("libghostty-vt.so inside libexec/ must be rejected")
+	}
+}
+
+func TestSwapDualBinaryGhosttyInstallAndRollback(t *testing.T) {
+	targetDir := t.TempDir()
+	stagedDir := t.TempDir()
+	_ = os.MkdirAll(filepath.Join(targetDir, "libexec"), 0o755)
+	_ = os.MkdirAll(filepath.Join(stagedDir, "libexec"), 0o755)
+	_ = os.WriteFile(filepath.Join(targetDir, desktopBinaryName), []byte("old-gui"), 0o755)
+	_ = os.WriteFile(filepath.Join(targetDir, "libexec", runtimeBinaryName), []byte("old-cli"), 0o755)
+	_ = os.WriteFile(filepath.Join(stagedDir, desktopBinaryName), []byte("new-gui"), 0o755)
+	_ = os.WriteFile(filepath.Join(stagedDir, "libexec", runtimeBinaryName), []byte("new-cli"), 0o755)
+	_ = os.WriteFile(filepath.Join(stagedDir, linuxGhosttyLibName), []byte("new-so"), 0o644)
+
+	params := helperParams{
+		Kind:       InstallDualBinary,
+		TargetPath: targetDir,
+		StagedPath: stagedDir,
+		Version:    "1.0.0",
+		GOOS:       "linux",
+	}
+	// Rollback when post-swap probe fails must remove newly introduced libghostty-vt.so and restore old binaries.
+	calls := 0
+	failSecondProbe := helperDeps{
+		rename: os.Rename,
+		probePair: func(_ context.Context, _, _, _ string) error {
+			calls++
+			if calls == 2 {
+				return errors.New("probe boom")
+			}
+			return nil
+		},
+	}
+	rolledBack, err := swapDualBinary(params, failSecondProbe, &helperLogger{})
+	if err == nil || !rolledBack {
+		t.Fatalf("expected rollback on post-swap probe failure, got rolledBack=%v err=%v", rolledBack, err)
+	}
+	if _, statErr := os.Stat(filepath.Join(targetDir, linuxGhosttyLibName)); !os.IsNotExist(statErr) {
+		t.Fatalf("expected newly staged libghostty-vt.so to be removed on rollback, statErr=%v", statErr)
+	}
+	if got, _ := os.ReadFile(filepath.Join(targetDir, desktopBinaryName)); string(got) != "old-gui" {
+		t.Fatalf("desktop binary = %q, want old-gui", got)
+	}
+
+	// Successful Wails -> MyGo swap installs sibling libghostty-vt.so.
+	okDeps := helperDeps{
+		rename:    os.Rename,
+		probePair: func(_ context.Context, _, _, _ string) error { return nil },
+	}
+	rolledBack, err = swapDualBinary(params, okDeps, &helperLogger{})
+	if err != nil || rolledBack {
+		t.Fatalf("unexpected swap error: rolledBack=%v err=%v", rolledBack, err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(targetDir, linuxGhosttyLibName)); string(got) != "new-so" {
+		t.Fatalf("libghostty-vt.so = %q, want new-so", got)
+	}
 }
 
 func TestValidateAppBundleLayout(t *testing.T) {

@@ -66,6 +66,11 @@ install -m 0755 "$desktop_binary" "$app/Contents/MacOS/protonman-desktop"
 install -m 0755 "$cli_runtime" "$app/Contents/MacOS/libexec/protonman"
 install -m 0644 "$icon_path" "$app/Contents/Resources/AppIcon.icns"
 printf 'APPL????' > "$app/Contents/PkgInfo"
+ghostty_lib=${PROTONMAN_GHOSTTY_VT_LIB:-}
+if [ -n "$ghostty_lib" ]; then
+	[ -f "$ghostty_lib" ] || die "libghostty-vt library not found: $ghostty_lib"
+	install -m 0644 "$ghostty_lib" "$app/Contents/Resources/libghostty-vt.dylib"
+fi
 
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -110,6 +115,10 @@ fi
 # the app as not Developer ID signed / not notarized.
 codesign --force --sign - --timestamp=none "$app/Contents/MacOS/libexec/protonman" >/dev/null ||
 	die "ad-hoc codesign failed for bundled Protonman runtime"
+if [ -n "$ghostty_lib" ]; then
+	codesign --force --sign - --timestamp=none "$app/Contents/Resources/libghostty-vt.dylib" >/dev/null ||
+		die "ad-hoc codesign failed for libghostty-vt.dylib"
+fi
 codesign --force --sign - --timestamp=none "$app/Contents/MacOS/protonman-desktop" >/dev/null ||
 	die "ad-hoc codesign failed for desktop binary"
 codesign --force --sign - --timestamp=none "$app" >/dev/null ||
@@ -143,6 +152,9 @@ mounted="$mount_dir"
 [ -d "$mount_dir/Protonman.app" ] || die "DMG missing Protonman.app"
 [ -L "$mount_dir/Applications" ] || die "DMG missing Applications shortcut"
 [ -f "$mount_dir/Protonman.app/Contents/Resources/AppIcon.icns" ] || die "DMG app missing AppIcon.icns"
+if [ -n "$ghostty_lib" ]; then
+	[ -f "$mount_dir/Protonman.app/Contents/Resources/libghostty-vt.dylib" ] || die "DMG app missing libghostty-vt.dylib"
+fi
 codesign --verify --deep --strict "$mount_dir/Protonman.app" >/dev/null 2>&1 ||
 	die "DMG app ad-hoc signature failed verification"
 signature_info=$(codesign -dv --verbose=4 "$mount_dir/Protonman.app" 2>&1) ||

@@ -1,4 +1,4 @@
-//go:build desktop_wails
+//go:build desktop_mygo
 
 package controller
 

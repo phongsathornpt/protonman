@@ -28,24 +28,25 @@ jobs:
           cache: true
       - name: Lint
         run: make lint
-      - name: Install Templ CLI
-        run: go install github.com/a-h/templ/cmd/templ@v0.3.1070
-      - name: Generate Templ views
-        run: make templ-generate
+      - name: Vet Desktop
+        run: make vet-desktop
       - name: Architecture (default graph)
         run: make test-architecture
+      - name: Architecture (desktop packages visible)
+        run: make test-architecture-desktop
       - name: Test
         run: make test
+      - name: Test Desktop
+        run: make test-desktop
       - name: Test Install
         run: make test-install
       - name: Build
         run: make build
+      - name: Build Desktop
+        run: make desktop
 
   quality-macos:
     name: quality-macos
-    # macOS arm64 is a published release target, so the suite must stay green
-    # there. Host path handling differs (/var is a symlink to /private/var), which
-    # Linux-only CI cannot observe.
     runs-on: macos-latest
     timeout-minutes: 20
     steps:
@@ -58,10 +59,6 @@ jobs:
           cache: true
       - name: Lint
         run: make lint
-      - name: Install Templ CLI
-        run: go install github.com/a-h/templ/cmd/templ@v0.3.1070
-      - name: Generate Templ views
-        run: make templ-generate
       - name: Vet Desktop
         run: make vet-desktop
       - name: Test
@@ -83,14 +80,4 @@ jobs:
         with:
           go-version-file: apps/cli/go.mod
           cache: true
-      - name: Install Linux desktop dependencies
-        run: |
-          set -euo pipefail
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            gcc pkg-config libgtk-4-dev libwebkitgtk-6.0-dev
-      - name: Install Templ CLI
-        run: go install github.com/a-h/templ/cmd/templ@v0.3.1070
-      - name: Generate Templ views
-        run: make templ-generate
       - run: make test-race

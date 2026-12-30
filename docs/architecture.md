@@ -19,11 +19,10 @@ apps/
       feature/                      agent/, memory/, project/, skill/, todo/
       platform/                     checkpoint/, sandbox/, telemetry/
     test/                           architecture/, e2e/, unit/
-  desktop/                          Wails v3.2 + Templ + HTMX v4 desktop Go module
-    cmd/protonman-desktop-wails/    desktop composition root (`-tags desktop_wails`)
-    internal/                       acpclient/, controller/, preferences/, runtimepolicy/, ssh/, sshconnection/, sshservice/, state/, terminal/, terminalservice/, wails/
-    native/macos/ProtonTermBridge/  SwiftTerm native NSView bridge
-    build/, packaging/, wails.yaml
+  desktop/                          MyGo Native UI desktop Go module (`-tags desktop_mygo`, `CGO_ENABLED=0`)
+    cmd/protonman-desktop-mygo/     desktop composition root
+    internal/                       acpclient/, codexbridge/, controller/, desktopview/, mygoui/, preferences/, runtimepolicy/, ssh/, sshconnection/, sshservice/, state/, terminal/, terminalservice/, updateservice/, worktree/
+    build/, packaging/
     test/                           architecture/, e2e/
 packages/
   proton-sdk/                       standalone provider-neutral model SDK Go module
@@ -48,10 +47,10 @@ Driving adapters translate external interaction into application operations:
 - `acp/`: ACP JSON-RPC/stdin-stdout protocol handling.
 - `headless/`: non-interactive CLI output for scripts and CI.
 - `tui/`: Bubble Tea terminal presentation and interaction.
-- `desktop/wails/` + `desktop/controller/`: Wails v3.2 + Templ + HTMX v4 desktop frontend behind the `desktop_wails` build tag, with a no-tag import stub for tooling compatibility. See [`desktop.md`](desktop.md).
-  It drives the CLI over ACP through `adapter/out/acpclient` rather than embedding a
-  second agent loop, so its presentation state lives in `feature/desktop` and its
-  driven boundary is `desktop_wails_contract_test.go` rather than the untagged package graph.
+- `apps/desktop/internal/mygoui/` + `internal/desktopview/` + `internal/controller/`: pure-Go MyGo Native UI desktop frontend (`CGO_ENABLED=0`) behind the `desktop_mygo` build tag. See [`desktop.md`](desktop.md).
+  It drives the CLI over ACP through `apps/desktop/internal/acpclient` rather than embedding a
+  second agent loop, so its shared projection layer lives in `internal/desktopview` and its
+  architecture boundary is enforced by `apps/desktop/test/architecture/desktop_contract_test.go`.
 
 Inbound adapters consume application ports such as `app.Conversation`, `app.Agents`,
 `app.Models`, `app.Projects`, `app.Providers`, and `app.Sessions`. They must not bypass
@@ -236,9 +235,10 @@ Key invariants include:
 6. Composition/wiring remains in `cmd/protonman` rather than leaking into domain packages.
 7. The TUI runtime root stays within its ratcheting production-file budget.
 8. Focused `tui/runtime/*` subpackages never import the root `tui/runtime` package.
-9. The Wails desktop frontend is covered by `desktop_wails_contract_test.go` with a
-   `desktop_wails`-tagged package graph: its driven-adapter surface is `acpclient` only,
-   and it keeps the same application-port discipline as the other inbound adapters.
+9. The MyGo desktop frontend is covered by `apps/desktop/test/architecture/desktop_contract_test.go`
+   with a `desktop_mygo`-tagged package graph: `controller` and `desktopview` remain UI-framework-free,
+   `apps/desktop` never imports `apps/cli` or `packages/proton-sdk`, and production files stay within
+   the 1,200-line structural budget.
 
 Run `go test ./test/architecture` whenever moving packages or changing dependency direction.
 
