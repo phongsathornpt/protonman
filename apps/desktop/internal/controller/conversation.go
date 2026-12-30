@@ -279,7 +279,7 @@ func (c *controller) pruneSessionRuntimeLocked() {
 			delete(c.messageStreams, streamKey)
 		}
 	}
-	permissions := c.state.PermissionInbox[:0]
+	permissions := make([]desktopstate.PermissionRequest, 0, len(c.state.PermissionInbox))
 	livePermissionRequests := make(map[string]struct{}, len(c.state.PermissionInbox))
 	for _, permission := range c.state.PermissionInbox {
 		if _, ok := live[permission.SessionID]; ok && (permission.AgentID == "" || hasLiveSessionRef(c.state, permission.AgentID, permission.SessionID)) {
@@ -297,7 +297,7 @@ func (c *controller) pruneSessionRuntimeLocked() {
 			delete(c.permissionWait, requestID)
 		}
 	}
-	questions := c.state.QuestionInbox[:0]
+	questions := make([]desktopstate.QuestionRequest, 0, len(c.state.QuestionInbox))
 	liveQuestionRequests := make(map[string]struct{}, len(c.state.QuestionInbox))
 	for _, question := range c.state.QuestionInbox {
 		if _, ok := live[question.SessionID]; ok && (question.AgentID == "" || hasLiveSessionRef(c.state, question.AgentID, question.SessionID)) {
@@ -388,7 +388,7 @@ func (c *controller) cleanupDeletedSessionRuntimeLocked(sessionID, agentID, stor
 			delete(c.pendingElicitations, elicitationID)
 		}
 	}
-	permissions := c.state.PermissionInbox[:0]
+	permissions := make([]desktopstate.PermissionRequest, 0, len(c.state.PermissionInbox))
 	livePermissionRequests := make(map[string]struct{}, len(c.state.PermissionInbox))
 	for _, permission := range c.state.PermissionInbox {
 		if permission.SessionID == sessionID && (agentID == "" || permission.AgentID == "" || permission.AgentID == agentID) {
@@ -408,7 +408,7 @@ func (c *controller) cleanupDeletedSessionRuntimeLocked(sessionID, agentID, stor
 		}
 		delete(c.permissionWait, requestID)
 	}
-	questions := c.state.QuestionInbox[:0]
+	questions := make([]desktopstate.QuestionRequest, 0, len(c.state.QuestionInbox))
 	liveQuestionRequests := make(map[string]struct{}, len(c.state.QuestionInbox))
 	for _, question := range c.state.QuestionInbox {
 		if question.SessionID == sessionID && (agentID == "" || question.AgentID == "" || question.AgentID == agentID) {

@@ -188,10 +188,17 @@ func renderAgentCard(st *appStore, tok CatppuccinTokens, ag model.AgentView) {
 							if st.ctrl == nil {
 								return
 							}
-							if err := st.ctrl.SetAgentEnabled(ag.ID, enabledSig.Peek()); err != nil {
-								st.modalError.Set(err.Error())
-							}
-							st.syncNow()
+							agentID := ag.ID
+							nextVal := enabledSig.Peek()
+							st.runAsync(func() error {
+								return st.ctrl.SetAgentEnabled(agentID, nextVal)
+							}, func(err error) {
+								if err != nil {
+									enabledSig.Set(!nextVal)
+									st.modalError.Set(err.Error())
+								}
+								st.syncNow()
+							})
 						})
 					}
 				})
@@ -219,10 +226,15 @@ func renderAgentCard(st *appStore, tok CatppuccinTokens, ag model.AgentView) {
 						if st.ctrl == nil {
 							return
 						}
-						if err := st.ctrl.DisconnectAgent(ag.ID); err != nil {
-							st.modalError.Set(err.Error())
-						}
-						st.syncNow()
+						agentID := ag.ID
+						st.runAsync(func() error {
+							return st.ctrl.DisconnectAgent(agentID)
+						}, func(err error) {
+							if err != nil {
+								st.modalError.Set(err.Error())
+							}
+							st.syncNow()
+						})
 					})
 				} else if !ag.IsProtonman && ag.Installed && ag.Enabled {
 					label := "Connect"
@@ -233,10 +245,15 @@ func renderAgentCard(st *appStore, tok CatppuccinTokens, ag model.AgentView) {
 						if st.ctrl == nil {
 							return
 						}
-						if err := st.ctrl.ConnectAgent(ag.ID); err != nil {
-							st.modalError.Set(err.Error())
-						}
-						st.syncNow()
+						agentID := ag.ID
+						st.runAsync(func() error {
+							return st.ctrl.ConnectAgent(agentID)
+						}, func(err error) {
+							if err != nil {
+								st.modalError.Set(err.Error())
+							}
+							st.syncNow()
+						})
 					})
 				}
 				if !ag.IsProtonman {
@@ -350,21 +367,42 @@ func renderAgentEditor(st *appStore, tok CatppuccinTokens, existing *model.Agent
 			PreferredAuthMethod: strings.TrimSpace(st.agentAuthDraft.Peek()),
 			Custom:              isCustom,
 		}
+		if st.agentSaving.Peek() {
+			return
+		}
+		if st.ctrl == nil {
+			st.settingsDirty.Set(false)
+			st.modalError.Set("")
+			st.modalNotice.Set("Saved agent runtime.")
+			st.settingsDetailKind.Set("")
+			st.settingsDetailID.Set("")
+			st.agentInitKey = ""
+			st.syncNow()
+			return
+		}
+		targetKind := st.settingsDetailKind.Peek()
+		targetID := st.settingsDetailID.Peek()
 		st.agentSaving.Set(true)
-		defer st.agentSaving.Set(false)
-		if st.ctrl != nil {
-			if err := st.ctrl.SaveAgentConfig(cfg); err != nil {
+		st.runAsync(func() error {
+			return st.ctrl.SaveAgentConfig(cfg)
+		}, func(err error) {
+			st.agentSaving.Set(false)
+			if st.settingsDetailKind.Peek() != targetKind || st.settingsDetailID.Peek() != targetID {
+				st.syncNow()
+				return
+			}
+			if err != nil {
 				st.modalError.Set(err.Error())
 				return
 			}
-		}
-		st.settingsDirty.Set(false)
-		st.modalError.Set("")
-		st.modalNotice.Set("Saved agent runtime.")
-		st.settingsDetailKind.Set("")
-		st.settingsDetailID.Set("")
-		st.agentInitKey = ""
-		st.syncNow()
+			st.settingsDirty.Set(false)
+			st.modalError.Set("")
+			st.modalNotice.Set("Saved agent runtime.")
+			st.settingsDetailKind.Set("")
+			st.settingsDetailID.Set("")
+			st.agentInitKey = ""
+			st.syncNow()
+		})
 	}
 
 	ui.Column().Style(styleFull).Children(func() {
@@ -497,18 +535,24 @@ func renderAgentEditor(st *appStore, tok CatppuccinTokens, existing *model.Agent
 							if st.ctrl == nil {
 								return
 							}
-							if err := st.ctrl.ResetOrDeleteAgent(existing.ID); err != nil {
+							existingID := existing.ID
+							displayName := existing.DisplayName
+							st.runAsync(func() error {
+								return st.ctrl.ResetOrDeleteAgent(existingID)
+							}, func(err error) {
+								if err != nil {
+									st.confirmDeleteAgent.Set("")
+									st.modalError.Set(err.Error())
+									return
+								}
 								st.confirmDeleteAgent.Set("")
-								st.modalError.Set(err.Error())
-								return
-							}
-							st.confirmDeleteAgent.Set("")
-							st.settingsDirty.Set(false)
-							st.settingsDetailKind.Set("")
-							st.settingsDetailID.Set("")
-							st.agentInitKey = ""
-							st.modalNotice.Set("Removed custom settings for " + existing.DisplayName)
-							st.syncNow()
+								st.settingsDirty.Set(false)
+								st.settingsDetailKind.Set("")
+								st.settingsDetailID.Set("")
+								st.agentInitKey = ""
+								st.modalNotice.Set("Removed custom settings for " + displayName)
+								st.syncNow()
+							})
 						})
 					})
 				} else {

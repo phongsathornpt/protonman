@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/controller"
@@ -66,8 +67,26 @@ func TestProjectSettingsModalFlows(t *testing.T) {
 	if err := tt.Click("Save"); err != nil {
 		t.Fatalf("save with pending folder: %v", err)
 	}
-	if len(rc.savedProjects) != 1 || st.modalError.Peek() == "" {
-		t.Fatalf("expected Save to block on pending path, saves=%d err=%q", len(rc.savedProjects), st.modalError.Peek())
+	waitFrames := func(cond func() bool) {
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			tt.Frame()
+			if cond() {
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+	waitFrames(func() bool {
+		rc.mu.Lock()
+		defer rc.mu.Unlock()
+		return len(rc.savedProjects) == 1
+	})
+	rc.mu.Lock()
+	savesAfterFirst := len(rc.savedProjects)
+	rc.mu.Unlock()
+	if savesAfterFirst != 1 || st.modalError.Peek() == "" {
+		t.Fatalf("expected Save to block on pending path, saves=%d err=%q", savesAfterFirst, st.modalError.Peek())
 	}
 
 	// 3. Add folder, then promote it to primary and save.
@@ -84,8 +103,16 @@ func TestProjectSettingsModalFlows(t *testing.T) {
 	if err := tt.Click("Save"); err != nil {
 		t.Fatalf("save after Add: %v", err)
 	}
-	if len(rc.savedProjects) != 2 || !rc.savedProjects[1].Folders[2].Primary {
-		t.Fatalf("expected promoted third folder primary, got %+v", rc.savedProjects)
+	waitFrames(func() bool {
+		rc.mu.Lock()
+		defer rc.mu.Unlock()
+		return len(rc.savedProjects) == 2
+	})
+	rc.mu.Lock()
+	savedSnapshot := append([]userstores.ProjectWorkspaceSettings(nil), rc.savedProjects...)
+	rc.mu.Unlock()
+	if len(savedSnapshot) != 2 || !savedSnapshot[1].Folders[2].Primary {
+		t.Fatalf("expected promoted third folder primary, got %+v", savedSnapshot)
 	}
 
 	// 4. Inline remove confirmation prevents accidental one-click delete.
@@ -110,8 +137,26 @@ func TestProjectSettingsModalFlows(t *testing.T) {
 	if err := tt.Click("Confirm remove"); err != nil {
 		t.Fatalf("click Confirm remove: %v", err)
 	}
-	if len(rc.removedProjects) != 1 || rc.removedProjects[0] != "ws-multi" {
-		t.Fatalf("expected RemoveProject(ws-multi), got %v", rc.removedProjects)
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		tt.Frame()
+		rc.mu.Lock()
+		n := len(rc.removedProjects)
+		var first string
+		if n > 0 {
+			first = rc.removedProjects[0]
+		}
+		rc.mu.Unlock()
+		if n == 1 && first == "ws-multi" {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	rc.mu.Lock()
+	gotRemoved := append([]string(nil), rc.removedProjects...)
+	rc.mu.Unlock()
+	if len(gotRemoved) != 1 || gotRemoved[0] != "ws-multi" {
+		t.Fatalf("expected RemoveProject(ws-multi), got %v", gotRemoved)
 	}
 }
 

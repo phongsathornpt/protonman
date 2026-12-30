@@ -176,26 +176,45 @@ func saveProjectModal(st *appStore, proj *model.ProjectItem) {
 	}
 	ensureSinglePrimaryFolder(normalized)
 	name := strings.TrimSpace(st.projNameDraft.Peek())
-	if st.ctrl != nil {
-		err := st.ctrl.SaveProjectSettings(userstores.ProjectWorkspaceSettings{
-			WorkspaceKey: proj.WorkspaceKey,
-			Name:         name,
-			Folders:      normalized,
-		})
+	if st.ctrl == nil {
+		st.projFolders = slices.Clone(normalized)
+		st.projNameDraft.Set(name)
+		st.projBaselineName = name
+		st.projBaselineFolders = slices.Clone(normalized)
+		st.modalError.Set("")
+		st.modalNotice.Set("Saved project settings.")
+		st.projRev.Update(func(n int) int { return n + 1 })
+		st.syncNow()
+		return
+	}
+	targetProjID := st.modalProjectID.Peek()
+	gen := st.projModalGenSnapshot()
+	payload := userstores.ProjectWorkspaceSettings{
+		WorkspaceKey: proj.WorkspaceKey,
+		Name:         name,
+		Folders:      slices.Clone(normalized),
+	}
+	st.runAsync(func() error {
+		return st.ctrl.SaveProjectSettings(payload)
+	}, func(err error) {
+		if st.modal.Peek() != "project" || st.modalProjectID.Peek() != targetProjID || st.projModalGenSnapshot() != gen {
+			st.syncNow()
+			return
+		}
 		if err != nil {
 			st.modalNotice.Set("")
 			st.modalError.Set(err.Error())
 			return
 		}
-	}
-	st.projFolders = slices.Clone(normalized)
-	st.projNameDraft.Set(name)
-	st.projBaselineName = name
-	st.projBaselineFolders = slices.Clone(normalized)
-	st.modalError.Set("")
-	st.modalNotice.Set("Saved project settings.")
-	st.projRev.Update(func(n int) int { return n + 1 })
-	st.syncNow()
+		st.projFolders = slices.Clone(normalized)
+		st.projNameDraft.Set(name)
+		st.projBaselineName = name
+		st.projBaselineFolders = slices.Clone(normalized)
+		st.modalError.Set("")
+		st.modalNotice.Set("Saved project settings.")
+		st.projRev.Update(func(n int) int { return n + 1 })
+		st.syncNow()
+	})
 }
 
 func renderProjectModal(st *appStore) {
@@ -454,15 +473,28 @@ func renderProjectModal(st *appStore) {
 						st.confirmRemoveProj.Set("")
 					})
 					actionButton(st, "Confirm remove", "danger", func() {
-						if st.ctrl != nil {
-							if err := st.ctrl.RemoveProject(proj.WorkspaceKey); err != nil {
+						if st.ctrl == nil {
+							st.closeModal(true)
+							return
+						}
+						wsKey := proj.WorkspaceKey
+						targetProjID := st.modalProjectID.Peek()
+						gen := st.projModalGenSnapshot()
+						st.runAsync(func() error {
+							return st.ctrl.RemoveProject(wsKey)
+						}, func(err error) {
+							if st.modal.Peek() != "project" || st.modalProjectID.Peek() != targetProjID || st.projModalGenSnapshot() != gen {
+								st.syncNow()
+								return
+							}
+							if err != nil {
 								st.confirmRemoveProj.Set("")
 								st.modalNotice.Set("")
 								st.modalError.Set(err.Error())
 								return
 							}
-						}
-						st.closeModal(true)
+							st.closeModal(true)
+						})
 					})
 				})
 			} else {

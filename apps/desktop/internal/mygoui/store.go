@@ -350,6 +350,28 @@ func (s *appStore) post(fn func()) {
 	fn()
 }
 
+// runAsync runs work off the UI thread when bound to a live window context and
+// invokes onDone back on the UI thread. In headless unit tests (ctx == nil) it
+// runs inline to stay deterministic and race-free.
+func (s *appStore) runAsync(work func() error, onDone func(error)) {
+	s.mu.Lock()
+	c := s.ctx
+	s.mu.Unlock()
+	if c == nil {
+		err := work()
+		if onDone != nil {
+			onDone(err)
+		}
+		return
+	}
+	go func() {
+		err := work()
+		if onDone != nil {
+			c.Post(func() { onDone(err) })
+		}
+	}()
+}
+
 func (s *appStore) notify() {
 	s.post(func() {
 		s.syncNow()
