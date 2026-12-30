@@ -5,122 +5,133 @@ package mygoui
 import (
 	"strings"
 
-	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/lobehub/lobe-mygo/pkg/feedback"
+	"github.com/lobehub/lobe-mygo/pkg/field"
+	"github.com/lobehub/lobe-mygo/pkg/layout"
+	"github.com/lobehub/lobe-mygo/pkg/theme"
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/controller"
 )
 
-func renderSettingsProviders(st *appStore) {
-	vm := st.vm.Get()
-	tok := st.tokens.Get()
-	detailID := st.settingsDetailID.Get()
-	detailKind := st.settingsDetailKind.Get()
+func renderSettingsProviders(c *ui.Context, st *appStore, tok CatppuccinTokens) {
+	vm := st.vm
+	detailID := st.settingsDetailID
+	detailKind := st.settingsDetailKind
+	winW, _ := c.Size()
+	narrow := winW < 820
+	editing := detailKind == "provider" || detailKind == "provider-new"
 
-	initName, initType, initBaseURL, initModel := "", "openai", "", ""
-	initActivate := false
-	prevName := ""
-
-	if detailKind == "provider" && detailID != "" {
-		for _, p := range vm.Providers.Items {
-			if p.ID == detailID || p.Name == detailID {
-				prevName = p.Name
-				initName = p.Name
-				initType = p.Protocol
-				initBaseURL = p.BaseURL
-				initModel = p.DefaultModel
-				initActivate = p.IsActive
-				break
+	initKey := detailKind + ":" + detailID
+	if editing && st.provInitKey != initKey {
+		st.provInitKey = initKey
+		st.provPrevName = ""
+		st.provName = ""
+		st.provProtocol = "openai"
+		st.provBaseURL = ""
+		st.provAPIKey = ""
+		st.provModelID = ""
+		st.provActivate = false
+		if detailKind == "provider" && detailID != "" {
+			for _, p := range vm.Providers.Items {
+				if p.ID == detailID || p.Name == detailID {
+					st.provPrevName = p.Name
+					st.provName = p.Name
+					st.provProtocol = p.Protocol
+					st.provBaseURL = p.BaseURL
+					st.provModelID = p.DefaultModel
+					st.provActivate = p.IsActive
+					break
+				}
 			}
 		}
 	}
-	nameSig := ui.NewSignal(initName)
-	typeSig := ui.NewSignal(initType)
-	baseURLSig := ui.NewSignal(initBaseURL)
-	apiKeySig := ui.NewSignal("")
-	modelSig := ui.NewSignal(initModel)
-	activateSig := ui.NewSignal(initActivate)
-
-	narrow := ui.Current().Size().Get().Width < 820
-	editing := detailKind == "provider" || detailKind == "provider-new"
 
 	doSave := func(activate bool) {
-		if st.ctrl == nil || st.providerSaving.Peek() {
+		if st.ctrl == nil || st.providerSaving {
 			return
 		}
-		st.providerSaving.Set(true)
-		st.providerSaved.Set(false)
-		st.providerErr.Set("")
+		st.providerSaving = true
+		st.providerSaved = false
+		st.providerErr = ""
 		params := controller.ProvidersSaveParams{
-			ProviderName: strings.TrimSpace(nameSig.Peek()),
-			ProviderType: typeSig.Peek(),
-			PreviousName: prevName,
-			BaseURL:      strings.TrimSpace(baseURLSig.Peek()),
-			APIKey:       apiKeySig.Peek(),
-			DefaultModel: strings.TrimSpace(modelSig.Peek()),
-			Activate:     activate || activateSig.Peek(),
+			ProviderName: strings.TrimSpace(st.provName),
+			ProviderType: st.provProtocol,
+			PreviousName: st.provPrevName,
+			BaseURL:      strings.TrimSpace(st.provBaseURL),
+			APIKey:       st.provAPIKey,
+			DefaultModel: strings.TrimSpace(st.provModelID),
+			Activate:     activate || st.provActivate,
 		}
 		st.ctrl.SaveProvider(params, func(err error) {
 			st.post(func() {
-				st.providerSaving.Set(false)
+				st.providerSaving = false
 				if err != nil {
-					st.providerErr.Set(err.Error())
+					st.providerErr = err.Error()
+					st.requestInvalidate()
 					return
 				}
-				apiKeySig.Set("")
-				st.settingsDirty.Set(false)
-				st.providerSaved.Set(true)
+				st.provAPIKey = ""
+				st.settingsDirty = false
+				st.providerSaved = true
 				st.syncNow()
 			})
 		})
 	}
 
-	ui.Column().Style(styleFull).Children(func() {
-		ui.Row().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0)).Children(func() {
+	ui.Column(c).Fill().Children(func() {
+		ui.Row(c).Grow(1).FillWidth().MinHeight(0).Children(func() {
 			if !narrow || !editing {
-				// Left list
-				listStyle := s.Of(s.Width(240), s.NoShrink(true), s.Height(s.Fill), s.BorderWidth(0, 1, 0, 0), s.BorderColor(tok.BorderSubtle))
+				listCol := ui.Column(c).FillHeight()
 				if narrow {
-					listStyle = s.Of(s.Grow(1), s.Width(s.Fill), s.Height(s.Fill))
+					listCol.Grow(1).FillWidth()
+				} else {
+					listCol.Width(240).Shrink(0).BorderWidth(0, 1, 0, 0).BorderColor(tok.BorderSubtle)
 				}
-				ui.Column().Style(listStyle).Children(func() {
-					ui.Row().Style(styleRowBetween, s.Padding(12, 14), s.BorderWidth(0, 0, 1, 0), s.BorderColor(tok.BorderSubtle), s.NoShrink(true)).Children(func() {
-						ui.Text("Providers").Style(s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(tok.FG))
-						pillButton(st, "New", false, func() {
-							st.settingsDetailKind.Set("provider-new")
-							st.settingsDetailID.Set("")
-							st.providerSaved.Set(false)
-							st.providerErr.Set("")
+				listCol.Children(func() {
+					ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Padding(12, 14).BorderWidth(0, 0, 1, 0).BorderColor(tok.BorderSubtle).Shrink(0).Children(func() {
+						ui.Text(c, "Providers").FontSize(13).FontWeight(600).TextColor(tok.FG)
+						pillButton(c, tok, "New", false, func() {
+							st.settingsDetailKind = "provider-new"
+							st.settingsDetailID = ""
+							st.provInitKey = ""
+							st.providerSaved = false
+							st.providerErr = ""
 						})
 					})
-					ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
-						ui.Column().Style(s.Width(s.Fill), s.Padding(8), s.Gap(4)).Children(func() {
+					layout.ScrollArea(c, layout.ScrollAreaProps{}, func() {
+						ui.Column(c).FillWidth().Padding(8).Gap(4).Children(func() {
 							for _, p := range vm.Providers.Items {
 								p := p
 								active := detailKind == "provider" && (detailID == p.ID || detailID == p.Name)
-								bg := s.Transparent
+								bg := ui.Transparent
 								if active {
 									bg = tok.PrimaryContainer
 								}
-								ui.Row().
-									Style(s.Width(s.Fill), s.Padding(8, 10), s.Radius(radiusSM), s.Background(bg), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Cursor(s.CursorPointer), s.Hover(s.Background(tok.SurfaceHigh))).
-									OnClick(func() {
-										st.settingsDetailKind.Set("provider")
-										st.settingsDetailID.Set(p.ID)
-										st.providerSaved.Set(false)
-										st.providerErr.Set("")
-									}).
-									Children(func() {
-										ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
-											ui.Text(p.Name).Style(s.FontSize(12.5), s.FontWeight(s.Medium), s.TextColor(tok.FG), styleTruncate)
-											ui.Text(p.Protocol).Style(s.FontSize(10.5), s.TextColor(tok.Faint))
-										})
-										if p.IsActive {
-											statusDot(st, "connected", 6)
-										}
+								row := ui.Row(c).
+									FillWidth().Padding(8, 10).Radius(radiusSM).Background(bg).
+									AlignItems(ui.Center).Justify(ui.SpaceBetween).Cursor(ui.CursorPointer)
+								if row.Hovered() && !active {
+									row.Background(tok.SurfaceHigh)
+								}
+								row.Children(func() {
+									ui.Column(c).Grow(1).MinWidth(0).Children(func() {
+										ui.Text(c, p.Name).FontSize(12.5).FontWeight(500).TextColor(tok.FG).NoWrap()
+										ui.Text(c, p.Protocol).FontSize(10.5).TextColor(tok.Faint)
 									})
+									if p.IsActive {
+										statusDot(c, tok, "connected", 6)
+									}
+								})
+								if row.Clicked() {
+									st.settingsDetailKind = "provider"
+									st.settingsDetailID = p.ID
+									st.provInitKey = ""
+									st.providerSaved = false
+									st.providerErr = ""
+								}
 							}
 						})
-					})
+					}).Grow(1).FillWidth().MinHeight(0)
 				})
 			}
 
@@ -128,94 +139,136 @@ func renderSettingsProviders(st *appStore) {
 				return
 			}
 
-			// Right editor
-			ui.ScrollView().Style(s.Grow(1), s.Height(s.Fill)).Children(func() {
-				ui.Column().Style(s.Width(s.Fill), s.Padding(18, 20), s.Gap(12)).Children(func() {
+			// Right editor.
+			layout.ScrollArea(c, layout.ScrollAreaProps{}, func() {
+				ui.Column(c).FillWidth().Padding(18, 20).Gap(12).Children(func() {
 					if narrow {
-						ghostLinkBtn(st, "← Back to providers", func() {
-							if st.settingsDirty.Peek() {
-								st.settingsDirtyBar.Set(true)
+						ghostLinkBtn(c, "← Back to providers", func() {
+							if st.settingsDirty {
+								st.settingsDirtyBar = true
 								return
 							}
-							st.settingsDetailKind.Set("")
-							st.settingsDetailID.Set("")
+							st.settingsDetailKind = ""
+							st.settingsDetailID = ""
+							st.provInitKey = ""
 						})
 					}
 					if !editing {
-						ui.Text("Select a provider to edit or create a new one.").Style(s.FontSize(12.5), s.TextColor(tok.Faint))
+						ui.Text(c, "Select a provider to edit or create a new one.").FontSize(12.5).TextColor(tok.Faint)
 						return
 					}
-					if errMsg := st.providerErr.Get(); errMsg != "" {
-						ui.Text(errMsg).Style(s.FontSize(12), s.TextColor(tok.Danger), s.Padding(8), s.Background(tok.DangerContainer), s.Radius(radiusSM))
+					if st.providerErr != "" {
+						feedback.Alert(c, st.providerErr, feedback.AlertProps{Type: feedback.Error, Variant: feedback.Soft}).FillWidth()
 					}
-					if st.providerSaved.Get() {
-						ui.Text("Saved").Style(s.FontSize(12), s.TextColor(tok.Success), s.Padding(6, 10), s.Background(tok.SuccessContainer), s.Radius(radiusSM))
+					if st.providerSaved {
+						feedback.Alert(c, "Saved", feedback.AlertProps{Type: feedback.Success, Variant: feedback.Soft}).FillWidth()
 					}
-					formField(tok, "Name", func() {
-						ui.TextInput(nameSig).Label("Provider name").Style(s.Width(s.Fill)).OnChange(func() { st.settingsDirty.Set(true) })
+					formField(c, tok, "Name", func() {
+						ui.Box(c).FillWidth().Children(func() {
+							if field.Input(c, &st.provName, field.InputProps{}).Label("Provider name").Changed() {
+								st.settingsDirty = true
+							}
+						})
 					})
-					formField(tok, "Protocol", func() {
-						ui.Select(typeSig, []string{"openai", "anthropic", "openai-responses"}).Label("Provider protocol").OnChange(func() { st.settingsDirty.Set(true) })
+					formField(c, tok, "Protocol", func() {
+						prevProto := st.provProtocol
+						field.Select(c, &st.provProtocol, field.SelectProps{
+							Options: []field.SelectOption{
+								{Value: "openai", Label: "openai"},
+								{Value: "anthropic", Label: "anthropic"},
+								{Value: "openai-responses", Label: "openai-responses"},
+							},
+							Size: theme.Middle,
+						}).Label("Provider protocol")
+						if st.provProtocol != prevProto {
+							st.settingsDirty = true
+						}
 					})
-					formField(tok, "Base URL", func() {
-						ui.TextInput(baseURLSig).Placeholder("https://api.example.com/v1").Label("Base URL").Style(s.Width(s.Fill)).OnChange(func() { st.settingsDirty.Set(true) })
+					formField(c, tok, "Base URL", func() {
+						ui.Box(c).FillWidth().Children(func() {
+							if field.Input(c, &st.provBaseURL, field.InputProps{Placeholder: "https://api.example.com/v1"}).Label("Base URL").Changed() {
+								st.settingsDirty = true
+							}
+						})
 					})
-					formField(tok, "API Key", func() {
-						ui.TextInput(apiKeySig).Placeholder("Leave blank to keep existing key").Label("API key").Style(s.Width(s.Fill)).OnChange(func() { st.settingsDirty.Set(true) })
+					formField(c, tok, "API Key", func() {
+						ui.Box(c).FillWidth().Children(func() {
+							if field.InputPassword(c, &st.provAPIKey, field.InputProps{Placeholder: "Leave blank to keep existing key"}).Label("API key").Changed() {
+								st.settingsDirty = true
+							}
+						})
 					})
-					formField(tok, "Default Model", func() {
-						ui.TextInput(modelSig).Label("Default model").Style(s.Width(s.Fill)).OnChange(func() { st.settingsDirty.Set(true) })
+					formField(c, tok, "Default Model", func() {
+						ui.Box(c).FillWidth().Children(func() {
+							if field.Input(c, &st.provModelID, field.InputProps{}).Label("Default model").Changed() {
+								st.settingsDirty = true
+							}
+						})
 					})
-					if prevName != "" {
-						ui.Row().Style(s.Width(s.Fill), s.PaddingTop(4)).Children(func() {
-							actionButton(st, "Delete provider", "danger", func() {
-								if st.ctrl == nil {
-									return
-								}
-								st.ctrl.DeleteProvider(prevName, func(err error) {
-									st.post(func() {
-										if err != nil {
-											st.providerErr.Set(err.Error())
-											return
-										}
-										st.settingsDirty.Set(false)
-										st.settingsDetailKind.Set("")
-										st.settingsDetailID.Set("")
-										st.syncNow()
+					if st.provPrevName != "" {
+						ui.Row(c).FillWidth().Padding(4, 0, 0, 0).Gap(8).AlignItems(ui.Center).Children(func() {
+							if st.confirmDeleteProvider == st.provPrevName {
+								ui.Text(c, "Delete provider?").FontSize(12).FontWeight(500).TextColor(tok.Danger).NoWrap()
+								actionButton(c, tok, "Keep", "default", func() {
+									st.confirmDeleteProvider = ""
+								})
+								actionButton(c, tok, "Confirm delete", "danger", func() {
+									if st.ctrl == nil {
+										return
+									}
+									st.ctrl.DeleteProvider(st.provPrevName, func(err error) {
+										st.post(func() {
+											st.confirmDeleteProvider = ""
+											if err != nil {
+												st.providerErr = err.Error()
+												st.requestInvalidate()
+												return
+											}
+											st.settingsDirty = false
+											st.settingsDetailKind = ""
+											st.settingsDetailID = ""
+											st.provInitKey = ""
+											st.syncNow()
+										})
 									})
 								})
-							})
+							} else {
+								actionButton(c, tok, "Delete provider", "danger", func() {
+									st.confirmDeleteProvider = st.provPrevName
+								})
+							}
 						})
 					}
 				})
-			})
+			}).Grow(1).FillHeight().MinHeight(0)
 		})
 
-		// Unified sticky bottom dock with Save and Save & Activate
+		// Unified sticky bottom dock with Save and Save & Activate.
 		if editing {
-			ui.Row().Style(styleRowBetween, s.Padding(10, 20), s.Background(tok.SurfaceLowest), s.BorderWidth(1, 0, 0, 0), s.BorderColor(tok.BorderSubtle), s.NoShrink(true), s.Gap(8)).Children(func() {
-				ui.Text("Profiles apply immediately to new turns.").Style(s.FontSize(11), s.TextColor(tok.Faint), styleTruncate)
-				ui.Row().Style(s.Gap(8), s.NoShrink(true)).Children(func() {
-					actionButton(st, "Cancel", "ghost", func() {
-						st.settingsDirty.Set(false)
-						st.settingsDetailKind.Set("")
-						st.settingsDetailID.Set("")
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Padding(10, 20).Background(tok.SurfaceLowest).BorderWidth(1, 0, 0, 0).BorderColor(tok.BorderSubtle).Shrink(0).Gap(8).Children(func() {
+				ui.Text(c, "Profiles apply immediately to new turns.").FontSize(11).TextColor(tok.Faint).NoWrap()
+				ui.Row(c).Gap(8).Shrink(0).Children(func() {
+					actionButton(c, tok, "Cancel", "ghost", func() {
+						st.settingsDirty = false
+						st.settingsDetailKind = ""
+						st.settingsDetailID = ""
+						st.provInitKey = ""
 					})
 					saveLabel := "Save"
-					if st.providerSaving.Get() {
+					if st.providerSaving {
 						saveLabel = "Saving…"
 					}
-					actionButton(st, saveLabel, "default", func() { doSave(false) })
-					actionButton(st, "Save & Activate", "primary", func() { doSave(true) })
+					actionButton(c, tok, saveLabel, "default", func() { doSave(false) })
+					actionButton(c, tok, "Save & Activate", "primary", func() { doSave(true) })
 				})
 			})
 		}
 	})
 }
 
-func formField(tok CatppuccinTokens, label string, content func()) {
-	ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
-		ui.Text(label).Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(tok.Muted))
+func formField(c *ui.Context, tok CatppuccinTokens, label string, content func()) {
+	ui.Column(c).FillWidth().Gap(4).Children(func() {
+		ui.Text(c, label).FontSize(12).FontWeight(500).TextColor(tok.Muted)
 		content()
 	})
 }

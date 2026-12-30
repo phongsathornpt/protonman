@@ -12,7 +12,7 @@ Protonman is a Go 1.27 autonomous coding agent with four inbound modes:
 - Bubble Tea interactive TUI
 - headless CLI for scripts and CI
 - ACP stdio server for editor/IDE integrations
-- MyGo Native UI desktop GUI (`protonman-desktop`), pure Go with `CGO_ENABLED=0`, which drives the CLI runtime over ACP (build with `-tags desktop_mygo`; see `docs/desktop.md`)
+- MyGo Native UI desktop GUI (`protonman-desktop`), pure Go with `CGO_ENABLED=0`, using `github.com/egoist/mygo v0.10.0` immediate-mode UI and `github.com/lobehub/lobe-mygo` components inside `internal/mygoui`, which drives the CLI runtime over ACP (build with `-tags desktop_mygo`; see `docs/desktop.md`)
 
 The project prioritizes clean architecture, explicit capability boundaries,
 fail-closed security, bounded concurrency, structured tool contracts, and

@@ -83,14 +83,23 @@ func Run(
 			MinHeight:     600,
 			StateKey:      "protonman-main",
 			TitleBarStyle: mygo.TitleBarHidden,
-			Content: ui.View(func() {
-				renderShell(st)
+			Content: ui.View(func(c *ui.Context) {
+				renderShell(c, st)
 			}),
 		}
 		if runtime.GOOS == "darwin" {
 			winOpts.TitleBarStyle = mygo.TitleBarHiddenInset
 		}
 		win := mygo.NewWindow(winOpts)
+		st.setWindow(win)
+
+		win.OnFileDrop(func(e *mygo.FileDropEvent) {
+			if e != nil && len(e.Paths) > 0 {
+				win.Update(func() {
+					st.addDraftAttachmentPaths(e.Paths)
+				})
+			}
+		})
 
 		st.pickImages = func() ([]string, error) {
 			return mygo.Dialog.Open(mygo.OpenDialogOptions{
@@ -100,6 +109,16 @@ func Run(
 				Filters: []mygo.FileFilter{
 					{Name: "Images", MIMETypes: []string{"image/*"}, Extensions: []string{"png", "jpg", "jpeg", "webp", "gif"}},
 				},
+			})
+		}
+
+		st.pickFolders = func() ([]string, error) {
+			return mygo.Dialog.Open(mygo.OpenDialogOptions{
+				Parent:            win,
+				Title:             "Add project folders",
+				Directory:         true,
+				Multiple:          true,
+				CreateDirectories: true,
 			})
 		}
 

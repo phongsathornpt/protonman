@@ -56,6 +56,7 @@ func TestSharedControllerDoesNotImportUI(t *testing.T) {
 		for _, imp := range pkg.Imports {
 			if strings.Contains(imp, "/apps/desktop/internal/mygoui") ||
 				strings.HasPrefix(imp, "github.com/egoist/mygo") ||
+				strings.HasPrefix(imp, "github.com/lobehub/lobe-mygo") ||
 				strings.HasPrefix(imp, "github.com/wailsapp/wails") {
 				t.Errorf("controller package %s imports UI package %s", path, imp)
 			}
@@ -78,6 +79,7 @@ func TestDesktopViewRemainsFrameworkNeutral(t *testing.T) {
 		for _, imp := range pkg.Imports {
 			if strings.Contains(imp, "/apps/desktop/internal/mygoui") ||
 				strings.HasPrefix(imp, "github.com/egoist/mygo") ||
+				strings.HasPrefix(imp, "github.com/lobehub/lobe-mygo") ||
 				strings.HasPrefix(imp, "github.com/wailsapp/wails") ||
 				strings.HasPrefix(imp, "github.com/a-h/templ") ||
 				strings.HasPrefix(imp, "github.com/yuin/goldmark") ||

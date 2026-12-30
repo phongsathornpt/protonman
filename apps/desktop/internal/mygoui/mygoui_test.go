@@ -325,7 +325,7 @@ func TestShellNavigationThemeAndInspector(t *testing.T) {
 	st := newAppStore(fc, "mocha", nil)
 	st.syncNow()
 
-	tt := ui.NewTester(func() { renderShell(st) }, 1200, 720)
+	tt := ui.NewTester(func(c *ui.Context) { renderShell(c, st) }, 1200, 720)
 
 	if !tt.HasText("Port to MyGo") {
 		t.Fatalf("expected recent session on Home, got texts: %q", tt.Texts())
@@ -341,7 +341,7 @@ func TestShellNavigationThemeAndInspector(t *testing.T) {
 
 	// Toggle right bar via Cmd+I
 	tt.Key(ui.Cmd, ui.KeyI)
-	if !st.rightBarOpen.Peek() {
+	if !st.rightBarOpen {
 		t.Fatal("expected Cmd+I to open right bar")
 	}
 	if !tt.HasText("Complete native UI port") || !tt.HasText("stack") || !tt.HasText("MyGo pure Go") {
@@ -355,18 +355,14 @@ func TestShellNavigationThemeAndInspector(t *testing.T) {
 	if err := tt.Click("Latte theme"); err != nil {
 		t.Fatalf("click latte theme: %v", err)
 	}
-	if st.themeName.Peek() != "latte" {
-		t.Fatalf("expected theme latte, got %q", st.themeName.Peek())
+	if st.themeName != "latte" {
+		t.Fatalf("expected theme latte, got %q", st.themeName)
 	}
 	fc.mu.Lock()
 	gotThemes := append([]string(nil), fc.themes...)
 	fc.mu.Unlock()
 	if len(gotThemes) == 0 || gotThemes[len(gotThemes)-1] != "latte" {
 		t.Fatalf("expected controller SetTheme(latte), got %v", gotThemes)
-	}
-
-	if u := tt.Untracked(); len(u) > 0 {
-		t.Fatalf("untracked signal reads: %v", u)
 	}
 }
 
@@ -398,10 +394,10 @@ func TestTimelineStreamingDiffAndRequests(t *testing.T) {
 		},
 	}
 	st := newAppStore(fc, "mocha", nil)
-	st.activeView.Set("session")
+	st.activeView = "session"
 	st.syncNow()
 
-	tt := ui.NewTester(func() { renderShell(st) }, 1200, 720)
+	tt := ui.NewTester(func(c *ui.Context) { renderShell(c, st) }, 1200, 720)
 	if !tt.HasText("Run go test") || !tt.HasText("Which theme?") {
 		t.Fatalf("expected permission and question cards, got: %q", tt.Texts())
 	}
@@ -433,7 +429,7 @@ func TestComposerAttachmentsAndMentionSafety(t *testing.T) {
 	ws := t.TempDir()
 	fc := newFakeController(ws)
 	st := newAppStore(fc, "mocha", nil)
-	st.activeView.Set("session")
+	st.activeView = "session"
 	st.syncNow()
 
 	// Reject unsupported file extensions
@@ -442,8 +438,8 @@ func TestComposerAttachmentsAndMentionSafety(t *testing.T) {
 		t.Fatal(err)
 	}
 	st.addDraftAttachmentPaths([]string{badFile})
-	if !strings.Contains(st.composerError.Peek(), "Unsupported file") {
-		t.Fatalf("expected unsupported error, got %q", st.composerError.Peek())
+	if !strings.Contains(st.composerError, "Unsupported file") {
+		t.Fatalf("expected unsupported error, got %q", st.composerError)
 	}
 
 	// Attach 9 valid PNGs -> capped at maxDraftAttachments (8)
@@ -452,13 +448,13 @@ func TestComposerAttachmentsAndMentionSafety(t *testing.T) {
 		paths = append(paths, makeTestPNG(t, "img-"+string(rune('a'+i))+".png"))
 	}
 	st.addDraftAttachmentPaths(paths)
-	if got := len(st.vm.Peek().DraftAttachments); got != maxDraftAttachments {
+	if got := len(st.vm.DraftAttachments); got != maxDraftAttachments {
 		t.Fatalf("expected %d draft attachments, got %d", maxDraftAttachments, got)
 	}
 
 	// Mention suggestions must never offer "universal"
-	st.suggestMode.Set("@")
-	st.suggestQuery.Set("")
+	st.suggestMode = "@"
+	st.suggestQuery = ""
 	items := currentSuggestions(st)
 	for _, it := range items {
 		if strings.EqualFold(strings.TrimPrefix(strings.TrimSpace(it.InsertValue), "@"), "universal") {
@@ -467,7 +463,7 @@ func TestComposerAttachmentsAndMentionSafety(t *testing.T) {
 	}
 
 	// Send prompt with attachments
-	st.composerText.Set("Review these screenshots")
+	st.composerText = "Review these screenshots"
 	st.sendPrompt()
 	fc.mu.Lock()
 	sent := append([]controller.ExpandedPrompt(nil), fc.sentPrompts...)
@@ -484,30 +480,30 @@ func TestSettingsDirtyGuardAndNarrowDrillIn(t *testing.T) {
 	st.syncNow()
 
 	// Narrow viewport (<820dp) triggers drill-in mode on Providers tab
-	tt := ui.NewTester(func() { renderShell(st) }, 760, 640)
+	tt := ui.NewTester(func(c *ui.Context) { renderShell(c, st) }, 760, 640)
 	st.openSettings("providers")
 	tt.Frame()
 	if err := tt.Click("New"); err != nil {
-		t.Fatalf("click New provider: %v (texts=%q, find=%v)", err, tt.Texts(), func() any { r, ok := tt.Find("New"); return []any{r, ok} }())
+		t.Fatalf("click New provider: %v (texts=%q)", err, tt.Texts())
 	}
 	if !tt.HasText("← Back to providers") {
 		t.Fatalf("expected narrow drill-in back button, got: %q", tt.Texts())
 	}
 
 	// Dirty state blocks tab switch with Stay / Discard bar
-	st.settingsDirty.Set(true)
+	st.settingsDirty = true
 	st.switchSettingsTab("about")
-	if !st.settingsDirtyBar.Peek() || st.settingsTab.Peek() != "providers" {
-		t.Fatalf("expected dirty guard bar to block switch, bar=%v tab=%s", st.settingsDirtyBar.Peek(), st.settingsTab.Peek())
+	if !st.settingsDirtyBar || st.settingsTab != "providers" {
+		t.Fatalf("expected dirty guard bar to block switch, bar=%v tab=%s", st.settingsDirtyBar, st.settingsTab)
 	}
 	st.discardSettingsAndContinue()
-	if st.settingsTab.Peek() != "about" || st.settingsDirty.Peek() {
-		t.Fatalf("expected discard to navigate to about, tab=%s dirty=%v", st.settingsTab.Peek(), st.settingsDirty.Peek())
+	if st.settingsTab != "about" || st.settingsDirty {
+		t.Fatalf("expected discard to navigate to about, tab=%s dirty=%v", st.settingsTab, st.settingsDirty)
 	}
 
 	// Save MCP server converts lines to JSON arrays
 	st.openSettings("mcp")
-	st.settingsDetailKind.Set("mcp-new")
+	st.settingsDetailKind = "mcp-new"
 	args := splitNonEmptyLines("--stdio\n\n  --port=3000 ")
 	if len(args) != 2 || args[0] != "--stdio" || args[1] != "--port=3000" {
 		t.Fatalf("unexpected parsed args: %v", args)
@@ -560,7 +556,7 @@ func TestSettingsCustomAgentCRUD(t *testing.T) {
 	st := newAppStore(fc, "mocha", nil)
 	st.syncNow()
 
-	tt := ui.NewTester(func() { renderShell(st) }, 1024, 720)
+	tt := ui.NewTester(func(c *ui.Context) { renderShell(c, st) }, 1024, 720)
 	st.openSettings("agents")
 	tt.Frame()
 	if err := tt.Click("New agent"); err != nil {
@@ -569,9 +565,11 @@ func TestSettingsCustomAgentCRUD(t *testing.T) {
 	if !tt.HasText("New custom ACP agent") {
 		t.Fatalf("expected custom agent editor, got: %q", tt.Texts())
 	}
-	if err := tt.Click("Agent ID"); err != nil {
-		t.Fatalf("focus Agent ID: %v", err)
+	info, ok := tt.AccessByRole(ui.RoleTextField, "Agent ID")
+	if !ok {
+		t.Fatalf("Agent ID text field not found in accessibility tree")
 	}
+	tt.ClickAt(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
 	tt.Type("custom-acp")
 	if err := tt.Click("Agent display name"); err != nil {
 		t.Fatalf("focus display name: %v", err)
@@ -620,11 +618,11 @@ func TestTimelineToolGroupPlanCompactionAndDiffSummary(t *testing.T) {
 		},
 	}
 	st := newAppStore(fc, "mocha", nil)
-	st.activeView.Set("session")
-	st.rightBarOpen.Set(true)
+	st.activeView = "session"
+	st.rightBarOpen = true
 	st.syncNow()
 
-	tt := ui.NewTester(func() { renderShell(st) }, 1200, 720)
+	tt := ui.NewTester(func(c *ui.Context) { renderShell(c, st) }, 1200, 720)
 	tt.Frame()
 	if !tt.HasText("apps/desktop/internal/mygoui/shell.go") && !tt.HasText("shell.go") {
 		t.Fatalf("expected tool-group card for shell.go to render in timeline, texts=%q", tt.Texts())
@@ -634,9 +632,6 @@ func TestTimelineToolGroupPlanCompactionAndDiffSummary(t *testing.T) {
 	}
 	if !tt.HasText("Inspect") || !tt.HasText("Compacted 12 earlier turns.") {
 		t.Fatalf("expected plan and compaction entries to render, texts=%q", tt.Texts())
-	}
-	if len(tt.Untracked()) > 0 {
-		t.Fatalf("unexpected untracked signal reads: %v", tt.Untracked())
 	}
 }
 
@@ -678,11 +673,11 @@ func TestP0AndParityRegressionGuards(t *testing.T) {
 	fc.snap.ExpandedProjectsSet = true
 
 	st := newAppStore(fc, "mocha", nil)
-	st.activeView.Set("session")
-	st.rightBarOpen.Set(true)
+	st.activeView = "session"
+	st.rightBarOpen = true
 	st.syncNow()
 
-	tt := ui.NewTester(func() { renderShell(st) }, 1200, 720)
+	tt := ui.NewTester(func(c *ui.Context) { renderShell(c, st) }, 1200, 720)
 	tt.Frame()
 	if tt.HasText("Load earlier") {
 		t.Fatalf("unexpected false Load earlier banner after tool-group coalescing")
@@ -696,26 +691,23 @@ func TestP0AndParityRegressionGuards(t *testing.T) {
 	if !tt.HasText("Next") || !tt.HasText("Question 1 of 2") {
 		t.Fatalf("expected Next button and segmented question label, texts=%q", tt.Texts())
 	}
-	if len(tt.Untracked()) > 0 {
-		t.Fatalf("unexpected untracked signal reads: %v", tt.Untracked())
-	}
 
 	// 3. Built-in / suggest renders even when AvailableCommands is empty
-	st.suggestMode.Set("/")
-	st.suggestQuery.Set("")
-	st.suggestOpen.Set(true)
+	st.suggestMode = "/"
+	st.suggestQuery = ""
+	st.suggestOpen = true
 	tt.Frame()
 	if !tt.HasText("/skills") {
 		t.Fatalf("expected built-in /skills suggestion popover, texts=%q", tt.Texts())
 	}
 
 	// 4. Remote picker exposes Up/Parent navigation
-	st.modal.Set("remote-picker")
-	st.modalOpen.Set(true)
-	st.remotePicker.Set(&model.RemotePickerView{
+	st.modal = "remote-picker"
+	st.modalOpen = true
+	st.remotePicker = &model.RemotePickerView{
 		AgentID: "ssh-1", Path: "/home/u/repo", Parent: "/home/u",
 		Entries: []model.RemoteDirItemView{{Name: "src", Path: "/home/u/repo/src"}},
-	})
+	}
 	tt.Frame()
 	if !tt.HasText("↑ Up") || !tt.HasText("..") {
 		t.Fatalf("expected parent navigation in remote picker, texts=%q", tt.Texts())
@@ -723,13 +715,13 @@ func TestP0AndParityRegressionGuards(t *testing.T) {
 
 	// 5. Settings providers sticky dock offers Save & Activate; Permissions Rules supports Add/Remove
 	st.openSettings("providers")
-	st.settingsDetailKind.Set("provider-new")
+	st.settingsDetailKind = "provider-new"
 	tt.Frame()
 	if !tt.HasText("Save & Activate") {
 		t.Fatalf("expected Save & Activate button in providers dock, texts=%q", tt.Texts())
 	}
 	st.openSettings("permissions")
-	st.permSubTab.Set("rules")
+	st.permSubTab = "rules"
 	tt.Frame()
 	if err := tt.Click("Rule tool"); err != nil {
 		t.Fatalf("focus rule tool: %v", err)
@@ -738,7 +730,267 @@ func TestP0AndParityRegressionGuards(t *testing.T) {
 	if err := tt.Click("Add"); err != nil {
 		t.Fatalf("click Add rule: %v", err)
 	}
-	if len(st.permRulesDraft.Peek()) != 1 || st.permRulesDraft.Peek()[0].Tool != "bash" {
-		t.Fatalf("expected added bash rule in draft, got %+v", st.permRulesDraft.Peek())
+	if len(st.permRulesDraft) != 1 || st.permRulesDraft[0].Tool != "bash" {
+		t.Fatalf("expected added bash rule in draft, got %+v", st.permRulesDraft)
+	}
+}
+
+func TestKeyboardShortcutsAndFocusSafety(t *testing.T) {
+	ws := t.TempDir()
+	fc := newFakeController(ws)
+	st := newAppStore(fc, "mocha", nil)
+	st.activeView = "session"
+	st.syncNow()
+
+	tt := ui.NewTester(func(c *ui.Context) { renderShell(c, st) }, 1200, 720)
+	tt.Frame()
+
+	// 1. Composer: Shift+Enter inserts newline, Enter sends and clears, Cmd+V pastes text.
+	comp, ok := tt.AccessByRole(ui.RoleTextField, "Message composer")
+	if !ok {
+		t.Fatal("composer not found in accessibility tree")
+	}
+	tt.ClickAt(comp.Bounds.X+comp.Bounds.W/2, comp.Bounds.Y+comp.Bounds.H/2)
+	tt.Type("line1")
+	tt.Key(ui.Shift, ui.KeyEnter)
+	tt.Type("line2")
+	tt.Frame()
+	if !strings.Contains(st.composerText, "line1\nline2") {
+		t.Fatalf("expected Shift+Enter newline, got %q", st.composerText)
+	}
+	if len(fc.sentPrompts) != 0 {
+		t.Fatalf("Shift+Enter must not send prompt, got %+v", fc.sentPrompts)
+	}
+	tt.SetClipboard(" pasted")
+	tt.Key(ui.Cmd, ui.KeyV)
+	tt.Frame()
+	if !strings.Contains(st.composerText, "pasted") {
+		t.Fatalf("expected Cmd+V plain text paste to work, got %q", st.composerText)
+	}
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+	if len(fc.sentPrompts) != 1 || !strings.Contains(fc.sentPrompts[0].DisplayText, "line1\nline2 pasted") {
+		t.Fatalf("expected Enter to send prompt, got %+v", fc.sentPrompts)
+	}
+	if st.composerText != "" {
+		t.Fatalf("expected composer cleared after send, got %q", st.composerText)
+	}
+
+	// 2. Composer suggest: Down/Up navigates without sending, Enter accepts, Esc closes suggest.
+	tt.Type("/")
+	tt.Frame()
+	if !st.suggestOpen {
+		t.Fatal("expected slash suggest popover open")
+	}
+	tt.Key(0, ui.KeyDown)
+	tt.Frame()
+	if st.suggestIndex != 1 {
+		t.Fatalf("expected suggestIndex=1 after Down, got %d", st.suggestIndex)
+	}
+	tt.Key(0, ui.KeyUp)
+	tt.Frame()
+	if st.suggestIndex != 0 {
+		t.Fatalf("expected suggestIndex=0 after Up, got %d", st.suggestIndex)
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if st.suggestOpen {
+		t.Fatal("expected Esc to close suggest popover")
+	}
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+	st.composerText = ""
+
+	// 3. Cmd+K toggles & focuses search, respects terminalFocused, Cmd+F opens & focuses, Cmd+B toggles sidebar.
+	tt.Key(ui.Cmd, ui.KeyK)
+	tt.Frame()
+	if !st.searchOpen {
+		t.Fatal("expected Cmd+K to open search")
+	}
+	if !tt.Focused("Search conversations") {
+		t.Fatal("expected Cmd+K to focus search input")
+	}
+	tt.Key(ui.Cmd, ui.KeyK)
+	tt.Frame()
+	if st.searchOpen {
+		t.Fatal("expected second Cmd+K to close search")
+	}
+	savedHost := st.termHost
+	st.termHost = nil
+	st.rightBarOpen = true
+	st.rightBarTab = "terminal"
+	st.terminalFocused = true
+	tt.Key(ui.Cmd, ui.KeyK)
+	tt.Frame()
+	if st.searchOpen {
+		t.Fatal("Cmd+K must yield to focused terminal")
+	}
+	st.termHost = savedHost
+	st.rightBarOpen = false
+	st.rightBarTab = "overview"
+	st.terminalFocused = false
+	tt.Key(ui.Cmd, ui.KeyF)
+	tt.Frame()
+	if !st.searchOpen || !tt.Focused("Search conversations") {
+		t.Fatalf("expected Cmd+F to open and focus search, open=%v focused=%v", st.searchOpen, tt.Focused("Search conversations"))
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if st.searchOpen {
+		t.Fatal("expected Esc to close search")
+	}
+	tt.Key(ui.Cmd, ui.KeyB)
+	tt.Frame()
+	if st.sidebarExpanded {
+		t.Fatal("expected Cmd+B to collapse sidebar")
+	}
+
+	// 4. F2 expands sidebar + project and starts rename; ignored while modal open.
+	tt.Key(0, ui.KeyF2)
+	tt.Frame()
+	if !st.sidebarExpanded || st.renamingSessionID != "sess-1" {
+		t.Fatalf("expected F2 to expand sidebar and start rename, expanded=%v id=%q", st.sidebarExpanded, st.renamingSessionID)
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if st.renamingSessionID != "" {
+		t.Fatalf("expected Esc to cancel rename, got %q", st.renamingSessionID)
+	}
+	st.openSettings("general")
+	tt.Frame()
+	tt.Key(0, ui.KeyF2)
+	tt.Frame()
+	if st.renamingSessionID != "" {
+		t.Fatal("F2 must not trigger while modal is open")
+	}
+
+	// 5. Permission + Question shortcuts are blocked behind modals, and Esc only resolves the top card.
+	fc.snap.State.PermissionInbox = []desktopstate.PermissionRequest{
+		{
+			RequestID: "perm-k1", AgentID: controller.ProtonmanAgentID, Title: "Run cmd",
+			Options: []desktopstate.PermissionOption{
+				{ID: "allow-once", Name: "Allow once", Kind: "allow_once"},
+				{ID: "deny", Name: "Deny", Kind: "reject_once"},
+			},
+		},
+	}
+	fc.snap.State.QuestionInbox = []desktopstate.QuestionRequest{
+		{
+			RequestID: "q-k1", SessionID: "sess-1", AgentID: controller.ProtonmanAgentID,
+			Questions: []desktopstate.QuestionItemState{
+				{Question: "Pick?", Options: []string{"One", "Two"}, Recommended: "Two"},
+			},
+		},
+	}
+	st.syncNow()
+	tt.Frame()
+	// Esc closes modal first, does NOT touch permission or question.
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if st.modalOpen {
+		t.Fatal("expected Esc to close settings modal")
+	}
+	if len(fc.resolvedPermissions) != 0 || len(fc.resolvedQuestions) != 0 {
+		t.Fatalf("modal Esc must not resolve cards: perms=%v qs=%v", fc.resolvedPermissions, fc.resolvedQuestions)
+	}
+	// Next Esc denies ONLY Permission card (not Question card).
+	tt.ClickAt(600, 120) // move focus off any text field
+	tt.Frame()
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if len(fc.resolvedPermissions) != 1 || fc.resolvedPermissions[0] != "perm-k1:deny" {
+		t.Fatalf("expected Esc to deny permission card only, got %v", fc.resolvedPermissions)
+	}
+	if len(fc.resolvedQuestions) != 0 {
+		t.Fatalf("Esc must NOT double-fire onto question card, got %+v", fc.resolvedQuestions)
+	}
+	// Now Question card is top; Enter picks recommended option ("Two").
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+	if len(fc.resolvedQuestions) != 1 || fc.resolvedQuestions[0].Answer != "Two" {
+		t.Fatalf("expected Enter to pick recommended option 'Two', got %+v", fc.resolvedQuestions)
+	}
+}
+
+func TestAnimationFixes(t *testing.T) {
+	fc := newFakeController(t.TempDir())
+	st := newAppStore(fc, "mocha", nil)
+	tt := ui.NewTester(func(c *ui.Context) { renderShell(c, st) }, 1200, 720)
+	st.syncNow()
+	st.rightBarOpen = true
+	tt.Frame()
+	tt.Advance(350 * time.Millisecond)
+	tt.Frame()
+
+	// 1. Rightbar DraggablePanel stays visible while sliding out on Cmd+I, then clears after settle.
+	if !st.rightBarWasVisible {
+		t.Fatal("expected rightBarWasVisible=true when open")
+	}
+	tt.Key(ui.Cmd, ui.KeyI)
+	tt.Frame()
+	tt.Advance(100 * time.Millisecond)
+	tt.Frame()
+	if !st.rightBarWasVisible {
+		t.Fatal("expected rightBar to stay visible mid-slide at 100ms")
+	}
+	if st.terminalFocused {
+		t.Fatal("expected terminalFocused=false while closing rightbar")
+	}
+	tt.Advance(350 * time.Millisecond)
+	tt.Frame()
+	if st.rightBarWasVisible {
+		t.Fatal("expected rightBarWasVisible=false after slide animation completes")
+	}
+
+	countRole := func(ttr *ui.Tester, role ui.Role) int {
+		n := 0
+		for _, info := range ttr.AccessAll() {
+			if info.Role == role {
+				n++
+			}
+		}
+		return n
+	}
+
+	// 2. Completed step inside a streaming tool-group must NOT show a spinning loader.
+	stDone := newAppStore(fc, "mocha", nil)
+	ttDone := ui.NewTester(func(c *ui.Context) {
+		stDone.bindFrame(c)
+		renderToolStepCard(c, stDone, mochaTokens, "step-done", model.ToolStepView{
+			Title:  "Read theme.go",
+			Status: "completed",
+		}, true)
+	}, 600, 200)
+	ttDone.Frame()
+	if got := countRole(ttDone, ui.RoleStatus); got != 0 {
+		t.Fatalf("completed step in streaming group must not spin, got %d status nodes", got)
+	}
+	ttRun := ui.NewTester(func(c *ui.Context) {
+		stDone.bindFrame(c)
+		renderToolStepCard(c, stDone, mochaTokens, "step-run", model.ToolStepView{
+			Title:  "Run tests",
+			Status: "running",
+		}, true)
+	}, 600, 200)
+	ttRun.Frame()
+	if got := countRole(ttRun, ui.RoleStatus); got != 1 {
+		t.Fatalf("running step must spin once, got %d status nodes", got)
+	}
+
+	// 3. Downloading update at 0% still renders active progress bar.
+	stUp := newAppStore(fc, "mocha", nil)
+	stUp.vm.Updates = model.UpdatesView{
+		HasAvailable:     true,
+		State:            "downloading",
+		AvailableVersion: "v0.0.15",
+		ProgressPercent:  0,
+	}
+	ttUp := ui.NewTester(func(c *ui.Context) {
+		stUp.bindFrame(c)
+		renderSettingsAbout(c, stUp, mochaTokens)
+	}, 800, 500)
+	ttUp.Frame()
+	if got := countRole(ttUp, ui.RoleProgress); got != 1 {
+		t.Fatalf("expected active progress bar at 0%% downloading, got %d", got)
 	}
 }

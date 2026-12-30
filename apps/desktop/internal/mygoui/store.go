@@ -9,7 +9,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
+	"github.com/lobehub/lobe-mygo/pkg/feedback"
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/controller"
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/desktopview"
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/desktopview/model"
@@ -17,10 +20,11 @@ import (
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/terminalservice"
 	"github.com/phongsathornpt/protonman/packages/shared/imageprep"
 	"github.com/phongsathornpt/protonman/packages/shared/pathutil"
+	"github.com/phongsathornpt/protonman/packages/shared/userstores"
 )
 
 const (
-	defaultSidebarWidth  = float32(236)
+	defaultSidebarWidth  = float32(252)
 	minSidebarWidth      = float32(180)
 	maxSidebarWidth      = float32(360)
 	defaultRightBarWidth = float32(360)
@@ -41,15 +45,18 @@ type cachedBitmap struct {
 	h   float32
 }
 
+// appStore holds immediate-mode desktop UI state backed by the shared ACP controller.
 type appStore struct {
-	ctrl       desktopview.RuntimeController
-	termSvc    *terminalservice.Terminals
-	pickImages func() ([]string, error)
-	openURL    func(string)
-	quitApp    func()
+	ctrl        desktopview.RuntimeController
+	termSvc     *terminalservice.Terminals
+	pickImages  func() ([]string, error)
+	pickFolders func() ([]string, error)
+	openURL     func(string)
+	quitApp     func()
 
 	mu                        sync.Mutex
-	ctx                       *ui.Context
+	win                       *mygo.Window
+	invalidateFn              func()
 	expandedProjIDs           map[string]bool
 	expandedInit              bool
 	showAllProjIDs            map[string]bool
@@ -61,95 +68,161 @@ type appStore struct {
 	userClosedRightBar        map[string]bool
 	authMethodBusy            map[string]string
 	imageCache                map[string]cachedBitmap
+	pendingToasts             []feedback.ToastProps
 	lastSessionKey            string
+	themeDirty                bool
 
-	// Fine-grained reactive signals consumed directly by views.
-	vm                 *ui.Signal[model.ViewModel]
-	themeName          *ui.Signal[string]
-	osDark             *ui.Signal[bool]
-	tokens             *ui.Memo[CatppuccinTokens]
-	sidebarWidth       *ui.Signal[float32]
-	rightBarWidth      *ui.Signal[float32]
-	sidebarCollapsed   *ui.Signal[bool]
-	projectsCollapsed  *ui.Signal[bool]
-	pinnedCollapsed    *ui.Signal[bool]
-	rightBarOpen       *ui.Signal[bool]
-	rightBarTab        *ui.Signal[string]
-	rightBarExpanded   *ui.Signal[bool]
-	searchOpen         *ui.Signal[bool]
-	searchQuery        *ui.Signal[string]
-	filterMode         *ui.Signal[string]
-	agentFilter        *ui.Signal[string]
-	showAllSessions    *ui.Signal[bool]
-	renamingSessionID  *ui.Signal[string]
-	renamingDraft      *ui.Signal[string]
-	confirmDeleteID    *ui.Signal[string]
-	timelineLimit      *ui.Signal[int]
-	timelineFollow     *ui.Signal[bool]
-	scrollBottomTick   *ui.Signal[int]
-	activeView         *ui.Signal[string]
-	composerText       *ui.Signal[string]
-	composerError      *ui.Signal[string]
-	composerDragOver   *ui.Signal[bool]
-	composerMenu       *ui.Signal[string]
-	suggestOpen        *ui.Signal[bool]
-	suggestQuery       *ui.Signal[string]
-	suggestMode        *ui.Signal[string] // "" | "@" | "/"
-	suggestIndex       *ui.Signal[int]
-	requestedSubagents *ui.Signal[[]string]
-	questionStep       *ui.Signal[int]
-	questionCollapsed  *ui.Signal[bool]
-	activeTerminalID   *ui.Signal[string]
-	confirmTermAction  *ui.Signal[string]
+	// View state (read/written on the UI thread).
+	vm                 model.ViewModel
+	themeName          string
+	sidebarWidth       float32
+	rightBarWidth      float32
+	sidebarExpanded    bool
+	projectsCollapsed  bool
+	pinnedCollapsed    bool
+	rightBarOpen       bool
+	rightBarWasVisible bool
+	rightBarTab        string
+	rightBarExpanded   bool
+	rightBarSections   map[string]bool
+	searchOpen         bool
+	searchQuery        string
+	filterMode         string
+	agentFilter        string
+	showAllSessions    bool
+	renamingSessionID  string
+	renamingDraft      string
+	confirmDeleteID    string
+	timelineLimit      int
+	timelineList       ui.ListState
+	timelineFollow     bool
+	activeView         string
+	composerText       string
+	composerError      string
+	composerDragOver   bool
+	composerMenu       string
+	suggestOpen        bool
+	suggestQuery       string
+	suggestMode        string // "" | "@" | "/"
+	suggestIndex       int
+	requestedSubagents []string
+	questionStep       int
+	questionCollapsed  bool
+	activeTerminalID   string
+	confirmTermAction  string
 	termHost           *terminalHost
-	modal              *ui.Signal[string]
-	modalOpen          *ui.Signal[bool]
-	settingsTab        *ui.Signal[string]
-	agentsSubTab       *ui.Signal[string]
-	permSubTab         *ui.Signal[string]
-	settingsDetailKind *ui.Signal[string]
-	settingsDetailID   *ui.Signal[string]
-	settingsPreset     *ui.Signal[string]
-	settingsDirty      *ui.Signal[bool]
-	settingsDirtyBar   *ui.Signal[bool]
-	settingsPendingNav *ui.Signal[string]
-	modalProjectID     *ui.Signal[string]
-	confirmRemoveProj  *ui.Signal[string]
-	modalNotice        *ui.Signal[string]
-	modalError         *ui.Signal[string]
-	confirmUpdateBusy  *ui.Signal[bool]
-	updateBusySessions *ui.Signal[int]
-	updateBusyTerms    *ui.Signal[int]
-	imageID            *ui.Signal[string]
-	imageZoom          *ui.Signal[int]
-	imageRotate        *ui.Signal[int]
-	remotePicker       *ui.Signal[*model.RemotePickerView]
-	hostID             *ui.Signal[string]
-	expandedProjID     *ui.Signal[string]
-	projectCollapsed   *ui.Signal[bool]
-	authAgentID        *ui.Signal[string]
-	statusToast        *ui.Signal[string]
-	revision           *ui.Signal[int]
-	toolRev            *ui.Signal[int]
-	providerSaving     *ui.Signal[bool]
-	providerSaved      *ui.Signal[bool]
-	providerErr        *ui.Signal[string]
-	permSaving         *ui.Signal[bool]
-	permErr            *ui.Signal[string]
+
+	// Modals & settings state
+	modal              string
+	modalOpen          bool
+	settingsTab        string
+	agentsSubTab       string
+	permSubTab         string
+	settingsDetailKind string
+	settingsDetailID   string
+	settingsPreset     string
+	settingsDirty      bool
+	settingsDirtyBar   bool
+	settingsPendingNav string
+	modalProjectID     string
+	confirmRemoveProj  string
+	modalNotice        string
+	modalError         string
+	confirmUpdateBusy  bool
+	updateBusySessions int
+	updateBusyTerms    int
+	imageID            string
+	imageZoom          int
+	imageRotate        int
+	remotePicker       *model.RemotePickerView
+	hostID             string
+	expandedProjID     string
+	projectCollapsed   bool
+	authAgentID        string
+	statusToast        string
+	providerSaving     bool
+	providerSaved      bool
+	providerErr        string
+	permSaving         bool
+	permErr            string
 	permRulesInit      string
-	permRulesDraft     *ui.Signal[[]controller.PermissionRuleSnapshot]
-	profileSaving      *ui.Signal[bool]
-	profileErr         *ui.Signal[string]
-	mcpErr             *ui.Signal[string]
-	remotePickerErr    *ui.Signal[string]
+	permRulesDraft     []controller.PermissionRuleSnapshot
+	profileSaving      bool
+	profileErr         string
+	mcpErr             string
+	remotePickerErr    string
+	diffCache          map[string]*editor.DiffState
+	sidebarFilterIdx   int
+	rightBarTabIdx     int
+	editingSessionFlag bool
+	skillMenuOpen      bool
+	settingsDirtyOpen  bool
+	searchBarFocused   bool
+	searchFocusPending bool
+	terminalFocused    bool
+	termFocusPending   bool
+	scrollState        ui.ScrollState
+	timelineScrolledUp bool
+	lastTimelineCount  int
+
+	// Settings form drafts (kept on store for immediate-mode inputs)
+	agentInitKey           string
+	agentIDDraft           string
+	agentNewName           string
+	agentNewCommand        string
+	agentNewArgs           string
+	agentNewEnv            string
+	agentAuthDraft         string
+	agentEnabledDraft      bool
+	agentAutoStartDraft    bool
+	profInitKey            string
+	profEnabledDraft       bool
+	profReasoningDraft     string
+	profSubModels          []string
+	profSubReasons         []string
+	provInitKey            string
+	provPrevName           string
+	provName               string
+	provBaseURL            string
+	provAPIKey             string
+	provProtocol           string
+	provModelID            string
+	provActivate           bool
+	mcpInitKey             string
+	mcpName                string
+	mcpCmd                 string
+	mcpArgs                string
+	mcpEnv                 string
+	permInitKey            string
+	permModeDraft          string
+	permDefaultActionDraft string
+	permProtectedDraft     string
+	permSessionGrantsDraft bool
+	permInteractiveDraft   bool
+	permOutsideWritesDraft bool
+	permRuleAction         string
+	permRuleTool           string
+	permRulePattern        string
+	aboutInitKey           string
+	aboutAutoCheck         bool
+	aboutAutoDownload      bool
+	aboutChannel           string
+	projNameDraft          string
+	projFolders            []userstores.ProjectFolderSettings
+	projNewFolderPath      string
+	projBaselineName       string
+	projBaselineFolders    []userstores.ProjectFolderSettings
+	projInitDone           string
+	confirmDeleteMCP       string
+	confirmDeleteProvider  string
+	confirmDeleteAgent     string
+	settingsScroll         ui.ScrollState
 }
 
 func newAppStore(ctrl desktopview.RuntimeController, initialTheme string, termSvc *terminalservice.Terminals) *appStore {
 	if initialTheme == "" {
 		initialTheme = "mocha"
 	}
-	themeSig := ui.NewSignal(desktopview.NormalizeTheme(initialTheme))
-	osDarkSig := ui.NewSignal(true)
 	st := &appStore{
 		ctrl:                      ctrl,
 		termSvc:                   termSvc,
@@ -163,108 +236,96 @@ func newAppStore(ctrl desktopview.RuntimeController, initialTheme string, termSv
 		userClosedRightBar:        make(map[string]bool),
 		authMethodBusy:            make(map[string]string),
 		imageCache:                make(map[string]cachedBitmap),
-		vm:                        ui.NewSignalFunc(model.ViewModel{}, nil),
-		themeName:                 themeSig,
-		osDark:                    osDarkSig,
-		sidebarWidth:              ui.NewSignal(defaultSidebarWidth),
-		rightBarWidth:             ui.NewSignal(defaultRightBarWidth),
-		sidebarCollapsed:          ui.NewSignal(false),
-		projectsCollapsed:         ui.NewSignal(false),
-		pinnedCollapsed:           ui.NewSignal(false),
-		rightBarOpen:              ui.NewSignal(false),
-		rightBarTab:               ui.NewSignal("overview"),
-		rightBarExpanded:          ui.NewSignal(false),
-		searchOpen:                ui.NewSignal(false),
-		searchQuery:               ui.NewSignal(""),
-		filterMode:                ui.NewSignal("all"),
-		agentFilter:               ui.NewSignal(""),
-		showAllSessions:           ui.NewSignal(false),
-		renamingSessionID:         ui.NewSignal(""),
-		renamingDraft:             ui.NewSignal(""),
-		confirmDeleteID:           ui.NewSignal(""),
-		timelineLimit:             ui.NewSignal(desktopview.DefaultTimelinePageSize),
-		timelineFollow:            ui.NewSignal(true),
-		scrollBottomTick:          ui.NewSignal(0),
-		activeView:                ui.NewSignal("home"),
-		composerText:              ui.NewSignal(""),
-		composerError:             ui.NewSignal(""),
-		composerDragOver:          ui.NewSignal(false),
-		composerMenu:              ui.NewSignal(""),
-		suggestOpen:               ui.NewSignal(false),
-		suggestQuery:              ui.NewSignal(""),
-		suggestMode:               ui.NewSignal(""),
-		suggestIndex:              ui.NewSignal(0),
-		requestedSubagents:        ui.NewSignalFunc([]string(nil), equalStringSlices),
-		questionStep:              ui.NewSignal(0),
-		questionCollapsed:         ui.NewSignal(false),
-		activeTerminalID:          ui.NewSignal(""),
-		confirmTermAction:         ui.NewSignal(""),
-		modal:                     ui.NewSignal(""),
-		modalOpen:                 ui.NewSignal(false),
-		settingsTab:               ui.NewSignal("general"),
-		agentsSubTab:              ui.NewSignal("runtimes"),
-		permSubTab:                ui.NewSignal("policy"),
-		settingsDetailKind:        ui.NewSignal(""),
-		settingsDetailID:          ui.NewSignal(""),
-		settingsPreset:            ui.NewSignal(""),
-		settingsDirty:             ui.NewSignal(false),
-		settingsDirtyBar:          ui.NewSignal(false),
-		settingsPendingNav:        ui.NewSignal(""),
-		modalProjectID:            ui.NewSignal(""),
-		confirmRemoveProj:         ui.NewSignal(""),
-		modalNotice:               ui.NewSignal(""),
-		modalError:                ui.NewSignal(""),
-		confirmUpdateBusy:         ui.NewSignal(false),
-		updateBusySessions:        ui.NewSignal(0),
-		updateBusyTerms:           ui.NewSignal(0),
-		imageID:                   ui.NewSignal(""),
-		imageZoom:                 ui.NewSignal(100),
-		imageRotate:               ui.NewSignal(0),
-		remotePicker:              ui.NewSignalFunc[*model.RemotePickerView](nil, nil),
-		hostID:                    ui.NewSignal(controller.ProtonmanAgentID),
-		expandedProjID:            ui.NewSignal(""),
-		projectCollapsed:          ui.NewSignal(false),
-		authAgentID:               ui.NewSignal(controller.ProtonmanAgentID),
-		statusToast:               ui.NewSignal(""),
-		revision:                  ui.NewSignal(0),
-		toolRev:                   ui.NewSignal(0),
-		providerSaving:            ui.NewSignal(false),
-		providerSaved:             ui.NewSignal(false),
-		providerErr:               ui.NewSignal(""),
-		permSaving:                ui.NewSignal(false),
-		permErr:                   ui.NewSignal(""),
-		permRulesDraft:            ui.NewSignalFunc[[]controller.PermissionRuleSnapshot](nil, nil),
-		profileSaving:             ui.NewSignal(false),
-		profileErr:                ui.NewSignal(""),
-		mcpErr:                    ui.NewSignal(""),
-		remotePickerErr:           ui.NewSignal(""),
+		diffCache:                 make(map[string]*editor.DiffState),
+		themeName:                 desktopview.NormalizeTheme(initialTheme),
+		themeDirty:                true,
+		sidebarWidth:              defaultSidebarWidth,
+		rightBarWidth:             defaultRightBarWidth,
+		sidebarExpanded:           true,
+		rightBarTab:               "overview",
+		rightBarSections: map[string]bool{
+			"goal":      true,
+			"subagents": true,
+			"tools":     true,
+			"skills":    true,
+			"memory":    true,
+		},
+		filterMode:    "all",
+		timelineLimit: desktopview.DefaultTimelinePageSize,
+		timelineList: ui.ListState{
+			FollowEnd: true,
+		},
+		timelineFollow: true,
+		activeView:     "home",
+		settingsTab:    "general",
+		agentsSubTab:   "runtimes",
+		permSubTab:     "policy",
+		permRuleAction: "ask",
+		imageZoom:      100,
+		hostID:         controller.ProtonmanAgentID,
+		authAgentID:    controller.ProtonmanAgentID,
 	}
-	st.tokens = ui.NewMemo(func() CatppuccinTokens {
-		return resolveTokens(themeSig.Get(), osDarkSig.Get())
-	})
+	st.timelineList.Key = func(i int) any {
+		if i >= 0 && i < len(st.vm.Timeline) {
+			return st.vm.Timeline[i].ID
+		}
+		return i
+	}
 	st.termHost = newTerminalHost(termSvc, ctrl)
 	return st
 }
 
-func (s *appStore) bindContext(c *ui.Context) {
+func (s *appStore) setWindow(win *mygo.Window) {
 	s.mu.Lock()
-	s.ctx = c
+	s.win = win
 	s.mu.Unlock()
-	if c != nil {
-		s.openURL = c.OpenURL
-		applyWindowTheme(c, s.themeName.Peek())
-	}
 }
 
 func (s *appStore) post(fn func()) {
 	s.mu.Lock()
-	c := s.ctx
+	win := s.win
+	inv := s.invalidateFn
 	s.mu.Unlock()
-	if c != nil {
-		c.Post(fn)
+	if win != nil {
+		win.Update(fn)
 		return
 	}
 	fn()
+	if inv != nil {
+		inv()
+	}
+}
+
+func (s *appStore) requestInvalidate() {
+	s.mu.Lock()
+	win := s.win
+	inv := s.invalidateFn
+	s.mu.Unlock()
+	if win != nil {
+		win.Invalidate()
+		return
+	}
+	if inv != nil {
+		inv()
+	}
+}
+
+func (s *appStore) bindFrame(c *ui.Context) {
+	if c == nil {
+		return
+	}
+	if s.openURL == nil {
+		s.openURL = c.OpenURL
+	}
+	if s.themeDirty {
+		// Snap ElementTransition colors on theme change so cards/buttons never
+		// linger in the previous palette mid-transition.
+		c.DisableAnimations()
+		applyWindowTheme(c, s.themeName)
+		s.themeDirty = false
+	} else {
+		themeConfigFor(s.themeName).Apply(c)
+	}
 }
 
 func (s *appStore) activeDraftKey(snap controller.Snapshot) string {
@@ -291,29 +352,30 @@ func (s *appStore) syncNow() {
 				s.expandedProjIDs[id] = true
 			}
 			s.expandedInit = true
-		} else if initial := desktopview.ResolveExpandedProjID(snap, s.hostID.Peek(), s.expandedProjID.Peek(), false); initial != "" {
+		} else if initial := desktopview.ResolveExpandedProjID(snap, s.hostID, s.expandedProjID, false); initial != "" {
 			s.expandedProjIDs[initial] = true
 			s.expandedInit = true
 		}
 	}
-	if snap.Theme != "" && s.themeName.Peek() == "" {
-		s.themeName.Set(desktopview.NormalizeTheme(snap.Theme))
+	if snap.Theme != "" && s.themeName == "" {
+		s.themeName = desktopview.NormalizeTheme(snap.Theme)
+		s.themeDirty = true
 	}
 	key := s.activeDraftKey(snap)
 	if s.lastSessionKey != "" && s.lastSessionKey != key {
-		s.draftsBySession[s.lastSessionKey] = s.composerText.Peek()
-		s.composerText.Set(s.draftsBySession[key])
-		s.composerError.Set(s.draftErrorBySession[key])
-		s.requestedSubagents.Set(nil)
-		s.timelineFollow.Set(true)
-		s.scrollBottomTick.Update(func(n int) int { return n + 1 })
-		s.rightBarOpen.Set(!s.userClosedRightBar[key] && s.activeView.Peek() == "session")
+		s.draftsBySession[s.lastSessionKey] = s.composerText
+		s.composerText = s.draftsBySession[key]
+		s.composerError = s.draftErrorBySession[key]
+		s.requestedSubagents = nil
+		s.timelineFollow = true
+		s.timelineList.FollowEnd = true
+		s.timelineList.ScrollToEnd()
+		s.rightBarOpen = !s.userClosedRightBar[key] && s.activeView == "session"
 	}
 	s.lastSessionKey = key
-	if s.activeView.Peek() == "session" && snap.State.ActiveSessionID == "" {
-		s.activeView.Set("home")
+	if s.activeView == "session" && snap.State.ActiveSessionID == "" {
+		s.activeView = "home"
 	}
-	// Prune stale question drafts
 	qSteps := make(map[string]int, len(s.questionDrafts))
 	live := make(map[string]struct{}, len(snap.State.QuestionInbox))
 	for _, q := range snap.State.QuestionInbox {
@@ -348,63 +410,63 @@ func (s *appStore) syncNow() {
 	s.mu.Unlock()
 
 	vs := desktopview.ViewState{
-		Theme:                   s.themeName.Peek(),
-		View:                    s.activeView.Peek(),
-		HostID:                  s.hostID.Peek(),
-		ExpandedProjID:          s.expandedProjID.Peek(),
+		Theme:                   s.themeName,
+		View:                    s.activeView,
+		HostID:                  s.hostID,
+		ExpandedProjID:          s.expandedProjID,
 		ExpandedProjIDs:         expandedCopy,
 		ExpandedInit:            true,
-		ProjectCollapsed:        s.projectCollapsed.Peek(),
-		SidebarCollapsed:        s.sidebarCollapsed.Peek(),
-		ProjectsCollapsed:       s.projectsCollapsed.Peek(),
-		PinnedCollapsed:         s.pinnedCollapsed.Peek(),
-		RightBarOpen:            s.rightBarOpen.Peek(),
-		RightBarTab:             s.rightBarTab.Peek(),
-		RightBarExpanded:        s.rightBarExpanded.Peek(),
-		ActiveTerminalID:        s.activeTerminalID.Peek(),
+		ProjectCollapsed:        s.projectCollapsed,
+		SidebarCollapsed:        !s.sidebarExpanded,
+		ProjectsCollapsed:       s.projectsCollapsed,
+		PinnedCollapsed:         s.pinnedCollapsed,
+		RightBarOpen:            s.rightBarOpen,
+		RightBarTab:             s.rightBarTab,
+		RightBarExpanded:        s.rightBarExpanded,
+		ActiveTerminalID:        s.activeTerminalID,
 		NativeTermEnabled:       s.termHost != nil,
-		ComposerMenu:            s.composerMenu.Peek(),
-		ConfirmDeleteID:         s.confirmDeleteID.Peek(),
-		RenamingSessionID:       s.renamingSessionID.Peek(),
-		FilterMode:              s.filterMode.Peek(),
-		AgentFilter:             s.agentFilter.Peek(),
-		SearchOpen:              s.searchOpen.Peek(),
-		ShowAllSessions:         s.showAllSessions.Peek(),
+		ComposerMenu:            s.composerMenu,
+		ConfirmDeleteID:         s.confirmDeleteID,
+		RenamingSessionID:       s.renamingSessionID,
+		FilterMode:              s.filterMode,
+		AgentFilter:             s.agentFilter,
+		SearchOpen:              s.searchOpen,
+		ShowAllSessions:         s.showAllSessions,
 		ShowAllProjIDs:          showAllCopy,
-		Query:                   s.searchQuery.Peek(),
-		TimelineLimit:           s.timelineLimit.Peek(),
-		Modal:                   s.modal.Peek(),
-		SettingsTab:             s.settingsTab.Peek(),
-		SettingsDetailKind:      s.settingsDetailKind.Peek(),
-		SettingsDetailID:        s.settingsDetailID.Peek(),
-		SettingsPreset:          s.settingsPreset.Peek(),
-		AuthAgentID:             s.authAgentID.Peek(),
-		PermSubTab:              s.permSubTab.Peek(),
-		AgentsSubTab:            s.agentsSubTab.Peek(),
-		ModalProjectID:          s.modalProjectID.Peek(),
-		ConfirmRemoveProjectKey: s.confirmRemoveProj.Peek(),
-		ModalNotice:             s.modalNotice.Peek(),
-		ModalError:              s.modalError.Peek(),
-		ConfirmUpdateBusy:       s.confirmUpdateBusy.Peek(),
-		UpdateBusySessions:      s.updateBusySessions.Peek(),
-		UpdateBusyTerminals:     s.updateBusyTerms.Peek(),
-		RemotePicker:            s.remotePicker.Peek(),
-		ImageID:                 s.imageID.Peek(),
-		ImageZoom:               s.imageZoom.Peek(),
-		ImageRotate:             s.imageRotate.Peek(),
+		Query:                   s.searchQuery,
+		TimelineLimit:           s.timelineLimit,
+		Modal:                   s.modal,
+		SettingsTab:             s.settingsTab,
+		SettingsDetailKind:      s.settingsDetailKind,
+		SettingsDetailID:        s.settingsDetailID,
+		SettingsPreset:          s.settingsPreset,
+		AuthAgentID:             s.authAgentID,
+		PermSubTab:              s.permSubTab,
+		AgentsSubTab:            s.agentsSubTab,
+		ModalProjectID:          s.modalProjectID,
+		ConfirmRemoveProjectKey: s.confirmRemoveProj,
+		ModalNotice:             s.modalNotice,
+		ModalError:              s.modalError,
+		ConfirmUpdateBusy:       s.confirmUpdateBusy,
+		UpdateBusySessions:      s.updateBusySessions,
+		UpdateBusyTerminals:     s.updateBusyTerms,
+		RemotePicker:            s.remotePicker,
+		ImageID:                 s.imageID,
+		ImageZoom:               s.imageZoom,
+		ImageRotate:             s.imageRotate,
 		QuestionSteps:           qSteps,
 		DraftAttachments:        draftAtts,
 		DraftError:              draftErr,
 	}
 	vm := desktopview.BuildViewModel(snap, vs, time.Now(), vs.View == "session", desktopview.RenderHooks{})
-	if vm.ActiveTerminalID != "" && s.activeTerminalID.Peek() != vm.ActiveTerminalID {
-		s.activeTerminalID.Set(vm.ActiveTerminalID)
+	if vm.ActiveTerminalID != "" && s.activeTerminalID != vm.ActiveTerminalID {
+		s.activeTerminalID = vm.ActiveTerminalID
 	}
 	if s.termHost != nil {
-		s.termHost.sync(vm, s.tokens.Peek())
+		s.termHost.sync(vm, resolveTokens(s.themeName, true))
 	}
-	s.vm.Set(vm)
-	s.revision.Update(func(n int) int { return n + 1 })
+	s.vm = vm
+	s.requestInvalidate()
 }
 
 func (s *appStore) notify() {
@@ -413,19 +475,16 @@ func (s *appStore) notify() {
 
 func (s *appStore) setTheme(name string) {
 	norm := desktopview.NormalizeTheme(name)
-	s.themeName.Set(norm)
+	s.themeName = norm
+	s.themeDirty = true
 	if s.ctrl != nil {
 		s.ctrl.SetTheme(norm)
 	}
-	s.mu.Lock()
-	c := s.ctx
-	s.mu.Unlock()
-	applyWindowTheme(c, norm)
 	s.syncNow()
 }
 
 func (s *appStore) selectSession(agentID, sessionID string) {
-	s.activeView.Set("session")
+	s.activeView = "session"
 	if s.ctrl != nil {
 		s.ctrl.SelectSessionForAgent(agentID, sessionID)
 	}
@@ -433,12 +492,12 @@ func (s *appStore) selectSession(agentID, sessionID string) {
 }
 
 func (s *appStore) goHome() {
-	s.activeView.Set("home")
+	s.activeView = "home"
 	s.syncNow()
 }
 
 func (s *appStore) newSession() {
-	s.activeView.Set("session")
+	s.activeView = "session"
 	if s.ctrl != nil {
 		s.ctrl.NewSession()
 	}
@@ -446,7 +505,7 @@ func (s *appStore) newSession() {
 }
 
 func (s *appStore) newSessionInProject(projectID, agentID string) {
-	s.activeView.Set("session")
+	s.activeView = "session"
 	if s.ctrl != nil {
 		s.ctrl.NewSessionInProject(projectID, agentID)
 	}
@@ -454,7 +513,7 @@ func (s *appStore) newSessionInProject(projectID, agentID string) {
 }
 
 func (s *appStore) newSessionInWorktree(projectID, agentID string) {
-	s.activeView.Set("session")
+	s.activeView = "session"
 	if s.ctrl != nil {
 		s.ctrl.NewSessionInWorktree(projectID, agentID)
 	}
@@ -482,8 +541,8 @@ func (s *appStore) toggleProjectExpanded(projectID string) {
 }
 
 func (s *appStore) toggleRightBar() {
-	next := !s.rightBarOpen.Peek()
-	s.rightBarOpen.Set(next)
+	next := !s.rightBarOpen
+	s.rightBarOpen = next
 	if s.ctrl != nil {
 		snap := s.ctrl.Snapshot()
 		key := s.activeDraftKey(snap)
@@ -498,22 +557,36 @@ func (s *appStore) toggleRightBar() {
 	s.syncNow()
 }
 
+func (s *appStore) recordRightBarClosed() {
+	if s.ctrl != nil {
+		snap := s.ctrl.Snapshot()
+		key := s.activeDraftKey(snap)
+		s.mu.Lock()
+		s.userClosedRightBar[key] = true
+		s.mu.Unlock()
+	}
+	s.syncNow()
+}
+
 func (s *appStore) openSettings(tab string) {
 	norm := desktopview.NormalizeSettingsTab(tab)
 	if norm == "profiles" {
 		norm = "agents"
-		s.agentsSubTab.Set("profiles")
+		s.agentsSubTab = "profiles"
 	}
-	s.settingsTab.Set(norm)
-	s.settingsDetailKind.Set("")
-	s.settingsDetailID.Set("")
-	s.settingsDirty.Set(false)
-	s.settingsDirtyBar.Set(false)
-	s.settingsPendingNav.Set("")
-	s.modalNotice.Set("")
-	s.modalError.Set("")
-	s.modal.Set("settings")
-	s.modalOpen.Set(true)
+	s.settingsTab = norm
+	s.settingsDetailKind = ""
+	s.settingsDetailID = ""
+	s.settingsDirty = false
+	s.settingsDirtyBar = false
+	s.settingsPendingNav = ""
+	s.confirmDeleteMCP = ""
+	s.confirmDeleteProvider = ""
+	s.confirmDeleteAgent = ""
+	s.modalNotice = ""
+	s.modalError = ""
+	s.modal = "settings"
+	s.modalOpen = true
 	if s.ctrl != nil {
 		switch norm {
 		case "providers":
@@ -524,7 +597,7 @@ func (s *appStore) openSettings(tab string) {
 			s.ctrl.RefreshPermissionSettingsAsync()
 		case "agents":
 			s.ctrl.RefreshProfileSettingsAsync()
-			if s.agentsSubTab.Peek() == "profiles" {
+			if s.agentsSubTab == "profiles" {
 				s.ctrl.RefreshAllProfileModelsAsync()
 			}
 		}
@@ -533,46 +606,49 @@ func (s *appStore) openSettings(tab string) {
 }
 
 func (s *appStore) openProjectModal(projectID string) {
-	s.modalProjectID.Set(projectID)
-	s.confirmRemoveProj.Set("")
-	s.modalNotice.Set("")
-	s.modalError.Set("")
-	s.modal.Set("project")
-	s.modalOpen.Set(true)
+	s.modalProjectID = projectID
+	s.confirmRemoveProj = ""
+	s.projNewFolderPath = ""
+	s.modalNotice = ""
+	s.modalError = ""
+	s.projInitDone = ""
+	s.modal = "project"
+	s.modalOpen = true
 	s.syncNow()
 }
 
 func (s *appStore) openImageViewer(attachmentID string) {
-	s.imageID.Set(attachmentID)
-	s.imageZoom.Set(100)
-	s.imageRotate.Set(0)
-	s.modal.Set("image")
-	s.modalOpen.Set(true)
+	s.imageID = attachmentID
+	s.imageZoom = 100
+	s.imageRotate = 0
+	s.modal = "image"
+	s.modalOpen = true
 	s.syncNow()
 }
 
 func (s *appStore) openRemotePicker(agentID string) {
-	s.modal.Set("remote-picker")
-	s.modalOpen.Set(true)
-	s.remotePickerErr.Set("")
+	s.modal = "remote-picker"
+	s.modalOpen = true
+	s.remotePickerErr = ""
 	if s.ctrl != nil {
 		go func() {
 			list, err := s.ctrl.ListRemoteDirectories(agentID, "")
 			s.post(func() {
 				if err != nil {
-					s.remotePickerErr.Set(err.Error())
+					s.remotePickerErr = err.Error()
+					s.syncNow()
 					return
 				}
 				entries := make([]model.RemoteDirItemView, 0, len(list.Entries))
 				for _, e := range list.Entries {
 					entries = append(entries, model.RemoteDirItemView{Name: e.Name, Path: e.Path})
 				}
-				s.remotePicker.Set(&model.RemotePickerView{
+				s.remotePicker = &model.RemotePickerView{
 					AgentID: agentID,
 					Path:    list.Path,
 					Parent:  list.Parent,
 					Entries: entries,
-				})
+				}
 				s.syncNow()
 			})
 		}()
@@ -580,37 +656,70 @@ func (s *appStore) openRemotePicker(agentID string) {
 	s.syncNow()
 }
 
-func (s *appStore) closeModal(force bool) {
-	if !force && s.modal.Peek() == "settings" && s.settingsDirty.Peek() {
-		s.settingsPendingNav.Set("__close__")
-		s.settingsDirtyBar.Set(true)
+func (s *appStore) navigateRemotePicker(agentID, dir string) {
+	if s.ctrl == nil {
 		return
 	}
-	s.settingsDirty.Set(false)
-	s.settingsDirtyBar.Set(false)
-	s.settingsPendingNav.Set("")
-	s.modal.Set("")
-	s.modalOpen.Set(false)
-	s.confirmRemoveProj.Set("")
-	s.modalNotice.Set("")
-	s.modalError.Set("")
+	s.remotePickerErr = ""
+	go func() {
+		list, err := s.ctrl.ListRemoteDirectories(agentID, dir)
+		s.post(func() {
+			if err != nil {
+				s.remotePickerErr = err.Error()
+				s.syncNow()
+				return
+			}
+			entries := make([]model.RemoteDirItemView, 0, len(list.Entries))
+			for _, e := range list.Entries {
+				entries = append(entries, model.RemoteDirItemView{Name: e.Name, Path: e.Path})
+			}
+			s.remotePicker = &model.RemotePickerView{
+				AgentID: agentID,
+				Path:    list.Path,
+				Parent:  list.Parent,
+				Entries: entries,
+			}
+			s.syncNow()
+		})
+	}()
+}
+
+func (s *appStore) closeModal(force bool) {
+	if !force && s.modal == "settings" && s.settingsDirty {
+		s.settingsPendingNav = "__close__"
+		s.settingsDirtyBar = true
+		s.requestInvalidate()
+		return
+	}
+	s.settingsDirty = false
+	s.settingsDirtyBar = false
+	s.settingsPendingNav = ""
+	s.modal = ""
+	s.modalOpen = false
+	s.confirmRemoveProj = ""
+	s.confirmDeleteMCP = ""
+	s.confirmDeleteProvider = ""
+	s.confirmDeleteAgent = ""
+	s.modalNotice = ""
+	s.modalError = ""
 	s.syncNow()
 }
 
 func (s *appStore) switchSettingsTab(tab string) {
-	if s.settingsDirty.Peek() {
-		s.settingsPendingNav.Set("tab:" + tab)
-		s.settingsDirtyBar.Set(true)
+	if s.settingsDirty {
+		s.settingsPendingNav = "tab:" + tab
+		s.settingsDirtyBar = true
+		s.requestInvalidate()
 		return
 	}
 	s.openSettings(tab)
 }
 
 func (s *appStore) discardSettingsAndContinue() {
-	pending := s.settingsPendingNav.Peek()
-	s.settingsDirty.Set(false)
-	s.settingsDirtyBar.Set(false)
-	s.settingsPendingNav.Set("")
+	pending := s.settingsPendingNav
+	s.settingsDirty = false
+	s.settingsDirtyBar = false
+	s.settingsPendingNav = ""
 	if pending == "__close__" {
 		s.closeModal(true)
 		return
@@ -676,7 +785,7 @@ func (s *appStore) addDraftAttachmentPaths(paths []string) {
 		errMsg = strings.Join(errs, " ")
 	}
 	s.draftErrorBySession[key] = errMsg
-	s.composerError.Set(errMsg)
+	s.composerError = errMsg
 	s.mu.Unlock()
 	s.syncNow()
 }
@@ -692,7 +801,7 @@ func (s *appStore) addDraftAttachmentBytes(name string, data []byte, mime string
 	if len(existing) >= maxDraftAttachments {
 		msg := fmt.Sprintf("Maximum %d images per prompt.", maxDraftAttachments)
 		s.draftErrorBySession[key] = msg
-		s.composerError.Set(msg)
+		s.composerError = msg
 		s.mu.Unlock()
 		s.syncNow()
 		return
@@ -701,7 +810,7 @@ func (s *appStore) addDraftAttachmentBytes(name string, data []byte, mime string
 	if err != nil {
 		msg := err.Error()
 		s.draftErrorBySession[key] = msg
-		s.composerError.Set(msg)
+		s.composerError = msg
 		s.mu.Unlock()
 		s.syncNow()
 		return
@@ -725,7 +834,7 @@ func (s *appStore) addDraftAttachmentBytes(name string, data []byte, mime string
 	})
 	s.draftAttachmentsBySession[key] = existing
 	s.draftErrorBySession[key] = ""
-	s.composerError.Set("")
+	s.composerError = ""
 	s.mu.Unlock()
 	s.syncNow()
 }
@@ -756,13 +865,13 @@ func (s *appStore) sendPrompt() {
 	if s.ctrl == nil {
 		return
 	}
-	text := strings.TrimSpace(s.composerText.Peek())
+	text := strings.TrimSpace(s.composerText)
 	snap := s.ctrl.Snapshot()
 	key := s.activeDraftKey(snap)
 	s.mu.Lock()
 	atts := append([]desktopstate.AttachmentState(nil), s.draftAttachmentsBySession[key]...)
 	s.mu.Unlock()
-	subs := append([]string(nil), s.requestedSubagents.Peek()...)
+	subs := append([]string(nil), s.requestedSubagents...)
 	if text == "" && len(atts) == 0 {
 		return
 	}
@@ -786,19 +895,21 @@ func (s *appStore) sendPrompt() {
 		MentionedAgents: subs,
 	})
 	if errMsg != "" {
-		s.composerError.Set(errMsg)
+		s.composerError = errMsg
 		s.mu.Lock()
 		s.draftErrorBySession[key] = errMsg
 		s.mu.Unlock()
+		s.requestInvalidate()
 		return
 	}
-	s.composerText.Set("")
-	s.composerError.Set("")
-	s.requestedSubagents.Set(nil)
-	s.suggestOpen.Set(false)
-	s.timelineFollow.Set(true)
-	s.scrollBottomTick.Update(func(n int) int { return n + 1 })
-	s.activeView.Set("session")
+	s.composerText = ""
+	s.composerError = ""
+	s.requestedSubagents = nil
+	s.suggestOpen = false
+	s.timelineFollow = true
+	s.timelineList.FollowEnd = true
+	s.timelineList.ScrollToEnd()
+	s.activeView = "session"
 	s.mu.Lock()
 	delete(s.draftsBySession, key)
 	delete(s.draftAttachmentsBySession, key)
@@ -820,25 +931,37 @@ func (s *appStore) toggleToolOpen(id string, current bool) {
 	s.mu.Lock()
 	s.openToolIDs[id] = !current
 	s.mu.Unlock()
-	s.toolRev.Update(func(n int) int { return n + 1 })
+	s.requestInvalidate()
 }
 
 func (s *appStore) showToast(msg string) {
-	s.statusToast.Set(msg)
+	s.statusToast = msg
 	s.mu.Lock()
-	c := s.ctx
+	s.pendingToasts = append(s.pendingToasts, feedback.ToastProps{
+		Title: msg,
+		Type:  feedback.ToastDefault,
+	})
 	s.mu.Unlock()
-	if c != nil {
-		c.AddToast(ui.Toast{Title: msg})
+	s.requestInvalidate()
+}
+
+func (s *appStore) drainToasts(c *ui.Context) {
+	s.mu.Lock()
+	if len(s.pendingToasts) == 0 {
+		s.mu.Unlock()
+		return
+	}
+	list := s.pendingToasts
+	s.pendingToasts = nil
+	s.mu.Unlock()
+	for _, t := range list {
+		feedback.ShowToast(c, t)
 	}
 }
 
-func (s *appStore) copyText(text, label string) {
-	s.mu.Lock()
-	c := s.ctx
-	s.mu.Unlock()
+func (s *appStore) copyText(c *ui.Context, text, label string) {
 	if c != nil {
-		c.Clipboard().SetText(text)
+		c.WriteClipboard(text)
 	}
 	if label != "" {
 		s.showToast("Copied " + label)
@@ -852,16 +975,4 @@ func allowedImageMIME(mime string) bool {
 	default:
 		return false
 	}
-}
-
-func equalStringSlices(a, b []string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
 }

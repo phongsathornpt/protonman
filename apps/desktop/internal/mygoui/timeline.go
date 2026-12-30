@@ -4,123 +4,110 @@ package mygoui
 
 import (
 	"fmt"
+	"os"
 	"strings"
 
-	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/markdown"
+	"github.com/lobehub/lobe-mygo/pkg/action"
+	"github.com/lobehub/lobe-mygo/pkg/display"
+	"github.com/lobehub/lobe-mygo/pkg/feedback"
+	"github.com/lobehub/lobe-mygo/pkg/layout"
+	"github.com/lobehub/lobe-mygo/pkg/overlay"
+	"github.com/lobehub/lobe-mygo/pkg/theme"
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/desktopview"
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/desktopview/model"
 )
 
-func renderTimeline(st *appStore) {
-	scroller := ui.NewScrollState()
-	hasItems := ui.NewMemo(func() bool {
-		return len(st.vm.Get().Timeline) > 0
-	})
-	items := ui.NewMemoFunc(func() []model.TimelineEntry {
-		return st.vm.Get().Timeline
-	}, nil)
-
-	ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0)).Children(func() {
+func renderTimeline(c *ui.Context, st *appStore, tok CatppuccinTokens) {
+	vm := st.vm
+	ui.Column(c).Grow(1).FillWidth().MinHeight(0).Children(func() {
 		// Non-overlapping "Load earlier" strip shown ONLY when raw history was truncated.
-		ui.Show(func() bool {
-			return st.vm.Get().HiddenTimelineItems > 0
-		}, func() {
-			ui.Row().
-				Style(s.Width(s.Fill), s.Padding(6, 20), s.Justify(s.Center), s.NoShrink(true)).
-				Children(func() {
-					ui.Dynamic(func() {
-						hiddenCount := st.vm.Get().HiddenTimelineItems
-						if hiddenCount <= 0 {
-							return
-						}
-						pillButton(st, fmt.Sprintf("Load earlier (%d hidden)", hiddenCount), false, func() {
-							st.timelineLimit.Update(func(n int) int {
-								next := n + desktopview.DefaultTimelinePageSize
-								if next > desktopview.MaxTimelinePageSize {
-									return desktopview.MaxTimelinePageSize
-								}
-								return next
-							})
-							st.syncNow()
-						})
-					})
-				})
-		})
-
-		ui.Box().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0)).Children(func() {
-			ui.Show(hasItems, func() {
-				// Retained virtualized list stays mounted across streaming tokens.
-				ui.List(items, func(e model.TimelineEntry) string {
-					if e.ID != "" {
-						return e.ID
+		if vm.HiddenTimelineItems > 0 {
+			ui.Row(c).FillWidth().Padding(6, 20).Justify(ui.Center).Shrink(0).Children(func() {
+				pillButton(c, tok, fmt.Sprintf("Load earlier (%d hidden)", vm.HiddenTimelineItems), false, func() {
+					st.timelineLimit += desktopview.DefaultTimelinePageSize
+					if st.timelineLimit > desktopview.MaxTimelinePageSize {
+						st.timelineLimit = desktopview.MaxTimelinePageSize
 					}
-					return fmt.Sprintf("idx:%d:%s:%s", e.AbsIndex, e.Kind, desktopview.FirstLinePreview(e.Text, 24))
-				}, func(e model.TimelineEntry, _ ui.ListRow) {
-					ui.Column().Style(s.Width(s.Fill), s.Align(s.Center), s.Padding(4, 20)).Children(func() {
-						ui.Column().Style(s.Width(s.Fill), s.MaxWidth(820)).Children(func() {
-							ui.Dynamic(func() {
-								tok := st.tokens.Get()
-								vm := st.vm.Get()
-								renderTimelineEntry(st, tok, vm.Subagents, e)
-							})
-						})
-					})
-				}).
-					FollowEnd().
-					TrackScroll(scroller).
-					Style(s.Width(s.Fill), s.Height(s.Fill))
-
-				// Floating jump-to-bottom control when scrolled away from the end.
-				ui.Show(func() bool {
-					return scroller.MaxY() > 0 && scroller.Y()+48 < scroller.MaxY()
-				}, func() {
-					ui.Row().
-						Style(s.Position(s.Absolute), s.Bottom(12), s.Left(0), s.Right(0), s.Justify(s.Center)).
-						Children(func() {
-							pillButton(st, "Jump to bottom", false, func() {
-								st.timelineFollow.Set(true)
-								scroller.ScrollTo(0, scroller.MaxY())
-								st.scrollBottomTick.Update(func(n int) int { return n + 1 })
-							})
-						})
+					st.syncNow()
 				})
-			}, func() {
-				ui.Dynamic(func() {
-					vm := st.vm.Get()
-					tok := st.tokens.Get()
-					if vm.HistoryLoading {
-						ui.Column().Style(s.Width(s.Fill), s.Align(s.Center), s.Padding(28, 24)).Children(func() {
-							ui.Column().Style(s.Width(s.Fill), s.MaxWidth(640), s.Gap(14)).Children(func() {
-								ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
-									ui.Spinner().Style(s.Width(14), s.Height(14))
-									ui.Text("Loading conversation…").Style(s.FontSize(12.5), s.TextColor(tok.Muted))
-								})
-								for _, w := range []float32{220, 420, 340, 260} {
-									ui.Box().Style(s.Width(w), s.MaxWidth(s.Fill), s.Height(12), s.Radius(6), s.Background(tok.SurfaceHigh))
-								}
-							})
-						})
+			})
+		}
+
+		ui.Box(c).Grow(1).FillWidth().MinHeight(0).Children(func() {
+			if len(vm.Timeline) > 0 {
+				st.timelineList.FollowEnd = st.timelineFollow
+				ui.List(c, &st.timelineList, len(vm.Timeline), func(i int) {
+					if i < 0 || i >= len(vm.Timeline) {
 						return
 					}
-					ui.Column().Style(styleFull, s.Align(s.Center), s.Justify(s.Center), s.Gap(12), s.Padding(24)).Children(func() {
-						icon("i-agent-protonman", 30, tok.Primary)
-						ui.Text("Start a conversation").Style(s.FontSize(17), s.FontWeight(s.Semibold), s.TextColor(tok.FG))
-						ui.Text("Ask Protonman to inspect code, make edits, run tests, or delegate to specialist agents.").
-							Style(s.FontSize(12.5), s.TextColor(tok.Muted))
-						ui.Row().Style(s.Gap(8), s.Wrap(true), s.Justify(s.Center), s.PaddingTop(6)).Children(func() {
-							for _, prompt := range []string{
-								"Explain this repository structure",
-								"Find potential bugs in recent changes",
-								"Write unit tests for the active package",
-							} {
-								prompt := prompt
-								pillButton(st, prompt, false, func() {
-									st.composerText.Set(prompt)
-								})
+					e := vm.Timeline[i]
+					ui.Column(c).FillWidth().AlignItems(ui.Center).Padding(4, 20).Children(func() {
+						ui.Column(c).FillWidth().MaxWidth(820).Children(func() {
+							renderTimelineEntry(c, st, tok, vm.Subagents, e)
+						})
+					})
+				}).Fill()
+
+				// Floating jump-to-bottom control when scrolled away from the end.
+				if len(vm.Timeline) > 0 && !st.timelineList.AtEnd() {
+					ui.Row(c).
+						Padding(0, 0, 12, 0).
+						Bottom(0).Left(0).Right(0).
+						Justify(ui.Center).
+						Children(func() {
+							btn := action.Button(c, "Jump to bottom", action.ButtonProps{
+								Variant: action.Default,
+								Size:    theme.Small,
+							}).Radius(99)
+							if btn.Clicked() {
+								st.timelineFollow = true
+								st.timelineList.FollowEnd = true
+								st.timelineList.ScrollToEnd()
 							}
 						})
+				}
+				return
+			}
+
+			if vm.HistoryLoading {
+				ui.Column(c).FillWidth().AlignItems(ui.Center).Padding(28, 24).Children(func() {
+					ui.Column(c).FillWidth().MaxWidth(640).Gap(14).Children(func() {
+						ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+							feedback.Spin(c, feedback.SpinProps{Size: theme.Small}, nil)
+							display.Text(c, "Loading conversation…", display.TextProps{
+								Type:     display.TextSecondary,
+								FontSize: 12.5,
+							})
+						})
+						for _, w := range []float32{220, 420, 340, 260} {
+							display.Skeleton(c, display.SkeletonProps{Width: w, Height: 12})
+						}
+					})
+				})
+				return
+			}
+
+			ui.Column(c).Fill().AlignItems(ui.Center).Justify(ui.Center).Gap(12).Padding(24).Children(func() {
+				ui.Column(c).MaxWidth(540).AlignItems(ui.Center).Children(func() {
+					display.Empty(c, display.EmptyProps{
+						Icon:        iconSVG("i-agent-protonman"),
+						Title:       "Start a conversation",
+						Description: "Ask Protonman to inspect code, edit files, run tests, or delegate.",
+						Action: func() {
+							ui.Row(c).Gap(8).Wrap().Justify(ui.Center).Padding(6, 0, 0, 0).Children(func() {
+								for _, prompt := range []string{
+									"Explain this repository structure",
+									"Find potential bugs in recent changes",
+									"Write unit tests for the active package",
+								} {
+									prompt := prompt
+									pillButton(c, tok, prompt, false, func() {
+										st.composerText = prompt
+									})
+								}
+							})
+						},
 					})
 				})
 			})
@@ -128,65 +115,47 @@ func renderTimeline(st *appStore) {
 	})
 }
 
-func renderLiveSubagentsDock(st *appStore) {
-	ui.Dynamic(func() {
-		vm := st.vm.Get()
-		tok := st.tokens.Get()
-		activeSAs := model.ActiveSubagents(vm.Subagents)
-		if vm.View != "session" || len(activeSAs) == 0 {
-			return
-		}
-		_ = st.toolRev.Get()
-		open := st.isToolOpen("live-subagents-dock", true)
-		ui.Column().Style(s.Width(s.Fill), s.Align(s.Center), s.Padding(0, 20, 6, 20), s.NoShrink(true)).Children(func() {
-			ui.Column().Style(
-				s.Width(s.Fill), s.MaxWidth(820),
-				s.Radius(radiusMD),
-				s.Background(tok.SurfaceLow),
-				s.BorderWidth(1), s.BorderColor(tok.OutlineVar),
-				s.Overflow(s.Clip),
-			).Children(func() {
-				chev := "i-chev-right"
-				if open {
-					chev = "i-chev-down"
-				}
-				ui.Row().
-					Style(s.Width(s.Fill), s.Padding(6, 10), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Cursor(s.CursorPointer), s.Hover(s.Background(tok.SurfaceHigh))).
-					OnClick(func() { st.toggleToolOpen("live-subagents-dock", open) }).
-					Children(func() {
-						ui.Row().Style(s.Align(s.Center), s.Gap(7)).Children(func() {
-							icon(chev, 11, tok.Faint)
-							ui.Spinner().Style(s.Width(12), s.Height(12))
-							ui.Textf("%s running", model.Plural(len(activeSAs), "subagent", "subagents")).
-								Style(s.FontSize(11.5), s.FontWeight(s.Semibold), s.TextColor(tok.FG))
-						})
-						badgePill(st, "live", "warn")
-					})
-				if open {
-					ui.Column().Style(s.Width(s.Fill), s.Padding(4, 10, 8, 10), s.Gap(4), s.BorderWidth(1, 0, 0, 0), s.BorderColor(tok.BorderSubtle)).Children(func() {
-						for _, sa := range activeSAs {
-							detail := sa.Summary
-							if len(sa.Steps) > 0 {
-								detail = sa.Steps[len(sa.Steps)-1].Title
-							}
-							if detail == "" {
-								detail = sa.Status
-							}
-							ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8), s.Padding(2, 0)).Children(func() {
-								badgePill(st, model.SubagentProfileCode(sa.Profile), "accent")
-								ui.Box().Style(s.Grow(1), s.MinWidth(0), s.Overflow(s.Clip)).Children(func() {
-									ui.Text(model.NonEmpty(sa.Task, sa.ID)).Style(s.FontSize(11.5), s.TextColor(tok.FG), styleTruncate)
-								})
-								ui.Box().Style(s.NoShrink(true), s.MaxWidth(220), s.Overflow(s.Clip)).Children(func() {
-									ui.Text(detail).Style(s.FontSize(11), s.TextColor(tok.Faint), styleTruncate)
-								})
-							})
+func renderLiveSubagentsDock(c *ui.Context, st *appStore, tok CatppuccinTokens) {
+	vm := st.vm
+	activeSAs := model.ActiveSubagents(vm.Subagents)
+	if vm.View != "session" || len(activeSAs) == 0 {
+		return
+	}
+	openMap := map[string]bool{"live": st.isToolOpen("live-subagents-dock", true)}
+	ui.Column(c).FillWidth().AlignItems(ui.Center).Padding(0, 20, 6, 20).Shrink(0).Children(func() {
+		ui.Box(c).FillWidth().MaxWidth(820).Children(func() {
+			display.Accordion(c, openMap, display.AccordionProps{
+				Variant:   display.AccordionOutlined,
+				Indicator: display.AccordionIndicatorStart,
+				Items: []display.AccordionItem{
+					{
+						Key:   "live",
+						Title: fmt.Sprintf("%s running", model.Plural(len(activeSAs), "subagent", "subagents")),
+					},
+				},
+			}, func(_ string) {
+				ui.Column(c).FillWidth().Gap(4).Children(func() {
+					for _, sa := range activeSAs {
+						detail := sa.Summary
+						if len(sa.Steps) > 0 {
+							detail = sa.Steps[len(sa.Steps)-1].Title
 						}
-					})
-				}
+						if detail == "" {
+							detail = sa.Status
+						}
+						ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Padding(2, 0).Children(func() {
+							badgePill(c, model.SubagentProfileCode(sa.Profile), "accent")
+							ui.Text(c, model.NonEmpty(sa.Task, sa.ID)).Grow(1).MinWidth(0).FontSize(11.5).TextColor(tok.FG).NoWrap()
+							ui.Text(c, detail).MaxWidth(220).FontSize(11).TextColor(tok.Faint).NoWrap().Shrink(0)
+						})
+					}
+				})
 			})
 		})
 	})
+	st.mu.Lock()
+	st.openToolIDs["live-subagents-dock"] = openMap["live"]
+	st.mu.Unlock()
 }
 
 func resolveSubagentProfile(e model.TimelineEntry, subagents []model.SubagentView) string {
@@ -201,23 +170,24 @@ func resolveSubagentProfile(e model.TimelineEntry, subagents []model.SubagentVie
 	return ""
 }
 
-func renderTimelineEntry(st *appStore, tok CatppuccinTokens, subagents []model.SubagentView, e model.TimelineEntry) {
+func renderTimelineEntry(c *ui.Context, st *appStore, tok CatppuccinTokens, subagents []model.SubagentView, e model.TimelineEntry) {
+	c.Key("tl:" + e.ID)
 	switch e.Kind {
 	case "user":
-		renderUserEntry(st, tok, e)
+		renderUserEntry(c, st, tok, e)
 	case "assistant":
-		renderAssistantEntry(st, tok, e)
+		renderAssistantEntry(c, st, tok, e)
 	case "activity-group":
-		renderActivityGroup(st, tok, subagents, e)
+		renderActivityGroup(c, st, tok, subagents, e)
 	case "thinking":
-		renderThinkingDisclosure(st, tok, e.ID, e.Thinking, e.ThinkActive, e.Duration)
+		renderThinkingDisclosure(c, st, tok, e.ID, e.Thinking, e.ThinkActive, e.Duration)
 	case "tool", "tool-group":
 		if len(e.GroupTools) > 0 {
 			for i, step := range e.GroupTools {
-				renderToolStepCard(st, tok, fmt.Sprintf("%s-%d", e.ID, i), step, e.Streaming)
+				renderToolStepCard(c, st, tok, fmt.Sprintf("%s-%d", e.ID, i), step, e.Streaming)
 			}
 		} else {
-			renderToolStepCard(st, tok, e.ID, model.ToolStepView{
+			renderToolStepCard(c, st, tok, e.ID, model.ToolStepView{
 				Title:  e.Title,
 				Verb:   e.Title,
 				Status: e.Status,
@@ -225,17 +195,17 @@ func renderTimelineEntry(st *appStore, tok CatppuccinTokens, subagents []model.S
 			}, e.Streaming)
 		}
 	case "historical_tool":
-		renderHistoricalToolRow(st, tok, e)
+		renderHistoricalToolRow(c, st, tok, e)
 	case "plan":
-		renderPlanCard(st, tok, e)
+		renderPlanCard(c, st, tok, e)
 	case "compaction":
-		renderStatusBanner(tok, model.TimelineEntry{
+		renderStatusBanner(c, tok, model.TimelineEntry{
 			Title:  model.NonEmpty(e.Title, "Context compaction"),
 			Text:   model.NonEmpty(e.Text, "Earlier messages were compacted to stay within context limits."),
 			Status: "info",
 		})
 	case "subagent":
-		renderSubagentCard(st, tok, model.SubagentView{
+		renderSubagentCard(c, st, tok, model.SubagentView{
 			ID:      e.ID,
 			Profile: resolveSubagentProfile(e, subagents),
 			Task:    e.Title,
@@ -243,187 +213,185 @@ func renderTimelineEntry(st *appStore, tok CatppuccinTokens, subagents []model.S
 			Status:  e.Status,
 		}, e.ID)
 	case "status":
-		renderStatusBanner(tok, e)
+		renderStatusBanner(c, tok, e)
 	default:
 		if strings.TrimSpace(e.Text) != "" {
-			ui.Text(e.Text).Style(s.FontSize(12.5), s.TextColor(tok.Muted), s.Padding(4, 0))
+			display.Text(c, e.Text, display.TextProps{
+				Type:     display.TextSecondary,
+				FontSize: 12.5,
+			}).Padding(4, 0)
 		}
 	}
 }
 
-func renderPlanCard(st *appStore, tok CatppuccinTokens, e model.TimelineEntry) {
+func renderPlanCard(c *ui.Context, st *appStore, tok CatppuccinTokens, e model.TimelineEntry) {
 	done := 0
 	for _, td := range e.TodoItems {
 		if td.Status == "completed" {
 			done++
 		}
 	}
-	ui.Column().Style(
-		s.Width(s.Fill),
-		s.Padding(10, 12),
-		s.Radius(radiusMD),
-		s.Background(tok.SurfaceContainer),
-		s.BorderWidth(1),
-		s.BorderColor(tok.OutlineVar),
-		s.Gap(6),
-	).Children(func() {
-		ui.Row().Style(styleRowBetween).Children(func() {
-			ui.Text(model.NonEmpty(e.Title, "Plan")).Style(s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(tok.FG))
-			if len(e.TodoItems) > 0 {
-				badgePill(st, fmt.Sprintf("%d/%d done", done, len(e.TodoItems)), "accent")
-			}
-		})
-		for _, td := range e.TodoItems {
-			ui.Row().Style(s.Gap(7), s.Align(s.Center)).Children(func() {
-				statusDot(st, td.Status, 6)
-				fg := tok.Muted
-				if td.Status == "completed" {
-					fg = tok.Faint
-				} else if td.Status == "in_progress" {
-					fg = tok.FG
+	layout.Block(c, layout.BlockProps{Variant: layout.BlockOutlined}).
+		FillWidth().
+		Padding(10, 12).
+		Gap(6).
+		Children(func() {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
+				ui.Text(c, model.NonEmpty(e.Title, "Plan")).FontSize(12).FontWeight(600).TextColor(tok.FG)
+				if len(e.TodoItems) > 0 {
+					badgePill(c, fmt.Sprintf("%d/%d done", done, len(e.TodoItems)), "accent")
 				}
-				ui.Text(td.Text).Style(s.FontSize(12), s.TextColor(fg))
 			})
-		}
-	})
-}
-
-func renderUserEntry(st *appStore, tok CatppuccinTokens, e model.TimelineEntry) {
-	ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Padding(6, 0)).Children(func() {
-		ui.Column().Style(
-			s.MaxWidth(640),
-			s.Padding(10, 14),
-			s.Radius(radiusLG),
-			s.Background(tok.SurfaceHigh),
-			s.BorderWidth(1),
-			s.BorderColor(tok.OutlineVar),
-			s.Gap(8),
-		).Children(func() {
-			if len(e.Attachments) > 0 {
-				ui.Row().Style(s.Gap(6), s.Wrap(true)).Children(func() {
-					for _, att := range e.Attachments {
-						att := att
-						ui.Row().
-							Label("View image "+att.Name).
-							Style(s.Padding(4, 8), s.Radius(radiusSM), s.Background(tok.SurfaceContainer), s.BorderWidth(1), s.BorderColor(tok.OutlineVar), s.Align(s.Center), s.Gap(5), s.Cursor(s.CursorPointer)).
-							OnClick(func() { st.openImageViewer(att.ID) }).
-							Children(func() {
-								icon("i-image", 12, tok.Primary)
-								ui.Text(att.Name).Style(s.FontSize(11), s.TextColor(tok.FG))
-							})
+			for _, td := range e.TodoItems {
+				ui.Row(c).Gap(7).AlignItems(ui.Center).Children(func() {
+					statusDot(c, tok, td.Status, 6)
+					fg := tok.Muted
+					if td.Status == "completed" {
+						fg = tok.Faint
+					} else if td.Status == "in_progress" {
+						fg = tok.FG
 					}
+					ui.Text(c, td.Text).FontSize(12).TextColor(fg)
 				})
 			}
-			if strings.TrimSpace(e.Text) != "" {
-				ui.Text(e.Text).Style(s.FontSize(13), s.TextColor(tok.FG), s.LineHeight(1.48)).Selectable()
-			}
 		})
+}
+
+func renderUserEntry(c *ui.Context, st *appStore, tok CatppuccinTokens, e model.TimelineEntry) {
+	ui.Row(c).FillWidth().Justify(ui.End).Padding(6, 0).Children(func() {
+		ui.Column(c).
+			MaxWidth(640).
+			Padding(10, 14).
+			Radius(radiusLG).
+			Background(tok.SurfaceHigh).
+			Border(1, tok.OutlineVar).
+			Gap(8).
+			Children(func() {
+				if len(e.Attachments) > 0 {
+					display.ImageGroup(c, func(g *display.ImageGallery) {
+						ui.Row(c).Gap(6).Wrap().Children(func() {
+							for _, att := range e.Attachments {
+								att := att
+								var src ui.ImageSource
+								if st.ctrl != nil {
+									if full, ok := desktopview.FindAttachmentInSnapshot(st.ctrl.Snapshot(), att.ID); ok {
+										src = loadInlineImageSource(st, att.ID, full.Path)
+									}
+								}
+								if src != nil {
+									display.Image(c, src, display.ImageProps{
+										Width:   120,
+										Height:  80,
+										Contain: true,
+										Alt:     att.Name,
+										Gallery: g,
+									})
+								} else {
+									pillButton(c, tok, att.Name, false, func() {
+										st.openImageViewer(att.ID)
+									})
+								}
+							}
+						})
+					})
+				}
+				if strings.TrimSpace(e.Text) != "" {
+					ui.Text(c, e.Text).FontSize(13).TextColor(tok.FG).LineHeight(1.48).Selectable()
+				}
+			})
 	})
 }
 
-func renderAssistantEntry(st *appStore, tok CatppuccinTokens, e model.TimelineEntry) {
-	ui.Column().Style(s.Width(s.Fill), s.Padding(6, 0), s.Gap(6)).Children(func() {
+func loadInlineImageSource(st *appStore, id, path string) ui.ImageSource {
+	if id == "" || path == "" {
+		return nil
+	}
+	st.mu.Lock()
+	if cached, ok := st.imageCache[id+":0"]; ok {
+		st.mu.Unlock()
+		return cached.src
+	}
+	st.mu.Unlock()
+	raw, err := os.ReadFile(path)
+	if err != nil || len(raw) == 0 {
+		return nil
+	}
+	src, err := ui.DecodeImage(raw)
+	if err != nil {
+		return nil
+	}
+	st.mu.Lock()
+	if len(st.imageCache) > 24 {
+		clear(st.imageCache)
+	}
+	st.imageCache[id+":0"] = cachedBitmap{src: src}
+	st.mu.Unlock()
+	return src
+}
+
+func renderAssistantEntry(c *ui.Context, st *appStore, tok CatppuccinTokens, e model.TimelineEntry) {
+	ui.Column(c).FillWidth().Padding(6, 0).Gap(6).Children(func() {
 		if strings.TrimSpace(e.Thinking) != "" {
-			renderThinkingDisclosure(st, tok, e.ID+":think", e.Thinking, e.ThinkActive, e.Duration)
+			renderThinkingDisclosure(c, st, tok, e.ID+":think", e.Thinking, e.ThinkActive, e.Duration)
 		}
 		if strings.TrimSpace(e.Text) != "" {
-			opts := buildMarkdownOptions(st, tok)
-			md := ui.Column().
-				Style(s.Width(s.Fill)).
-				ContextMenu(func(m *ui.Menu) {
-					m.Item("Copy message").OnClick(func() {
-						st.copyText(e.Text, "message")
-					})
-				}).
-				Selectable()
+			md := ui.Column(c).FillWidth().Selectable()
 			md.Children(func() {
-				if e.Streaming {
-					markdown.Stream(e.Text, false, opts)
-				} else {
-					markdown.View(e.Text, opts)
-				}
+				renderMarkdown(c, st, tok, e.ID, e.Text, e.Streaming)
 			})
+			if choice := overlay.ContextMenu(c, md, overlay.DropdownMenuProps{
+				Items: []overlay.MenuItem{
+					{Key: "copy", Label: "Copy message", Icon: iconSVG("i-copy")},
+				},
+			}); choice == "copy" {
+				st.copyText(c, e.Text, "message")
+			}
 		}
 		if !e.Streaming && strings.TrimSpace(e.Text) != "" {
-			ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
-				ui.Row().
-					Label("Copy response").
-					Style(s.Padding(2, 6), s.Radius(4), s.Align(s.Center), s.Gap(4), s.Cursor(s.CursorPointer), s.Hover(s.Background(tok.SurfaceHigh))).
-					OnClick(func() { st.copyText(e.Text, "response") }).
-					Children(func() {
-						icon("i-copy", 11, tok.Faint)
-						ui.Text("Copy").Style(s.FontSize(11), s.TextColor(tok.Faint))
-					})
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+				action.CopyButton(c, e.Text, action.CopyButtonProps{
+					Size: theme.Small,
+				})
 				if e.Duration != "" {
-					ui.Text(e.Duration).Style(s.FontSize(10.5), s.TextColor(tok.Faint))
+					ui.Text(c, e.Duration).FontSize(10.5).TextColor(tok.Faint)
 				}
 			})
 		}
 	})
 }
 
-func renderActivityGroup(st *appStore, tok CatppuccinTokens, subagents []model.SubagentView, e model.TimelineEntry) {
+func renderActivityGroup(c *ui.Context, st *appStore, tok CatppuccinTokens, subagents []model.SubagentView, e model.TimelineEntry) {
 	summary := e.GroupSummary
 	if summary == "" {
 		summary = fmt.Sprintf("%d steps", len(e.GroupSteps))
 	}
-	ui.Dynamic(func() {
-		_ = st.toolRev.Get()
-		open := st.isToolOpen(e.ID, true)
-		ui.Column().Style(
-			s.Width(s.Fill),
-			s.Margin(4, 0),
-			s.Radius(radiusMD),
-			s.Background(tok.SurfaceLow),
-			s.BorderWidth(1),
-			s.BorderColor(tok.OutlineVar),
-			s.Overflow(s.Clip),
-		).Children(func() {
-			chev := "i-chev-right"
-			if open {
-				chev = "i-chev-down"
-			}
-			headerColor := tok.Muted
-			if e.GroupActive {
-				headerColor = tok.Primary
-			}
-			ui.Row().
-				Style(s.Width(s.Fill), s.Padding(7, 10), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Cursor(s.CursorPointer), s.Hover(s.Background(tok.SurfaceHigh))).
-				OnClick(func() { st.toggleToolOpen(e.ID, open) }).
-				Children(func() {
-					ui.Row().Style(s.Align(s.Center), s.Gap(6), s.Grow(1), s.MinWidth(0)).Children(func() {
-						icon(chev, 12, tok.Faint)
-						if e.GroupActive {
-							ui.Spinner().Style(s.Width(11), s.Height(11))
-						} else if e.GroupFailed > 0 {
-							statusDot(st, "error", 6)
-						} else {
-							statusDot(st, "completed", 6)
-						}
-						ui.Text(summary).Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(headerColor), styleTruncate)
-					})
-					if e.Duration != "" {
-						ui.Text(e.Duration).Style(s.FontSize(11), s.TextColor(tok.Faint), s.NoShrink(true))
-					}
-				})
-			if open {
-				ui.Column().Style(
-					s.Width(s.Fill),
-					s.Padding(6, 10, 8, 16),
-					s.BorderWidth(1, 0, 0, 2),
-					s.BorderColor(tok.BorderSubtle),
-					s.Gap(6),
-				).Children(func() {
-					for _, child := range e.GroupSteps {
-						renderTimelineEntry(st, tok, subagents, child)
-					}
-				})
-			}
-		})
+	if e.Duration != "" {
+		summary += " · " + e.Duration
+	}
+	openMap := map[string]bool{e.ID: st.isToolOpen(e.ID, true)}
+	display.Accordion(c, openMap, display.AccordionProps{
+		Variant:   display.AccordionOutlined,
+		Indicator: display.AccordionIndicatorStart,
+		Items:     []display.AccordionItem{{Key: e.ID, Title: summary}},
+	}, func(_ string) {
+		ui.Column(c).
+			FillWidth().
+			PaddingStart(12).
+			BorderWidth(0, 0, 0, 2).
+			BorderColor(tok.BorderSubtle).
+			Gap(6).
+			Children(func() {
+				for _, child := range e.GroupSteps {
+					renderTimelineEntry(c, st, tok, subagents, child)
+				}
+			})
 	})
+	st.mu.Lock()
+	st.openToolIDs[e.ID] = openMap[e.ID]
+	st.mu.Unlock()
 }
 
-func renderThinkingDisclosure(st *appStore, tok CatppuccinTokens, id, text string, active bool, duration string) {
+func renderThinkingDisclosure(c *ui.Context, st *appStore, tok CatppuccinTokens, id, text string, active bool, duration string) {
 	label := "Thought process"
 	if active {
 		label = "Thinking…"
@@ -431,216 +399,194 @@ func renderThinkingDisclosure(st *appStore, tok CatppuccinTokens, id, text strin
 	if duration != "" {
 		label += " · " + duration
 	}
-	ui.Dynamic(func() {
-		_ = st.toolRev.Get()
-		open := st.isToolOpen(id, active)
-		ui.Column().Style(s.Width(s.Fill), s.Radius(radiusSM), s.Background(tok.SurfaceLowest), s.BorderWidth(1), s.BorderColor(tok.BorderSubtle)).Children(func() {
-			chev := "i-chev-right"
-			if open {
-				chev = "i-chev-down"
-			}
-			ui.Row().
-				Style(s.Width(s.Fill), s.Padding(5, 8), s.Gap(6), s.Align(s.Center), s.Cursor(s.CursorPointer)).
-				OnClick(func() { st.toggleToolOpen(id, open) }).
-				Children(func() {
-					icon(chev, 11, tok.Faint)
-					if active {
-						ui.Spinner().Style(s.Width(11), s.Height(11))
+	openMap := map[string]bool{id: st.isToolOpen(id, active)}
+	display.Accordion(c, openMap, display.AccordionProps{
+		Variant:   display.AccordionFilled,
+		Indicator: display.AccordionIndicatorStart,
+		Items:     []display.AccordionItem{{Key: id, Title: label}},
+	}, func(_ string) {
+		ui.Text(c, text).FontSize(11.5).TextColor(tok.Faint).LineHeight(1.45).Selectable()
+	})
+	st.mu.Lock()
+	st.openToolIDs[id] = openMap[id]
+	st.mu.Unlock()
+}
+
+func renderToolStepCard(c *ui.Context, st *appStore, tok CatppuccinTokens, id string, step model.ToolStepView, streaming bool) {
+	open := st.isToolOpen(id, false)
+	argsOpen := st.isToolOpen(id+":args", false)
+	active := step.Status == "running" || step.Status == "in_progress" || (streaming && step.Status == "")
+
+	card := ui.Column(c).
+		FillWidth().
+		Radius(radiusSM).
+		Background(tok.SurfaceContainer).
+		Border(1, tok.BorderSubtle)
+	card.Children(func() {
+		header := ui.Row(c).
+			FillWidth().
+			Padding(5, 8).
+			AlignItems(ui.Center).
+			Justify(ui.SpaceBetween).
+			Gap(6).
+			Cursor(ui.CursorPointer)
+		if header.Hovered() {
+			header.Background(tok.SurfaceHigh)
+		}
+		header.Children(func() {
+			ui.Row(c).AlignItems(ui.Center).Gap(6).Grow(1).MinWidth(0).Children(func() {
+				if active {
+					feedback.Spin(c, feedback.SpinProps{CustomSize: 10}, nil)
+				} else {
+					statusDot(c, tok, step.Status, 6)
+				}
+				verb := model.NonEmpty(step.Verb, step.Title)
+				ui.Text(c, verb).FontSize(12).FontWeight(500).TextColor(tok.FG).NoWrap()
+				if step.Badge != "" {
+					badgePill(c, step.Badge, step.BadgeTone)
+				}
+				if step.Target != "" && step.Target != verb {
+					ui.Text(c, step.Target).Grow(1).MinWidth(0).FontSize(11.5).TextColor(tok.Muted).NoWrap()
+				}
+				if step.DiffAdd > 0 || step.DiffDel > 0 {
+					ui.Textf(c, "+%d", step.DiffAdd).FontSize(11).TextColor(tok.Success).NoWrap().Shrink(0)
+					ui.Textf(c, "-%d", step.DiffDel).FontSize(11).TextColor(tok.Danger).NoWrap().Shrink(0)
+				}
+			})
+			ui.Row(c).AlignItems(ui.Center).Gap(6).Shrink(0).Children(func() {
+				if step.HasExitCode && step.ExitCode != 0 {
+					badgePill(c, fmt.Sprintf("exit %d", step.ExitCode), "danger")
+				}
+				if active {
+					ui.Text(c, "running").FontSize(10.5).TextColor(tok.Warn)
+				} else if step.Duration != "" {
+					ui.Text(c, step.Duration).FontSize(10.5).TextColor(tok.Faint)
+				}
+			})
+		})
+		if header.Clicked() {
+			st.toggleToolOpen(id, open)
+		}
+
+		if open {
+			ui.Column(c).FillWidth().Padding(6, 8, 8, 8).Gap(6).BorderWidth(1, 0, 0, 0).BorderColor(tok.BorderSubtle).Children(func() {
+				if step.Command != "" {
+					renderCommandSnippet(c, step.Command)
+				}
+				if strings.TrimSpace(step.RawInput) != "" {
+					argsMap := map[string]bool{"args": argsOpen}
+					display.Accordion(c, argsMap, display.AccordionProps{
+						Variant:   display.AccordionBorderless,
+						Indicator: display.AccordionIndicatorStart,
+						Items:     []display.AccordionItem{{Key: "args", Title: "Arguments"}},
+					}, func(_ string) {
+						renderToolTextOutput(c, tok, step.RawInput)
+					})
+					st.mu.Lock()
+					st.openToolIDs[id+":args"] = argsMap["args"]
+					st.mu.Unlock()
+				}
+				if step.Text != "" {
+					if desktopview.IsUnifiedDiff(step.Text) {
+						renderUnifiedDiffBlock(c, st, tok, id, step.Text)
 					} else {
-						icon("i-spark", 11, tok.Primary)
+						renderToolTextOutput(c, tok, step.Text)
 					}
-					ui.Text(label).Style(s.FontSize(11.5), s.TextColor(tok.Muted))
-				})
-			if open {
-				ui.Text(text).Style(s.Padding(0, 10, 8, 22), s.FontSize(11.5), s.TextColor(tok.Faint), s.LineHeight(1.45)).Selectable()
-			}
-		})
+				}
+				if len(step.TodoItems) > 0 {
+					ui.Column(c).Gap(3).Children(func() {
+						for _, td := range step.TodoItems {
+							ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+								statusDot(c, tok, td.Status, 6)
+								ui.Text(c, td.Text).FontSize(11.5).TextColor(tok.Muted)
+							})
+						}
+					})
+				}
+			})
+		}
 	})
 }
 
-func renderToolStepCard(st *appStore, tok CatppuccinTokens, id string, step model.ToolStepView, streaming bool) {
-	ui.Dynamic(func() {
-		_ = st.toolRev.Get()
-		open := st.isToolOpen(id, false)
-		argsOpen := st.isToolOpen(id+":args", false)
-		active := streaming || step.Status == "running" || step.Status == "in_progress"
-		ui.Column().Style(s.Width(s.Fill), s.Radius(radiusSM), s.Background(tok.SurfaceContainer), s.BorderWidth(1), s.BorderColor(tok.BorderSubtle)).Children(func() {
-			ui.Row().
-				Style(s.Width(s.Fill), s.Padding(5, 8), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(6), s.Cursor(s.CursorPointer), s.Hover(s.Background(tok.SurfaceHigh))).
-				OnClick(func() { st.toggleToolOpen(id, open) }).
-				Children(func() {
-					ui.Row().Style(s.Align(s.Center), s.Gap(6), s.Grow(1), s.MinWidth(0)).Children(func() {
-						if active {
-							ui.Spinner().Style(s.Width(10), s.Height(10))
-						} else {
-							statusDot(st, step.Status, 6)
-						}
-						verb := model.NonEmpty(step.Verb, step.Title)
-						ui.Text(verb).Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(tok.FG), s.NoWrap(true))
-						if step.Badge != "" {
-							badgePill(st, step.Badge, step.BadgeTone)
-						}
-						if step.Target != "" && step.Target != verb {
-							ui.Box().Style(s.Grow(1), s.MinWidth(0), s.Overflow(s.Clip)).Children(func() {
-								ui.Text(step.Target).Style(s.FontSize(11.5), s.TextColor(tok.Muted), styleTruncate)
-							})
-						}
-						if step.DiffAdd > 0 || step.DiffDel > 0 {
-							ui.Textf("+%d", step.DiffAdd).Style(s.FontSize(11), s.TextColor(tok.Success), s.NoWrap(true), s.NoShrink(true))
-							ui.Textf("-%d", step.DiffDel).Style(s.FontSize(11), s.TextColor(tok.Danger), s.NoWrap(true), s.NoShrink(true))
-						}
-					})
-					ui.Row().Style(s.Align(s.Center), s.Gap(6), s.NoShrink(true)).Children(func() {
-						if step.HasExitCode && step.ExitCode != 0 {
-							badgePill(st, fmt.Sprintf("exit %d", step.ExitCode), "danger")
-						}
-						if active {
-							ui.Text("running").Style(s.FontSize(10.5), s.TextColor(tok.Warn))
-						} else if step.Duration != "" {
-							ui.Text(step.Duration).Style(s.FontSize(10.5), s.TextColor(tok.Faint))
-						}
-					})
-				})
-			if open {
-				ui.Column().Style(s.Width(s.Fill), s.Padding(6, 8, 8, 8), s.Gap(6), s.BorderWidth(1, 0, 0, 0), s.BorderColor(tok.BorderSubtle)).Children(func() {
-					if step.Command != "" {
-						ui.Row().Style(s.Width(s.Fill), s.Padding(5, 8), s.Radius(4), s.Background(tok.SurfaceLowest), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
-							ui.Text("$ "+step.Command).Style(s.FontSize(11.5), s.TextColor(tok.FG), s.Grow(1)).Selectable()
-							ghostIconBtn(st, "i-copy", "Copy command", func() { st.copyText(step.Command, "command") })
-						})
-					}
-					if strings.TrimSpace(step.RawInput) != "" {
-						chev := "i-chev-right"
-						if argsOpen {
-							chev = "i-chev-down"
-						}
-						ui.Row().
-							Style(s.Gap(4), s.Align(s.Center), s.Cursor(s.CursorPointer)).
-							OnClick(func() { st.toggleToolOpen(id+":args", argsOpen) }).
-							Children(func() {
-								icon(chev, 10, tok.Faint)
-								ui.Text("Arguments").Style(s.FontSize(11), s.TextColor(tok.Faint))
-							})
-						if argsOpen {
-							renderToolTextOutput(tok, step.RawInput)
-						}
-					}
-					if step.Text != "" {
-						if desktopview.IsUnifiedDiff(step.Text) {
-							renderUnifiedDiffBlock(st, tok, step.Text)
-						} else {
-							renderToolTextOutput(tok, step.Text)
-						}
-					}
-					if len(step.TodoItems) > 0 {
-						ui.Column().Style(s.Gap(3)).Children(func() {
-							for _, td := range step.TodoItems {
-								ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
-									statusDot(st, td.Status, 6)
-									ui.Text(td.Text).Style(s.FontSize(11.5), s.TextColor(tok.Muted))
-								})
-							}
-						})
-					}
-				})
-			}
-		})
-	})
-}
-
-func renderHistoricalToolRow(st *appStore, tok CatppuccinTokens, e model.TimelineEntry) {
+func renderHistoricalToolRow(c *ui.Context, st *appStore, tok CatppuccinTokens, e model.TimelineEntry) {
 	preview := desktopview.FirstLinePreview(e.Text, 80)
-	ui.Dynamic(func() {
-		_ = st.toolRev.Get()
-		open := st.isToolOpen(e.ID, false)
-		ui.Column().Style(s.Width(s.Fill), s.Radius(radiusSM), s.Background(tok.SurfaceLowest), s.BorderWidth(1), s.BorderColor(tok.BorderSubtle)).Children(func() {
-			ui.Row().
-				Style(s.Width(s.Fill), s.Padding(4, 8), s.Gap(6), s.Align(s.Center), s.Cursor(s.CursorPointer)).
-				OnClick(func() { st.toggleToolOpen(e.ID, open) }).
-				Children(func() {
-					icon("i-history", 11, tok.Faint)
-					ui.Text(model.NonEmpty(e.Title, "Historical tool")).Style(s.FontSize(11), s.FontWeight(s.Medium), s.TextColor(tok.Muted), s.NoWrap(true))
-					if preview != "" {
-						ui.Box().Style(s.Grow(1), s.MinWidth(0), s.Overflow(s.Clip)).Children(func() {
-							ui.Text(preview).Style(s.FontSize(11), s.TextColor(tok.Faint), styleTruncate)
-						})
-					}
-				})
-			if open && e.Text != "" {
-				renderToolTextOutput(tok, e.Text)
-			}
-		})
+	title := model.NonEmpty(e.Title, "Historical tool")
+	if preview != "" {
+		title += " · " + preview
+	}
+	openMap := map[string]bool{e.ID: st.isToolOpen(e.ID, false)}
+	display.Accordion(c, openMap, display.AccordionProps{
+		Variant:   display.AccordionFilled,
+		Indicator: display.AccordionIndicatorStart,
+		Items:     []display.AccordionItem{{Key: e.ID, Title: title}},
+	}, func(_ string) {
+		if e.Text != "" {
+			renderToolTextOutput(c, tok, e.Text)
+		}
 	})
+	st.mu.Lock()
+	st.openToolIDs[e.ID] = openMap[e.ID]
+	st.mu.Unlock()
 }
 
-func renderSubagentCard(st *appStore, tok CatppuccinTokens, sa model.SubagentView, id string) {
+func renderSubagentCard(c *ui.Context, st *appStore, tok CatppuccinTokens, sa model.SubagentView, id string) {
 	profileLabel := model.SubagentProfileCode(sa.Profile)
 	if profileLabel == "" {
 		profileLabel = strings.ToUpper(model.NonEmpty(sa.Profile, "SUB"))
 	}
-	ui.Dynamic(func() {
-		_ = st.toolRev.Get()
-		open := st.isToolOpen(id, true)
-		ui.Column().Style(
-			s.Width(s.Fill),
-			s.Padding(8, 10),
-			s.Radius(radiusMD),
-			s.Background(tok.SurfaceContainer),
-			s.BorderWidth(1),
-			s.BorderColor(tok.OutlineVar),
-			s.Gap(6),
-		).Children(func() {
-			ui.Row().
-				Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(6), s.Cursor(s.CursorPointer)).
-				OnClick(func() { st.toggleToolOpen(id, open) }).
-				Children(func() {
-					ui.Row().Style(s.Align(s.Center), s.Gap(6), s.Grow(1), s.MinWidth(0)).Children(func() {
-						if sa.Status == "running" || sa.Status == "in_progress" {
-							ui.Spinner().Style(s.Width(10), s.Height(10))
-						} else {
-							statusDot(st, sa.Status, 7)
-						}
-						ui.Text(profileLabel).Style(s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(tok.Primary), s.NoShrink(true))
-						ui.Box().Style(s.Grow(1), s.MinWidth(0), s.Overflow(s.Clip)).Children(func() {
-							ui.Text(model.NonEmpty(sa.Task, sa.Profile)).Style(s.FontSize(12), s.TextColor(tok.FG), styleTruncate)
-						})
-					})
-					ui.Text(sa.Status).Style(s.FontSize(10.5), s.TextColor(tok.Faint), s.NoShrink(true))
+	open := st.isToolOpen(id, true)
+	layout.Block(c, layout.BlockProps{Variant: layout.BlockOutlined}).
+		FillWidth().
+		Padding(8, 10).
+		Gap(6).
+		Children(func() {
+			header := ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(6).Cursor(ui.CursorPointer)
+			header.Children(func() {
+				ui.Row(c).AlignItems(ui.Center).Gap(6).Grow(1).MinWidth(0).Children(func() {
+					if sa.Status == "running" || sa.Status == "in_progress" {
+						feedback.Spin(c, feedback.SpinProps{CustomSize: 10}, nil)
+					} else {
+						statusDot(c, tok, sa.Status, 7)
+					}
+					badgePill(c, profileLabel, "accent")
+					ui.Text(c, model.NonEmpty(sa.Task, sa.Profile)).Grow(1).MinWidth(0).FontSize(12).TextColor(tok.FG).NoWrap()
 				})
+				ui.Text(c, sa.Status).FontSize(10.5).TextColor(tok.Faint).Shrink(0)
+			})
+			if header.Clicked() {
+				st.toggleToolOpen(id, open)
+			}
 			if open {
 				if sa.Summary != "" {
-					ui.Text(sa.Summary).Style(s.FontSize(12), s.TextColor(tok.Muted))
+					ui.Text(c, sa.Summary).FontSize(12).TextColor(tok.Muted)
 				}
 				if len(sa.Steps) > 0 {
-					ui.Column().Style(s.PaddingLeft(12), s.BorderWidth(0, 0, 0, 2), s.BorderColor(tok.BorderSubtle), s.Gap(3)).Children(func() {
+					ui.Column(c).PaddingStart(12).BorderWidth(0, 0, 0, 2).BorderColor(tok.BorderSubtle).Gap(3).Children(func() {
 						for _, step := range sa.Steps {
-							ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
-								statusDot(st, step.Status, 5)
-								ui.Text(step.Title).Style(s.FontSize(11), s.TextColor(tok.Muted), styleTruncate)
+							ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
+								statusDot(c, tok, step.Status, 5)
+								ui.Text(c, step.Title).FontSize(11).TextColor(tok.Muted).NoWrap()
 							})
 						}
 					})
 				}
 			}
 		})
-	})
 }
 
-func renderStatusBanner(tok CatppuccinTokens, e model.TimelineEntry) {
-	fg := tok.Muted
-	bg := tok.SurfaceLow
+func renderStatusBanner(c *ui.Context, tok CatppuccinTokens, e model.TimelineEntry) {
+	t := feedback.Info
 	switch model.StatusTone(e.Status, e.Title) {
 	case "danger":
-		fg = tok.Danger
-		bg = tok.DangerContainer
+		t = feedback.Error
 	case "warn":
-		fg = tok.Warn
-		bg = tok.WarnContainer
+		t = feedback.Warning
 	case "ok":
-		fg = tok.Success
-		bg = tok.SuccessContainer
+		t = feedback.Success
 	}
-	ui.Row().Style(s.Width(s.Fill), s.Padding(6, 10), s.Radius(radiusSM), s.Background(bg), s.Align(s.Center), s.Gap(6)).Children(func() {
-		ui.Text(model.NonEmpty(e.Text, e.Title)).Style(s.FontSize(11.5), s.TextColor(fg))
-	})
+	_ = tok
+	feedback.Alert(c, model.NonEmpty(e.Text, e.Title), feedback.AlertProps{
+		Type:    t,
+		Variant: feedback.Soft,
+	}).FillWidth()
 }

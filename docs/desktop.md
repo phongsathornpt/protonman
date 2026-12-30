@@ -1,12 +1,12 @@
 # Protonman Desktop
 
-Protonman Desktop is a pure-Go (`CGO_ENABLED=0`) **MyGo Native UI** frontend (`github.com/egoist/mygo`) for the existing Protonman runtime. It renders directly on the GPU (Metal on macOS, Vulkan on Linux, D3D11 on Windows) with no WebView, HTML, JS, or Swift/CGo bridge. The Desktop starts or connects to `protonman --acp` and drives sessions through Agent Client Protocol (ACP) JSON-RPC over stdio.
+Protonman Desktop is a pure-Go (`CGO_ENABLED=0`) **MyGo Native UI** frontend (`github.com/egoist/mygo v0.10.0` + `github.com/lobehub/lobe-mygo`) for the existing Protonman runtime. It renders directly on the GPU (Metal on macOS, Vulkan on Linux, D3D11 on Windows) with no WebView, HTML, JS, or Swift/CGo bridge. The Desktop starts or connects to `protonman --acp` and drives sessions through Agent Client Protocol (ACP) JSON-RPC over stdio.
 
 ## Architecture
 
 ```text
 protonman-desktop (MyGo Native UI, CGO_ENABLED=0)
-  apps/desktop/internal/mygoui (reactive signal views + plugins/terminal)
+  apps/desktop/internal/mygoui (immediate-mode views + lobe-mygo + plugins/terminal)
   apps/desktop/internal/desktopview (framework-neutral viewmodel + RuntimeController port)
   apps/desktop/internal/controller (framework-neutral ACP state)
             |
@@ -88,10 +88,9 @@ connection status (`Connected` or `Working`). The OS title bar is disabled.
 
 Below the titlebar the workspace is split into three panes:
 
-- **Sidebar (236dp)**: `New Conversation`, `Plugins`, a collapsible
-  `Projects` list, a collapsible `Sessions` list with compact relative
-  timestamps (`now`, `1h`, `2d`) and pinned grouping, and a Settings-only
-  footer. Pressing `Cmd/Ctrl+K` or `Cmd/Ctrl+F` opens inline session search,
+- **Sidebar (252dp)**: `New Conversation`, `Home`, a collapsible
+  `Pinned` list, a collapsible `Projects` tree with inline rename and delete
+  confirmation, and a bottom-pinned Settings footer via `layout.DraggableSideNav`. Pressing `Cmd/Ctrl+K` or `Cmd/Ctrl+F` opens inline session search,
   and `F2` starts inline rename for the active session. The ACP connection
   status lives in the titlebar rather than the sidebar footer.
 - **Conversation pane**: a 48dp header with the `project / session` breadcrumb,

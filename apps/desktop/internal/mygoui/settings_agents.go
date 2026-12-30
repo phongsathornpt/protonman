@@ -3,25 +3,31 @@
 package mygoui
 
 import (
+	"fmt"
 	"strings"
 
-	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/lobehub/lobe-mygo/pkg/action"
+	"github.com/lobehub/lobe-mygo/pkg/choice"
+	"github.com/lobehub/lobe-mygo/pkg/feedback"
+	"github.com/lobehub/lobe-mygo/pkg/field"
+	"github.com/lobehub/lobe-mygo/pkg/layout"
+	"github.com/lobehub/lobe-mygo/pkg/theme"
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/controller"
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/desktopview/model"
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/preferences"
 )
 
-func renderSettingsAgents(st *appStore) {
-	tok := st.tokens.Get()
-	sub := st.agentsSubTab.Get()
-	vm := st.vm.Get()
-	detailKind := st.settingsDetailKind.Get()
-	detailID := st.settingsDetailID.Get()
-	narrow := ui.Current().Size().Get().Width < 820
+func renderSettingsAgents(c *ui.Context, st *appStore, tok CatppuccinTokens) {
+	sub := st.agentsSubTab
+	vm := st.vm
+	detailKind := st.settingsDetailKind
+	detailID := st.settingsDetailID
+	winW, _ := c.Size()
+	narrow := winW < 820
 	editingAgent := sub == "runtimes" && (detailKind == "agent" || detailKind == "agent-new")
 
-	ui.Column().Style(styleFull).Children(func() {
+	ui.Column(c).Fill().Children(func() {
 		if editingAgent {
 			var existing *model.AgentView
 			if detailKind == "agent" && detailID != "" {
@@ -32,38 +38,46 @@ func renderSettingsAgents(st *appStore) {
 					}
 				}
 			}
-			ui.Box().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0)).Children(func() {
-				renderAgentEditor(st, tok, existing, detailKind == "agent-new", narrow)
+			ui.Box(c).Grow(1).FillWidth().MinHeight(0).Children(func() {
+				renderAgentEditor(c, st, tok, existing, detailKind == "agent-new", narrow)
 			})
 			return
 		}
 
-		ui.Row().Style(styleRowBetween, s.Padding(12, 20), s.BorderWidth(0, 0, 1, 0), s.BorderColor(tok.BorderSubtle), s.NoShrink(true)).Children(func() {
-			ui.Row().Style(s.Gap(6)).Children(func() {
-				pillButton(st, "Runtimes", sub == "runtimes", func() {
-					st.agentsSubTab.Set("runtimes")
-					st.settingsDetailKind.Set("")
-					st.settingsDetailID.Set("")
-				})
-				pillButton(st, "Profiles", sub == "profiles", func() {
-					st.agentsSubTab.Set("profiles")
-					st.settingsDetailKind.Set("")
-					st.settingsDetailID.Set("")
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Padding(12, 20).BorderWidth(0, 0, 1, 0).BorderColor(tok.BorderSubtle).Shrink(0).Children(func() {
+			subIdx := 0
+			if sub == "profiles" {
+				subIdx = 1
+			}
+			prevIdx := subIdx
+			action.Segmented(c, &subIdx, []string{"Runtimes", "Profiles"}, action.SegmentedProps{
+				Variant: action.SegmentedFilled,
+				Size:    theme.Small,
+			})
+			if subIdx != prevIdx {
+				st.settingsDetailKind = ""
+				st.settingsDetailID = ""
+				if subIdx == 1 {
+					st.agentsSubTab = "profiles"
+					st.profInitKey = ""
 					if st.ctrl != nil {
 						st.ctrl.RefreshProfileSettingsAsync()
 						st.ctrl.RefreshAllProfileModelsAsync()
 					}
-				})
-			})
+				} else {
+					st.agentsSubTab = "runtimes"
+				}
+			}
 			if sub == "runtimes" {
-				ui.Row().Style(s.Gap(6)).Children(func() {
-					pillButton(st, "New agent", detailKind == "agent-new", func() {
-						st.settingsDetailKind.Set("agent-new")
-						st.settingsDetailID.Set("")
-						st.modalError.Set("")
-						st.modalNotice.Set("")
+				ui.Row(c).Gap(6).Children(func() {
+					pillButton(c, tok, "New agent", detailKind == "agent-new", func() {
+						st.settingsDetailKind = "agent-new"
+						st.settingsDetailID = ""
+						st.agentInitKey = ""
+						st.modalError = ""
+						st.modalNotice = ""
 					})
-					actionButton(st, "Recheck", "default", func() {
+					actionButton(c, tok, "Recheck", "default", func() {
 						if st.ctrl != nil {
 							st.ctrl.RecheckAgents()
 						}
@@ -73,61 +87,61 @@ func renderSettingsAgents(st *appStore) {
 		})
 
 		if sub == "profiles" {
-			renderSettingsProfilesPane(st, tok)
+			renderSettingsProfilesPane(c, st, tok)
 			return
 		}
 
-		ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
-			ui.Column().Style(s.Width(s.Fill), s.Padding(18, 20), s.Gap(12)).Children(func() {
-				if msg := st.modalError.Get(); msg != "" {
-					ui.Text(msg).Style(s.FontSize(12), s.TextColor(tok.Danger), s.Padding(8), s.Background(tok.DangerContainer), s.Radius(radiusSM))
+		layout.ScrollArea(c, layout.ScrollAreaProps{}, func() {
+			ui.Column(c).FillWidth().Padding(18, 20).Gap(12).Children(func() {
+				if st.modalError != "" {
+					feedback.Alert(c, st.modalError, feedback.AlertProps{Type: feedback.Error, Variant: feedback.Soft}).FillWidth()
 				}
-				if msg := st.modalNotice.Get(); msg != "" {
-					ui.Text(msg).Style(s.FontSize(12), s.TextColor(tok.Success), s.Padding(8), s.Background(tok.SuccessContainer), s.Radius(radiusSM))
+				if st.modalNotice != "" {
+					feedback.Alert(c, st.modalNotice, feedback.AlertProps{Type: feedback.Success, Variant: feedback.Soft}).FillWidth()
 				}
 				if len(vm.Agents) == 0 {
-					ui.Text("No ACP runtimes discovered.").Style(s.FontSize(12.5), s.TextColor(tok.Faint))
+					ui.Text(c, "No ACP runtimes discovered.").FontSize(12.5).TextColor(tok.Faint)
 					return
 				}
 				for _, ag := range vm.Agents {
 					ag := ag
-					enabled := ui.NewSignal(ag.Enabled)
-					ui.Column().Style(s.Width(s.Fill), s.Padding(12, 14), s.Radius(radiusMD), s.Background(tok.SurfaceContainer), s.BorderWidth(1), s.BorderColor(tok.BorderSubtle), s.Gap(8)).Children(func() {
-						ui.Row().Style(styleRowBetween).Children(func() {
-							ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
-								icon(agentIconID(ag.ID), 16, tok.Primary)
-								ui.Column().Style(s.Gap(1)).Children(func() {
-									ui.Text(ag.DisplayName).Style(s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(tok.FG))
-									ui.Text(ag.TransportLabel+" · "+ag.StateLabel).Style(s.FontSize(11), s.TextColor(tok.Faint))
+					enabled := ag.Enabled
+					layout.Block(c, layout.BlockProps{Variant: layout.BlockOutlined}).
+						FillWidth().Padding(12, 14).Gap(8).Children(func() {
+						ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
+							ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+								icon(c, agentIconID(ag.ID), 16, tok.Primary)
+								ui.Column(c).Gap(1).Children(func() {
+									ui.Text(c, ag.DisplayName).FontSize(13).FontWeight(600).TextColor(tok.FG)
+									ui.Text(c, ag.TransportLabel+" · "+ag.StateLabel).FontSize(11).TextColor(tok.Faint)
 								})
 							})
-							ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
-								statusDot(st, ag.State, 7)
+							ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+								statusDot(c, tok, ag.State, 7)
 								if !ag.IsProtonman {
-									ui.Switch(enabled, "").Label("Enable " + ag.DisplayName).OnChange(func() {
-										if st.ctrl != nil {
-											if err := st.ctrl.SetAgentEnabled(ag.ID, enabled.Peek()); err != nil {
-												st.modalError.Set(err.Error())
-											}
+									sw := choice.Switch(c, &enabled, choice.SwitchProps{Size: theme.Small}).Label("Enable " + ag.DisplayName)
+									if sw.Changed() && st.ctrl != nil {
+										if err := st.ctrl.SetAgentEnabled(ag.ID, enabled); err != nil {
+											st.modalError = err.Error()
 										}
 										st.syncNow()
-									})
+									}
 								}
 							})
 						})
 						if ag.Error != "" {
-							ui.Text(ag.Error).Style(s.FontSize(11.5), s.TextColor(tok.Danger))
+							ui.Text(c, ag.Error).FontSize(11.5).TextColor(tok.Danger)
 						}
-						ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+						ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 							if ag.State == "connected" || ag.State == "ready" {
-								ghostLinkBtn(st, "Disconnect", func() {
+								actionButton(c, tok, "Disconnect", "default", func() {
 									if st.ctrl != nil {
 										_ = st.ctrl.DisconnectAgent(ag.ID)
 									}
 									st.syncNow()
 								})
 							} else if ag.Installed && ag.Enabled {
-								actionButton(st, "Connect", "default", func() {
+								actionButton(c, tok, "Connect", "default", func() {
 									if st.ctrl != nil {
 										_ = st.ctrl.ConnectAgent(ag.ID)
 									}
@@ -135,25 +149,17 @@ func renderSettingsAgents(st *appStore) {
 								})
 							}
 							if !ag.IsProtonman {
-								if ag.State == "connected" || ag.State == "ready" || (ag.Installed && ag.Enabled) {
-									actionButton(st, "Edit", "ghost", func() {
-										st.settingsDetailKind.Set("agent")
-										st.settingsDetailID.Set(ag.ID)
-										st.modalError.Set("")
-										st.modalNotice.Set("")
-									})
-								} else {
-									ghostLinkBtn(st, "Edit", func() {
-										st.settingsDetailKind.Set("agent")
-										st.settingsDetailID.Set(ag.ID)
-										st.modalError.Set("")
-										st.modalNotice.Set("")
-									})
-								}
+								actionButton(c, tok, "Edit", "default", func() {
+									st.settingsDetailKind = "agent"
+									st.settingsDetailID = ag.ID
+									st.agentInitKey = ""
+									st.modalError = ""
+									st.modalNotice = ""
+								})
 							}
 							if ag.AuthState == "unauthenticated" || ag.State == "auth_required" {
-								actionButton(st, "Sign in", "primary", func() {
-									st.authAgentID.Set(ag.ID)
+								actionButton(c, tok, "Sign in", "primary", func() {
+									st.authAgentID = ag.ID
 									st.openSettings("auth")
 								})
 							}
@@ -161,223 +167,340 @@ func renderSettingsAgents(st *appStore) {
 					})
 				}
 			})
-		})
+		}).Grow(1).FillWidth().MinHeight(0)
 	})
 }
 
-func renderAgentEditor(st *appStore, tok CatppuccinTokens, existing *model.AgentView, isNew bool, narrow bool) {
-	initID, initName, initCmd, initArgs, initEnv, initAuth := "", "", "", "", "", ""
-	initEnabled, initAutoStart, isCustom := true, false, isNew
+func renderAgentEditor(c *ui.Context, st *appStore, tok CatppuccinTokens, existing *model.AgentView, isNew bool, narrow bool) {
+	key := "new"
 	if existing != nil {
-		initID = existing.ID
-		initName = existing.DisplayName
-		initCmd = existing.Command
-		initArgs = existing.Args
-		initEnv = existing.Env
-		initAuth = existing.PreferredAuthMethod
-		initEnabled = existing.Enabled
-		initAutoStart = existing.AutoStart
+		key = existing.ID
+	}
+	isCustom := isNew
+	if existing != nil {
 		isCustom = existing.Custom
 	}
-	idSig := ui.NewSignal(initID)
-	nameSig := ui.NewSignal(initName)
-	cmdSig := ui.NewSignal(initCmd)
-	argsSig := ui.NewSignal(initArgs)
-	envSig := ui.NewSignal(initEnv)
-	authSig := ui.NewSignal(initAuth)
-	enabledSig := ui.NewSignal(initEnabled)
-	autoStartSig := ui.NewSignal(initAutoStart)
+	if st.agentInitKey != key {
+		st.agentInitKey = key
+		if existing != nil {
+			st.agentIDDraft = existing.ID
+			st.agentNewName = existing.DisplayName
+			st.agentNewCommand = existing.Command
+			st.agentNewArgs = existing.Args
+			st.agentNewEnv = existing.Env
+			st.agentAuthDraft = existing.PreferredAuthMethod
+			st.agentEnabledDraft = existing.Enabled
+			st.agentAutoStartDraft = existing.AutoStart
+		} else {
+			st.agentIDDraft = ""
+			st.agentNewName = ""
+			st.agentNewCommand = ""
+			st.agentNewArgs = ""
+			st.agentNewEnv = ""
+			st.agentAuthDraft = ""
+			st.agentEnabledDraft = true
+			st.agentAutoStartDraft = false
+		}
+	}
 
 	title := "Edit agent runtime"
 	if isNew {
 		title = "New custom ACP agent"
 	} else if narrow {
-		title = "Edit " + model.NonEmpty(initName, initID)
+		title = "Edit " + model.NonEmpty(st.agentNewName, st.agentIDDraft)
 	}
 	saveAgent := func() {
-		id := strings.TrimSpace(idSig.Peek())
+		id := strings.TrimSpace(st.agentIDDraft)
 		if id == "" {
-			st.modalError.Set("Agent ID is required.")
+			st.modalError = "Agent ID is required."
 			return
 		}
 		cfg := preferences.ACPAgentConfig{
 			ID:                  id,
-			DisplayName:         strings.TrimSpace(nameSig.Peek()),
-			Command:             strings.TrimSpace(cmdSig.Peek()),
-			Args:                splitNonEmptyLines(argsSig.Peek()),
-			Env:                 splitNonEmptyLines(envSig.Peek()),
-			Enabled:             enabledSig.Peek(),
-			AutoStart:           autoStartSig.Peek(),
-			PreferredAuthMethod: strings.TrimSpace(authSig.Peek()),
+			DisplayName:         strings.TrimSpace(st.agentNewName),
+			Command:             strings.TrimSpace(st.agentNewCommand),
+			Args:                splitNonEmptyLines(st.agentNewArgs),
+			Env:                 splitNonEmptyLines(st.agentNewEnv),
+			Enabled:             st.agentEnabledDraft,
+			AutoStart:           st.agentAutoStartDraft,
+			PreferredAuthMethod: strings.TrimSpace(st.agentAuthDraft),
 			Custom:              isCustom,
 		}
 		if st.ctrl != nil {
 			if err := st.ctrl.SaveAgentConfig(cfg); err != nil {
-				st.modalError.Set(err.Error())
+				st.modalError = err.Error()
 				return
 			}
 		}
-		st.settingsDirty.Set(false)
-		st.modalError.Set("")
-		st.modalNotice.Set("Saved agent runtime.")
-		st.settingsDetailKind.Set("")
-		st.settingsDetailID.Set("")
+		st.settingsDirty = false
+		st.modalError = ""
+		st.modalNotice = "Saved agent runtime."
+		st.settingsDetailKind = ""
+		st.settingsDetailID = ""
+		st.agentInitKey = ""
 		st.syncNow()
 	}
-	ui.Column().Style(styleFull).Children(func() {
-		ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
-			ui.Column().Style(s.Width(s.Fill), s.Padding(18, 20), s.Gap(12)).Children(func() {
-				if msg := st.modalError.Get(); msg != "" {
-					ui.Text(msg).Style(s.FontSize(12), s.TextColor(tok.Danger), s.Padding(8), s.Background(tok.DangerContainer), s.Radius(radiusSM))
+
+	ui.Column(c).Fill().Children(func() {
+		layout.ScrollArea(c, layout.ScrollAreaProps{}, func() {
+			ui.Column(c).FillWidth().Padding(18, 20).Gap(12).Children(func() {
+				if st.modalError != "" {
+					feedback.Alert(c, st.modalError, feedback.AlertProps{Type: feedback.Error, Variant: feedback.Soft}).FillWidth()
 				}
-				ui.Row().Style(styleRowBetween).Children(func() {
-					ghostLinkBtn(st, "← Back to runtimes", func() {
-						if st.settingsDirty.Peek() {
-							st.settingsDirtyBar.Set(true)
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
+					ghostLinkBtn(c, "← Back to runtimes", func() {
+						if st.settingsDirty {
+							st.settingsDirtyBar = true
 							return
 						}
-						st.settingsDetailKind.Set("")
-						st.settingsDetailID.Set("")
+						st.confirmDeleteAgent = ""
+						st.settingsDetailKind = ""
+						st.settingsDetailID = ""
+						st.agentInitKey = ""
 					})
-					ui.Text(title).Style(s.FontSize(13.5), s.FontWeight(s.Semibold), s.TextColor(tok.FG))
+					ui.Text(c, title).FontSize(13.5).FontWeight(600).TextColor(tok.FG)
 				})
-				formField(tok, "Agent ID", func() {
-					ui.TextInput(idSig).Placeholder("my-agent").Label("Agent ID").Style(s.Width(s.Fill)).Disabled(!isNew).OnChange(func() { st.settingsDirty.Set(true) })
+				formField(c, tok, "Agent ID", func() {
+					ui.Box(c).FillWidth().Children(func() {
+						inp := field.Input(c, &st.agentIDDraft, field.InputProps{Placeholder: "my-agent"}).Label("Agent ID").Disabled(!isNew)
+						if inp.Changed() {
+							st.settingsDirty = true
+						}
+					})
 				})
-				formField(tok, "Display Name", func() {
-					ui.TextInput(nameSig).Placeholder("My ACP Agent").Label("Agent display name").Style(s.Width(s.Fill)).OnChange(func() { st.settingsDirty.Set(true) })
+				formField(c, tok, "Display Name", func() {
+					ui.Box(c).FillWidth().Children(func() {
+						inp := field.Input(c, &st.agentNewName, field.InputProps{Placeholder: "My ACP Agent"}).Label("Agent display name")
+						if inp.Changed() {
+							st.settingsDirty = true
+						}
+					})
 				})
-				formField(tok, "Command", func() {
-					ui.TextInput(cmdSig).Placeholder("/path/to/agent-acp").Label("Agent command").Style(s.Width(s.Fill)).OnChange(func() { st.settingsDirty.Set(true) })
+				formField(c, tok, "Command", func() {
+					ui.Box(c).FillWidth().Children(func() {
+						inp := field.Input(c, &st.agentNewCommand, field.InputProps{Placeholder: "/path/to/agent-acp"}).Label("Agent command")
+						if inp.Changed() {
+							st.settingsDirty = true
+						}
+					})
 				})
-				formField(tok, "Arguments (one per line)", func() {
-					ui.TextArea(argsSig).Label("Agent arguments").Style(s.Width(s.Fill), s.MinHeight(72)).OnChange(func() { st.settingsDirty.Set(true) })
+				formField(c, tok, "Arguments (one per line)", func() {
+					ui.Box(c).FillWidth().Children(func() {
+						inp := field.TextArea(c, &st.agentNewArgs, field.TextAreaProps{MinRows: 3, MaxRows: 8}).Label("Agent arguments")
+						if inp.Changed() {
+							st.settingsDirty = true
+						}
+					})
 				})
-				formField(tok, "Environment entries (one per line)", func() {
-					ui.TextArea(envSig).Label("Agent environment").Style(s.Width(s.Fill), s.MinHeight(64)).OnChange(func() { st.settingsDirty.Set(true) })
-					ui.Text("Use KEY=VAL for overrides or bare KEY to inherit from your shell environment.").Style(s.FontSize(11), s.TextColor(tok.Faint))
+				formField(c, tok, "Environment entries (one per line)", func() {
+					ui.Box(c).FillWidth().Children(func() {
+						inp := field.TextArea(c, &st.agentNewEnv, field.TextAreaProps{MinRows: 2, MaxRows: 8}).Label("Agent environment")
+						if inp.Changed() {
+							st.settingsDirty = true
+						}
+					})
+					ui.Text(c, "Use KEY=VAL for overrides or bare KEY to inherit from your shell environment.").FontSize(11).TextColor(tok.Faint)
 				})
-				formField(tok, "Preferred auth method (optional)", func() {
-					ui.TextInput(authSig).Label("Preferred auth method").Style(s.Width(s.Fill)).OnChange(func() { st.settingsDirty.Set(true) })
+				formField(c, tok, "Preferred auth method (optional)", func() {
+					ui.Box(c).FillWidth().Children(func() {
+						inp := field.Input(c, &st.agentAuthDraft, field.InputProps{}).Label("Preferred auth method")
+						if inp.Changed() {
+							st.settingsDirty = true
+						}
+					})
 				})
-				ui.Checkbox(enabledSig, "Enabled").OnChange(func() { st.settingsDirty.Set(true) })
-				ui.Checkbox(autoStartSig, "Auto-start on launch").OnChange(func() { st.settingsDirty.Set(true) })
+				if choice.Checkbox(c, &st.agentEnabledDraft, "Enabled", choice.CheckboxProps{}).Changed() {
+					st.settingsDirty = true
+				}
+				if choice.Checkbox(c, &st.agentAutoStartDraft, "Auto-start on launch", choice.CheckboxProps{}).Changed() {
+					st.settingsDirty = true
+				}
 			})
-		})
+		}).Grow(1).FillWidth().MinHeight(0)
 
-		ui.Row().Style(styleRowBetween, s.Padding(12, 20), s.Background(tok.SurfaceLowest), s.BorderWidth(1, 0, 0, 0), s.BorderColor(tok.BorderSubtle), s.NoShrink(true)).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Padding(12, 20).Background(tok.SurfaceLowest).BorderWidth(1, 0, 0, 0).BorderColor(tok.BorderSubtle).Shrink(0).Gap(8).Children(func() {
 			if existing != nil {
 				label := "Reset to defaults"
+				confirmPrompt := "Reset defaults?"
+				confirmBtn := "Confirm reset"
 				if isCustom {
 					label = "Delete agent"
+					confirmPrompt = "Delete agent?"
+					confirmBtn = "Confirm delete"
 				}
-				actionButton(st, label, "danger", func() {
-					if st.ctrl == nil {
-						return
-					}
-					if err := st.ctrl.ResetOrDeleteAgent(existing.ID); err != nil {
-						st.modalError.Set(err.Error())
-						return
-					}
-					st.settingsDirty.Set(false)
-					st.settingsDetailKind.Set("")
-					st.settingsDetailID.Set("")
-					st.modalNotice.Set("Removed custom settings for " + existing.DisplayName)
-					st.syncNow()
-				})
+				if st.confirmDeleteAgent == existing.ID {
+					ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+						ui.Text(c, confirmPrompt).FontSize(12).FontWeight(500).TextColor(tok.Danger).NoWrap()
+						actionButton(c, tok, "Keep", "default", func() {
+							st.confirmDeleteAgent = ""
+						})
+						actionButton(c, tok, confirmBtn, "danger", func() {
+							if st.ctrl == nil {
+								return
+							}
+							if err := st.ctrl.ResetOrDeleteAgent(existing.ID); err != nil {
+								st.confirmDeleteAgent = ""
+								st.modalError = err.Error()
+								return
+							}
+							st.confirmDeleteAgent = ""
+							st.settingsDirty = false
+							st.settingsDetailKind = ""
+							st.settingsDetailID = ""
+							st.agentInitKey = ""
+							st.modalNotice = "Removed custom settings for " + existing.DisplayName
+							st.syncNow()
+						})
+					})
+				} else {
+					actionButton(c, tok, label, "danger", func() {
+						st.confirmDeleteAgent = existing.ID
+					})
+				}
 			} else {
-				ui.Box()
+				ui.Box(c)
 			}
-			ui.Row().Style(s.Gap(8)).Children(func() {
-				actionButton(st, "Cancel", "ghost", func() {
-					st.settingsDirty.Set(false)
-					st.settingsDetailKind.Set("")
-					st.settingsDetailID.Set("")
+			ui.Row(c).Gap(8).Children(func() {
+				actionButton(c, tok, "Cancel", "ghost", func() {
+					st.confirmDeleteAgent = ""
+					st.settingsDirty = false
+					st.settingsDetailKind = ""
+					st.settingsDetailID = ""
+					st.agentInitKey = ""
 				})
-				actionButton(st, "Save agent", "primary", saveAgent)
+				actionButton(c, tok, "Save agent", "primary", saveAgent)
 			})
 		})
 	})
 }
 
-func renderSettingsProfilesPane(st *appStore, tok CatppuccinTokens) {
-	vm := st.vm.Get()
+func renderSettingsProfilesPane(c *ui.Context, st *appStore, tok CatppuccinTokens) {
+	vm := st.vm
 	prof := vm.ProfileSettings
-	subEnabled := ui.NewSignal(prof.SubagentsEnabled)
-	reasoningSig := ui.NewSignal(prof.ReasoningEffort)
-	subSigs := make([]*ui.Signal[string], len(prof.Subagents))
-	reasonSigs := make([]*ui.Signal[string], len(prof.Subagents))
-	for i, sp := range prof.Subagents {
-		modelVal := sp.Model
-		if sp.Provider != "" && sp.Model != "" && !strings.Contains(sp.Model, "/") {
-			modelVal = sp.Provider + "/" + sp.Model
+	initKey := fmt.Sprintf("%v:%s:%d", prof.SubagentsEnabled, prof.ReasoningEffort, len(prof.Subagents))
+	if !st.settingsDirty && st.profInitKey != initKey {
+		st.profInitKey = initKey
+		st.profEnabledDraft = prof.SubagentsEnabled
+		st.profReasoningDraft = model.NonEmpty(prof.ReasoningEffort, "auto")
+		st.profSubModels = make([]string, len(prof.Subagents))
+		st.profSubReasons = make([]string, len(prof.Subagents))
+		for i, sp := range prof.Subagents {
+			modelVal := sp.Model
+			if sp.Provider != "" && sp.Model != "" && !strings.Contains(sp.Model, "/") {
+				modelVal = sp.Provider + "/" + sp.Model
+			}
+			effortVal := sp.ReasoningEffort
+			if effortVal == "" {
+				effortVal = "auto"
+			}
+			st.profSubModels[i] = modelVal
+			st.profSubReasons[i] = effortVal
 		}
-		effortVal := sp.ReasoningEffort
-		if effortVal == "" {
-			effortVal = "auto"
-		}
-		subSigs[i] = ui.NewSignal(modelVal)
-		reasonSigs[i] = ui.NewSignal(effortVal)
 	}
 
-	ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0)).Children(func() {
-		ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
-			ui.Column().Style(s.Width(s.Fill), s.Padding(18, 20), s.Gap(12)).Children(func() {
-				if errMsg := st.profileErr.Get(); errMsg != "" {
-					ui.Text(errMsg).Style(s.FontSize(12), s.TextColor(tok.Danger), s.Padding(8), s.Background(tok.DangerContainer), s.Radius(radiusSM))
+	ui.Column(c).Grow(1).FillWidth().MinHeight(0).Children(func() {
+		layout.ScrollArea(c, layout.ScrollAreaProps{}, func() {
+			ui.Column(c).FillWidth().Padding(18, 20).Gap(12).Children(func() {
+				if st.profileErr != "" {
+					feedback.Alert(c, st.profileErr, feedback.AlertProps{Type: feedback.Error, Variant: feedback.Soft}).FillWidth()
 				}
-				ui.Column().Style(s.Width(s.Fill), s.Padding(12, 14), s.Radius(radiusMD), s.Background(tok.SurfaceContainer), s.BorderWidth(1), s.BorderColor(tok.BorderSubtle), s.Gap(10)).Children(func() {
-					ui.Row().Style(styleRowBetween).Children(func() {
-						ui.Text("Enable delegated subagents").Style(s.FontSize(13), s.FontWeight(s.Medium), s.TextColor(tok.FG))
-						ui.Switch(subEnabled, "").Label("Enable subagents").OnChange(func() { st.settingsDirty.Set(true) })
+				layout.Block(c, layout.BlockProps{Variant: layout.BlockOutlined}).
+					FillWidth().Padding(12, 14).Gap(10).Children(func() {
+					ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
+						ui.Text(c, "Enable delegated subagents").FontSize(13).FontWeight(500).TextColor(tok.FG)
+						sw := choice.Switch(c, &st.profEnabledDraft, choice.SwitchProps{Size: theme.Small}).Label("Enable subagents")
+						if sw.Changed() {
+							st.settingsDirty = true
+						}
 					})
-					ui.Row().Style(styleRowBetween).Children(func() {
-						ui.Text("Global reasoning effort").Style(s.FontSize(12.5), s.TextColor(tok.Muted))
-						ui.Select(reasoningSig, []string{"auto", "low", "medium", "high"}).Label("Global reasoning").OnChange(func() { st.settingsDirty.Set(true) })
+					ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
+						ui.Text(c, "Global reasoning effort").FontSize(12.5).TextColor(tok.Muted)
+						prevR := st.profReasoningDraft
+						field.Select(c, &st.profReasoningDraft, field.SelectProps{
+							Options: []field.SelectOption{
+								{Value: "auto", Label: "auto"},
+								{Value: "low", Label: "low"},
+								{Value: "medium", Label: "medium"},
+								{Value: "high", Label: "high"},
+							},
+							Size: theme.Small,
+						}).Label("Global reasoning")
+						if st.profReasoningDraft != prevR {
+							st.settingsDirty = true
+						}
 					})
 				})
 
 				for i, sp := range prof.Subagents {
-					mSig := subSigs[i]
-					rSig := reasonSigs[i]
-					ui.Column().Style(s.Width(s.Fill), s.Padding(12, 14), s.Radius(radiusMD), s.Background(tok.SurfaceContainer), s.BorderWidth(1), s.BorderColor(tok.BorderSubtle), s.Gap(6)).Children(func() {
-						ui.Row().Style(styleRowBetween).Children(func() {
-							ui.Text(strings.ToUpper(sp.Profile)).Style(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(tok.Primary))
-							badgePill(st, sp.ShortLabel, "accent")
+					if i >= len(st.profSubModels) || i >= len(st.profSubReasons) {
+						continue
+					}
+					layout.Block(c, layout.BlockProps{Variant: layout.BlockOutlined}).
+						FillWidth().Padding(12, 14).Gap(6).Children(func() {
+						ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
+							ui.Text(c, strings.ToUpper(sp.Profile)).FontSize(12).FontWeight(700).TextColor(tok.Primary)
+							badgePill(c, sp.ShortLabel, "accent")
 						})
-						ui.Text(sp.Description).Style(s.FontSize(11.5), s.TextColor(tok.Muted))
-						ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
-							ui.TextInput(mSig).Placeholder("Inherit Universal model").Label(sp.Profile+" model").Style(s.Grow(1), s.FontSize(12)).OnChange(func() { st.settingsDirty.Set(true) })
-							ui.Select(rSig, []string{"auto", "low", "medium", "high"}).Label(sp.Profile + " reasoning").OnChange(func() { st.settingsDirty.Set(true) })
+						desc := sp.Description
+						if len(desc) > 0 && desc[0] >= 'a' && desc[0] <= 'z' {
+							desc = strings.ToUpper(desc[:1]) + desc[1:]
+						}
+						ui.Text(c, desc).FontSize(11.5).TextColor(tok.Muted)
+						ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+							ui.Box(c).Grow(1).MinWidth(0).Children(func() {
+								inp := field.Input(c, &st.profSubModels[i], field.InputProps{
+									Placeholder: "Inherit Universal model",
+									Size:        theme.Small,
+								}).Label(sp.Profile + " model")
+								if inp.Changed() {
+									st.settingsDirty = true
+								}
+							})
+							ui.Box(c).Width(108).Shrink(0).Children(func() {
+								prevEffort := st.profSubReasons[i]
+								field.Select(c, &st.profSubReasons[i], field.SelectProps{
+									Options: []field.SelectOption{
+										{Value: "auto", Label: "auto"},
+										{Value: "low", Label: "low"},
+										{Value: "medium", Label: "medium"},
+										{Value: "high", Label: "high"},
+									},
+									Size: theme.Small,
+								}).Label(sp.Profile + " reasoning")
+								if st.profSubReasons[i] != prevEffort {
+									st.settingsDirty = true
+								}
+							})
 						})
 					})
 				}
 			})
-		})
+		}).Grow(1).FillWidth().MinHeight(0)
 
-		// Unified sticky bottom dock matching Wails
-		ui.Row().Style(styleRowBetween, s.Padding(10, 20), s.Background(tok.SurfaceLowest), s.BorderWidth(1, 0, 0, 0), s.BorderColor(tok.BorderSubtle), s.NoShrink(true), s.Gap(10)).Children(func() {
-			ui.Text("Delegation & overrides apply to future spawns; root profile applies to new sessions.").Style(s.FontSize(11), s.TextColor(tok.Faint), styleTruncate, s.Grow(1))
-			ui.Row().Style(s.Gap(8), s.NoShrink(true)).Children(func() {
-				actionButton(st, "Refresh", "default", func() {
+		// Unified sticky bottom dock (no Recheck on Profiles).
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Padding(10, 20).Background(tok.SurfaceLowest).BorderWidth(1, 0, 0, 0).BorderColor(tok.BorderSubtle).Shrink(0).Gap(10).Children(func() {
+			ui.Text(c, "Delegation & overrides apply to future spawns; root profile applies to new sessions.").FontSize(11).TextColor(tok.Faint).NoWrap().Grow(1)
+			ui.Row(c).Gap(8).Shrink(0).Children(func() {
+				actionButton(c, tok, "Refresh", "default", func() {
 					if st.ctrl != nil {
+						st.profInitKey = ""
 						st.ctrl.RefreshProfileSettingsAsync()
 						st.ctrl.RefreshAllProfileModelsAsync()
 					}
 				})
-				actionButton(st, "Save profiles", "primary", func() {
+				actionButton(c, tok, "Save profiles", "primary", func() {
 					if st.ctrl == nil {
 						return
 					}
 					snap := controller.ProfileSettingsSnapshot{
-						SubagentsEnabled: subEnabled.Peek(),
+						SubagentsEnabled: st.profEnabledDraft,
 						Profile:          prof.Profile,
 						Runtime:          prof.Runtime,
-						ReasoningEffort:  reasoningSig.Peek(),
+						ReasoningEffort:  st.profReasoningDraft,
 						Subagents:        make([]controller.SubagentProfileSnapshot, 0, len(prof.Subagents)),
 					}
 					for i, sp := range prof.Subagents {
-						val := strings.TrimSpace(subSigs[i].Peek())
+						val := strings.TrimSpace(st.profSubModels[i])
 						prov, mod := sp.Provider, val
 						if p, m, ok := strings.Cut(val, "/"); ok {
 							prov, mod = p, m
@@ -391,19 +514,21 @@ func renderSettingsProfilesPane(st *appStore, tok CatppuccinTokens) {
 							Runtime:          sp.Runtime,
 							Provider:         prov,
 							Model:            mod,
-							ReasoningEffort:  reasonSigs[i].Peek(),
+							ReasoningEffort:  st.profSubReasons[i],
 						})
 					}
-					st.profileSaving.Set(true)
-					st.profileErr.Set("")
+					st.profileSaving = true
+					st.profileErr = ""
 					st.ctrl.SaveProfileSettingsAsync(snap, func(err error) {
 						st.post(func() {
-							st.profileSaving.Set(false)
+							st.profileSaving = false
 							if err != nil {
-								st.profileErr.Set(err.Error())
+								st.profileErr = err.Error()
+								st.requestInvalidate()
 								return
 							}
-							st.settingsDirty.Set(false)
+							st.settingsDirty = false
+							st.profInitKey = ""
 							st.showToast("Saved profiles")
 							st.syncNow()
 						})

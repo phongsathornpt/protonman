@@ -3,8 +3,8 @@
 package mygoui
 
 import (
-	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/lobehub/lobe-mygo/pkg/theme"
 )
 
 const (
@@ -17,250 +17,432 @@ const (
 	radiusXL = float32(16)
 )
 
-// CatppuccinTokens holds semantic color tokens matching apps/desktop/internal/wails/assets/tokens.css.
+// CatppuccinTokens holds semantic color tokens for the four Catppuccin palettes.
 type CatppuccinTokens struct {
 	Name               string
 	Dark               bool
-	PageBG             s.Color
-	SurfaceLowest      s.Color
-	Surface            s.Color
-	SurfaceLow         s.Color
-	SurfaceContainer   s.Color
-	SurfaceHigh        s.Color
-	SurfaceHighest     s.Color
-	Outline            s.Color
-	OutlineControl     s.Color
-	OutlineVar         s.Color
-	BorderSubtle       s.Color
-	ZebraRow           s.Color
-	FG                 s.Color
-	Muted              s.Color
-	Faint              s.Color
-	Primary            s.Color
-	PrimaryContainer   s.Color
-	OnPrimary          s.Color
-	OnPrimaryContainer s.Color
-	Success            s.Color
-	SuccessContainer   s.Color
-	Warn               s.Color
-	WarnContainer      s.Color
-	Danger             s.Color
-	DangerContainer    s.Color
-	Info               s.Color
-	InfoContainer      s.Color
-	SynKW              s.Color
-	SynStr             s.Color
-	SynCmt             s.Color
-	SynNum             s.Color
-	SynType            s.Color
-	SynFn              s.Color
-	DiffGutterBG       s.Color
-	Scrim              s.Color
-	TermBG             s.Color
-	TermFG             s.Color
-	TermCursor         s.Color
-	TermSelection      s.Color
-	TermANSI           [16]s.Color
+	PageBG             ui.Color
+	SurfaceLowest      ui.Color
+	Surface            ui.Color
+	SurfaceLow         ui.Color
+	SurfaceContainer   ui.Color
+	SurfaceHigh        ui.Color
+	SurfaceHighest     ui.Color
+	Outline            ui.Color
+	OutlineControl     ui.Color
+	OutlineVar         ui.Color
+	BorderSubtle       ui.Color
+	ZebraRow           ui.Color
+	FG                 ui.Color
+	Muted              ui.Color
+	Faint              ui.Color
+	Primary            ui.Color
+	PrimaryContainer   ui.Color
+	OnPrimary          ui.Color
+	OnPrimaryContainer ui.Color
+	Success            ui.Color
+	SuccessContainer   ui.Color
+	Warn               ui.Color
+	WarnContainer      ui.Color
+	Danger             ui.Color
+	DangerContainer    ui.Color
+	Info               ui.Color
+	InfoContainer      ui.Color
+	SynKW              ui.Color
+	SynStr             ui.Color
+	SynCmt             ui.Color
+	SynNum             ui.Color
+	SynType            ui.Color
+	SynFn              ui.Color
+	DiffGutterBG       ui.Color
+	Scrim              ui.Color
+	TermBG             ui.Color
+	TermFG             ui.Color
+	TermCursor         ui.Color
+	TermSelection      ui.Color
+	TermANSI           [16]ui.Color
 }
 
 var mochaTokens = CatppuccinTokens{
 	Name:               "mocha",
 	Dark:               true,
-	PageBG:             s.Hex("#0b0c13"),
-	SurfaceLowest:      s.Hex("#10111a"),
-	Surface:            s.Hex("#141520"),
-	SurfaceLow:         s.Hex("#181926"),
-	SurfaceContainer:   s.Hex("#1b1d2b"),
-	SurfaceHigh:        s.Hex("#232537"),
-	SurfaceHighest:     s.Hex("#2c2f44"),
-	Outline:            s.Hex("#45475a"),
-	OutlineControl:     s.Hex("#6c7086"),
-	OutlineVar:         s.Hex("#2b2d3e"),
-	BorderSubtle:       s.RGBA(205, 214, 244, 0.06),
-	ZebraRow:           s.RGBA(205, 214, 244, 0.028),
-	FG:                 s.Hex("#cdd6f4"),
-	Muted:              s.Hex("#adb4cf"),
-	Faint:              s.Hex("#8f96b0"),
-	Primary:            s.Hex("#cba6f7"),
-	PrimaryContainer:   s.RGBA(203, 166, 247, 0.14),
-	OnPrimary:          s.Hex("#11111b"),
-	OnPrimaryContainer: s.Hex("#e3ccff"),
-	Success:            s.Hex("#a6e3a1"),
-	SuccessContainer:   s.RGBA(166, 227, 161, 0.12),
-	Warn:               s.Hex("#f9e2af"),
-	WarnContainer:      s.RGBA(249, 226, 175, 0.12),
-	Danger:             s.Hex("#f38ba8"),
-	DangerContainer:    s.RGBA(243, 139, 168, 0.13),
-	Info:               s.Hex("#89b4fa"),
-	InfoContainer:      s.RGBA(137, 180, 250, 0.13),
-	SynKW:              s.Hex("#cba6f7"),
-	SynStr:             s.Hex("#a6e3a1"),
-	SynCmt:             s.Hex("#8f96b0"),
-	SynNum:             s.Hex("#fab387"),
-	SynType:            s.Hex("#f9e2af"),
-	SynFn:              s.Hex("#89b4fa"),
-	DiffGutterBG:       s.RGBA(205, 214, 244, 0.03),
-	Scrim:              s.RGBA(8, 8, 16, 0.72),
-	TermBG:             s.Hex("#11111b"),
-	TermFG:             s.Hex("#cdd6f4"),
-	TermCursor:         s.Hex("#f5e0dc"),
-	TermSelection:      s.Hex("#45475a"),
-	TermANSI: [16]s.Color{
-		s.Hex("#45475a"), s.Hex("#f38ba8"), s.Hex("#a6e3a1"), s.Hex("#f9e2af"),
-		s.Hex("#89b4fa"), s.Hex("#cba6f7"), s.Hex("#94e2d5"), s.Hex("#bac2de"),
-		s.Hex("#585b70"), s.Hex("#f38ba8"), s.Hex("#a6e3a1"), s.Hex("#f9e2af"),
-		s.Hex("#89b4fa"), s.Hex("#cba6f7"), s.Hex("#94e2d5"), s.Hex("#a6adc8"),
+	PageBG:             ui.Hex("#0b0c13"),
+	SurfaceLowest:      ui.Hex("#10111a"),
+	Surface:            ui.Hex("#141520"),
+	SurfaceLow:         ui.Hex("#181926"),
+	SurfaceContainer:   ui.Hex("#1b1d2b"),
+	SurfaceHigh:        ui.Hex("#232537"),
+	SurfaceHighest:     ui.Hex("#2c2f44"),
+	Outline:            ui.Hex("#646880"),
+	OutlineControl:     ui.Hex("#747892"),
+	OutlineVar:         ui.Hex("#2b2d3e"),
+	BorderSubtle:       ui.RGBA(205, 214, 244, 0.06),
+	ZebraRow:           ui.RGBA(205, 214, 244, 0.028),
+	FG:                 ui.Hex("#cdd6f4"),
+	Muted:              ui.Hex("#adb4cf"),
+	Faint:              ui.Hex("#949bb6"),
+	Primary:            ui.Hex("#cba6f7"),
+	PrimaryContainer:   ui.RGBA(203, 166, 247, 0.16),
+	OnPrimary:          ui.Hex("#11111b"),
+	OnPrimaryContainer: ui.Hex("#e3ccff"),
+	Success:            ui.Hex("#a6e3a1"),
+	SuccessContainer:   ui.RGBA(166, 227, 161, 0.12),
+	Warn:               ui.Hex("#f9e2af"),
+	WarnContainer:      ui.RGBA(249, 226, 175, 0.12),
+	Danger:             ui.Hex("#f38ba8"),
+	DangerContainer:    ui.RGBA(243, 139, 168, 0.13),
+	Info:               ui.Hex("#89b4fa"),
+	InfoContainer:      ui.RGBA(137, 180, 250, 0.13),
+	SynKW:              ui.Hex("#cba6f7"),
+	SynStr:             ui.Hex("#a6e3a1"),
+	SynCmt:             ui.Hex("#949bb6"),
+	SynNum:             ui.Hex("#fab387"),
+	SynType:            ui.Hex("#f9e2af"),
+	SynFn:              ui.Hex("#89b4fa"),
+	DiffGutterBG:       ui.RGBA(205, 214, 244, 0.03),
+	Scrim:              ui.RGBA(8, 8, 16, 0.72),
+	TermBG:             ui.Hex("#11111b"),
+	TermFG:             ui.Hex("#cdd6f4"),
+	TermCursor:         ui.Hex("#f5e0dc"),
+	TermSelection:      ui.Hex("#45475a"),
+	TermANSI: [16]ui.Color{
+		ui.Hex("#45475a"), ui.Hex("#f38ba8"), ui.Hex("#a6e3a1"), ui.Hex("#f9e2af"),
+		ui.Hex("#89b4fa"), ui.Hex("#cba6f7"), ui.Hex("#94e2d5"), ui.Hex("#bac2de"),
+		ui.Hex("#585b70"), ui.Hex("#f38ba8"), ui.Hex("#a6e3a1"), ui.Hex("#f9e2af"),
+		ui.Hex("#89b4fa"), ui.Hex("#cba6f7"), ui.Hex("#94e2d5"), ui.Hex("#a6adc8"),
 	},
 }
 
 var latteTokens = CatppuccinTokens{
 	Name:               "latte",
 	Dark:               false,
-	PageBG:             s.Hex("#dce0e8"),
-	SurfaceLowest:      s.Hex("#ffffff"),
-	Surface:            s.Hex("#eff1f5"),
-	SurfaceLow:         s.Hex("#f6f7fa"),
-	SurfaceContainer:   s.Hex("#ffffff"),
-	SurfaceHigh:        s.Hex("#e6e9ef"),
-	SurfaceHighest:     s.Hex("#dce0e8"),
-	Outline:            s.Hex("#9ca0b0"),
-	OutlineControl:     s.Hex("#7c7f93"),
-	OutlineVar:         s.Hex("#d4d7e0"),
-	BorderSubtle:       s.RGBA(44, 47, 69, 0.07),
-	ZebraRow:           s.RGBA(44, 47, 69, 0.03),
-	FG:                 s.Hex("#2c2f45"),
-	Muted:              s.Hex("#454860"),
-	Faint:              s.Hex("#595e75"),
-	Primary:            s.Hex("#6d28d9"),
-	PrimaryContainer:   s.RGBA(109, 40, 217, 0.10),
-	OnPrimary:          s.Hex("#ffffff"),
-	OnPrimaryContainer: s.Hex("#5b21b6"),
-	Success:            s.Hex("#176627"),
-	SuccessContainer:   s.RGBA(23, 102, 39, 0.11),
-	Warn:               s.Hex("#8a4f00"),
-	WarnContainer:      s.RGBA(154, 87, 0, 0.11),
-	Danger:             s.Hex("#b4233c"),
-	DangerContainer:    s.RGBA(180, 35, 60, 0.10),
-	Info:               s.Hex("#1d4ed8"),
-	InfoContainer:      s.RGBA(29, 78, 216, 0.09),
-	SynKW:              s.Hex("#6d28d9"),
-	SynStr:             s.Hex("#176627"),
-	SynCmt:             s.Hex("#595e75"),
-	SynNum:             s.Hex("#b44300"),
-	SynType:            s.Hex("#945200"),
-	SynFn:              s.Hex("#1d4ed8"),
-	DiffGutterBG:       s.RGBA(44, 47, 69, 0.035),
-	Scrim:              s.RGBA(18, 20, 34, 0.40),
-	TermBG:             s.Hex("#eff1f5"),
-	TermFG:             s.Hex("#4c4f69"),
-	TermCursor:         s.Hex("#dc8a78"),
-	TermSelection:      s.Hex("#ccd0da"),
-	TermANSI: [16]s.Color{
-		s.Hex("#5c5f77"), s.Hex("#d20f39"), s.Hex("#40a02b"), s.Hex("#df8e1d"),
-		s.Hex("#1e66f5"), s.Hex("#8839ef"), s.Hex("#179299"), s.Hex("#acb0be"),
-		s.Hex("#6c6f85"), s.Hex("#d20f39"), s.Hex("#40a02b"), s.Hex("#df8e1d"),
-		s.Hex("#1e66f5"), s.Hex("#8839ef"), s.Hex("#179299"), s.Hex("#bcc0cc"),
+	PageBG:             ui.Hex("#dce0e8"),
+	SurfaceLowest:      ui.Hex("#ffffff"),
+	Surface:            ui.Hex("#eff1f5"),
+	SurfaceLow:         ui.Hex("#f6f7fa"),
+	SurfaceContainer:   ui.Hex("#ffffff"),
+	SurfaceHigh:        ui.Hex("#e6e9ef"),
+	SurfaceHighest:     ui.Hex("#dce0e8"),
+	Outline:            ui.Hex("#7c8094"),
+	OutlineControl:     ui.Hex("#6b6f84"),
+	OutlineVar:         ui.Hex("#d4d7e0"),
+	BorderSubtle:       ui.RGBA(44, 47, 69, 0.07),
+	ZebraRow:           ui.RGBA(44, 47, 69, 0.03),
+	FG:                 ui.Hex("#2c2f45"),
+	Muted:              ui.Hex("#454860"),
+	Faint:              ui.Hex("#595e75"),
+	Primary:            ui.Hex("#6d28d9"),
+	PrimaryContainer:   ui.RGBA(109, 40, 217, 0.12),
+	OnPrimary:          ui.Hex("#ffffff"),
+	OnPrimaryContainer: ui.Hex("#5b21b6"),
+	Success:            ui.Hex("#176627"),
+	SuccessContainer:   ui.RGBA(23, 102, 39, 0.11),
+	Warn:               ui.Hex("#8a4f00"),
+	WarnContainer:      ui.RGBA(154, 87, 0, 0.11),
+	Danger:             ui.Hex("#b4233c"),
+	DangerContainer:    ui.RGBA(180, 35, 60, 0.10),
+	Info:               ui.Hex("#1d4ed8"),
+	InfoContainer:      ui.RGBA(29, 78, 216, 0.09),
+	SynKW:              ui.Hex("#6d28d9"),
+	SynStr:             ui.Hex("#176627"),
+	SynCmt:             ui.Hex("#595e75"),
+	SynNum:             ui.Hex("#b44300"),
+	SynType:            ui.Hex("#945200"),
+	SynFn:              ui.Hex("#1d4ed8"),
+	DiffGutterBG:       ui.RGBA(44, 47, 69, 0.035),
+	Scrim:              ui.RGBA(18, 20, 34, 0.40),
+	TermBG:             ui.Hex("#eff1f5"),
+	TermFG:             ui.Hex("#4c4f69"),
+	TermCursor:         ui.Hex("#dc8a78"),
+	TermSelection:      ui.Hex("#ccd0da"),
+	TermANSI: [16]ui.Color{
+		ui.Hex("#4c4f69"), ui.Hex("#b4233c"), ui.Hex("#1e6b27"), ui.Hex("#8a5200"),
+		ui.Hex("#184fd1"), ui.Hex("#6d28d9"), ui.Hex("#0e6670"), ui.Hex("#595e75"),
+		ui.Hex("#595e75"), ui.Hex("#b4233c"), ui.Hex("#1e6b27"), ui.Hex("#8a5200"),
+		ui.Hex("#184fd1"), ui.Hex("#6d28d9"), ui.Hex("#0e6670"), ui.Hex("#454860"),
 	},
 }
 
 var frappeTokens = CatppuccinTokens{
 	Name:               "frappe",
 	Dark:               true,
-	PageBG:             s.Hex("#1e202c"),
-	SurfaceLowest:      s.Hex("#232634"),
-	Surface:            s.Hex("#292c3c"),
-	SurfaceLow:         s.Hex("#2d3142"),
-	SurfaceContainer:   s.Hex("#303446"),
-	SurfaceHigh:        s.Hex("#3b3f54"),
-	SurfaceHighest:     s.Hex("#454a63"),
-	Outline:            s.Hex("#626880"),
-	OutlineControl:     s.Hex("#838ba7"),
-	OutlineVar:         s.Hex("#414559"),
-	BorderSubtle:       s.RGBA(198, 208, 245, 0.07),
-	ZebraRow:           s.RGBA(198, 208, 245, 0.03),
-	FG:                 s.Hex("#c6d0f5"),
-	Muted:              s.Hex("#b8c1e0"),
-	Faint:              s.Hex("#a8b0d0"),
-	Primary:            s.Hex("#ca9ee6"),
-	PrimaryContainer:   s.RGBA(202, 158, 230, 0.14),
-	OnPrimary:          s.Hex("#232634"),
-	OnPrimaryContainer: s.Hex("#e8d3f6"),
-	Success:            s.Hex("#a6d189"),
-	SuccessContainer:   s.RGBA(166, 209, 137, 0.14),
-	Warn:               s.Hex("#e5c890"),
-	WarnContainer:      s.RGBA(229, 200, 144, 0.14),
-	Danger:             s.Hex("#f29ca0"),
-	DangerContainer:    s.RGBA(242, 156, 160, 0.14),
-	Info:               s.Hex("#8caaee"),
-	InfoContainer:      s.RGBA(140, 170, 238, 0.14),
-	SynKW:              s.Hex("#ca9ee6"),
-	SynStr:             s.Hex("#a6d189"),
-	SynCmt:             s.Hex("#a8b0d0"),
-	SynNum:             s.Hex("#ef9f76"),
-	SynType:            s.Hex("#e5c890"),
-	SynFn:              s.Hex("#8caaee"),
-	DiffGutterBG:       s.RGBA(198, 208, 245, 0.035),
-	Scrim:              s.RGBA(18, 20, 30, 0.68),
-	TermBG:             s.Hex("#232634"),
-	TermFG:             s.Hex("#c6d0f5"),
-	TermCursor:         s.Hex("#f2d5cf"),
-	TermSelection:      s.Hex("#51576d"),
-	TermANSI: [16]s.Color{
-		s.Hex("#51576d"), s.Hex("#e78284"), s.Hex("#a6d189"), s.Hex("#e5c890"),
-		s.Hex("#8caaee"), s.Hex("#ca9ee6"), s.Hex("#81c8be"), s.Hex("#b5bfe2"),
-		s.Hex("#626880"), s.Hex("#e78284"), s.Hex("#a6d189"), s.Hex("#e5c890"),
-		s.Hex("#8caaee"), s.Hex("#ca9ee6"), s.Hex("#81c8be"), s.Hex("#a5adce"),
+	PageBG:             ui.Hex("#1e202c"),
+	SurfaceLowest:      ui.Hex("#232634"),
+	Surface:            ui.Hex("#292c3c"),
+	SurfaceLow:         ui.Hex("#2d3142"),
+	SurfaceContainer:   ui.Hex("#303446"),
+	SurfaceHigh:        ui.Hex("#3b3f54"),
+	SurfaceHighest:     ui.Hex("#454a63"),
+	Outline:            ui.Hex("#7a819c"),
+	OutlineControl:     ui.Hex("#8d94b0"),
+	OutlineVar:         ui.Hex("#414559"),
+	BorderSubtle:       ui.RGBA(198, 208, 245, 0.07),
+	ZebraRow:           ui.RGBA(198, 208, 245, 0.03),
+	FG:                 ui.Hex("#c6d0f5"),
+	Muted:              ui.Hex("#bfc8eb"),
+	Faint:              ui.Hex("#b4bce0"),
+	Primary:            ui.Hex("#d9b4f2"),
+	PrimaryContainer:   ui.RGBA(217, 180, 242, 0.16),
+	OnPrimary:          ui.Hex("#232634"),
+	OnPrimaryContainer: ui.Hex("#eddbf9"),
+	Success:            ui.Hex("#a6d189"),
+	SuccessContainer:   ui.RGBA(166, 209, 137, 0.14),
+	Warn:               ui.Hex("#e5c890"),
+	WarnContainer:      ui.RGBA(229, 200, 144, 0.14),
+	Danger:             ui.Hex("#f5aeb2"),
+	DangerContainer:    ui.RGBA(245, 174, 178, 0.14),
+	Info:               ui.Hex("#9fbbf2"),
+	InfoContainer:      ui.RGBA(159, 187, 242, 0.14),
+	SynKW:              ui.Hex("#d9b4f2"),
+	SynStr:             ui.Hex("#a6d189"),
+	SynCmt:             ui.Hex("#b4bce0"),
+	SynNum:             ui.Hex("#ef9f76"),
+	SynType:            ui.Hex("#e5c890"),
+	SynFn:              ui.Hex("#8caaee"),
+	DiffGutterBG:       ui.RGBA(198, 208, 245, 0.035),
+	Scrim:              ui.RGBA(18, 20, 30, 0.68),
+	TermBG:             ui.Hex("#232634"),
+	TermFG:             ui.Hex("#c6d0f5"),
+	TermCursor:         ui.Hex("#f2d5cf"),
+	TermSelection:      ui.Hex("#51576d"),
+	TermANSI: [16]ui.Color{
+		ui.Hex("#51576d"), ui.Hex("#e78284"), ui.Hex("#a6d189"), ui.Hex("#e5c890"),
+		ui.Hex("#8caaee"), ui.Hex("#ca9ee6"), ui.Hex("#81c8be"), ui.Hex("#b5bfe2"),
+		ui.Hex("#626880"), ui.Hex("#e78284"), ui.Hex("#a6d189"), ui.Hex("#e5c890"),
+		ui.Hex("#8caaee"), ui.Hex("#ca9ee6"), ui.Hex("#81c8be"), ui.Hex("#a5adce"),
 	},
 }
 
 var macchiatoTokens = CatppuccinTokens{
 	Name:               "macchiato",
 	Dark:               true,
-	PageBG:             s.Hex("#141621"),
-	SurfaceLowest:      s.Hex("#181926"),
-	Surface:            s.Hex("#1e2030"),
-	SurfaceLow:         s.Hex("#212436"),
-	SurfaceContainer:   s.Hex("#24273a"),
-	SurfaceHigh:        s.Hex("#30344a"),
-	SurfaceHighest:     s.Hex("#3b405a"),
-	Outline:            s.Hex("#5b6078"),
-	OutlineControl:     s.Hex("#6e738d"),
-	OutlineVar:         s.Hex("#363a4f"),
-	BorderSubtle:       s.RGBA(202, 211, 245, 0.07),
-	ZebraRow:           s.RGBA(202, 211, 245, 0.03),
-	FG:                 s.Hex("#cad3f5"),
-	Muted:              s.Hex("#b4bcd9"),
-	Faint:              s.Hex("#9ca4c0"),
-	Primary:            s.Hex("#c6a0f6"),
-	PrimaryContainer:   s.RGBA(198, 160, 246, 0.14),
-	OnPrimary:          s.Hex("#181926"),
-	OnPrimaryContainer: s.Hex("#e4cffc"),
-	Success:            s.Hex("#a6da95"),
-	SuccessContainer:   s.RGBA(166, 218, 149, 0.14),
-	Warn:               s.Hex("#eed49f"),
-	WarnContainer:      s.RGBA(238, 212, 159, 0.14),
-	Danger:             s.Hex("#ed8796"),
-	DangerContainer:    s.RGBA(237, 135, 150, 0.14),
-	Info:               s.Hex("#8aadf4"),
-	InfoContainer:      s.RGBA(138, 173, 244, 0.14),
-	SynKW:              s.Hex("#c6a0f6"),
-	SynStr:             s.Hex("#a6da95"),
-	SynCmt:             s.Hex("#9ca4c0"),
-	SynNum:             s.Hex("#f5a97f"),
-	SynType:            s.Hex("#eed49f"),
-	SynFn:              s.Hex("#8aadf4"),
-	DiffGutterBG:       s.RGBA(202, 211, 245, 0.035),
-	Scrim:              s.RGBA(12, 14, 22, 0.70),
-	TermBG:             s.Hex("#181926"),
-	TermFG:             s.Hex("#cad3f5"),
-	TermCursor:         s.Hex("#f4dbd6"),
-	TermSelection:      s.Hex("#494d64"),
-	TermANSI: [16]s.Color{
-		s.Hex("#494d64"), s.Hex("#ed8796"), s.Hex("#a6da95"), s.Hex("#eed49f"),
-		s.Hex("#8aadf4"), s.Hex("#c6a0f6"), s.Hex("#8bd5ca"), s.Hex("#b8c0e0"),
-		s.Hex("#5b6078"), s.Hex("#ed8796"), s.Hex("#a6da95"), s.Hex("#eed49f"),
-		s.Hex("#8aadf4"), s.Hex("#c6a0f6"), s.Hex("#8bd5ca"), s.Hex("#a5adcb"),
+	PageBG:             ui.Hex("#141621"),
+	SurfaceLowest:      ui.Hex("#181926"),
+	Surface:            ui.Hex("#1e2030"),
+	SurfaceLow:         ui.Hex("#212436"),
+	SurfaceContainer:   ui.Hex("#24273a"),
+	SurfaceHigh:        ui.Hex("#30344a"),
+	SurfaceHighest:     ui.Hex("#3b405a"),
+	Outline:            ui.Hex("#6c728d"),
+	OutlineControl:     ui.Hex("#7e84a0"),
+	OutlineVar:         ui.Hex("#363a4f"),
+	BorderSubtle:       ui.RGBA(202, 211, 245, 0.07),
+	ZebraRow:           ui.RGBA(202, 211, 245, 0.03),
+	FG:                 ui.Hex("#cad3f5"),
+	Muted:              ui.Hex("#b8c1dc"),
+	Faint:              ui.Hex("#a6aec9"),
+	Primary:            ui.Hex("#c6a0f6"),
+	PrimaryContainer:   ui.RGBA(198, 160, 246, 0.16),
+	OnPrimary:          ui.Hex("#181926"),
+	OnPrimaryContainer: ui.Hex("#e4cffc"),
+	Success:            ui.Hex("#a6da95"),
+	SuccessContainer:   ui.RGBA(166, 218, 149, 0.14),
+	Warn:               ui.Hex("#eed49f"),
+	WarnContainer:      ui.RGBA(238, 212, 159, 0.14),
+	Danger:             ui.Hex("#f297a6"),
+	DangerContainer:    ui.RGBA(242, 151, 166, 0.14),
+	Info:               ui.Hex("#8aadf4"),
+	InfoContainer:      ui.RGBA(138, 173, 244, 0.14),
+	SynKW:              ui.Hex("#c6a0f6"),
+	SynStr:             ui.Hex("#a6da95"),
+	SynCmt:             ui.Hex("#a6aec9"),
+	SynNum:             ui.Hex("#f5a97f"),
+	SynType:            ui.Hex("#eed49f"),
+	SynFn:              ui.Hex("#8aadf4"),
+	DiffGutterBG:       ui.RGBA(202, 211, 245, 0.035),
+	Scrim:              ui.RGBA(12, 14, 22, 0.70),
+	TermBG:             ui.Hex("#181926"),
+	TermFG:             ui.Hex("#cad3f5"),
+	TermCursor:         ui.Hex("#f4dbd6"),
+	TermSelection:      ui.Hex("#494d64"),
+	TermANSI: [16]ui.Color{
+		ui.Hex("#494d64"), ui.Hex("#ed8796"), ui.Hex("#a6da95"), ui.Hex("#eed49f"),
+		ui.Hex("#8aadf4"), ui.Hex("#c6a0f6"), ui.Hex("#8bd5ca"), ui.Hex("#b8c0e0"),
+		ui.Hex("#5b6078"), ui.Hex("#ed8796"), ui.Hex("#a6da95"), ui.Hex("#eed49f"),
+		ui.Hex("#8aadf4"), ui.Hex("#c6a0f6"), ui.Hex("#8bd5ca"), ui.Hex("#a5adcb"),
 	},
+}
+
+func withAlpha(c ui.Color, a float32) ui.Color {
+	return ui.RGBA(c.R, c.G, c.B, a)
+}
+
+func catppuccinToLobeTokens(tok CatppuccinTokens) theme.Tokens {
+	var t theme.Tokens
+	if tok.Dark {
+		t = *theme.Dark()
+	} else {
+		t = *theme.Light()
+	}
+	t.Dark = tok.Dark
+	t.BgLayout = tok.PageBG
+	t.BgBase = tok.Surface
+	t.BgContainer = tok.SurfaceContainer
+	t.BgContainerSecondary = tok.SurfaceLow
+	t.BgElevated = tok.SurfaceHigh
+	t.BgSpotlight = tok.SurfaceHighest
+	t.BgMask = tok.Scrim
+	t.BgTextHover = tok.SurfaceHigh
+	t.BgTextActive = tok.SurfaceHighest
+	// Keep interactive control borders legible (WCAG 1.4.11) while keeping
+	// structural dividers quiet.
+	t.Border = tok.Outline
+	t.BorderSecondary = tok.OutlineVar
+	t.BorderDisabled = tok.OutlineVar
+	t.BorderBg = tok.Surface
+	t.Split = tok.BorderSubtle
+
+	// lobe-mygo Fill* tokens are translucent overlays layered onto BgContainer.
+	// Using opaque surfaces breaks Button hover, Progress tracks, default Tags,
+	// and table header hierarchy.
+	if tok.Dark {
+		t.Fill = withAlpha(tok.FG, 0.16)
+		t.FillSecondary = withAlpha(tok.FG, 0.11)
+		t.FillTertiary = withAlpha(tok.FG, 0.08)
+		t.FillQuaternary = withAlpha(tok.FG, 0.04)
+	} else {
+		t.Fill = withAlpha(tok.FG, 0.14)
+		t.FillSecondary = withAlpha(tok.FG, 0.09)
+		t.FillTertiary = withAlpha(tok.FG, 0.06)
+		t.FillQuaternary = withAlpha(tok.FG, 0.03)
+	}
+	t.FillAlter = t.FillQuaternary
+	t.FillContent = t.FillSecondary
+	t.FillContentHover = t.Fill
+
+	primaryHoverBg := withAlpha(tok.Primary, 0.22)
+	if !tok.Dark {
+		primaryHoverBg = withAlpha(tok.Primary, 0.16)
+	}
+	t.Primary = tok.Primary
+	t.PrimaryBg = tok.PrimaryContainer
+	t.PrimaryBgHover = primaryHoverBg
+	t.PrimaryBorder = tok.Primary
+	t.PrimaryBorderHover = theme.Mix(tok.Primary, tok.FG, 0.16)
+	t.PrimaryHover = theme.Mix(tok.Primary, tok.FG, 0.14)
+	t.PrimaryActive = theme.Mix(tok.Primary, tok.OnPrimary, 0.12)
+	t.PrimaryText = tok.OnPrimaryContainer
+	t.PrimaryTextHover = tok.OnPrimaryContainer
+	t.PrimaryTextActive = tok.Primary
+	t.PrimaryForeground = tok.OnPrimary
+	t.PrimaryFill = tok.Primary
+	t.PrimaryFillSecondary = primaryHoverBg
+	t.PrimaryFillTertiary = tok.PrimaryContainer
+	t.PrimaryFillQuaternary = withAlpha(tok.Primary, 0.24)
+
+	// Map Purple* so display.Tag(TagPurple) matches Catppuccin instead of
+	// falling back to lobe-mygo's magenta defaults.
+	t.Purple = tok.Primary
+	t.PurpleActive = tok.OnPrimaryContainer
+	t.PurpleFillTertiary = tok.PrimaryContainer
+	t.PurpleFillQuaternary = withAlpha(tok.Primary, 0.24)
+
+	t.Success = tok.Success
+	t.SuccessBg = tok.SuccessContainer
+	t.SuccessBgHover = tok.SuccessContainer
+	t.SuccessBorder = tok.Success
+	t.SuccessBorderHover = tok.Success
+	t.SuccessHover = tok.Success
+	t.SuccessActive = tok.Success
+	t.SuccessText = tok.Success
+	t.SuccessTextHover = tok.Success
+	t.SuccessTextActive = tok.Success
+	t.SuccessFill = tok.Success
+	t.SuccessFillSecondary = withAlpha(tok.Success, 0.20)
+	t.SuccessFillTertiary = tok.SuccessContainer
+	t.SuccessFillQuaternary = withAlpha(tok.Success, 0.22)
+
+	t.Warning = tok.Warn
+	t.WarningBg = tok.WarnContainer
+	t.WarningBgHover = tok.WarnContainer
+	t.WarningBorder = tok.Warn
+	t.WarningBorderHover = tok.Warn
+	t.WarningHover = tok.Warn
+	t.WarningActive = tok.Warn
+	t.WarningText = tok.Warn
+	t.WarningTextHover = tok.Warn
+	t.WarningTextActive = tok.Warn
+	t.WarningFill = tok.Warn
+	t.WarningFillSecondary = withAlpha(tok.Warn, 0.20)
+	t.WarningFillTertiary = tok.WarnContainer
+	t.WarningFillQuaternary = withAlpha(tok.Warn, 0.22)
+
+	t.Error = tok.Danger
+	t.ErrorBg = tok.DangerContainer
+	t.ErrorBgHover = tok.DangerContainer
+	t.ErrorBgActive = tok.DangerContainer
+	t.ErrorBorder = tok.Danger
+	t.ErrorBorderHover = tok.Danger
+	t.ErrorHover = tok.Danger
+	t.ErrorActive = tok.Danger
+	t.ErrorText = tok.Danger
+	t.ErrorTextHover = tok.Danger
+	t.ErrorTextActive = tok.Danger
+	t.ErrorFill = tok.Danger
+	t.ErrorFillSecondary = withAlpha(tok.Danger, 0.20)
+	t.ErrorFillTertiary = tok.DangerContainer
+	t.ErrorFillQuaternary = withAlpha(tok.Danger, 0.22)
+
+	t.Info = tok.Info
+	t.InfoBg = tok.InfoContainer
+	t.InfoBgHover = tok.InfoContainer
+	t.InfoBorder = tok.Info
+	t.InfoBorderHover = tok.Info
+	t.InfoHover = tok.Info
+	t.InfoActive = tok.Info
+	t.InfoText = tok.Info
+	t.InfoTextHover = tok.Info
+	t.InfoTextActive = tok.Info
+	t.InfoFill = tok.Info
+	t.InfoFillSecondary = withAlpha(tok.Info, 0.20)
+	t.InfoFillTertiary = tok.InfoContainer
+	t.InfoFillQuaternary = withAlpha(tok.Info, 0.22)
+
+	t.Text = tok.FG
+	t.TextBase = tok.FG
+	t.TextHeading = tok.FG
+	t.TextLabel = tok.FG
+	t.TextSecondary = tok.Muted
+	t.TextDescription = tok.Faint
+	t.TextTertiary = tok.Faint
+	t.TextQuaternary = tok.Faint
+	t.TextPlaceholder = tok.Faint
+	t.TextLightSolid = tok.OnPrimary
+	t.Icon = tok.Muted
+	t.IconHover = tok.FG
+	t.Link = tok.Primary
+	t.LinkHover = tok.OnPrimaryContainer
+	t.LinkActive = tok.Primary
+
+	t.BorderRadiusSM = radiusSM
+	t.BorderRadius = radiusMD
+	t.BorderRadiusLG = radiusLG
+	t.FontSize = 13
+	return t
+}
+
+// Package-level theme singletons (theme.NewConfig remembers every created config).
+var (
+	mochaThemeCfg     = theme.NewConfig(catppuccinToLobeTokens(mochaTokens), catppuccinToLobeTokens(mochaTokens))
+	latteThemeCfg     = theme.NewConfig(catppuccinToLobeTokens(latteTokens), catppuccinToLobeTokens(latteTokens))
+	frappeThemeCfg    = theme.NewConfig(catppuccinToLobeTokens(frappeTokens), catppuccinToLobeTokens(frappeTokens))
+	macchiatoThemeCfg = theme.NewConfig(catppuccinToLobeTokens(macchiatoTokens), catppuccinToLobeTokens(macchiatoTokens))
+	systemThemeCfg    = theme.NewConfig(catppuccinToLobeTokens(latteTokens), catppuccinToLobeTokens(mochaTokens))
+)
+
+func themeConfigFor(name string) *theme.Config {
+	switch name {
+	case "latte":
+		return latteThemeCfg
+	case "frappe":
+		return frappeThemeCfg
+	case "macchiato":
+		return macchiatoThemeCfg
+	case "system":
+		return systemThemeCfg
+	default:
+		return mochaThemeCfg
+	}
 }
 
 func resolveTokens(name string, osDark bool) CatppuccinTokens {
@@ -281,51 +463,40 @@ func resolveTokens(name string, osDark bool) CatppuccinTokens {
 	}
 }
 
-func toUITheme(tok CatppuccinTokens) *ui.Theme {
-	return &ui.Theme{
-		Dark:              tok.Dark,
-		Background:        tok.Surface,
-		Surface:           tok.SurfaceContainer,
-		SurfaceHover:      tok.SurfaceHigh,
-		SurfacePressed:    tok.SurfaceHighest,
-		Border:            tok.OutlineVar,
-		BorderStrong:      tok.Outline,
-		Text:              tok.FG,
-		TextMuted:         tok.Muted,
-		Accent:            tok.Primary,
-		AccentHover:       tok.Primary,
-		AccentPressed:     tok.Primary,
-		AccentText:        tok.OnPrimary,
-		Danger:            tok.Danger,
-		Warning:           tok.Warn,
-		Success:           tok.Success,
-		Selection:         tok.PrimaryContainer,
-		Focus:             tok.Primary,
-		FocusRingWidth:    2,
-		FocusRingOffset:   1,
-		Scrollbar:         tok.Outline,
-		ScrollbarWidth:    6,
-		Inverse:           tok.FG,
-		InverseText:       tok.SurfaceLowest,
-		MenuHighlight:     tok.PrimaryContainer,
-		MenuHighlightText: tok.FG,
-		Radius:            radiusSM,
-		FontSize:          13,
-	}
-}
-
 func applyWindowTheme(c *ui.Context, name string) {
 	if c == nil {
 		return
 	}
-	if name == "system" {
-		c.SetThemes(toUITheme(latteTokens), toUITheme(mochaTokens))
-		return
+	cfg := themeConfigFor(name)
+	dark := true
+	if name == "latte" {
+		dark = false
+	} else if name == "system" {
+		if cur := c.Theme(); cur != nil {
+			dark = cur.Dark
+		}
 	}
-	c.SetTheme(toUITheme(resolveTokens(name, true)))
+	if t := cfg.Theme(dark); t != nil {
+		t.Dark = dark
+		t.FontSize = 13
+		t.Radius = radiusSM
+		t.ScrollbarWidth = 6
+		c.SetTheme(t)
+	}
+	cfg.Apply(c)
 }
 
-func statusDotColor(tok CatppuccinTokens, state string) s.Color {
+func (s *appStore) tokens(c *ui.Context) CatppuccinTokens {
+	osDark := true
+	if c != nil {
+		if cur := c.Theme(); cur != nil {
+			osDark = cur.Dark
+		}
+	}
+	return resolveTokens(s.themeName, osDark)
+}
+
+func statusDotColor(tok CatppuccinTokens, state string) ui.Color {
 	switch state {
 	case "online", "connected", "ready", "completed":
 		return tok.Success
@@ -337,12 +508,3 @@ func statusDotColor(tok CatppuccinTokens, state string) s.Color {
 		return tok.Faint
 	}
 }
-
-var (
-	styleFull       = s.Of(s.Width(s.Fill), s.Height(s.Fill))
-	styleFillW      = s.Of(s.Width(s.Fill))
-	styleRowCenter  = s.Of(s.Align(s.Center))
-	styleRowBetween = s.Of(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween))
-	styleTruncate   = s.Of(s.NoWrap(true), s.Ellipsis("…"))
-	stylePointer    = s.Of(s.Cursor(s.CursorPointer))
-)
