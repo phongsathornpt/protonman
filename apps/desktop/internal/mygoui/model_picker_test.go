@@ -39,7 +39,7 @@ func TestBuildModelGroupsOrdersActiveProviderAndFilters(t *testing.T) {
 		"openai/o3-mini",
 		"anthropic/claude-sonnet-4",
 		"anthropic/claude-opus-4",
-	}, "")
+	}, "", true)
 	if len(groups) != 2 || groups[0].Provider != "anthropic" || groups[1].Provider != "openai" {
 		t.Fatalf("expected active provider anthropic first, got %+v", groups)
 	}
@@ -50,9 +50,21 @@ func TestBuildModelGroupsOrdersActiveProviderAndFilters(t *testing.T) {
 		"openai/gpt-5",
 		"anthropic/claude-sonnet-4",
 		"anthropic/claude-opus-4",
-	}, "opus")
+	}, "opus", true)
 	if len(filteredGroups) != 1 || len(filtered) != 1 || filtered[0].Full != "anthropic/claude-opus-4" {
 		t.Fatalf("unexpected filter result: groups=%+v flat=%+v", filteredGroups, filtered)
+	}
+
+	// External agents keep exact advertised IDs distinct even when sharing suffixes.
+	_, extFlat := buildModelGroups("", "vendor/chat-v1", []string{
+		"vendor/chat-v1",
+		"chat-v1",
+	}, "", false)
+	if len(extFlat) != 2 {
+		t.Fatalf("expected external exact model IDs preserved separately, got %+v", extFlat)
+	}
+	if !extFlat[0].Active || extFlat[1].Active {
+		t.Fatalf("expected only exact vendor/chat-v1 active, got %+v", extFlat)
 	}
 }
 

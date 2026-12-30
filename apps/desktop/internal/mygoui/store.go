@@ -894,7 +894,8 @@ func (s *appStore) sendPrompt() {
 		return
 	}
 	workDir, _, _, _, _ := desktopview.ActiveSessionContext(snap)
-	expanded, err := controller.ExpandPromptWithAttachments(text, workDir, atts)
+	promptText := mergeSubagentChipsIntoPrompt(text, subs)
+	expanded, err := controller.ExpandPromptWithAttachments(promptText, workDir, atts)
 	if err != nil {
 		errMsg := err.Error()
 		s.mu.Lock()
@@ -909,10 +910,13 @@ func (s *appStore) sendPrompt() {
 			seen[strings.ToLower(ag)] = struct{}{}
 		}
 		for _, sub := range subs {
-			low := strings.ToLower(sub)
+			low := strings.ToLower(strings.TrimSpace(sub))
+			if low == "" {
+				continue
+			}
 			if _, dup := seen[low]; !dup {
 				seen[low] = struct{}{}
-				expanded.MentionedAgents = append(expanded.MentionedAgents, sub)
+				expanded.MentionedAgents = append(expanded.MentionedAgents, low)
 			}
 		}
 	}

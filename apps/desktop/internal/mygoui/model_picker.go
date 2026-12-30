@@ -7,6 +7,7 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/phongsathornpt/protonman/apps/desktop/internal/controller"
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/desktopview/model"
 )
 
@@ -22,11 +23,16 @@ type modelGroup struct {
 	Items    []modelOption
 }
 
-func resolveCurrentModel(activeProvider, activeModel string) (full, short string) {
+func isProtonmanModelAgent(agentID string) bool {
+	id := strings.TrimSpace(agentID)
+	return id == "" || id == controller.ProtonmanAgentID
+}
+
+func resolveCurrentModel(activeProvider, activeModel string, isProtonman bool) (full, short string) {
 	activeProvider = strings.TrimSpace(activeProvider)
 	activeModel = strings.TrimSpace(activeModel)
 	full = activeModel
-	if activeProvider != "" && full != "" && !strings.Contains(full, "/") {
+	if isProtonman && activeProvider != "" && full != "" && !strings.Contains(full, "/") {
 		full = activeProvider + "/" + full
 	}
 	short = activeModel
@@ -39,9 +45,10 @@ func resolveCurrentModel(activeProvider, activeModel string) (full, short string
 	return full, short
 }
 
-func buildModelGroups(activeProvider, activeModel string, available []string, query string) ([]modelGroup, []modelOption) {
+func buildModelGroups(activeProvider, activeModel string, available []string, query string, isProtonman bool) ([]modelGroup, []modelOption) {
 	activeProvider = strings.TrimSpace(activeProvider)
-	activeFull, _ := resolveCurrentModel(activeProvider, activeModel)
+	activeFull, _ := resolveCurrentModel(activeProvider, activeModel, isProtonman)
+	activeModelTrim := strings.TrimSpace(activeModel)
 	q := strings.ToLower(strings.TrimSpace(query))
 
 	byProv := make(map[string][]modelOption)
@@ -67,10 +74,13 @@ func buildModelGroups(activeProvider, activeModel string, available []string, qu
 		if prov == "" {
 			prov = "models"
 		}
-		canon := strings.ToLower(prov + "/" + name)
-		if prev, dup := seen[canon]; dup {
-			// Prefer the explicit "provider/model" form when both bare and prefixed exist.
-			if hasPrefix && !strings.Contains(byProv[prev.prov][prev.idx].Full, "/") {
+		dedupKey := val
+		if isProtonman {
+			dedupKey = strings.ToLower(prov + "/" + name)
+		}
+		if prev, dup := seen[dedupKey]; dup {
+			// Prefer the explicit "provider/model" form for Protonman when both bare and prefixed exist.
+			if isProtonman && hasPrefix && !strings.Contains(byProv[prev.prov][prev.idx].Full, "/") {
 				byProv[prev.prov][prev.idx].Full = val
 			}
 			continue
@@ -82,11 +92,14 @@ func buildModelGroups(activeProvider, activeModel string, available []string, qu
 				continue
 			}
 		}
-		active := canon == strings.ToLower(activeFull) || val == activeFull || val == strings.TrimSpace(activeModel)
+		active := val == activeFull || val == activeModelTrim
+		if isProtonman {
+			active = active || strings.ToLower(prov+"/"+name) == strings.ToLower(activeFull)
+		}
 		if _, exists := byProv[prov]; !exists {
 			order = append(order, prov)
 		}
-		seen[canon] = struct {
+		seen[dedupKey] = struct {
 			prov string
 			idx  int
 		}{prov: prov, idx: len(byProv[prov])}
@@ -119,10 +132,16 @@ func buildModelGroups(activeProvider, activeModel string, available []string, qu
 	return groups, flat
 }
 
-func selectComposerModel(st *appStore, activeProvider string, opt modelOption) {
+func selectComposerModel(st *appStore, isProtonman bool, activeProvider string, opt modelOption) {
 	st.modelPickerOpen.Set(false)
 	st.modelPickerQuery.Set("")
 	if st.ctrl == nil {
+		return
+	}
+	if !isProtonman {
+		// External ACP agents expect the exact advertised model ID verbatim.
+		st.ctrl.SetRuntimeModel("", opt.Full)
+		st.syncNow()
 		return
 	}
 	if p, m, ok := strings.Cut(opt.Full, "/"); ok {
@@ -133,11 +152,12 @@ func selectComposerModel(st *appStore, activeProvider string, opt modelOption) {
 	st.syncNow()
 }
 
-func renderComposerModelPicker(st *appStore, tok CatppuccinTokens, rt model.RuntimeView) {
+func renderComposerModelPicker(st *appStore, tok CatppuccinTokens, activeAgentID string, rt model.RuntimeView) {
 	if len(rt.AvailableModels) == 0 {
 		return
 	}
-	curFull, curShort := resolveCurrentModel(rt.Provider, rt.Model)
+	isProtonman := isProtonmanModelAgent(activeAgentID)
+	curFull, curShort := resolveCurrentModel(rt.Provider, rt.Model, isProtonman)
 	isOpen := st.modelPickerOpen.Get()
 	bg := tok.SurfaceLow
 	border := tok.OutlineVar
@@ -167,7 +187,7 @@ func renderComposerModelPicker(st *appStore, tok CatppuccinTokens, rt model.Runt
 			if next {
 				st.composerMenu.Set("")
 				st.modelPickerQuery.Set("")
-				_, flat := buildModelGroups(rt.Provider, rt.Model, rt.AvailableModels, "")
+				_, flat := buildModelGroups(rt.Provider, rt.Model, rt.AvailableModels, "", isProtonman)
 				idx := 0
 				for i, opt := range flat {
 					if opt.Active {
@@ -215,7 +235,7 @@ func renderComposerModelPicker(st *appStore, tok CatppuccinTokens, rt model.Runt
 						st.modelPickerIndex.Set(0)
 					}).
 					OnTextKey(func(ev ui.TextKey) bool {
-						_, flat := buildModelGroups(rt.Provider, rt.Model, rt.AvailableModels, st.modelPickerQuery.Peek())
+						_, flat := buildModelGroups(rt.Provider, rt.Model, rt.AvailableModels, st.modelPickerQuery.Peek(), isProtonman)
 						switch ev.Key {
 						case ui.KeyDown:
 							if len(flat) > 0 {
@@ -233,7 +253,7 @@ func renderComposerModelPicker(st *appStore, tok CatppuccinTokens, rt model.Runt
 								if idx < 0 || idx >= len(flat) {
 									idx = 0
 								}
-								selectComposerModel(st, rt.Provider, flat[idx])
+								selectComposerModel(st, isProtonman, rt.Provider, flat[idx])
 								return true
 							}
 						case ui.KeyEscape:
@@ -259,8 +279,8 @@ func renderComposerModelPicker(st *appStore, tok CatppuccinTokens, rt model.Runt
 			ui.Dynamic(func() {
 				q := st.modelPickerQuery.Get()
 				hi := st.modelPickerIndex.Get()
-				groups, flat := buildModelGroups(rt.Provider, rt.Model, rt.AvailableModels, q)
-				_, allFlat := buildModelGroups(rt.Provider, rt.Model, rt.AvailableModels, "")
+				groups, flat := buildModelGroups(rt.Provider, rt.Model, rt.AvailableModels, q, isProtonman)
+				_, allFlat := buildModelGroups(rt.Provider, rt.Model, rt.AvailableModels, "", isProtonman)
 				total := len(allFlat)
 
 				if len(flat) == 0 {
@@ -311,7 +331,7 @@ func renderComposerModelPicker(st *appStore, tok CatppuccinTokens, rt model.Runt
 											s.Hover(s.Background(tok.SurfaceHigh)),
 										)).
 										OnClick(func() {
-											selectComposerModel(st, rt.Provider, opt)
+											selectComposerModel(st, isProtonman, rt.Provider, opt)
 										}).
 										Children(func() {
 											ui.Text(opt.Name).Style(s.FontSize(12), s.FontWeight(weight), s.TextColor(textCol), s.Grow(1), s.MinWidth(0), styleTruncate)

@@ -282,6 +282,12 @@ func (c *controller) handleACPEventFrom(source agentTransport, event acpclient.E
 		return
 	}
 	if payload.SessionID != c.state.ActiveSessionID || c.state.ActiveAgentID != "" && agentID != "" && c.state.ActiveAgentID != agentID {
+		if childSubagentID == "" && update.Kind == "agent_message_chunk" && update.Text != "" {
+			sessionKey := desktopSessionStorageKey(c.state, session.Ref())
+			if c.histories[sessionKey] != HistoryStateLoading {
+				c.recordMeshTurnTextLocked(agentID, payload.SessionID, update.Text)
+			}
+		}
 		c.mu.Unlock()
 		return
 	}

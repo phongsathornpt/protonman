@@ -205,7 +205,11 @@ func renderComposer(st *appStore) {
 							}
 
 							// Searchable, provider-grouped model picker popover
-							renderComposerModelPicker(st, tok, vm.Runtime)
+							activeAgentID := ""
+							if vm.ActiveSession != nil {
+								activeAgentID = vm.ActiveSession.AgentID
+							}
+							renderComposerModelPicker(st, tok, activeAgentID, vm.Runtime)
 
 							// Reasoning selector
 							rSig := ui.NewSignal(model.NonEmpty(vm.Runtime.Reasoning, "auto"))
@@ -453,6 +457,47 @@ func applySuggestion(st *appStore, it model.ComposerSuggestItem) {
 		st.composerText.Set(cur[:idx] + it.InsertValue)
 	}
 	st.suggestOpen.Set(false)
+}
+
+func mergeSubagentChipsIntoPrompt(text string, chips []string) string {
+	if len(chips) == 0 {
+		return text
+	}
+	typed := make(map[string]struct{})
+	for _, tok := range strings.Fields(text) {
+		if !strings.HasPrefix(tok, "@") {
+			continue
+		}
+		name := strings.TrimRight(strings.TrimPrefix(tok, "@"), ".,!?:;")
+		name = strings.ToLower(strings.TrimPrefix(name, "agent:"))
+		if name != "" {
+			typed[name] = struct{}{}
+		}
+	}
+	var prefix []string
+	seen := make(map[string]struct{}, len(chips))
+	for _, raw := range chips {
+		name := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(raw), "@"))
+		if name == "" || name == "universal" {
+			continue
+		}
+		if _, dup := seen[name]; dup {
+			continue
+		}
+		seen[name] = struct{}{}
+		if _, exists := typed[name]; exists {
+			continue
+		}
+		prefix = append(prefix, "@"+name)
+	}
+	if len(prefix) == 0 {
+		return text
+	}
+	joined := strings.Join(prefix, " ")
+	if strings.TrimSpace(text) == "" {
+		return joined
+	}
+	return joined + " " + text
 }
 
 func removeSubagentChip(st *appStore, name string) {
