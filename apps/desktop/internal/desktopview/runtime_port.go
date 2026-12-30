@@ -154,6 +154,7 @@ type ViewState struct {
 	ShowAllProjIDs          map[string]bool
 	Query                   string
 	TimelineLimit           int
+	TimelineOffset          int
 	Modal                   string
 	SettingsTab             string
 	SettingsDetailKind      string

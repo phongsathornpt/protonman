@@ -410,11 +410,20 @@ func updateSuggestState(st *appStore, val string) {
 		st.suggestOpen.Set(true)
 		return
 	}
-	// Check trailing @token
+	// Check trailing @token (including quoted @"path with spaces)
 	if idx := strings.LastIndexByte(val, '@'); idx >= 0 {
 		if idx == 0 || val[idx-1] == ' ' || val[idx-1] == '\n' || val[idx-1] == '\t' {
 			token := val[idx+1:]
-			if !strings.ContainsAny(token, " \t\n") {
+			if strings.HasPrefix(token, `"`) {
+				inner := token[1:]
+				if !strings.ContainsAny(inner, "\n\t") && !strings.HasSuffix(inner, `"`) {
+					st.suggestMode.Set("@")
+					st.suggestQuery.Set(inner)
+					st.suggestIndex.Set(0)
+					st.suggestOpen.Set(true)
+					return
+				}
+			} else if !strings.ContainsAny(token, " \t\n") {
 				st.suggestMode.Set("@")
 				st.suggestQuery.Set(token)
 				st.suggestIndex.Set(0)

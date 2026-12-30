@@ -23,7 +23,7 @@ func renderTimeline(st *appStore) {
 	}, nil)
 
 	ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0)).Children(func() {
-		// Non-overlapping "Load earlier" strip shown ONLY when raw history was truncated.
+		// Non-overlapping "Load earlier" strip shown when older retained history exists.
 		ui.Show(func() bool {
 			return st.vm.Get().HiddenTimelineItems > 0
 		}, func() {
@@ -31,18 +31,29 @@ func renderTimeline(st *appStore) {
 				Style(s.Width(s.Fill), s.Padding(6, 20), s.Justify(s.Center), s.NoShrink(true)).
 				Children(func() {
 					ui.Dynamic(func() {
-						hiddenCount := st.vm.Get().HiddenTimelineItems
+						vm := st.vm.Get()
+						hiddenCount := vm.HiddenTimelineItems
 						if hiddenCount <= 0 {
 							return
 						}
 						pillButton(st, fmt.Sprintf("Load earlier (%d hidden)", hiddenCount), false, func() {
-							st.timelineLimit.Update(func(n int) int {
-								next := n + desktopview.DefaultTimelinePageSize
+							curLimit := st.timelineLimit.Peek()
+							if curLimit < desktopview.MaxTimelinePageSize {
+								next := curLimit + desktopview.DefaultTimelinePageSize
 								if next > desktopview.MaxTimelinePageSize {
-									return desktopview.MaxTimelinePageSize
+									next = desktopview.MaxTimelinePageSize
 								}
-								return next
-							})
+								st.timelineLimit.Set(next)
+							} else {
+								maxOffset := max(0, vm.TotalTimelineItems-curLimit)
+								nextOff := st.timelineOffset.Peek() + desktopview.DefaultTimelinePageSize
+								if nextOff > maxOffset {
+									nextOff = maxOffset
+								}
+								st.timelineOffset.Set(nextOff)
+								st.timelineFollow.Set(false)
+								scroller.ScrollTo(0, 0)
+							}
 							st.syncNow()
 						})
 					})
@@ -72,17 +83,39 @@ func renderTimeline(st *appStore) {
 					TrackScroll(scroller).
 					Style(s.Width(s.Fill), s.Height(s.Fill))
 
-				// Floating jump-to-bottom control when scrolled away from the end.
+				// Floating jump/load-newer strip when paged into history or scrolled up.
 				ui.Show(func() bool {
-					return scroller.MaxY() > 0 && scroller.Y()+48 < scroller.MaxY()
+					return st.vm.Get().NewerTimelineItems > 0 || (scroller.MaxY() > 0 && scroller.Y()+48 < scroller.MaxY())
 				}, func() {
 					ui.Row().
-						Style(s.Position(s.Absolute), s.Bottom(12), s.Left(0), s.Right(0), s.Justify(s.Center)).
+						Style(s.Position(s.Absolute), s.Bottom(12), s.Left(0), s.Right(0), s.Justify(s.Center), s.Gap(8)).
 						Children(func() {
-							pillButton(st, "Jump to bottom", false, func() {
-								st.timelineFollow.Set(true)
-								scroller.ScrollTo(0, scroller.MaxY())
-								st.scrollBottomTick.Update(func(n int) int { return n + 1 })
+							ui.Dynamic(func() {
+								newer := st.vm.Get().NewerTimelineItems
+								if newer > 0 {
+									pillButton(st, fmt.Sprintf("Load newer (%d)", newer), false, func() {
+										nextOff := st.timelineOffset.Peek() - desktopview.DefaultTimelinePageSize
+										if nextOff <= 0 {
+											nextOff = 0
+											st.timelineFollow.Set(true)
+										}
+										st.timelineOffset.Set(nextOff)
+										st.syncNow()
+									})
+									pillButton(st, "Jump to latest", false, func() {
+										st.timelineOffset.Set(0)
+										st.timelineFollow.Set(true)
+										st.syncNow()
+										scroller.ScrollTo(0, scroller.MaxY())
+										st.scrollBottomTick.Update(func(n int) int { return n + 1 })
+									})
+									return
+								}
+								pillButton(st, "Jump to bottom", false, func() {
+									st.timelineFollow.Set(true)
+									scroller.ScrollTo(0, scroller.MaxY())
+									st.scrollBottomTick.Update(func(n int) int { return n + 1 })
+								})
 							})
 						})
 				})

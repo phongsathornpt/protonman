@@ -25,7 +25,36 @@ import (
 const (
 	maxThumbDimension = 560
 	maxThumbCacheSize = 48
+	maxThumbWorkers   = 3
 )
+
+var thumbDecodeSem = make(chan struct{}, maxThumbWorkers)
+
+func (s *appStore) touchThumbOrderLocked(id string) {
+	for i, existing := range s.thumbOrder {
+		if existing == id {
+			copy(s.thumbOrder[i:], s.thumbOrder[i+1:])
+			s.thumbOrder[len(s.thumbOrder)-1] = id
+			return
+		}
+	}
+	s.thumbOrder = append(s.thumbOrder, id)
+}
+
+func (s *appStore) putThumbCacheLocked(id string, bmp cachedBitmap) {
+	if _, exists := s.thumbCache[id]; exists {
+		s.thumbCache[id] = bmp
+		s.touchThumbOrderLocked(id)
+		return
+	}
+	for len(s.thumbCache) >= maxThumbCacheSize && len(s.thumbOrder) > 0 {
+		oldest := s.thumbOrder[0]
+		s.thumbOrder = s.thumbOrder[1:]
+		delete(s.thumbCache, oldest)
+	}
+	s.thumbCache[id] = bmp
+	s.thumbOrder = append(s.thumbOrder, id)
+}
 
 // stripAttachedMarker removes synthesized "[Attached: ...]" lines from user
 // bubble presentation when structured attachment previews are already rendered.
@@ -166,6 +195,7 @@ func requestThumbnail(st *appStore, id, path string) (cachedBitmap, bool, bool) 
 	}
 	st.mu.Lock()
 	if bmp, ok := st.thumbCache[id]; ok {
+		st.touchThumbOrderLocked(id)
 		st.mu.Unlock()
 		return bmp, true, false
 	}
@@ -197,10 +227,7 @@ func requestThumbnail(st *appStore, id, path string) (cachedBitmap, bool, bool) 
 			st.mu.Unlock()
 			return
 		}
-		if len(st.thumbCache) >= maxThumbCacheSize {
-			clear(st.thumbCache)
-		}
-		st.thumbCache[id] = bmp
+		st.putThumbCacheLocked(id, bmp)
 		st.mu.Unlock()
 	}
 
@@ -211,7 +238,9 @@ func requestThumbnail(st *appStore, id, path string) (cachedBitmap, bool, bool) 
 	}
 
 	go func() {
+		thumbDecodeSem <- struct{}{}
 		bmp, err := decodeThumbnail(path)
+		<-thumbDecodeSem
 		storeResult(bmp, err)
 		st.post(func() {
 			st.thumbRev.Update(func(n int) int { return n + 1 })

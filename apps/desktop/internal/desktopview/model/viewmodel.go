@@ -609,6 +609,7 @@ type ViewModel struct {
 	Timeline                []TimelineEntry
 	TotalTimelineItems      int
 	HiddenTimelineItems     int
+	NewerTimelineItems      int
 	Subagents               []SubagentView
 	SessionBusy             bool
 	Status                  string

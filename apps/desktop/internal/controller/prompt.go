@@ -45,7 +45,25 @@ type mentionToken struct {
 	endOffset   int
 }
 
-// extractMentionTokens finds each whitespace-delimited @token in the raw prompt.
+// FormatMentionToken formats a workspace-relative path for composer @-mention
+// insertion, quoting paths that contain whitespace, quotes, or backslashes so
+// extractMentionTokens round-trips them intact.
+func FormatMentionToken(rel string, isDir bool) string {
+	suffix := " "
+	if isDir {
+		rel = strings.TrimRight(rel, "/") + "/"
+		suffix = ""
+	}
+	if !strings.ContainsAny(rel, " \t\n\r\"'`;()[]{}\\") {
+		return "@" + rel + suffix
+	}
+	escaped := strings.ReplaceAll(rel, `\`, `\\`)
+	escaped = strings.ReplaceAll(escaped, `"`, `\"`)
+	return `@"` + escaped + `"` + suffix
+}
+
+// extractMentionTokens finds each @token (including quoted @"path with spaces")
+// in the raw prompt.
 func extractMentionTokens(text string) []mentionToken {
 	runes := []rune(text)
 	var tokens []mentionToken
@@ -64,6 +82,41 @@ func extractMentionTokens(text string) []mentionToken {
 
 		atIdx := idx
 		idx++
+
+		if idx < len(runes) && runes[idx] == '"' {
+			idx++
+			var decoded strings.Builder
+			closed := false
+			for idx < len(runes) {
+				ch := runes[idx]
+				if ch == '\\' && idx+1 < len(runes) && (runes[idx+1] == '"' || runes[idx+1] == '\\') {
+					decoded.WriteRune(runes[idx+1])
+					idx += 2
+					continue
+				}
+				if ch == '"' {
+					idx++
+					closed = true
+					break
+				}
+				decoded.WriteRune(ch)
+				idx++
+			}
+			val := decoded.String()
+			if closed && strings.TrimSpace(val) != "" {
+				tokens = append(tokens, mentionToken{
+					raw:         string(runes[atIdx:idx]),
+					token:       val,
+					startOffset: atIdx,
+					endOffset:   idx,
+				})
+				continue
+			}
+			if !closed {
+				break
+			}
+			continue
+		}
 
 		tokenStart := idx
 		for idx < len(runes) && !unicode.IsSpace(runes[idx]) && !strings.ContainsRune("\"'`;()[]{}", runes[idx]) {

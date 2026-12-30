@@ -71,6 +71,7 @@ type appStore struct {
 	authMethodBusy            map[string]string
 	imageCache                map[string]cachedBitmap
 	thumbCache                map[string]cachedBitmap
+	thumbOrder                []string
 	thumbLoading              map[string]bool
 	thumbFailed               map[string]bool
 	lastSessionKey            string
@@ -106,6 +107,7 @@ type appStore struct {
 	renamingDraft      *ui.Signal[string]
 	confirmDeleteID    *ui.Signal[string]
 	timelineLimit      *ui.Signal[int]
+	timelineOffset     *ui.Signal[int]
 	timelineFollow     *ui.Signal[bool]
 	scrollBottomTick   *ui.Signal[int]
 	activeView         *ui.Signal[string]
@@ -258,6 +260,7 @@ func newAppStore(ctrl desktopview.RuntimeController, initialTheme string, termSv
 		renamingDraft:       ui.NewSignal(""),
 		confirmDeleteID:     ui.NewSignal(""),
 		timelineLimit:       ui.NewSignal(desktopview.DefaultTimelinePageSize),
+		timelineOffset:      ui.NewSignal(0),
 		timelineFollow:      ui.NewSignal(true),
 		scrollBottomTick:    ui.NewSignal(0),
 		activeView:          ui.NewSignal("home"),
@@ -513,6 +516,7 @@ func (s *appStore) syncNow() {
 		ShowAllProjIDs:          showAllCopy,
 		Query:                   s.searchQuery.Peek(),
 		TimelineLimit:           s.timelineLimit.Peek(),
+		TimelineOffset:          s.timelineOffset.Peek(),
 		Modal:                   s.modal.Peek(),
 		SettingsTab:             s.settingsTab.Peek(),
 		SettingsDetailKind:      s.settingsDetailKind.Peek(),
@@ -594,6 +598,7 @@ func (s *appStore) beginPendingNewSession(fn func()) {
 	s.pendingBaseAgentID = baseAID
 	s.activeView.Set("session")
 	s.timelineLimit.Set(desktopview.DefaultTimelinePageSize)
+	s.timelineOffset.Set(0)
 	s.timelineFollow.Set(true)
 	if fn != nil {
 		fn()
@@ -613,6 +618,7 @@ func (s *appStore) selectSession(agentID, sessionID string) {
 	s.pendingSawCreating = false
 	s.activeView.Set("session")
 	s.timelineLimit.Set(desktopview.DefaultTimelinePageSize)
+	s.timelineOffset.Set(0)
 	s.timelineFollow.Set(true)
 	if s.ctrl != nil {
 		s.ctrl.SelectSessionForAgent(agentID, sessionID)

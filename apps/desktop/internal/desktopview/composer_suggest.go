@@ -240,7 +240,7 @@ func BuildMentionSuggestions(workspace string, isLocal bool, query string) []mod
 				item := model.ComposerSuggestItem{
 					Kind:        "dir",
 					Label:       relSlash + "/",
-					InsertValue: "@" + relSlash + "/",
+					InsertValue: controller.FormatMentionToken(relSlash, true),
 					Badge:       "dir",
 					Icon:        "i-folder",
 				}
@@ -253,7 +253,7 @@ func BuildMentionSuggestions(workspace string, isLocal bool, query string) []mod
 				item := model.ComposerSuggestItem{
 					Kind:        "file",
 					Label:       relSlash,
-					InsertValue: "@" + relSlash + " ",
+					InsertValue: controller.FormatMentionToken(relSlash, false),
 					Badge:       "file",
 					Icon:        "i-file",
 				}

@@ -306,6 +306,7 @@ func BuildViewModel(snap controller.Snapshot, ui ViewState, now time.Time, inclu
 	var runtimeVM model.RuntimeView
 	totalTimeline := 0
 	hiddenTimeline := 0
+	newerTimeline := 0
 	busy := false
 	canSteer := false
 	if snap.State.ActiveSessionID != "" {
@@ -399,9 +400,19 @@ func BuildViewModel(snap controller.Snapshot, ui ViewState, now time.Time, inclu
 			if limit > MaxTimelinePageSize {
 				limit = MaxTimelinePageSize
 			}
-			start := max(0, totalTimeline-limit)
+			maxOffset := max(0, totalTimeline-limit)
+			offset := ui.TimelineOffset
+			if offset < 0 {
+				offset = 0
+			}
+			if offset > maxOffset {
+				offset = maxOffset
+			}
+			end := totalTimeline - offset
+			start := max(0, end-limit)
 			hiddenTimeline = start
-			visible := s.Timeline[start:]
+			newerTimeline = totalTimeline - end
+			visible := s.Timeline[start:end]
 			collectInspector := ui.RightBarOpen && ui.RightBarTab != "terminal"
 			if includeTimeline || collectInspector {
 				var timelineMetas []activityMeta
@@ -1021,6 +1032,7 @@ func BuildViewModel(snap controller.Snapshot, ui ViewState, now time.Time, inclu
 		Timeline:                timelineItems,
 		TotalTimelineItems:      totalTimeline,
 		HiddenTimelineItems:     hiddenTimeline,
+		NewerTimelineItems:      newerTimeline,
 		Subagents:               subViews,
 		SessionBusy:             busy,
 		Status:                  snap.Status,
