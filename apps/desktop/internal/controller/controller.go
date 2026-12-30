@@ -9,6 +9,7 @@ import (
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/sshservice"
 	desktopstate "github.com/phongsathornpt/protonman/apps/desktop/internal/state"
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/terminalservice"
+	"github.com/phongsathornpt/protonman/apps/desktop/internal/updateservice"
 	"github.com/phongsathornpt/protonman/packages/shared/userstores"
 	"log"
 	"runtime/debug"
@@ -103,6 +104,7 @@ type Snapshot struct {
 	Terminals                     []terminalservice.TerminalSnapshot
 	TerminalActiveID              string
 	TerminalError                 string
+	Updates                       updateservice.Snapshot
 }
 
 type SnapshotCache struct {
@@ -165,6 +167,7 @@ type controller struct {
 	profileSettingsUnsupported    bool
 	profileSettingsError          string
 	sshConnections                *sshservice.SSHConnections
+	updates                       *updateservice.Service
 	rightBarStates                map[string]preferences.DesktopRightBarState
 	worktreeBaseDir               string
 	userTerminals                 *terminalservice.Terminals
@@ -622,6 +625,8 @@ func (c *controller) Close() {
 	clear(c.terminalActive)
 	sshConn := c.sshConnections
 	c.sshConnections = nil
+	updatesSvc := c.updates
+	c.updates = nil
 	for index := range c.state.Sessions {
 		c.state.Sessions[index].Timeline = nil
 		c.state.Sessions[index].Subagents = nil
@@ -642,6 +647,9 @@ func (c *controller) Close() {
 	}
 	if sshConn != nil {
 		sshConn.Close()
+	}
+	if updatesSvc != nil {
+		updatesSvc.Close()
 	}
 }
 
@@ -718,6 +726,7 @@ func (c *controller) Snapshot() Snapshot {
 		SelectedAgentID:               c.selectedAgentID,
 		TerminalError:                 c.terminalError,
 		TerminalActiveID:              c.terminalActive[activeStorageKey],
+		Updates:                       c.updates.Snapshot(),
 	}
 	for agentID, model := range c.agentDefaultModels {
 		snapshot.AgentDefaultModels[agentID] = model

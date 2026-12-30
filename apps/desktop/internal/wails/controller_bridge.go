@@ -96,6 +96,14 @@ type runtimeController interface {
 	RefreshAgentAuthStatus(agentID string)
 	DismissAgentAuthPrompt(agentID string)
 	NewSessionForAgent(agentID string)
+	// Desktop OTA updates.
+	CheckForUpdates()
+	DownloadUpdate()
+	CancelUpdateDownload()
+	SkipUpdateVersion(version string)
+	ApplyUpdate(confirmStop bool) error
+	DismissUpdateNotice()
+	SetUpdatePreferences(autoCheck, autoDownload bool, channel string) error
 }
 
 type refreshCoalescer struct {

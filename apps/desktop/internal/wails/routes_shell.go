@@ -294,6 +294,7 @@ func renderDeltaSync(w http.ResponseWriter, r *http.Request, ui *uiState, rev ui
 		prev.hasAuthHost = false
 		prev.hasAgentsLive = false
 		prev.hasProfilesCatalog = false
+		prev.hasUpdatesHost = false
 	}
 	termRunningFlipped := prev.hasTermScreen && prev.termRunning != termRunning
 	next := prev
@@ -344,6 +345,13 @@ func renderDeltaSync(w http.ResponseWriter, r *http.Request, ui *uiState, rev ui
 		return
 	}
 	next.hasTopbar = true
+
+	next.updatesBanner, err = appendSyncPartial(r, outBuf, partBuf, "#update-banner", "innerMorph", prev.updatesBanner, prev.hasUpdatesBanner, renderComp(workspace.UpdateBanner(vm)))
+	if err != nil {
+		http.Error(w, "render error", http.StatusInternalServerError)
+		return
+	}
+	next.hasUpdatesBanner = true
 
 	if vm.View == "session" {
 		next.goalStrip, err = appendSyncPartial(r, outBuf, partBuf, "#goal-strip", "outerMorph", prev.goalStrip, prev.hasGoalStrip, renderComp(workspace.GoalStrip(vm)))
@@ -492,6 +500,13 @@ func renderDeltaSync(w http.ResponseWriter, r *http.Request, ui *uiState, rev ui
 			}
 			next.hasAgentsLive = true
 		}
+	} else if vm.Modal == "settings" && vm.SettingsTab == "about" {
+		next.updatesHost, err = appendSyncPartial(r, outBuf, partBuf, "#settings-about-updates", "innerMorph", prev.updatesHost, prev.hasUpdatesHost, renderComp(settings.UpdatesCard(vm)))
+		if err != nil {
+			http.Error(w, "render error", http.StatusInternalServerError)
+			return
+		}
+		next.hasUpdatesHost = true
 	}
 
 	ui.mu.Lock()

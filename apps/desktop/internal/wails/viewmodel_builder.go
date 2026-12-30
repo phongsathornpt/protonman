@@ -1051,6 +1051,7 @@ func buildViewModelFromSnapshot(snap controller.Snapshot, ui uiViewSnapshot, now
 		IntegrationCount:        len(snap.State.Integrations),
 		ProviderCount:           len(snap.Providers),
 		SSHCount:                len(snap.SSHConnections),
+		Updates:                 buildUpdatesView(snap, ui, now),
 	}
 }
 

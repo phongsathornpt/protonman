@@ -156,6 +156,13 @@ func SettingsTabBadge(vm ViewModel, id string) (text, tone string) {
 		if n := len(vm.SSHProfiles); n > 0 {
 			return fmt.Sprintf("%d", n), ""
 		}
+	case "about":
+		if vm.Updates.State == "ready" {
+			return "1", "ok"
+		}
+		if vm.Updates.State == "available" {
+			return "1", "accent"
+		}
 	}
 	return "", ""
 }

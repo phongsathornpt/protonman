@@ -509,6 +509,22 @@ func (t *Terminals) closeTerminal(term *managedTerminal) {
 	}
 }
 
+// RunningCount reports how many terminals are currently running across all sessions.
+func (t *Terminals) RunningCount() int {
+	if t == nil {
+		return 0
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	count := 0
+	for _, term := range t.terminals {
+		if term != nil && term.running {
+			count++
+		}
+	}
+	return count
+}
+
 // Snapshot returns the terminals owned by sessionID in creation order.
 func (t *Terminals) Snapshot(sessionID string) []TerminalSnapshot {
 	if t == nil {

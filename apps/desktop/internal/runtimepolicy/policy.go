@@ -24,4 +24,20 @@ const (
 	SSHMaxProfiles       = 32
 	SSHMaxLogEntries     = 200
 	SSHMaxLogEntryBytes  = 2048
+
+	// Desktop OTA update bounds.
+	UpdateStartupDelay             = 15 * time.Second
+	UpdateCheckInterval            = 6 * time.Hour
+	UpdateHTTPTimeout              = 2 * time.Minute
+	UpdateProbeTimeout             = 30 * time.Second
+	UpdateHelperReadyTimeout       = 15 * time.Second
+	UpdateParentExitTimeout        = 30 * time.Second
+	UpdateProgressThrottle         = 250 * time.Millisecond
+	UpdateStaleStagingAge          = 7 * 24 * time.Hour
+	UpdateMaxDownloadBytes   int64 = 128 * 1024 * 1024
+	UpdateMaxMetadataBytes   int64 = 1024 * 1024
+	UpdateMaxExtractedBytes  int64 = 512 * 1024 * 1024
+	UpdateMaxAppEntries            = 10_000
+	UpdateMaxDualEntries           = 16
+	UpdateMaxReleaseNoteLen        = 4096
 )

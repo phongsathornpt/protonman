@@ -68,6 +68,8 @@ type fakeController struct {
 	remoteAdded        []string
 	remoteListing      controller.RemoteDirList
 	agentActions       []string
+	updateActions      []string
+	applyErr           error
 }
 
 func newFakeController() *fakeController {
@@ -635,6 +637,50 @@ func (f *fakeController) NewSessionForAgent(agentID string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.agentActions = append(f.agentActions, "new:"+agentID)
+}
+
+func (f *fakeController) CheckForUpdates() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.updateActions = append(f.updateActions, "check")
+}
+
+func (f *fakeController) DownloadUpdate() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.updateActions = append(f.updateActions, "download")
+}
+
+func (f *fakeController) CancelUpdateDownload() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.updateActions = append(f.updateActions, "cancel")
+}
+
+func (f *fakeController) SkipUpdateVersion(version string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.updateActions = append(f.updateActions, "skip:"+version)
+}
+
+func (f *fakeController) ApplyUpdate(confirmStop bool) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.updateActions = append(f.updateActions, fmt.Sprintf("apply:%t", confirmStop))
+	return f.applyErr
+}
+
+func (f *fakeController) DismissUpdateNotice() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.updateActions = append(f.updateActions, "dismiss")
+}
+
+func (f *fakeController) SetUpdatePreferences(autoCheck, autoDownload bool, channel string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.updateActions = append(f.updateActions, fmt.Sprintf("prefs:%t:%t:%s", autoCheck, autoDownload, channel))
+	return nil
 }
 
 func TestPageSetsCSPAndRendersHome(t *testing.T) {

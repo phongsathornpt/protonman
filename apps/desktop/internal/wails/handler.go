@@ -103,6 +103,10 @@ type syncDigestSet struct {
 	hasAgentsLive       bool
 	profilesCatalog     uint64
 	hasProfilesCatalog  bool
+	updatesBanner       uint64
+	hasUpdatesBanner    bool
+	updatesHost         uint64
+	hasUpdatesHost      bool
 }
 
 type uiState struct {
@@ -154,6 +158,9 @@ type uiState struct {
 	confirmRemoveProjectKey   string
 	modalNotice               string
 	modalError                string
+	confirmUpdateBusy         bool
+	updateBusySessions        int
+	updateBusyTerminals       int
 	authMethodBusy            map[string]string
 	formDrafts                model.FormDrafts
 	remotePicker              *model.RemotePickerView
@@ -416,6 +423,9 @@ type uiViewSnapshot struct {
 	confirmRemoveProjectKey string
 	modalNotice             string
 	modalError              string
+	confirmUpdateBusy       bool
+	updateBusySessions      int
+	updateBusyTerminals     int
 	remotePicker            *model.RemotePickerView
 	sshConfigHosts          []model.SSHConfigHostView
 	imageID                 string
@@ -514,6 +524,9 @@ func (u *uiState) viewSnapshotLocked(snap controller.Snapshot) uiViewSnapshot {
 		confirmRemoveProjectKey: u.confirmRemoveProjectKey,
 		modalNotice:             u.modalNotice,
 		modalError:              u.modalError,
+		confirmUpdateBusy:       u.confirmUpdateBusy,
+		updateBusySessions:      u.updateBusySessions,
+		updateBusyTerminals:     u.updateBusyTerminals,
 		remotePicker:            u.remotePicker,
 		sshConfigHosts:          append([]model.SSHConfigHostView(nil), u.sshConfigHosts...),
 		imageID:                 u.imageID,
@@ -605,6 +618,7 @@ func newHandler(ctrl runtimeController, ui *uiState) http.Handler {
 	registerRemoteRoutes(mux, ctrl, ui)
 	registerProjectRoutes(mux, ctrl, ui)
 	registerMediaRoutes(mux, ctrl, ui)
+	registerUpdateRoutes(mux, ctrl, ui)
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Security-Policy", contentSecurityPolicy)

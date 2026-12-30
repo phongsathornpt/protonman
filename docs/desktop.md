@@ -294,9 +294,19 @@ Release packaging builds the CLI/TUI and Desktop from the same Git tag/version
 so the bundled ACP runtime and UI stay aligned. Desktop packages are published
 as `protonman-desktop_<version>_<os>_<arch>.tar.gz` containing
 `protonman-desktop` and `libexec/protonman`; macOS also publishes
-a `protonman-desktop_<version>_darwin_arm64.dmg` containing `Protonman.app`
+`protonman-desktop_<version>_darwin_arm64.app.tar.gz` (for in-app OTA updates)
+and `protonman-desktop_<version>_darwin_arm64.dmg` containing `Protonman.app`
 (`Contents/MacOS/protonman-desktop` plus
 `Contents/MacOS/libexec/protonman`) and an `Applications` shortcut.
+
+In-app OTA updates live under **Settings → About**. Background checks run
+after startup delay (15s) and every 6 hours for clean release builds (disabled
+for `dev` builds and when `PROTONMAN_DISABLE_UPDATE_CHECK=1`). Updates verify
+both the detached Ed25519 `checksums.txt.sig` signature and archive SHA-256
+digest fail-closed before extracting and probing both `protonman-desktop` and
+`libexec/protonman` versions, then swap atomically with backup and rollback via
+a detached helper process. Active sessions and running terminals block silent
+restarts until explicitly confirmed.
 
 Linux desktop bundles also contain `dev.protonman.desktop` and its scalable SVG
 icon. The canonical app icon source is `packaging/linux/dev.protonman.desktop.svg`;

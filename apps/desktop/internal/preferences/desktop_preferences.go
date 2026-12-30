@@ -100,6 +100,16 @@ type ACPAgentConfig struct {
 	Custom              bool     `json:"custom,omitempty"`
 }
 
+// DesktopUpdatesPreferences persists user preferences for desktop OTA updates.
+type DesktopUpdatesPreferences struct {
+	AutoCheck      *bool  `json:"autoCheck,omitempty"`
+	AutoDownload   bool   `json:"autoDownload,omitempty"`
+	Channel        string `json:"channel,omitempty"`
+	SkippedVersion string `json:"skippedVersion,omitempty"`
+	LastCheckedAt  string `json:"lastCheckedAt,omitempty"`
+	LastETag       string `json:"lastETag,omitempty"`
+}
+
 // DesktopPreferencesState holds desktop UI preferences such as pinned sessions,
 // custom session titles, active sidebar filter mode, and CLI ACP agent configs.
 type DesktopPreferencesState struct {
@@ -114,6 +124,7 @@ type DesktopPreferencesState struct {
 	AgentProfileModels   map[string]string               `json:"agentProfileModels,omitempty"`
 	ACPAgents            []ACPAgentConfig                `json:"acpAgents,omitempty"`
 	RightBar             map[string]DesktopRightBarState `json:"rightBar,omitempty"`
+	Updates              DesktopUpdatesPreferences       `json:"updates,omitempty"`
 }
 
 func normalizeExpandedProjects(ids []string) []string {
@@ -523,7 +534,31 @@ func (p *DesktopPreferences) SetACPAgents(ctx context.Context, agents []ACPAgent
 	return p.save(ctx)
 }
 
+// SetUpdates persists desktop OTA update preferences and state metadata.
+func (p *DesktopPreferences) SetUpdates(ctx context.Context, updates DesktopUpdatesPreferences) error {
+	if p == nil {
+		return nil
+	}
+	ch := strings.ToLower(strings.TrimSpace(updates.Channel))
+	if ch != "prerelease" {
+		ch = "stable"
+	}
+	updates.Channel = ch
+	updates.SkippedVersion = strings.TrimSpace(updates.SkippedVersion)
+	updates.LastCheckedAt = strings.TrimSpace(updates.LastCheckedAt)
+	updates.LastETag = strings.TrimSpace(updates.LastETag)
+	p.mu.Lock()
+	p.state.Updates = updates
+	p.mu.Unlock()
+	return p.save(ctx)
+}
+
 func (p *DesktopPreferences) cloneStateLocked() DesktopPreferencesState {
+	var autoCheckCopy *bool
+	if p.state.Updates.AutoCheck != nil {
+		v := *p.state.Updates.AutoCheck
+		autoCheckCopy = &v
+	}
 	cloned := DesktopPreferencesState{
 		PinnedSessions:       append([]string(nil), p.state.PinnedSessions...),
 		ExpandedProjects:     normalizeExpandedProjects(p.state.ExpandedProjects),
@@ -536,6 +571,14 @@ func (p *DesktopPreferences) cloneStateLocked() DesktopPreferencesState {
 		AgentProfileModels:   make(map[string]string, len(p.state.AgentProfileModels)),
 		ACPAgents:            make([]ACPAgentConfig, 0, len(p.state.ACPAgents)),
 		RightBar:             make(map[string]DesktopRightBarState, len(p.state.RightBar)),
+		Updates: DesktopUpdatesPreferences{
+			AutoCheck:      autoCheckCopy,
+			AutoDownload:   p.state.Updates.AutoDownload,
+			Channel:        p.state.Updates.Channel,
+			SkippedVersion: p.state.Updates.SkippedVersion,
+			LastCheckedAt:  p.state.Updates.LastCheckedAt,
+			LastETag:       p.state.Updates.LastETag,
+		},
 	}
 	for _, a := range p.state.ACPAgents {
 		cloned.ACPAgents = append(cloned.ACPAgents, ACPAgentConfig{
