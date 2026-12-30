@@ -29,8 +29,11 @@ const (
 )
 
 type questionDraft struct {
-	Step    int
-	Answers []string
+	Step      int
+	Answers   []string
+	Questions []string
+	OtherText *ui.Signal[string]
+	Collapsed bool
 }
 
 type cachedBitmap struct {
@@ -107,7 +110,6 @@ type appStore struct {
 	suggestIndex       *ui.Signal[int]
 	requestedSubagents *ui.Signal[[]string]
 	questionStep       *ui.Signal[int]
-	questionCollapsed  *ui.Signal[bool]
 	activeTerminalID   *ui.Signal[string]
 	termFocusPending   *ui.Signal[bool]
 	termFocused        *ui.Signal[bool]
@@ -253,7 +255,6 @@ func newAppStore(ctrl desktopview.RuntimeController, initialTheme string, termSv
 		suggestIndex:        ui.NewSignal(0),
 		requestedSubagents:  ui.NewSignalFunc([]string(nil), equalStringSlices),
 		questionStep:        ui.NewSignal(0),
-		questionCollapsed:   ui.NewSignal(false),
 		activeTerminalID:    ui.NewSignal(""),
 		termFocusPending:    ui.NewSignal(false),
 		termFocused:         ui.NewSignal(false),

@@ -160,44 +160,100 @@ func renderPermissionCard(st *appStore, tok CatppuccinTokens, p model.Permission
 		})
 }
 
+func ensureQuestionDraftLocked(st *appStore, reqID string, total int) *questionDraft {
+	d, ok := st.questionDrafts[reqID]
+	if !ok {
+		d = &questionDraft{
+			Answers:   make([]string, total),
+			Questions: make([]string, total),
+			OtherText: ui.NewSignal(""),
+		}
+		st.questionDrafts[reqID] = d
+	}
+	if d.OtherText == nil {
+		d.OtherText = ui.NewSignal("")
+	}
+	return d
+}
+
+func resolveQuestionTexts(st *appStore, reqID string, d *questionDraft, fallback string) []string {
+	total := len(d.Answers)
+	out := make([]string, total)
+	copy(out, d.Questions)
+	if st.ctrl != nil {
+		for _, req := range st.ctrl.Snapshot().State.QuestionInbox {
+			if req.RequestID != reqID {
+				continue
+			}
+			for i := 0; i < len(out) && i < len(req.Questions); i++ {
+				if strings.TrimSpace(out[i]) == "" {
+					out[i] = req.Questions[i].Question
+				}
+			}
+			break
+		}
+	}
+	for i := range out {
+		if strings.TrimSpace(out[i]) == "" {
+			out[i] = fallback
+		}
+	}
+	return out
+}
+
 func renderQuestionCard(st *appStore, tok CatppuccinTokens, q model.QuestionCard) {
 	if strings.TrimSpace(q.Question) == "" {
 		return
 	}
-	collapsed := st.questionCollapsed.Get()
 	stepIdx := q.StepIndex
 	total := max(1, q.TotalCount)
 	isLast := stepIdx+1 >= total
-	otherText := ui.NewSignal("")
+	st.mu.Lock()
+	draft := ensureQuestionDraftLocked(st, q.RequestID, total)
+	if stepIdx >= 0 {
+		for len(draft.Questions) <= stepIdx {
+			draft.Questions = append(draft.Questions, "")
+		}
+		draft.Questions[stepIdx] = q.Question
+	}
+	collapsed := draft.Collapsed
+	otherText := draft.OtherText
+	st.mu.Unlock()
 
 	submitAnswer := func(ans string) {
 		st.mu.Lock()
-		d, ok := st.questionDrafts[q.RequestID]
-		if !ok {
-			d = &questionDraft{Answers: make([]string, total)}
-			st.questionDrafts[q.RequestID] = d
-		}
+		d := ensureQuestionDraftLocked(st, q.RequestID, total)
 		for len(d.Answers) <= stepIdx {
 			d.Answers = append(d.Answers, "")
 		}
+		for len(d.Questions) <= stepIdx {
+			d.Questions = append(d.Questions, "")
+		}
 		d.Answers[stepIdx] = ans
+		d.Questions[stepIdx] = q.Question
 		if !isLast {
 			d.Step = stepIdx + 1
+			d.OtherText.Set("")
 			st.mu.Unlock()
 			st.syncNow()
 			return
 		}
-		answers := make([]desktopstate.QuestionAnswerItem, 0, len(d.Answers))
+		qCopy := &questionDraft{
+			Answers:   append([]string(nil), d.Answers...),
+			Questions: append([]string(nil), d.Questions...),
+		}
+		delete(st.questionDrafts, q.RequestID)
+		st.mu.Unlock()
+		qTexts := resolveQuestionTexts(st, q.RequestID, qCopy, q.Question)
+		answers := make([]desktopstate.QuestionAnswerItem, 0, len(qCopy.Answers))
 		lastAnswer := ""
-		for _, a := range d.Answers {
+		for i, a := range qCopy.Answers {
 			answers = append(answers, desktopstate.QuestionAnswerItem{
-				Question: q.Question,
+				Question: qTexts[i],
 				Answer:   a,
 			})
 			lastAnswer = a
 		}
-		delete(st.questionDrafts, q.RequestID)
-		st.mu.Unlock()
 		if st.ctrl != nil {
 			st.ctrl.ResolveQuestion(q.RequestID, desktopstate.QuestionResponse{
 				Status:  "answered",
@@ -279,7 +335,12 @@ func renderQuestionCard(st *appStore, tok CatppuccinTokens, q model.QuestionCard
 					qLabel = "Expand question"
 				}
 				ghostIconBtn(st, qChev, qLabel, func() {
-					st.questionCollapsed.Update(func(v bool) bool { return !v })
+					st.mu.Lock()
+					d := ensureQuestionDraftLocked(st, q.RequestID, total)
+					d.Collapsed = !d.Collapsed
+					st.mu.Unlock()
+					st.revision.Update(func(n int) int { return n + 1 })
+					st.syncNow()
 				})
 				ghostIconBtn(st, "i-close", "Cancel questionnaire", skipAll)
 			})
@@ -370,6 +431,7 @@ func renderQuestionCard(st *appStore, tok CatppuccinTokens, q model.QuestionCard
 						st.mu.Lock()
 						if d, ok := st.questionDrafts[q.RequestID]; ok {
 							d.Step = stepIdx - 1
+							d.OtherText.Set("")
 						}
 						st.mu.Unlock()
 						st.syncNow()
