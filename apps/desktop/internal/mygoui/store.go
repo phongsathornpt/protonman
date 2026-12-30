@@ -71,6 +71,8 @@ type appStore struct {
 	authMethodBusy            map[string]string
 	imageCache                map[string]cachedBitmap
 	lastSessionKey            string
+	projModalGen              uint64
+	remotePickerGen           uint64
 
 	// Fine-grained reactive signals consumed directly by views.
 	vm                 *ui.Signal[model.ViewModel]
@@ -611,6 +613,10 @@ func (s *appStore) openSettings(tab string) {
 	s.settingsTab.Set(norm)
 	s.settingsDetailKind.Set("")
 	s.settingsDetailID.Set("")
+	s.mu.Lock()
+	s.projModalGen++
+	s.remotePickerGen++
+	s.mu.Unlock()
 	s.settingsDirty.Set(false)
 	s.settingsDirtyBar.Set(false)
 	s.settingsPendingNav.Set("")
@@ -655,6 +661,9 @@ func (s *appStore) openAgentDetail(agentID string) {
 }
 
 func (s *appStore) openProjectModal(projectID string) {
+	s.mu.Lock()
+	s.projModalGen++
+	s.mu.Unlock()
 	s.modalProjectID.Set(projectID)
 	s.confirmRemoveProj.Set("")
 	s.projNewFolderPath.Set("")
@@ -675,60 +684,71 @@ func (s *appStore) openImageViewer(attachmentID string) {
 	s.syncNow()
 }
 
-func (s *appStore) openRemotePicker(agentID string) {
-	s.modal.Set("remote-picker")
-	s.modalOpen.Set(true)
-	s.remotePickerErr.Set("")
-	if s.ctrl != nil {
-		go func() {
-			list, err := s.ctrl.ListRemoteDirectories(agentID, "")
-			s.post(func() {
-				if err != nil {
-					s.remotePickerErr.Set(err.Error())
-					return
-				}
-				entries := make([]model.RemoteDirItemView, 0, len(list.Entries))
-				for _, e := range list.Entries {
-					entries = append(entries, model.RemoteDirItemView{Name: e.Name, Path: e.Path})
-				}
-				s.remotePicker.Set(&model.RemotePickerView{
-					AgentID: agentID,
-					Path:    list.Path,
-					Parent:  list.Parent,
-					Entries: entries,
-				})
-				s.syncNow()
-			})
-		}()
+func (s *appStore) projModalGenSnapshot() uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.projModalGen
+}
+
+func (s *appStore) nextRemotePickerGen() uint64 {
+	s.mu.Lock()
+	s.remotePickerGen++
+	gen := s.remotePickerGen
+	s.mu.Unlock()
+	return gen
+}
+
+func (s *appStore) remotePickerGenMatches(gen uint64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.remotePickerGen == gen
+}
+
+func (s *appStore) applyRemotePickerResult(gen uint64, agentID string, list controller.RemoteDirList, err error) {
+	if !s.remotePickerGenMatches(gen) || s.modal.Peek() != "remote-picker" {
+		return
 	}
+	if err != nil {
+		s.remotePickerErr.Set(err.Error())
+		return
+	}
+	entries := make([]model.RemoteDirItemView, 0, len(list.Entries))
+	for _, e := range list.Entries {
+		entries = append(entries, model.RemoteDirItemView{Name: e.Name, Path: e.Path})
+	}
+	s.remotePickerErr.Set("")
+	s.remotePicker.Set(&model.RemotePickerView{
+		AgentID: agentID,
+		Path:    list.Path,
+		Parent:  list.Parent,
+		Entries: entries,
+	})
 	s.syncNow()
 }
 
-func (s *appStore) navigateRemotePicker(agentID, dir string) {
+func (s *appStore) loadRemotePickerDir(agentID, dir string) {
 	if s.ctrl == nil {
 		return
 	}
+	gen := s.nextRemotePickerGen()
 	s.remotePickerErr.Set("")
 	go func() {
 		list, err := s.ctrl.ListRemoteDirectories(agentID, dir)
 		s.post(func() {
-			if err != nil {
-				s.remotePickerErr.Set(err.Error())
-				return
-			}
-			entries := make([]model.RemoteDirItemView, 0, len(list.Entries))
-			for _, e := range list.Entries {
-				entries = append(entries, model.RemoteDirItemView{Name: e.Name, Path: e.Path})
-			}
-			s.remotePicker.Set(&model.RemotePickerView{
-				AgentID: agentID,
-				Path:    list.Path,
-				Parent:  list.Parent,
-				Entries: entries,
-			})
-			s.syncNow()
+			s.applyRemotePickerResult(gen, agentID, list, err)
 		})
 	}()
+}
+
+func (s *appStore) openRemotePicker(agentID string) {
+	s.modal.Set("remote-picker")
+	s.modalOpen.Set(true)
+	s.loadRemotePickerDir(agentID, "")
+	s.syncNow()
+}
+
+func (s *appStore) navigateRemotePicker(agentID, dir string) {
+	s.loadRemotePickerDir(agentID, dir)
 }
 
 func (s *appStore) closeModal(force bool) {
@@ -737,6 +757,10 @@ func (s *appStore) closeModal(force bool) {
 		s.settingsDirtyBar.Set(true)
 		return
 	}
+	s.mu.Lock()
+	s.projModalGen++
+	s.remotePickerGen++
+	s.mu.Unlock()
 	s.settingsDirty.Set(false)
 	s.settingsDirtyBar.Set(false)
 	s.settingsPendingNav.Set("")
@@ -794,6 +818,10 @@ func (s *appStore) applyAgentsSubTab(next string) {
 
 func (s *appStore) discardSettingsAndContinue() {
 	pending := s.settingsPendingNav.Peek()
+	s.mu.Lock()
+	s.projModalGen++
+	s.remotePickerGen++
+	s.mu.Unlock()
 	s.settingsDirty.Set(false)
 	s.settingsDirtyBar.Set(false)
 	s.settingsPendingNav.Set("")

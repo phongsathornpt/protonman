@@ -262,29 +262,7 @@ func renderRemotePickerModal(st *appStore) {
 					return
 				}
 				loadDir := func(targetPath string) {
-					if st.ctrl == nil {
-						return
-					}
-					go func() {
-						next, err := st.ctrl.ListRemoteDirectories(rp.AgentID, targetPath)
-						st.post(func() {
-							if err != nil {
-								st.remotePickerErr.Set(err.Error())
-								return
-							}
-							entries := make([]model.RemoteDirItemView, 0, len(next.Entries))
-							for _, e := range next.Entries {
-								entries = append(entries, model.RemoteDirItemView{Name: e.Name, Path: e.Path})
-							}
-							st.remotePickerErr.Set("")
-							st.remotePicker.Set(&model.RemotePickerView{
-								AgentID: rp.AgentID,
-								Path:    next.Path,
-								Parent:  next.Parent,
-								Entries: entries,
-							})
-						})
-					}()
+					st.loadRemotePickerDir(rp.AgentID, targetPath)
 				}
 				ui.Row().Style(styleRowBetween, s.Padding(4, 0), s.Gap(8)).Children(func() {
 					ui.Text(rp.Path).Style(s.FontSize(11.5), s.TextColor(tok.Muted), styleTruncate, s.Grow(1))

@@ -283,9 +283,14 @@ func renderProjectModal(st *appStore) {
 							})
 							if !vm.ModalProjectHostRemote && st.pickFolders != nil && len(st.projFolders) < maxProjectFoldersUI {
 								actionButton(st, "Browse…", "default", func() {
+									targetProjID := st.modalProjectID.Peek()
+									gen := st.projModalGenSnapshot()
 									go func() {
 										paths, err := st.pickFolders()
 										st.post(func() {
+											if st.modal.Peek() != "project" || st.modalProjectID.Peek() != targetProjID || st.projModalGenSnapshot() != gen {
+												return
+											}
 											if err != nil {
 												st.modalNotice.Set("")
 												st.modalError.Set(err.Error())
