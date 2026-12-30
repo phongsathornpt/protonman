@@ -575,88 +575,39 @@ func (c *controller) newSessionInProject(requestedProjectID, requestedAgentID st
 	}
 	client := c.clientForAgentLocked(targetAgentID)
 	connected := c.agentConnectedLocked(targetAgentID, client)
-	if !connected || client == nil || c.creatingSession {
-		c.mu.Unlock()
-		return
-	}
-	candidates := workspaceCandidates(c.state, projectID)
-	startActiveProjectID := c.state.ActiveProjectID
-	wtBaseDir := c.worktreeBaseDir
-	c.mu.Unlock()
-
-	workspace, err := newSessionWorkspaceForAgent(targetAgentID, project, hasProject)
-	if err != nil {
-		c.mu.Lock()
-		c.status = "New session unavailable \u00b7 " + compactError(err)
+	if !connected || client == nil {
+		c.status = "New session unavailable \u00b7 agent is not connected"
 		c.revision++
 		c.mu.Unlock()
 		c.notify()
 		return
 	}
-	groupWorkspace := workspace
-	var wtInfo *worktree.Info
-	if useWorktree {
-		if isSSHAgent(targetAgentID) {
-			c.setStatus("Worktree unavailable \u00b7 remote SSH sessions are not supported")
-			return
-		}
-		wtCtx, wtCancel := context.WithTimeout(c.context(), reconnectRequestTimeout)
-		info, wtErr := worktree.Create(wtCtx, wtBaseDir, workspace, targetAgentID)
-		wtCancel()
-		if wtErr != nil {
-			c.setStatus("Worktree unavailable \u00b7 " + compactError(wtErr))
-			return
-		}
-		wtInfo = &info
-		workspace = info.Path
-		groupWorkspace = info.RepoRoot
-	}
-	requestedAdditionalDirectories := additionalDirectories(candidates, workspace)
-	if wtInfo != nil {
-		requestedAdditionalDirectories = nil
-	}
-
-	c.mu.Lock()
-	if c.clientForAgentLocked(targetAgentID) != client || !c.agentConnectedLocked(targetAgentID, client) || c.creatingSession || c.state.ActiveProjectID != startActiveProjectID {
+	if c.creatingSession {
 		c.mu.Unlock()
-		if wtInfo != nil {
-			rmCtx, cancel := context.WithTimeout(c.context(), reconnectRequestTimeout)
-			_ = worktree.Remove(rmCtx, wtBaseDir, wtInfo.RepoRoot, wtInfo.Path)
-			cancel()
-		}
 		return
 	}
+	if useWorktree && isSSHAgent(targetAgentID) {
+		c.status = "Worktree unavailable \u00b7 remote SSH sessions are not supported"
+		c.revision++
+		c.mu.Unlock()
+		c.notify()
+		return
+	}
+	candidates := workspaceCandidates(c.state, projectID)
+	startActiveProjectID := c.state.ActiveProjectID
+	wtBaseDir := c.worktreeBaseDir
 	c.creatingSession = true
-	c.status = "Creating session\u2026"
+	if useWorktree {
+		c.status = "Creating worktree\u2026"
+	} else {
+		c.status = "Creating session\u2026"
+	}
 	c.revision++
 	features := c.featuresForAgentLocked(targetAgentID)
 	profile := c.profileForAgentLocked(targetAgentID)
 	defaultModel := c.agentDefaultModels[targetAgentID]
-	sessionDirectories := requestedAdditionalDirectories
-	if !features.SupportsAdditionalDirectories {
-		sessionDirectories = nil
-	}
-	folderMeta := folderAccessMeta(project, workspace, sessionDirectories)
 	c.mu.Unlock()
 	c.notify()
-	params := c.mcpNewSessionParams(workspace, sessionDirectories)
-	if isProtonmanAgent(targetAgentID) && len(folderMeta) > 0 {
-		params["_meta"] = map[string]any{
-			"protonman": map[string]any{"folders": folderMeta},
-		}
-	}
-	if meshPrompt := c.buildMeshSystemPromptForAgent(targetAgentID); meshPrompt != "" {
-		meta, _ := params["_meta"].(map[string]any)
-		if meta == nil {
-			meta = map[string]any{}
-		}
-		meta["antigravity"] = map[string]any{
-			"systemPrompt": map[string]any{
-				"append": meshPrompt,
-			},
-		}
-		params["_meta"] = meta
-	}
 
 	c.spawn(func() {
 		defer func() {
@@ -666,6 +617,66 @@ func (c *controller) newSessionInProject(requestedProjectID, requestedAgentID st
 			c.mu.Unlock()
 			c.notify()
 		}()
+
+		workspace, err := newSessionWorkspaceForAgent(targetAgentID, project, hasProject)
+		if err != nil {
+			c.setStatus("New session unavailable \u00b7 " + compactError(err))
+			return
+		}
+		groupWorkspace := workspace
+		var wtInfo *worktree.Info
+		if useWorktree {
+			wtCtx, wtCancel := context.WithTimeout(c.context(), reconnectRequestTimeout)
+			info, wtErr := worktree.Create(wtCtx, wtBaseDir, workspace, targetAgentID)
+			wtCancel()
+			if wtErr != nil {
+				c.setStatus("Worktree unavailable \u00b7 " + compactError(wtErr))
+				return
+			}
+			wtInfo = &info
+			workspace = info.Path
+			groupWorkspace = info.RepoRoot
+		}
+		requestedAdditionalDirectories := additionalDirectories(candidates, workspace)
+		if wtInfo != nil {
+			requestedAdditionalDirectories = nil
+		}
+		sessionDirectories := requestedAdditionalDirectories
+		if !features.SupportsAdditionalDirectories {
+			sessionDirectories = nil
+		}
+		folderMeta := folderAccessMeta(project, workspace, sessionDirectories)
+
+		c.mu.Lock()
+		stale := c.clientForAgentLocked(targetAgentID) != client || !c.agentConnectedLocked(targetAgentID, client) || c.state.ActiveProjectID != startActiveProjectID
+		c.mu.Unlock()
+		if stale {
+			if wtInfo != nil {
+				rmCtx, cancel := context.WithTimeout(c.context(), reconnectRequestTimeout)
+				_ = worktree.Remove(rmCtx, wtBaseDir, wtInfo.RepoRoot, wtInfo.Path)
+				cancel()
+			}
+			return
+		}
+
+		params := c.mcpNewSessionParams(workspace, sessionDirectories)
+		if isProtonmanAgent(targetAgentID) && len(folderMeta) > 0 {
+			params["_meta"] = map[string]any{
+				"protonman": map[string]any{"folders": folderMeta},
+			}
+		}
+		if meshPrompt := c.buildMeshSystemPromptForAgent(targetAgentID); meshPrompt != "" {
+			meta, _ := params["_meta"].(map[string]any)
+			if meta == nil {
+				meta = map[string]any{}
+			}
+			meta["antigravity"] = map[string]any{
+				"systemPrompt": map[string]any{
+					"append": meshPrompt,
+				},
+			}
+			params["_meta"] = meta
+		}
 
 		defer c.lockSessionForAgent(targetAgentID)()
 		if features.SupportsSessionOptions && strings.TrimSpace(defaultModel) != "" {
@@ -691,7 +702,7 @@ func (c *controller) newSessionInProject(requestedProjectID, requestedAgentID st
 			Models        *acpModelsResult  `json:"models,omitempty"`
 		}
 		reauthenticated := false
-		err := createACPSession(
+		err = createACPSession(
 			c.context(),
 			client,
 			profile,

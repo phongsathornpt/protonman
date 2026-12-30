@@ -74,6 +74,10 @@ type appStore struct {
 	thumbLoading              map[string]bool
 	thumbFailed               map[string]bool
 	lastSessionKey            string
+	pendingNewSession         bool
+	pendingSawCreating        bool
+	pendingBaseSessionID      string
+	pendingBaseAgentID        string
 	projModalGen              uint64
 	remotePickerGen           uint64
 
@@ -435,7 +439,19 @@ func (s *appStore) syncNow() {
 		s.rightBarOpen.Set(!s.userClosedRightBar[key] && s.activeView.Peek() == "session")
 	}
 	s.lastSessionKey = key
-	if s.activeView.Peek() == "session" && snap.State.ActiveSessionID == "" {
+	if s.pendingNewSession {
+		if snap.CreatingSession {
+			s.pendingSawCreating = true
+		}
+		newSessionArrived := snap.State.ActiveSessionID != "" &&
+			(snap.State.ActiveSessionID != s.pendingBaseSessionID || snap.State.ActiveAgentID != s.pendingBaseAgentID)
+		createEndedWithoutSession := !snap.CreatingSession && (s.pendingSawCreating || isSessionCreateFailureStatus(snap.Status))
+		if newSessionArrived || createEndedWithoutSession {
+			s.pendingNewSession = false
+			s.pendingSawCreating = false
+		}
+	}
+	if s.activeView.Peek() == "session" && snap.State.ActiveSessionID == "" && !s.pendingNewSession {
 		s.activeView.Set("home")
 	}
 	qSteps := make(map[string]int, len(s.questionDrafts))
@@ -529,7 +545,7 @@ func (s *appStore) syncNow() {
 	}
 	var wsMem, glMem []memoryEntry
 	for _, sess := range snap.State.Sessions {
-		if sess.ID == snap.State.ActiveSessionID {
+		if sess.ID == snap.State.ActiveSessionID && (snap.State.ActiveAgentID == "" || sess.AgentID == snap.State.ActiveAgentID) {
 			for _, m := range sess.Context.Memory.Workspace {
 				wsMem = append(wsMem, memoryEntry{k: m.Key, v: m.Value})
 			}
@@ -558,12 +574,43 @@ func (s *appStore) setTheme(name string) {
 	s.syncNow()
 }
 
+func isSessionCreateFailureStatus(status string) bool {
+	return strings.HasPrefix(status, "New session failed") ||
+		strings.HasPrefix(status, "New session unavailable") ||
+		strings.HasPrefix(status, "Worktree unavailable") ||
+		strings.HasPrefix(status, "Sign in required for ")
+}
+
+func (s *appStore) beginPendingNewSession(fn func()) {
+	var baseSID, baseAID string
+	if s.ctrl != nil {
+		snap := s.ctrl.Snapshot()
+		baseSID = snap.State.ActiveSessionID
+		baseAID = snap.State.ActiveAgentID
+	}
+	s.pendingNewSession = true
+	s.pendingSawCreating = false
+	s.pendingBaseSessionID = baseSID
+	s.pendingBaseAgentID = baseAID
+	s.activeView.Set("session")
+	s.timelineLimit.Set(desktopview.DefaultTimelinePageSize)
+	s.timelineFollow.Set(true)
+	if fn != nil {
+		fn()
+	}
+	s.syncNow()
+}
+
 func (s *appStore) goHome() {
+	s.pendingNewSession = false
+	s.pendingSawCreating = false
 	s.activeView.Set("home")
 	s.syncNow()
 }
 
 func (s *appStore) selectSession(agentID, sessionID string) {
+	s.pendingNewSession = false
+	s.pendingSawCreating = false
 	s.activeView.Set("session")
 	s.timelineLimit.Set(desktopview.DefaultTimelinePageSize)
 	s.timelineFollow.Set(true)
@@ -574,33 +621,27 @@ func (s *appStore) selectSession(agentID, sessionID string) {
 }
 
 func (s *appStore) newSession() {
-	s.activeView.Set("session")
-	s.timelineLimit.Set(desktopview.DefaultTimelinePageSize)
-	s.timelineFollow.Set(true)
-	if s.ctrl != nil {
-		s.ctrl.NewSession()
-	}
-	s.syncNow()
+	s.beginPendingNewSession(func() {
+		if s.ctrl != nil {
+			s.ctrl.NewSession()
+		}
+	})
 }
 
 func (s *appStore) newSessionInProject(projectID, agentID string) {
-	s.activeView.Set("session")
-	s.timelineLimit.Set(desktopview.DefaultTimelinePageSize)
-	s.timelineFollow.Set(true)
-	if s.ctrl != nil {
-		s.ctrl.NewSessionInProject(projectID, agentID)
-	}
-	s.syncNow()
+	s.beginPendingNewSession(func() {
+		if s.ctrl != nil {
+			s.ctrl.NewSessionInProject(projectID, agentID)
+		}
+	})
 }
 
 func (s *appStore) newSessionInWorktree(projectID, agentID string) {
-	s.activeView.Set("session")
-	s.timelineLimit.Set(desktopview.DefaultTimelinePageSize)
-	s.timelineFollow.Set(true)
-	if s.ctrl != nil {
-		s.ctrl.NewSessionInWorktree(projectID, agentID)
-	}
-	s.syncNow()
+	s.beginPendingNewSession(func() {
+		if s.ctrl != nil {
+			s.ctrl.NewSessionInWorktree(projectID, agentID)
+		}
+	})
 }
 
 func (s *appStore) toggleProjectExpanded(projectID string) {

@@ -90,12 +90,16 @@ func renderTimeline(st *appStore) {
 				ui.Dynamic(func() {
 					vm := st.vm.Get()
 					tok := st.tokens.Get()
-					if vm.HistoryLoading {
+					if vm.HistoryLoading || vm.CreatingSession {
+						msg := "Loading conversation…"
+						if vm.CreatingSession {
+							msg = "Creating conversation…"
+						}
 						ui.Column().Style(s.Width(s.Fill), s.Align(s.Center), s.Padding(28, 24)).Children(func() {
 							ui.Column().Style(s.Width(s.Fill), s.MaxWidth(640), s.Gap(14)).Children(func() {
 								ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
 									ui.Spinner().Style(s.Width(14), s.Height(14), s.AlignSelf(s.Center))
-									ui.Text("Loading conversation…").Style(s.FontSize(12.5), s.TextColor(tok.Muted))
+									ui.Text(msg).Style(s.FontSize(12.5), s.TextColor(tok.Muted))
 								})
 								for _, w := range []float32{220, 420, 340, 260} {
 									ui.Box().Style(s.Width(w), s.MaxWidth(s.Fill), s.Height(12), s.Radius(6), s.Background(tok.SurfaceHigh))
