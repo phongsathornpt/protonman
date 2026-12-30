@@ -109,6 +109,9 @@ type appStore struct {
 	composerError      *ui.Signal[string]
 	composerDragOver   *ui.Signal[bool]
 	composerMenu       *ui.Signal[string]
+	modelPickerOpen    *ui.Signal[bool]
+	modelPickerQuery   *ui.Signal[string]
+	modelPickerIndex   *ui.Signal[int]
 	suggestOpen        *ui.Signal[bool]
 	suggestQuery       *ui.Signal[string]
 	suggestMode        *ui.Signal[string] // "" | "@" | "/"
@@ -258,6 +261,9 @@ func newAppStore(ctrl desktopview.RuntimeController, initialTheme string, termSv
 		composerError:       ui.NewSignal(""),
 		composerDragOver:    ui.NewSignal(false),
 		composerMenu:        ui.NewSignal(""),
+		modelPickerOpen:     ui.NewSignal(false),
+		modelPickerQuery:    ui.NewSignal(""),
+		modelPickerIndex:    ui.NewSignal(0),
 		suggestOpen:         ui.NewSignal(false),
 		suggestQuery:        ui.NewSignal(""),
 		suggestMode:         ui.NewSignal(""),

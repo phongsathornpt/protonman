@@ -204,49 +204,8 @@ func renderComposer(st *appStore) {
 								})
 							}
 
-							// Model selector uses concise label so toolbar stays 1 row even with rightbar open
-							if len(vm.Runtime.AvailableModels) > 0 {
-								shortToFull := make(map[string]string, len(vm.Runtime.AvailableModels))
-								shortLabels := make([]string, 0, len(vm.Runtime.AvailableModels))
-								curFull := vm.Runtime.Model
-								if vm.Runtime.Provider != "" && curFull != "" && !strings.Contains(curFull, "/") {
-									curFull = vm.Runtime.Provider + "/" + curFull
-								}
-								curShort := vm.Runtime.Model
-								if _, m, ok := strings.Cut(curShort, "/"); ok {
-									curShort = m
-								}
-								for _, full := range vm.Runtime.AvailableModels {
-									short := full
-									if _, m, ok := strings.Cut(full, "/"); ok {
-										short = m
-									}
-									if _, dup := shortToFull[short]; dup {
-										short = full
-									}
-									shortToFull[short] = full
-									shortLabels = append(shortLabels, short)
-									if full == curFull || full == vm.Runtime.Model {
-										curShort = short
-									}
-								}
-								modelSig := ui.NewSignal(curShort)
-								ui.Select(modelSig, shortLabels).Label("Model").OnChange(func() {
-									if st.ctrl == nil {
-										return
-									}
-									v := modelSig.Peek()
-									if full, ok := shortToFull[v]; ok {
-										v = full
-									}
-									if p, m, ok := strings.Cut(v, "/"); ok {
-										st.ctrl.SetRuntimeModel(p, m)
-									} else {
-										st.ctrl.SetRuntimeModel(vm.Runtime.Provider, v)
-									}
-									st.syncNow()
-								}).Style(s.MaxWidth(175), s.FontSize(11.5))
-							}
+							// Searchable, provider-grouped model picker popover
+							renderComposerModelPicker(st, tok, vm.Runtime)
 
 							// Reasoning selector
 							rSig := ui.NewSignal(model.NonEmpty(vm.Runtime.Reasoning, "auto"))
@@ -287,6 +246,7 @@ func renderComposer(st *appStore) {
 									st.composerMenu.Set("")
 									skillsOpen.Set(false)
 								} else {
+									st.modelPickerOpen.Set(false)
 									st.composerMenu.Set("skills")
 									skillsOpen.Set(true)
 								}
