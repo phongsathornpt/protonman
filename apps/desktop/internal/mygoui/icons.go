@@ -86,6 +86,8 @@ func iconSVG(id string) *ui.SVG {
 		return lucide.EllipsisVertical()
 	case "i-expand":
 		return lucide.Maximize2()
+	case "i-collapse":
+		return lucide.Minimize2()
 	case "i-shield", "i-lock":
 		return lucide.Shield()
 	case "i-trash":
@@ -118,6 +120,8 @@ func iconSVG(id string) *ui.SVG {
 		return lucide.Plug()
 	case "i-git":
 		return lucide.GitBranch()
+	case "i-diff":
+		return lucide.Diff()
 	case "i-checks":
 		return lucide.ListChecks()
 	case "i-calc":
@@ -140,6 +144,9 @@ func iconSVG(id string) *ui.SVG {
 }
 
 func icon(c *ui.Context, id string, size float32, color ui.Color) ui.Element {
+	if id == "i-agent-antigravity" {
+		return ui.Image(c, iconSVG(id)).Size(size, size).Shrink(0)
+	}
 	return ui.Icon(c, iconSVG(id)).Size(size, size).TextColor(color).Shrink(0)
 }
 

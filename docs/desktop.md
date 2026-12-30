@@ -81,21 +81,24 @@ Theme choices are applied immediately from settings and saved to preferences.
 
 ## Workspace shell
 
-The window uses a full-width 44dp titlebar above the workspace with
-client-side decorations: traffic lights on macOS or right-aligned window
-controls elsewhere, a `workspace / session` breadcrumb drag region, and the
-connection status (`Connected` or `Working`). The OS title bar is disabled.
+The window uses a unified single-tier titlebar (`max(bar.Height, 44dp)`)
+split across the three workspace panes with client-side decorations: traffic
+lights on macOS (clearing the sidebar header, or the conversation header when
+collapsed) or right-aligned window controls on Linux/Windows (clearing the
+right pane header, or the conversation header when closed). The OS title bar
+is disabled.
 
-Below the titlebar the workspace is split into three panes:
+Each pane owns its header inside that single-tier strip:
 
 - **Sidebar (252dp)**: `New Conversation`, `Home`, a collapsible
   `Pinned` list, a collapsible `Projects` tree with inline rename and delete
   confirmation, and a bottom-pinned Settings footer via `layout.DraggableSideNav`. Pressing `Cmd/Ctrl+K` or `Cmd/Ctrl+F` opens inline session search,
   and `F2` starts inline rename for the active session. The ACP connection
-  status lives in the titlebar rather than the sidebar footer.
-- **Conversation pane**: a 48dp header with the `project / session` breadcrumb,
-  a Working pill while busy, and a workspace pane toggle (`Cmd/Ctrl+I`),
-  followed by the transcript and composer.
+  status lives in the conversation header rather than the sidebar footer.
+- **Conversation pane**: header drag region with the `session` title,
+  `Home · agent · project · branch` breadcrumb (single-line ellipsis), a
+  status pill (`Connected` / `Working` / `Sign in`), Settings button, and
+  workspace pane toggle (`Cmd/Ctrl+I`), followed by the transcript and composer.
 - **Right activity bar (360dp default)**: `overview` (active agent card for
   non-Protonman/multi-agent sessions, diff stats, Plugins shortcut, recent tool
   rows, Terminal launcher/list, Inspector preview for Goal/TODO/Memory/Skills,

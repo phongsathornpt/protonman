@@ -27,8 +27,6 @@ func renderSidebarHeader(c *ui.Context, st *appStore, tok CatppuccinTokens, bar 
 	ui.Column(c).
 		FillWidth().
 		Background(tok.SurfaceLowest).
-		BorderWidth(0, 1, 0, 0).
-		BorderColor(tok.BorderSubtle).
 		Children(func() {
 			// Single-tier 44dp sidebar rail chrome (macOS traffic-light clearance + drag region).
 			ui.Row(c).
@@ -168,8 +166,6 @@ func renderSidebarBody(c *ui.Context, st *appStore, tok CatppuccinTokens) {
 		Padding(8, 8, 12, 8).
 		Gap(10).
 		Background(tok.SurfaceLowest).
-		BorderWidth(0, 1, 0, 0).
-		BorderColor(tok.BorderSubtle).
 		Children(func() {
 			query := strings.TrimSpace(st.searchQuery)
 			activeID := ""
@@ -233,8 +229,6 @@ func renderSidebarFooter(c *ui.Context, st *appStore, tok CatppuccinTokens) {
 	ui.Column(c).
 		FillWidth().
 		Background(tok.SurfaceLowest).
-		BorderWidth(0, 1, 0, 0).
-		BorderColor(tok.BorderSubtle).
 		Children(func() {
 			hDivider(c)
 			ui.Row(c).FillWidth().Padding(8, 10).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(6).Shrink(0).Children(func() {
@@ -306,7 +300,7 @@ func renderProjectTreeItem(c *ui.Context, st *appStore, tok CatppuccinTokens, pr
 				Cursor(ui.CursorPointer)
 			toggle.Children(func() {
 				icon(c, folderIcon, 13, tok.Muted)
-				ui.Text(c, proj.DisplayName).Grow(1).FontSize(12.5).FontWeight(500).TextColor(tok.FG).NoWrap()
+				ui.Text(c, proj.DisplayName).Grow(1).MinWidth(0).FontSize(12.5).FontWeight(500).TextColor(tok.FG).SingleLine().Ellipsis("…")
 				if proj.HasRunning {
 					feedback.Badge(c, feedback.BadgeProps{Dot: true, Status: feedback.BadgeWarning}, func() {})
 				}

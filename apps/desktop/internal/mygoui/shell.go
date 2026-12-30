@@ -168,13 +168,24 @@ func renderShell(c *ui.Context, st *appStore) {
 		}
 
 		// Center conversation/home column.
-		renderMainColumn(c, st, tok, bar)
+		usedRightBar := float32(0)
+		if st.rightBarOpen || st.rightBarWasVisible {
+			usedRightBar = st.rightBarUsedWidth
+		}
+		renderMainColumn(c, st, tok, bar, usedSidebar, usedRightBar)
 
 		// Right inspector / terminal panel stays mounted so lobe-mygo DraggablePanel
 		// plays its native 250ms slide animation on Cmd+I / Close.
+		effectiveMinRB := minRightBarWidth
+		if bar.Right > 0 {
+			effectiveMinRB = max(minRightBarWidth, bar.Right+210)
+		}
 		maxAllowed := maxRightBarWidth
 		if winW > 0 {
 			fit := winW - usedSidebar - minConversationWidth
+			if fit < effectiveMinRB {
+				effectiveMinRB = max(minRightBarWidth, fit)
+			}
 			if fit < minRightBarWidth {
 				fit = minRightBarWidth
 			}
@@ -182,26 +193,33 @@ func renderShell(c *ui.Context, st *appStore) {
 				maxAllowed = fit
 			}
 		}
-		if st.rightBarWidth < minRightBarWidth {
-			st.rightBarWidth = defaultRightBarWidth
+		if effectiveMinRB > maxAllowed {
+			effectiveMinRB = maxAllowed
+		}
+		if st.rightBarWidth < effectiveMinRB {
+			st.rightBarWidth = max(defaultRightBarWidth, effectiveMinRB)
 		}
 		if st.rightBarWidth > maxAllowed {
 			st.rightBarWidth = maxAllowed
 		}
+		if st.rightBarExpanded && st.rightBarWidth <= defaultRightBarWidth+60 {
+			st.rightBarExpanded = false
+		}
 		wasOpen := st.rightBarOpen
 		panel := layout.DraggablePanel(c.Key("rightbar-panel"), &st.rightBarWidth, &st.rightBarOpen, layout.DraggablePanelProps{
 			Placement:         layout.Right,
-			MinSize:           minRightBarWidth,
+			MinSize:           effectiveMinRB,
 			MaxSize:           maxAllowed,
 			CollapseThreshold: 180,
 			NoToggle:          true,
 			NoBorder:          true,
 		}, func() {
 			if st.rightBarOpen || st.rightBarWasVisible {
-				renderRightBar(c, st, tok, bar)
+				renderRightBar(c, st, tok, bar, usedSidebar)
 			}
 		}).FillHeight().IgnoreInput(!st.rightBarOpen)
-		st.rightBarWasVisible = panel.Bounds().W > 1
+		st.rightBarUsedWidth = panel.Bounds().W
+		st.rightBarWasVisible = st.rightBarUsedWidth > 1
 		if wasOpen && !st.rightBarOpen {
 			st.recordRightBarClosed()
 		}
@@ -215,7 +233,7 @@ func renderShell(c *ui.Context, st *appStore) {
 	feedback.ToastHost(c, feedback.ToastHostProps{})
 }
 
-func renderMainColumn(c *ui.Context, st *appStore, tok CatppuccinTokens, bar ui.TitleBar) {
+func renderMainColumn(c *ui.Context, st *appStore, tok CatppuccinTokens, bar ui.TitleBar, usedSidebar, usedRightBar float32) {
 	bg := tok.Surface
 	if st.composerDragOver {
 		bg = tok.PrimaryContainer
@@ -237,7 +255,7 @@ func renderMainColumn(c *ui.Context, st *appStore, tok CatppuccinTokens, bar ui.
 	}
 
 	col.Children(func() {
-		renderTopbar(c, st, tok, bar)
+		renderTopbar(c, st, tok, bar, usedSidebar, usedRightBar)
 
 		if st.activeView == "home" {
 			renderHome(c, st, tok)

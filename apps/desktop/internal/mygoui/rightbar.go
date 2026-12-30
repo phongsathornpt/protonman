@@ -18,7 +18,7 @@ import (
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/desktopview/model"
 )
 
-func renderRightBar(c *ui.Context, st *appStore, tok CatppuccinTokens, bar ui.TitleBar) {
+func renderRightBar(c *ui.Context, st *appStore, tok CatppuccinTokens, bar ui.TitleBar, usedSidebar float32) {
 	vm := st.vm
 	h := max(bar.Height, float32(44))
 	right := float32(10)
@@ -41,11 +41,13 @@ func renderRightBar(c *ui.Context, st *appStore, tok CatppuccinTokens, bar ui.Ti
 				Padding(0, right, 0, 12).
 				AlignItems(ui.Center).
 				Justify(ui.SpaceBetween).
+				Gap(6).
 				BorderWidth(0, 0, 1, 0).
 				BorderColor(tok.BorderSubtle).
+				Clip().
 				Children(func() {
 					termLabel := "Terminal"
-					if len(vm.Terminals) > 1 {
+					if len(vm.Terminals) > 0 {
 						termLabel = fmt.Sprintf("Terminal (%d)", len(vm.Terminals))
 					}
 					if st.rightBarTab == "terminal" {
@@ -70,30 +72,36 @@ func renderRightBar(c *ui.Context, st *appStore, tok CatppuccinTokens, bar ui.Ti
 						st.syncNow()
 					}
 
-					ui.Row(c).Gap(2).AlignItems(ui.Center).Children(func() {
+					ui.Row(c).Gap(2).AlignItems(ui.Center).Shrink(0).Children(func() {
+						maxExpand := float32(600)
+						if winW, _ := c.Size(); winW > 0 {
+							if fit := winW - usedSidebar - minConversationWidth; fit < maxExpand {
+								maxExpand = max(minRightBarWidth, fit)
+							}
+						}
+						canExpand := maxExpand > st.rightBarWidth+4
+						expIcon := "i-expand"
 						expLabel := "Expand panel"
 						if st.rightBarExpanded {
+							expIcon = "i-collapse"
 							expLabel = "Collapse panel"
 						}
-						ghostIconBtn(c, "i-expand", expLabel, func() {
-							st.rightBarExpanded = !st.rightBarExpanded
+						expBtn := ghostIconBtn(c, expIcon, expLabel, func() {
 							if st.rightBarExpanded {
-								target := float32(600)
-								if winW, _ := c.Size(); winW > 0 {
-									used := float32(0)
-									if st.sidebarExpanded {
-										used = st.sidebarWidth
-									}
-									if fit := winW - used - minConversationWidth; fit < target {
-										target = max(minRightBarWidth, fit)
-									}
-								}
-								st.rightBarWidth = target
-							} else {
+								st.rightBarExpanded = false
 								st.rightBarWidth = defaultRightBarWidth
+								return
 							}
+							if !canExpand {
+								return
+							}
+							st.rightBarExpanded = true
+							st.rightBarWidth = maxExpand
 						})
-						ghostIconBtn(c, "i-close", "Close workspace pane", func() {
+						if !st.rightBarExpanded && !canExpand {
+							expBtn.Disabled(true)
+						}
+						ghostIconBtn(c, "i-panel-right", "Close workspace pane", func() {
 							st.confirmTermAction = ""
 							st.toggleRightBar()
 						})
@@ -109,7 +117,7 @@ func renderRightBar(c *ui.Context, st *appStore, tok CatppuccinTokens, bar ui.Ti
 		})
 }
 
-func rbSection(c *ui.Context, st *appStore, tok CatppuccinTokens, id, title, badge string, defaultOpen bool, body func()) {
+func rbSection(c *ui.Context, st *appStore, id, title, badge string, defaultOpen bool, body func()) {
 	open := st.isToolOpen("rb-sec:"+id, defaultOpen)
 	label := title
 	if badge != "" {
@@ -126,7 +134,6 @@ func rbSection(c *ui.Context, st *appStore, tok CatppuccinTokens, id, title, bad
 	st.mu.Lock()
 	st.openToolIDs["rb-sec:"+id] = openMap[id]
 	st.mu.Unlock()
-	_ = tok
 }
 
 func renderRightBarOverview(c *ui.Context, st *appStore, tok CatppuccinTokens) {
@@ -153,21 +160,21 @@ func renderRightBarOverview(c *ui.Context, st *appStore, tok CatppuccinTokens) {
 					Gap(8).
 					Children(func() {
 						ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(8).Children(func() {
-							ui.Row(c).AlignItems(ui.Center).Gap(7).Grow(1).MinWidth(0).Children(func() {
-								icon(c, agentIconID(vm.ActiveAgent.ID), 15, tok.Primary)
-								ui.Text(c, vm.ActiveAgent.DisplayName).FontSize(12.5).FontWeight(600).TextColor(tok.FG).NoWrap()
+							ui.Row(c).AlignItems(ui.Center).Gap(7).Grow(1).MinWidth(0).Clip().Children(func() {
+								icon(c, agentIconID(vm.ActiveAgent.ID), 15, tok.Primary).Shrink(0)
+								ui.Text(c, vm.ActiveAgent.DisplayName).Grow(1).MinWidth(0).FontSize(12.5).FontWeight(600).TextColor(tok.FG).SingleLine().Ellipsis("…")
 							})
 							badgePill(c, stateLabel, stateTone)
 						})
 
 						if vm.Runtime.Model != "" || vm.Runtime.Reasoning != "" || vm.Runtime.PermissionMode != "" {
-							ui.Row(c).FillWidth().Gap(5).AlignItems(ui.Center).Wrap().Children(func() {
+							ui.Row(c).FillWidth().MinWidth(0).Gap(5).AlignItems(ui.Center).Wrap().Clip().Children(func() {
 								if vm.Runtime.Model != "" {
 									shortModel := vm.Runtime.Model
 									if _, m, ok := strings.Cut(shortModel, "/"); ok {
 										shortModel = m
 									}
-									ui.Text(c, shortModel).FontSize(11).TextColor(tok.Muted).NoWrap()
+									ui.Text(c, shortModel).MaxWidthPercent(100).MinWidth(0).FontSize(11).TextColor(tok.Muted).SingleLine().Ellipsis("…")
 								}
 								if vm.Runtime.Reasoning != "" && vm.Runtime.Reasoning != "auto" {
 									badgePill(c, vm.Runtime.Reasoning, "info")
@@ -232,6 +239,7 @@ func renderRightBarOverview(c *ui.Context, st *appStore, tok CatppuccinTokens) {
 					}
 					st.rightBarTab = "terminal"
 					st.rightBarTabIdx = 1
+					st.termFocusPending = true
 					st.syncNow()
 				}).Height(36)
 			})
@@ -241,7 +249,7 @@ func renderRightBarOverview(c *ui.Context, st *appStore, tok CatppuccinTokens) {
 			if vm.Inspector.TodoCount > 0 {
 				goalBadge = fmt.Sprintf("%d/%d done", vm.Inspector.TodoDone, vm.Inspector.TodoCount)
 			}
-			rbSection(c, st, tok, "goal", "GOAL & PLAN", goalBadge, true, func() {
+			rbSection(c, st, "goal", "GOAL & PLAN", goalBadge, true, func() {
 				layout.Block(c, layout.BlockProps{Variant: layout.BlockOutlined}).
 					FillWidth().
 					Padding(10, 12).
@@ -268,9 +276,9 @@ func renderRightBarOverview(c *ui.Context, st *appStore, tok CatppuccinTokens) {
 						} else {
 							ui.Column(c).FillWidth().Gap(5).Children(func() {
 								for _, td := range vm.Inspector.TodoItems {
-									ui.Row(c).FillWidth().Gap(7).AlignItems(ui.Center).Children(func() {
+									ui.Row(c).FillWidth().MinWidth(0).Clip().Gap(7).AlignItems(ui.Center).Children(func() {
 										if td.Status == "in_progress" {
-											feedback.Spin(c, feedback.SpinProps{CustomSize: 9}, nil)
+											feedback.Spin(c, feedback.SpinProps{CustomSize: 9}, nil).AlignSelf(ui.Center)
 										} else {
 											statusDot(c, tok, td.Status, 6)
 										}
@@ -280,7 +288,7 @@ func renderRightBarOverview(c *ui.Context, st *appStore, tok CatppuccinTokens) {
 										} else if td.Status == "in_progress" {
 											fg = tok.FG
 										}
-										ui.Text(c, td.Text).Grow(1).MinWidth(0).FontSize(11.5).TextColor(fg).NoWrap()
+										ui.Text(c, td.Text).Grow(1).MinWidth(0).FontSize(11.5).TextColor(fg).SingleLine().Ellipsis("…")
 									})
 								}
 							})
@@ -290,7 +298,7 @@ func renderRightBarOverview(c *ui.Context, st *appStore, tok CatppuccinTokens) {
 
 			// Subagents (two-line card layout eliminates status/title clipping).
 			if len(vm.Subagents) > 0 {
-				rbSection(c, st, tok, "subagents", "SUBAGENTS", fmt.Sprintf("%d", len(vm.Subagents)), true, func() {
+				rbSection(c, st, "subagents", "SUBAGENTS", fmt.Sprintf("%d", len(vm.Subagents)), true, func() {
 					ui.Column(c).FillWidth().Gap(6).Children(func() {
 						for _, sa := range vm.Subagents {
 							renderRightBarSubagentCard(c, st, tok, sa)
@@ -301,23 +309,25 @@ func renderRightBarOverview(c *ui.Context, st *appStore, tok CatppuccinTokens) {
 
 			// Recent tools with basename-focused labels and colored diff stats.
 			if len(vm.Inspector.RecentTools) > 0 {
-				rbSection(c, st, tok, "tools", "RECENT TOOLS", fmt.Sprintf("%d", len(vm.Inspector.RecentTools)), true, func() {
+				rbSection(c, st, "tools", "RECENT TOOLS", fmt.Sprintf("%d", len(vm.Inspector.RecentTools)), true, func() {
 					ui.Column(c).FillWidth().Gap(4).Children(func() {
 						for _, rt := range vm.Inspector.RecentTools {
 							verb, target, verbIcon := formatRecentTool(rt.Title)
 							layout.Block(c, layout.BlockProps{Variant: layout.BlockOutlined}).
 								FillWidth().
+								MinWidth(0).
+								Clip().
 								Padding(6, 8).
 								Row().
 								AlignItems(ui.Center).
 								Gap(7).
 								Children(func() {
 									statusDot(c, tok, rt.Status, 5)
-									icon(c, verbIcon, 11, tok.Muted)
+									icon(c, verbIcon, 11, tok.Muted).Shrink(0)
 									if verb != "" {
 										ui.Text(c, verb).FontSize(11).FontWeight(500).TextColor(tok.Muted).Shrink(0)
 									}
-									ui.Text(c, target).Grow(1).MinWidth(0).FontSize(11.5).TextColor(tok.FG).NoWrap()
+									ui.Text(c, target).Grow(1).MinWidth(0).FontSize(11.5).TextColor(tok.FG).SingleLine().Ellipsis("…")
 									if rt.Subtitle != "" {
 										renderToolSubtitle(c, tok, rt.Subtitle)
 									}
@@ -338,7 +348,7 @@ func renderRightBarOverview(c *ui.Context, st *appStore, tok CatppuccinTokens) {
 			if activeSkills > 0 {
 				skillsBadge = fmt.Sprintf("%d active", activeSkills)
 			}
-			rbSection(c, st, tok, "skills", "SKILLS", skillsBadge, true, func() {
+			rbSection(c, st, "skills", "SKILLS", skillsBadge, true, func() {
 				if len(vm.Inspector.Skills) == 0 {
 					ui.Text(c, "No skills discovered").FontSize(11.5).TextColor(tok.Faint)
 					return
@@ -349,15 +359,15 @@ func renderRightBarOverview(c *ui.Context, st *appStore, tok CatppuccinTokens) {
 						card := layout.Block(c, layout.BlockProps{
 							Variant:   layout.BlockOutlined,
 							Clickable: true,
-						}).FillWidth().Padding(7, 9).Row().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(8)
+						}).FillWidth().MinWidth(0).Clip().Padding(7, 9).Row().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(8)
 						if sk.Active {
 							card.Background(tok.PrimaryContainer).Border(1, tok.Primary)
 						}
 						card.Children(func() {
-							ui.Column(c).Grow(1).MinWidth(0).Children(func() {
-								ui.Text(c, sk.Name).FontSize(12).FontWeight(500).TextColor(tok.FG).NoWrap()
+							ui.Column(c).Grow(1).MinWidth(0).Clip().Children(func() {
+								ui.Text(c, sk.Name).FillWidth().MinWidth(0).FontSize(12).FontWeight(500).TextColor(tok.FG).SingleLine().Ellipsis("…")
 								if sk.Description != "" {
-									ui.Text(c, sk.Description).FontSize(10.5).TextColor(tok.Muted).NoWrap()
+									ui.Text(c, sk.Description).FillWidth().MinWidth(0).FontSize(10.5).TextColor(tok.Muted).SingleLine().Ellipsis("…")
 								}
 							})
 							if sk.Active {
@@ -374,28 +384,14 @@ func renderRightBarOverview(c *ui.Context, st *appStore, tok CatppuccinTokens) {
 				})
 			})
 
-			// Structured Key-Value Memory entries (Workspace vs Global).
-			var wsMem, glMem []struct{ k, v string }
-			if st.ctrl != nil {
-				snap := st.ctrl.Snapshot()
-				for _, sess := range snap.State.Sessions {
-					if sess.ID == snap.State.ActiveSessionID {
-						for _, m := range sess.Context.Memory.Workspace {
-							wsMem = append(wsMem, struct{ k, v string }{m.Key, m.Value})
-						}
-						for _, m := range sess.Context.Memory.Global {
-							glMem = append(glMem, struct{ k, v string }{m.Key, m.Value})
-						}
-						break
-					}
-				}
-			}
+			// Structured Key-Value Memory entries (Workspace vs Global), projected during syncNow.
+			wsMem, glMem := st.wsMemory, st.glMemory
 			memTotal := len(wsMem) + len(glMem)
 			memBadge := ""
 			if memTotal > 0 {
 				memBadge = fmt.Sprintf("%d", memTotal)
 			}
-			rbSection(c, st, tok, "memory", "MEMORY", memBadge, memTotal > 0, func() {
+			rbSection(c, st, "memory", "MEMORY", memBadge, memTotal > 0, func() {
 				if memTotal == 0 {
 					ui.Text(c, "No saved memory entries").FontSize(11.5).TextColor(tok.Faint)
 					return
@@ -432,14 +428,34 @@ func renderRightBarSubagentCard(c *ui.Context, st *appStore, tok CatppuccinToken
 	}
 	layout.Block(c, layout.BlockProps{Variant: layout.BlockOutlined}).
 		FillWidth().
+		MinWidth(0).
+		Clip().
 		Padding(9, 10).
 		Gap(5).
 		Children(func() {
-			header := ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(6).Cursor(ui.CursorPointer)
+			chev := "i-chev-right"
+			if open {
+				chev = "i-chev-down"
+			}
+			header := ui.Row(c).
+				Role(ui.RoleButton).
+				Label(fmt.Sprintf("%s subagent %s", profileLabel, model.NonEmpty(sa.Status, "idle"))).
+				FillWidth().
+				Padding(2, 4).
+				Margin(-2, -4, 0, -4).
+				Radius(radiusSM).
+				AlignItems(ui.Center).
+				Justify(ui.SpaceBetween).
+				Gap(6).
+				Cursor(ui.CursorPointer)
+			if header.Hovered() {
+				header.Background(tok.SurfaceHigh)
+			}
 			header.Children(func() {
 				ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
+					icon(c, chev, 11, tok.Faint).Shrink(0)
 					if running {
-						feedback.Spin(c, feedback.SpinProps{CustomSize: 10}, nil)
+						feedback.Spin(c, feedback.SpinProps{CustomSize: 10}, nil).AlignSelf(ui.Center)
 					} else {
 						statusDot(c, tok, sa.Status, 6)
 					}
@@ -459,11 +475,11 @@ func renderRightBarSubagentCard(c *ui.Context, st *appStore, tok CatppuccinToken
 					ui.Text(c, sa.Summary).FontSize(11).TextColor(tok.Muted).LineHeight(1.35)
 				}
 				if len(sa.Steps) > 0 {
-					ui.Column(c).PaddingStart(10).BorderWidth(0, 0, 0, 2).BorderColor(tok.BorderSubtle).Gap(3).Children(func() {
+					ui.Column(c).FillWidth().MinWidth(0).PaddingStart(10).BorderWidth(0, 0, 0, 2).BorderColor(tok.BorderSubtle).Gap(3).Children(func() {
 						for _, step := range sa.Steps {
-							ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
+							ui.Row(c).FillWidth().MinWidth(0).Clip().AlignItems(ui.Center).Gap(6).Children(func() {
 								statusDot(c, tok, step.Status, 5)
-								ui.Text(c, step.Title).FontSize(11).TextColor(tok.Muted).NoWrap()
+								ui.Text(c, step.Title).Grow(1).MinWidth(0).FontSize(11).TextColor(tok.Muted).SingleLine().Ellipsis("…")
 							})
 						}
 					})
@@ -475,12 +491,14 @@ func renderRightBarSubagentCard(c *ui.Context, st *appStore, tok CatppuccinToken
 func renderMemoryRow(c *ui.Context, tok CatppuccinTokens, key, val, scope string) {
 	layout.Block(c, layout.BlockProps{Variant: layout.BlockOutlined}).
 		FillWidth().
+		MinWidth(0).
+		Clip().
 		Padding(6, 9).
 		Gap(2).
 		Children(func() {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(6).Children(func() {
+			ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(6).Children(func() {
 				if key != "" {
-					ui.Text(c, key).FontSize(11).FontWeight(600).TextColor(tok.FG).NoWrap()
+					ui.Text(c, key).Grow(1).MinWidth(0).FontSize(11).FontWeight(600).TextColor(tok.FG).SingleLine().Ellipsis("…")
 				} else {
 					ui.Text(c, "memory").FontSize(10.5).TextColor(tok.Faint)
 				}
@@ -506,7 +524,7 @@ func renderToolSubtitle(c *ui.Context, tok CatppuccinTokens, sub string) {
 			return
 		}
 	}
-	ui.Text(c, sub).MaxWidth(84).FontSize(10.5).TextColor(tok.Faint).NoWrap().Shrink(0)
+	ui.Text(c, sub).MaxWidth(84).FontSize(10.5).TextColor(tok.Faint).SingleLine().Ellipsis("…").Shrink(0)
 }
 
 func formatRecentTool(title string) (verb, target, ic string) {

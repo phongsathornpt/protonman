@@ -21,6 +21,7 @@ import (
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/preferences"
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/sshconnection"
 	desktopstate "github.com/phongsathornpt/protonman/apps/desktop/internal/state"
+	"github.com/phongsathornpt/protonman/apps/desktop/internal/terminalservice"
 	"github.com/phongsathornpt/protonman/packages/shared/userstores"
 )
 
@@ -992,5 +993,131 @@ func TestAnimationFixes(t *testing.T) {
 	ttUp.Frame()
 	if got := countRole(ttUp, ui.RoleProgress); got != 1 {
 		t.Fatalf("expected active progress bar at 0%% downloading, got %d", got)
+	}
+}
+
+func TestTitleBarAndRightBarAuditFixes(t *testing.T) {
+	dir := t.TempDir()
+	fc := newFakeController(dir)
+	sess := &fc.snap.State.Sessions[0]
+	sess.Title = "Very long session title that must truncate cleanly with ellipsis"
+	sess.WorktreeBranch = "feat/very-long-worktree-branch-name"
+	fc.snap.Terminals = []terminalservice.TerminalSnapshot{
+		{ID: "t1", SessionID: sess.ID, Title: "zsh", Running: true},
+	}
+
+	st := newAppStore(fc, "mocha", nil)
+	st.selectSession(sess.AgentID, sess.ID)
+	st.sidebarExpanded = false
+	st.rightBarOpen = true
+	st.rightBarWidth = defaultRightBarWidth
+	tt := ui.NewTester(func(c *ui.Context) { renderShell(c, st) }, 760, 600)
+	tt.SetTitleBar(ui.TitleBar{Height: 52, Left: 78})
+	st.syncNow()
+	tt.Frame()
+	tt.Advance(350 * time.Millisecond)
+	tt.Frame()
+
+	// At 760px with sidebar collapsed, maxAllowed = 340 (< 360), so Expand panel must be disabled and not shrink further.
+	if st.rightBarWidth != 340 {
+		t.Fatalf("expected rightBarWidth clamped to 340, got %.1f", st.rightBarWidth)
+	}
+	if info, ok := tt.AccessByRole(ui.RoleButton, "Expand panel"); !ok || !info.Disabled {
+		t.Fatalf("expected disabled Expand panel button when constrained at 760px, ok=%v rbW=%.1f sbExp=%v info=%+v", ok, st.rightBarWidth, st.sidebarExpanded, info)
+	}
+
+	// Terminal count matches across header tab and Overview button for 1 terminal.
+	if !tt.HasText("Terminal (1)") || !tt.HasText("Term (1)") {
+		t.Fatalf("expected consistent Terminal (1) and Term (1) labels, texts=%q", tt.Texts())
+	}
+
+	// Clicking Overview Term (1) button switches to terminal tab AND sets termFocusPending.
+	savedHost := st.termHost
+	st.termHost = nil
+	st.termFocusPending = false
+	if err := tt.Click("Term (1)"); err != nil {
+		t.Fatalf("click Term (1): %v", err)
+	}
+	if st.rightBarTab != "terminal" || !st.termFocusPending {
+		t.Fatalf("expected tab=terminal and termFocusPending=true, tab=%q focus=%v", st.rightBarTab, st.termFocusPending)
+	}
+	st.termHost = savedHost
+
+	// Memory entries cached on appStore during syncNow (no controller snapshot call in render).
+	if len(st.wsMemory) != 1 || st.wsMemory[0].k != "stack" {
+		t.Fatalf("expected projected workspace memory on appStore, got %+v", st.wsMemory)
+	}
+
+	// Unauthenticated status pill exposes button role for accessibility.
+	fc.snap.AuthState = "unauthenticated"
+	st.activeView = "home"
+	st.syncNow()
+	tt.Frame()
+	if _, ok := tt.AccessByRole(ui.RoleButton, "Sign in"); !ok {
+		t.Fatalf("expected clickable Sign in status pill to have RoleButton")
+	}
+}
+
+func TestIconAuditFixes(t *testing.T) {
+	// 1. i-diff resolves to its dedicated Diff SVG rather than falling back to Info.
+	if iconSVG("i-diff") == iconSVG("i-info") {
+		t.Fatal("expected i-diff to map to lucide.Diff(), not default lucide.Info()")
+	}
+	diffImg := iconSVG("i-diff").Image(24, 24, color.RGBA{R: 255, G: 255, B: 255, A: 255})
+	infoImg := iconSVG("i-info").Image(24, 24, color.RGBA{R: 255, G: 255, B: 255, A: 255})
+	samePixels := true
+	for y := 0; y < 24 && samePixels; y++ {
+		for x := 0; x < 24; x++ {
+			if diffImg.RGBAAt(x, y) != infoImg.RGBAAt(x, y) {
+				samePixels = false
+				break
+			}
+		}
+	}
+	if samePixels {
+		t.Fatal("expected i-diff and i-info to render distinct glyphs")
+	}
+
+	// 2. Topbar hides duplicate right-pane toggle while rightbar is open and restores it when closed.
+	dir := t.TempDir()
+	fc := newFakeController(dir)
+	st := newAppStore(fc, "mocha", nil)
+	st.rightBarOpen = true
+	tt := ui.NewTester(func(c *ui.Context) { renderShell(c, st) }, 1200, 720)
+	tt.Frame()
+	if _, ok := tt.AccessByRole(ui.RoleButton, "Toggle workspace pane"); ok {
+		t.Fatal("expected topbar Toggle workspace pane button hidden while rightbar is open")
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, "Close workspace pane"); !ok {
+		t.Fatal("expected Close workspace pane button visible while rightbar is open")
+	}
+	st.rightBarOpen = false
+	tt.Frame()
+	if _, ok := tt.AccessByRole(ui.RoleButton, "Toggle workspace pane"); !ok {
+		t.Fatal("expected topbar Toggle workspace pane button visible when rightbar is closed")
+	}
+
+	// 3. Question card toggle flips label & chevron when collapsed.
+	fc.snap.State.QuestionInbox = []desktopstate.QuestionRequest{
+		{
+			RequestID: "q-icon",
+			SessionID: "sess-1",
+			AgentID:   controller.ProtonmanAgentID,
+			Questions: []desktopstate.QuestionItemState{
+				{Question: "Collapse me?", Options: []string{"Yes", "No"}},
+			},
+		},
+	}
+	st.selectSession(controller.ProtonmanAgentID, "sess-1")
+	st.syncNow()
+	tt.Frame()
+	if _, ok := tt.AccessByRole(ui.RoleButton, "Collapse question"); !ok {
+		t.Fatal("expected Collapse question button when expanded")
+	}
+	if err := tt.Click("Collapse question"); err != nil {
+		t.Fatalf("click Collapse question: %v", err)
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, "Expand question"); !ok {
+		t.Fatal("expected Expand question button after collapsing")
 	}
 }

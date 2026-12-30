@@ -75,6 +75,12 @@ func TestThemeContrastAndLobeMappings(t *testing.T) {
 			if lt.Purple != tok.Primary || lt.PurpleActive != tok.OnPrimaryContainer {
 				t.Errorf("Purple tag tokens not mapped to Catppuccin palette")
 			}
+			if lt.Volcano != tok.Danger || lt.Geekblue != tok.SynFn || lt.Yellow != tok.WarnContainer {
+				t.Errorf("code/highlight tokens (Volcano/Geekblue/Yellow) not mapped to Catppuccin palette")
+			}
+			if lt.TextDisabled != withAlpha(tok.Faint, 0.72) {
+				t.Errorf("TextDisabled not mapped to Catppuccin Faint tint")
+			}
 
 			tagPairs := []struct {
 				name   string
@@ -83,13 +89,23 @@ func TestThemeContrastAndLobeMappings(t *testing.T) {
 				{"OnPrimary/Primary", lt.PrimaryForeground, lt.Primary},
 				{"OnPrimary/PrimaryHover", lt.PrimaryForeground, lt.PrimaryHover},
 				{"OnPrimary/PrimaryActive", lt.PrimaryForeground, lt.PrimaryActive},
+				{"OnPrimary/Danger", tok.OnPrimary, tok.Danger},
 				{"TagPurple", lt.PurpleActive, compositeOver(lt.PurpleFillTertiary, lt.BgContainer)},
 				{"TagSuccess", lt.Success, compositeOver(lt.SuccessFillTertiary, lt.BgContainer)},
 				{"TagWarning", lt.Warning, compositeOver(lt.WarningFillTertiary, lt.BgContainer)},
 				{"TagError", lt.Error, compositeOver(lt.ErrorFillTertiary, lt.BgContainer)},
 				{"TagInfo", lt.Info, compositeOver(lt.InfoFillTertiary, lt.BgContainer)},
 				{"TagDefault", lt.Text, compositeOver(lt.FillTertiary, lt.BgContainer)},
+				{"Faint/PrimaryContainer@Cont", tok.Faint, compositeOver(tok.PrimaryContainer, tok.SurfaceContainer)},
+				{"Primary/PrimaryBgHover@Cont", tok.Primary, compositeOver(lt.PrimaryBgHover, tok.SurfaceContainer)},
+				{"Primary/PrimaryContainer@High", tok.Primary, compositeOver(tok.PrimaryContainer, tok.SurfaceHigh)},
+				{"Danger/DangerContainer@High", tok.Danger, compositeOver(tok.DangerContainer, tok.SurfaceHigh)},
+				{"Info/InfoContainer@High", tok.Info, compositeOver(tok.InfoContainer, tok.SurfaceHigh)},
+				{"FG/Yellow@Cont", tok.FG, compositeOver(lt.Yellow, tok.SurfaceContainer)},
+				{"Volcano/SurfaceCont", lt.Volcano, tok.SurfaceContainer},
+				{"Geekblue/SurfaceCont", lt.Geekblue, tok.SurfaceContainer},
 				{"TermFG/TermBG", tok.TermFG, tok.TermBG},
+				{"TermANSI[8]/TermBG", tok.TermANSI[8], tok.TermBG},
 			}
 			for _, p := range tagPairs {
 				if r := contrastRatio(p.fg, p.bg); r < 4.5 {
@@ -97,13 +113,20 @@ func TestThemeContrastAndLobeMappings(t *testing.T) {
 				}
 			}
 
-			for sn, bg := range map[string]ui.Color{"Surface": tok.Surface, "SurfaceContainer": tok.SurfaceContainer} {
+			for sn, bg := range map[string]ui.Color{
+				"Surface":          tok.Surface,
+				"SurfaceContainer": tok.SurfaceContainer,
+				"SurfaceHigh":      tok.SurfaceHigh,
+			} {
 				if r := contrastRatio(lt.Border, bg); r < 3.0 {
 					t.Errorf("Border on %s = %.2f:1 (< 3.0:1)", sn, r)
 				}
 			}
 
 			if !tok.Dark {
+				if r := contrastRatio(tok.TermBG, tok.TermCursor); r < 4.5 {
+					t.Errorf("latte TermBG on TermCursor = %.2f:1 (< 4.5:1)", r)
+				}
 				for idx := 1; idx <= 7; idx++ {
 					if r := contrastRatio(tok.TermANSI[idx], tok.TermBG); r < 4.5 {
 						t.Errorf("latte TermANSI[%d] on TermBG = %.2f:1 (< 4.5:1)", idx, r)

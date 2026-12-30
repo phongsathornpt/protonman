@@ -88,7 +88,10 @@ func Run(
 			}),
 		}
 		if runtime.GOOS == "darwin" {
-			winOpts.TitleBarStyle = mygo.TitleBarHiddenInset
+			// Use TitleBarHidden with an explicit TrafficLightPosition instead of
+			// an empty HiddenInset NSToolbar so macOS keeps the traffic lights
+			// vertically centered inside the single-tier header.
+			winOpts.TrafficLightPosition = &mygo.Point{X: 16, Y: 16}
 		}
 		win := mygo.NewWindow(winOpts)
 		st.setWindow(win)

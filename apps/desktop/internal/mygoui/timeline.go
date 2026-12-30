@@ -74,7 +74,7 @@ func renderTimeline(c *ui.Context, st *appStore, tok CatppuccinTokens) {
 				ui.Column(c).FillWidth().AlignItems(ui.Center).Padding(28, 24).Children(func() {
 					ui.Column(c).FillWidth().MaxWidth(640).Gap(14).Children(func() {
 						ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-							feedback.Spin(c, feedback.SpinProps{Size: theme.Small}, nil)
+							feedback.Spin(c, feedback.SpinProps{Size: theme.Small}, nil).AlignSelf(ui.Center)
 							display.Text(c, "Loading conversation…", display.TextProps{
 								Type:     display.TextSecondary,
 								FontSize: 12.5,
@@ -143,10 +143,10 @@ func renderLiveSubagentsDock(c *ui.Context, st *appStore, tok CatppuccinTokens) 
 						if detail == "" {
 							detail = sa.Status
 						}
-						ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Padding(2, 0).Children(func() {
+						ui.Row(c).FillWidth().MinWidth(0).Clip().AlignItems(ui.Center).Gap(8).Padding(2, 0).Children(func() {
 							badgePill(c, model.SubagentProfileCode(sa.Profile), "accent")
-							ui.Text(c, model.NonEmpty(sa.Task, sa.ID)).Grow(1).MinWidth(0).FontSize(11.5).TextColor(tok.FG).NoWrap()
-							ui.Text(c, detail).MaxWidth(220).FontSize(11).TextColor(tok.Faint).NoWrap().Shrink(0)
+							ui.Text(c, model.NonEmpty(sa.Task, sa.ID)).Grow(1).MinWidth(0).FontSize(11.5).TextColor(tok.FG).SingleLine().Ellipsis("…")
+							ui.Text(c, detail).MaxWidth(200).MinWidth(0).FontSize(11).TextColor(tok.Faint).SingleLine().Ellipsis("…").Shrink(1)
 						})
 					}
 				})
@@ -436,7 +436,7 @@ func renderToolStepCard(c *ui.Context, st *appStore, tok CatppuccinTokens, id st
 		header.Children(func() {
 			ui.Row(c).AlignItems(ui.Center).Gap(6).Grow(1).MinWidth(0).Children(func() {
 				if active {
-					feedback.Spin(c, feedback.SpinProps{CustomSize: 10}, nil)
+					feedback.Spin(c, feedback.SpinProps{CustomSize: 10}, nil).AlignSelf(ui.Center)
 				} else {
 					statusDot(c, tok, step.Status, 6)
 				}
@@ -544,7 +544,7 @@ func renderSubagentCard(c *ui.Context, st *appStore, tok CatppuccinTokens, sa mo
 			header.Children(func() {
 				ui.Row(c).AlignItems(ui.Center).Gap(6).Grow(1).MinWidth(0).Children(func() {
 					if sa.Status == "running" || sa.Status == "in_progress" {
-						feedback.Spin(c, feedback.SpinProps{CustomSize: 10}, nil)
+						feedback.Spin(c, feedback.SpinProps{CustomSize: 10}, nil).AlignSelf(ui.Center)
 					} else {
 						statusDot(c, tok, sa.Status, 7)
 					}

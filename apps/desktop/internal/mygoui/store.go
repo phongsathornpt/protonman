@@ -45,6 +45,11 @@ type cachedBitmap struct {
 	h   float32
 }
 
+type memoryEntry struct {
+	k string
+	v string
+}
+
 // appStore holds immediate-mode desktop UI state backed by the shared ACP controller.
 type appStore struct {
 	ctrl        desktopview.RuntimeController
@@ -82,6 +87,9 @@ type appStore struct {
 	pinnedCollapsed    bool
 	rightBarOpen       bool
 	rightBarWasVisible bool
+	rightBarUsedWidth  float32
+	wsMemory           []memoryEntry
+	glMemory           []memoryEntry
 	rightBarTab        string
 	rightBarExpanded   bool
 	rightBarSections   map[string]bool
@@ -465,6 +473,20 @@ func (s *appStore) syncNow() {
 	if s.termHost != nil {
 		s.termHost.sync(vm, resolveTokens(s.themeName, true))
 	}
+	var wsMem, glMem []memoryEntry
+	for _, sess := range snap.State.Sessions {
+		if sess.ID == snap.State.ActiveSessionID {
+			for _, m := range sess.Context.Memory.Workspace {
+				wsMem = append(wsMem, memoryEntry{k: m.Key, v: m.Value})
+			}
+			for _, m := range sess.Context.Memory.Global {
+				glMem = append(glMem, memoryEntry{k: m.Key, v: m.Value})
+			}
+			break
+		}
+	}
+	s.wsMemory = wsMem
+	s.glMemory = glMem
 	s.vm = vm
 	s.requestInvalidate()
 }

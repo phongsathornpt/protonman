@@ -248,7 +248,13 @@ func renderQuestionCard(c *ui.Context, st *appStore, tok CatppuccinTokens, q mod
 					}
 				})
 				ui.Row(c).AlignItems(ui.Center).Gap(4).Shrink(0).Children(func() {
-					ghostIconBtn(c, "i-chev-down", "Collapse question", func() {
+					qChev := "i-chev-down"
+					qLabel := "Collapse question"
+					if st.questionCollapsed {
+						qChev = "i-chev-right"
+						qLabel = "Expand question"
+					}
+					ghostIconBtn(c, qChev, qLabel, func() {
 						st.questionCollapsed = !st.questionCollapsed
 					})
 					ghostIconBtn(c, "i-close", "Cancel questionnaire", skipAll)
