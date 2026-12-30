@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/phongsathornpt/protonman/packages/shared/goroutine"
+	"github.com/phongsathornpt/protonman/packages/shared/safeio"
 )
 
 type terminalAuthLauncherFunc func(context.Context, ACPAgentProfile, ACPAuthMethod) (int, error)
@@ -136,7 +137,10 @@ func waitTerminalAuthExit(ctx context.Context, statusPath string, waitCh <-chan 
 }
 
 func readTerminalAuthExitStatus(statusPath string) (int, bool, error) {
-	data, err := os.ReadFile(statusPath)
+	data, err := safeio.ReadFileBounded(statusPath, 4096, safeio.ReadOptions{
+		RejectSymlink:  true,
+		RequireRegular: true,
+	})
 	if errors.Is(err, os.ErrNotExist) {
 		return 0, false, nil
 	}

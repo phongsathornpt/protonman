@@ -435,16 +435,16 @@ func renderSessionEntryRow(st *appStore, tok CatppuccinTokens, sess model.Sessio
 					}
 					st.syncNow()
 				}).
+				OnTextKey(func(ev ui.TextKey) bool {
+					if ev.Key == ui.KeyEscape {
+						st.renamingSessionID.Set("")
+						st.syncNow()
+						return true
+					}
+					return false
+				}).
 				Label("Rename session").
 				Style(s.Grow(1), s.FontSize(12))
-			inp.OnKey(func(ev ui.KeyEvent) bool {
-				if ev.Key == ui.KeyEscape {
-					st.renamingSessionID.Set("")
-					st.syncNow()
-					return true
-				}
-				return false
-			})
 			inp.Focus()
 		})
 		return

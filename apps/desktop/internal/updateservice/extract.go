@@ -18,6 +18,7 @@ import (
 
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/runtimepolicy"
 	"github.com/phongsathornpt/protonman/packages/shared/buildinfo"
+	"github.com/phongsathornpt/protonman/packages/shared/safeio"
 )
 
 type extractOptions struct {
@@ -320,8 +321,11 @@ func validateAppBundleLayout(bundle string) error {
 }
 
 func readXMLPlistString(path, key string) (string, bool) {
-	data, err := os.ReadFile(path)
-	if err != nil || len(data) > 1<<20 {
+	data, err := safeio.ReadFileBounded(path, 1<<20, safeio.ReadOptions{
+		RejectSymlink:  true,
+		RequireRegular: true,
+	})
+	if err != nil {
 		return "", false
 	}
 	dec := xml.NewDecoder(bytes.NewReader(data))

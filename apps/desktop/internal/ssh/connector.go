@@ -28,6 +28,7 @@ import (
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/runtimepolicy"
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/sshconnection"
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/sshservice"
+	"github.com/phongsathornpt/protonman/packages/shared/safeio"
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/terminalservice"
 	"github.com/phongsathornpt/protonman/packages/shared/strutil"
 )
@@ -565,8 +566,10 @@ func loadPrivateKeySigner(path, passphrase string) (gossh.Signer, error) {
 }
 
 func readPublicKeyFile(path string) (gossh.PublicKey, bool) {
-	raw, err := os.ReadFile(path)
-	if err != nil || len(raw) > maxPrivateKeyBytes {
+	raw, err := safeio.ReadFileBounded(path, maxPrivateKeyBytes, safeio.ReadOptions{
+		RequireRegular: true,
+	})
+	if err != nil {
 		return nil, false
 	}
 	pub, _, _, _, err := gossh.ParseAuthorizedKey(raw)

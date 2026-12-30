@@ -436,43 +436,96 @@ func readFileContentBounded(root *os.Root, rootRel, relPath string) (string, int
 	}
 	defer func() { _ = file.Close() }()
 
-	var lines []string
-	scanner := bufio.NewScanner(file)
-	buf := make([]byte, 64*1024)
-	scanner.Buffer(buf, 256*1024)
-
+	reader := bufio.NewReaderSize(file, 64*1024)
+	var body strings.Builder
+	linesIncluded := 0
 	totalLines := 0
 	totalBytes := 0
 	truncated := false
+	lineHasContent := false
+	isContinuation := false
 
-	for scanner.Scan() {
-		totalLines++
-		line := scanner.Text()
-		lineBytes := len(line) + 1
-
-		if !truncated {
-			if len(lines) >= maxMentionInlinedLines || totalBytes+lineBytes > maxMentionInlinedBytes {
-				truncated = true
-			} else {
-				lines = append(lines, line)
-				totalBytes += lineBytes
+	for {
+		chunk, readErr := reader.ReadSlice('\n')
+		if len(chunk) > 0 {
+			isLineEnd := readErr != bufio.ErrBufferFull
+			part := chunk
+			if isLineEnd {
+				part = bytesTrimRightLineEnd(part)
 			}
+			lineHasContent = true
+			if !truncated {
+				if linesIncluded == maxMentionInlinedLines {
+					truncated = true
+				} else {
+					needNewline := 0
+					if linesIncluded > 0 && !isContinuation {
+						needNewline = 1
+					}
+					remaining := maxMentionInlinedBytes - totalBytes - needNewline
+					if remaining <= 0 {
+						truncated = true
+					} else {
+						if needNewline > 0 {
+							body.WriteByte('\n')
+							totalBytes++
+						}
+						if len(part) > remaining {
+							body.Write(part[:remaining])
+							totalBytes += remaining
+							truncated = true
+						} else {
+							body.Write(part)
+							totalBytes += len(part)
+						}
+					}
+				}
+			}
+			if isLineEnd {
+				totalLines++
+				if !truncated {
+					linesIncluded++
+				}
+				lineHasContent = false
+				isContinuation = false
+			} else {
+				isContinuation = true
+			}
+		} else if readErr == nil || (readErr == io.EOF && lineHasContent) {
+			totalLines++
+			lineHasContent = false
+			isContinuation = false
 		}
-	}
-
-	if err := scanner.Err(); err != nil && err != io.EOF {
-		return "", 0, err
+		if readErr == bufio.ErrBufferFull {
+			continue
+		}
+		if readErr == io.EOF {
+			break
+		}
+		if readErr != nil {
+			return "", 0, readErr
+		}
 	}
 
 	var contentBuilder strings.Builder
 	contentBuilder.WriteString(fmt.Sprintf("<file path=\"%s\">\n", relPath))
-	contentBuilder.WriteString(strings.Join(lines, "\n"))
+	contentBuilder.WriteString(body.String())
 	if truncated {
-		contentBuilder.WriteString(fmt.Sprintf("\n[... truncated at %d lines; %d total lines. Use the 'read' tool to inspect the rest if needed ...]", len(lines), totalLines))
+		contentBuilder.WriteString(fmt.Sprintf("\n[... truncated at %d lines; %d total lines. Use the 'read' tool to inspect the rest if needed ...]", linesIncluded, totalLines))
 	}
 	contentBuilder.WriteString("\n</file>")
 
 	return contentBuilder.String(), totalLines, nil
+}
+
+func bytesTrimRightLineEnd(b []byte) []byte {
+	if len(b) > 0 && b[len(b)-1] == '\n' {
+		b = b[:len(b)-1]
+	}
+	if len(b) > 0 && b[len(b)-1] == '\r' {
+		b = b[:len(b)-1]
+	}
+	return b
 }
 
 // readDirectoryListing wraps a mentioned directory in a <directory> context block,
