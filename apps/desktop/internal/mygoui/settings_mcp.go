@@ -122,8 +122,13 @@ func renderSettingsMCP(st *appStore) {
 							Style(s.FontSize(12.5), s.TextColor(tok.Faint))
 						return
 					}
-					// Scope error banner to the matching server so editing healthy servers stays clean.
-					if msg := vm.MCP.Error; msg != "" && mcpErrorMatchesServer(msg, detailID) {
+					// Show inline form error or server-scoped backend error.
+					if msg := st.mcpErr.Get(); msg != "" {
+						ui.Row().Style(s.Width(s.Fill), s.Padding(8, 10), s.Radius(radiusSM), s.Background(tok.DangerContainer), s.Gap(6), s.Align(s.Center)).Children(func() {
+							icon("i-warn", 13, tok.Danger)
+							ui.Text(msg).Style(s.FontSize(12), s.TextColor(tok.Danger))
+						})
+					} else if msg := vm.MCP.Error; msg != "" && mcpErrorMatchesServer(msg, detailID) {
 						ui.Row().Style(s.Width(s.Fill), s.Padding(8, 10), s.Radius(radiusSM), s.Background(tok.DangerContainer), s.Gap(6), s.Align(s.Center)).Children(func() {
 							icon("i-warn", 13, tok.Danger)
 							ui.Text(msg).Style(s.FontSize(12), s.TextColor(tok.Danger))
@@ -145,8 +150,12 @@ func renderSettingsMCP(st *appStore) {
 						if detailKind == "mcp" && detailID != "" {
 							actionButton(st, "Delete", "danger", func() {
 								if st.ctrl != nil {
-									st.ctrl.RemoveMCPIntegration(detailID)
+									if err := st.ctrl.RemoveMCPIntegration(detailID); err != nil {
+										st.mcpErr.Set(err.Error())
+										return
+									}
 								}
+								st.mcpErr.Set("")
 								st.settingsDirty.Set(false)
 								st.settingsDetailKind.Set("")
 								st.settingsDetailID.Set("")
@@ -165,14 +174,26 @@ func renderSettingsMCP(st *appStore) {
 								if st.ctrl == nil {
 									return
 								}
-								argsJSON, _ := json.Marshal(splitNonEmptyLines(argsSig.Peek()))
-								envJSON, _ := json.Marshal(splitNonEmptyLines(envSig.Peek()))
-								st.ctrl.SaveMCPIntegration(
+								argsJSON, err := json.Marshal(splitNonEmptyLines(argsSig.Peek()))
+								if err != nil {
+									st.mcpErr.Set("Invalid MCP arguments: " + err.Error())
+									return
+								}
+								envJSON, err := json.Marshal(splitNonEmptyLines(envSig.Peek()))
+								if err != nil {
+									st.mcpErr.Set("Invalid MCP environment variables: " + err.Error())
+									return
+								}
+								if err := st.ctrl.SaveMCPIntegration(
 									strings.TrimSpace(nameSig.Peek()),
 									strings.TrimSpace(cmdSig.Peek()),
 									string(argsJSON),
 									string(envJSON),
-								)
+								); err != nil {
+									st.mcpErr.Set(err.Error())
+									return
+								}
+								st.mcpErr.Set("")
 								st.settingsDirty.Set(false)
 								st.showToast("Saved MCP server")
 								st.syncNow()

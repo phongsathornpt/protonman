@@ -32,6 +32,9 @@ func renderSettingsAbout(st *appStore) {
 				}
 			})
 
+			if errMsg := st.modalError.Get(); errMsg != "" {
+				alertBanner(st, errMsg, "error")
+			}
 			if u.UnsupportedReason != "" {
 				ui.Text(u.UnsupportedReason).Style(s.FontSize(12), s.TextColor(tok.Muted), s.Padding(10), s.Radius(radiusSM), s.Background(tok.SurfaceContainer))
 			}
@@ -104,9 +107,17 @@ func renderSettingsAbout(st *appStore) {
 			autoDownload := ui.NewSignal(u.AutoDownload)
 			channelSig := ui.NewSignal(u.Channel)
 			savePrefs := func() {
-				if st.ctrl != nil {
-					_ = st.ctrl.SetUpdatePreferences(autoCheck.Peek(), autoDownload.Peek(), channelSig.Peek())
+				if st.ctrl == nil {
+					return
 				}
+				if err := st.ctrl.SetUpdatePreferences(autoCheck.Peek(), autoDownload.Peek(), channelSig.Peek()); err != nil {
+					autoCheck.Set(u.AutoCheck)
+					autoDownload.Set(u.AutoDownload)
+					channelSig.Set(u.Channel)
+					st.modalError.Set(err.Error())
+					return
+				}
+				st.modalError.Set("")
 			}
 			ui.Column().Style(s.Width(s.Fill), s.Padding(14), s.Radius(radiusMD), s.Background(tok.SurfaceContainer), s.BorderWidth(1), s.BorderColor(tok.BorderSubtle), s.Gap(10)).Children(func() {
 				sectionLabel(st, "UPDATE PREFERENCES")

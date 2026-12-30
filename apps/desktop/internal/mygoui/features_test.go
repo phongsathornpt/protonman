@@ -132,10 +132,11 @@ func (r *recordingController) RecheckAgents() {
 	r.recheckedAgents++
 	r.mu.Unlock()
 }
-func (r *recordingController) RemoveMCPIntegration(name string) {
+func (r *recordingController) RemoveMCPIntegration(name string) error {
 	r.mu.Lock()
 	r.removedMCP = append(r.removedMCP, name)
 	r.mu.Unlock()
+	return nil
 }
 func (r *recordingController) SavePermissionSettingsAsync(s controller.PermissionSettingsSnapshot, onDone func(error)) {
 	r.mu.Lock()

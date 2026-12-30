@@ -4,6 +4,7 @@ package controller
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"sort"
@@ -32,39 +33,44 @@ func (c *controller) loadMCPIntegrations() {
 	})
 }
 
-func (c *controller) SaveMCPIntegration(name, command, argsJSON, envJSON string) {
+func (c *controller) SaveMCPIntegration(name, command, argsJSON, envJSON string) error {
 	name = strings.TrimSpace(name)
 	command = strings.TrimSpace(command)
 	if name == "" || command == "" {
-		c.setMCPStatus("MCP integration requires name and command")
-		return
+		msg := "MCP integration requires name and command"
+		c.setMCPStatus(msg)
+		return errors.New(msg)
 	}
 	args, err := parseMCPStringList(argsJSON)
 	if err != nil {
-		c.setMCPStatus("Invalid MCP args · " + compactError(err))
-		return
+		msg := "Invalid MCP args · " + compactError(err)
+		c.setMCPStatus(msg)
+		return errors.New(msg)
 	}
 	env, err := parseMCPEnvironmentKeys(envJSON)
 	if err != nil {
-		c.setMCPStatus("Invalid MCP env · " + compactError(err))
-		return
+		msg := "Invalid MCP env · " + compactError(err)
+		c.setMCPStatus(msg)
+		return errors.New(msg)
 	}
 
 	next, err := upsertMCPIntegration(c.Snapshot().State.Integrations, desktopstate.MCPIntegrationState{
 		Name: name, Command: command, Args: args, Env: env,
 	})
 	if err != nil {
-		c.setMCPStatus("Invalid MCP integration · " + compactError(err))
-		return
+		msg := "Invalid MCP integration · " + compactError(err)
+		c.setMCPStatus(msg)
+		return errors.New(msg)
 	}
-	c.persistMCPIntegrations(next, "MCP integration saved · env values resolve at runtime")
+	return c.persistMCPIntegrations(next, "MCP integration saved · env values resolve at runtime")
 }
 
-func (c *controller) RemoveMCPIntegration(name string) {
+func (c *controller) RemoveMCPIntegration(name string) error {
 	name = strings.TrimSpace(name)
 	if name == "" {
-		c.setMCPStatus("Enter an MCP integration name to remove")
-		return
+		msg := "Enter an MCP integration name to remove"
+		c.setMCPStatus(msg)
+		return errors.New(msg)
 	}
 	items := cloneDesktopMCPIntegrations(c.Snapshot().State.Integrations)
 	next := make([]desktopstate.MCPIntegrationState, 0, len(items))
@@ -77,23 +83,26 @@ func (c *controller) RemoveMCPIntegration(name string) {
 		next = append(next, item)
 	}
 	if !found {
-		c.setMCPStatus("MCP integration not found · " + name)
-		return
+		msg := "MCP integration not found · " + name
+		c.setMCPStatus(msg)
+		return errors.New(msg)
 	}
-	c.persistMCPIntegrations(next, "MCP integration removed · reconnect to apply")
+	return c.persistMCPIntegrations(next, "MCP integration removed · reconnect to apply")
 }
 
-func (c *controller) persistMCPIntegrations(items []desktopstate.MCPIntegrationState, successStatus string) {
+func (c *controller) persistMCPIntegrations(items []desktopstate.MCPIntegrationState, successStatus string) error {
 	c.mu.Lock()
 	if c.mcpMutation {
 		c.mu.Unlock()
-		c.setMCPStatus("MCP settings update already in progress")
-		return
+		msg := "MCP settings update already in progress"
+		c.setMCPStatus(msg)
+		return errors.New(msg)
 	}
 	if !c.mcpIntegrations.Available() {
 		c.mu.Unlock()
-		c.setMCPStatus("MCP settings repository is unavailable")
-		return
+		msg := "MCP settings repository is unavailable"
+		c.setMCPStatus(msg)
+		return errors.New(msg)
 	}
 	c.mcpMutation = true
 	c.status = "Saving MCP settings…"
@@ -121,6 +130,7 @@ func (c *controller) persistMCPIntegrations(items []desktopstate.MCPIntegrationS
 		c.mu.Unlock()
 		c.notify()
 	})
+	return nil
 }
 
 func (c *controller) ReconnectMCP() {

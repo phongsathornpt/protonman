@@ -218,12 +218,13 @@ func (f *fakeController) DeleteProvider(_ string, onDone func(error)) {
 		onDone(nil)
 	}
 }
-func (f *fakeController) SaveMCPIntegration(name, cmd, argsJSON, envJSON string) {
+func (f *fakeController) SaveMCPIntegration(name, cmd, argsJSON, envJSON string) error {
 	f.mu.Lock()
 	f.savedMCP = append(f.savedMCP, name+"|"+cmd+"|"+argsJSON+"|"+envJSON)
 	f.mu.Unlock()
+	return nil
 }
-func (f *fakeController) RemoveMCPIntegration(string) {}
+func (f *fakeController) RemoveMCPIntegration(string) error { return nil }
 func (f *fakeController) ReconnectMCP()               { f.mu.Lock(); f.reconnectedMCP++; f.mu.Unlock() }
 func (f *fakeController) RefreshPermissionSettingsAsync() {
 }

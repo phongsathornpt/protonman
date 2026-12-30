@@ -69,8 +69,8 @@ type RuntimeController interface {
 	RefreshProvidersAsync()
 	SaveProvider(params controller.ProvidersSaveParams, onDone func(err error))
 	DeleteProvider(providerName string, onDone func(err error))
-	SaveMCPIntegration(name, command, argsJSON, envJSON string)
-	RemoveMCPIntegration(name string)
+	SaveMCPIntegration(name, command, argsJSON, envJSON string) error
+	RemoveMCPIntegration(name string) error
 	ReconnectMCP()
 	RefreshPermissionSettingsAsync()
 	SavePermissionSettingsAsync(settings controller.PermissionSettingsSnapshot, onDone func(error))
