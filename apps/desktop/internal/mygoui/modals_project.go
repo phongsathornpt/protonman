@@ -8,11 +8,8 @@ import (
 	"slices"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/lobehub/lobe-mygo/pkg/feedback"
-	"github.com/lobehub/lobe-mygo/pkg/field"
-	"github.com/lobehub/lobe-mygo/pkg/layout"
-	"github.com/lobehub/lobe-mygo/pkg/theme"
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/desktopview/model"
 	"github.com/phongsathornpt/protonman/packages/shared/userstores"
 )
@@ -21,9 +18,9 @@ const maxProjectFoldersUI = 16
 
 func initProjectDraft(st *appStore, proj *model.ProjectItem) {
 	st.projInitDone = proj.WorkspaceKey
-	st.projNameDraft = proj.Name
-	st.projNewFolderPath = ""
-	st.confirmRemoveProj = ""
+	st.projNameDraft.Set(proj.Name)
+	st.projNewFolderPath.Set("")
+	st.confirmRemoveProj.Set("")
 
 	folders := make([]userstores.ProjectFolderSettings, 0, max(len(proj.FolderDetails), len(proj.Folders)))
 	if len(proj.FolderDetails) > 0 {
@@ -59,6 +56,7 @@ func initProjectDraft(st *appStore, proj *model.ProjectItem) {
 	st.projFolders = folders
 	st.projBaselineName = proj.Name
 	st.projBaselineFolders = slices.Clone(folders)
+	st.projRev.Update(func(n int) int { return n + 1 })
 }
 
 func ensureSinglePrimaryFolder(folders []userstores.ProjectFolderSettings) {
@@ -81,10 +79,10 @@ func ensureSinglePrimaryFolder(folders []userstores.ProjectFolderSettings) {
 }
 
 func projectDraftDirty(st *appStore) bool {
-	if strings.TrimSpace(st.projNameDraft) != strings.TrimSpace(st.projBaselineName) {
+	if strings.TrimSpace(st.projNameDraft.Get()) != strings.TrimSpace(st.projBaselineName) {
 		return true
 	}
-	if strings.TrimSpace(st.projNewFolderPath) != "" {
+	if strings.TrimSpace(st.projNewFolderPath.Get()) != "" {
 		return true
 	}
 	return !slices.Equal(st.projFolders, st.projBaselineFolders)
@@ -103,25 +101,25 @@ func folderAvailability(proj *model.ProjectItem, path string) (known, available 
 func addProjectFolder(st *appStore, rawPath string) {
 	trimmed := strings.TrimSpace(rawPath)
 	if trimmed == "" {
-		st.modalNotice = ""
-		st.modalError = "Enter an absolute folder path to add."
+		st.modalNotice.Set("")
+		st.modalError.Set("Enter an absolute folder path to add.")
 		return
 	}
 	if !filepath.IsAbs(trimmed) {
-		st.modalNotice = ""
-		st.modalError = "Folder path must be absolute."
+		st.modalNotice.Set("")
+		st.modalError.Set("Folder path must be absolute.")
 		return
 	}
 	if len(st.projFolders) >= maxProjectFoldersUI {
-		st.modalNotice = ""
-		st.modalError = fmt.Sprintf("Too many folders (max %d).", maxProjectFoldersUI)
+		st.modalNotice.Set("")
+		st.modalError.Set(fmt.Sprintf("Too many folders (max %d).", maxProjectFoldersUI))
 		return
 	}
 	clean := filepath.Clean(trimmed)
 	for _, existing := range st.projFolders {
 		if filepath.Clean(strings.TrimSpace(existing.Path)) == clean {
-			st.modalNotice = ""
-			st.modalError = fmt.Sprintf("Folder %q is already added.", clean)
+			st.modalNotice.Set("")
+			st.modalError.Set(fmt.Sprintf("Folder %q is already added.", clean))
 			return
 		}
 	}
@@ -135,20 +133,21 @@ func addProjectFolder(st *appStore, rawPath string) {
 		Primary: len(st.projFolders) == 0,
 		Access:  userstores.FolderAccessReadWrite,
 	})
-	st.projNewFolderPath = ""
-	st.modalError = ""
-	st.modalNotice = ""
+	st.projNewFolderPath.Set("")
+	st.modalError.Set("")
+	st.modalNotice.Set("")
+	st.projRev.Update(func(n int) int { return n + 1 })
 }
 
 func saveProjectModal(st *appStore, proj *model.ProjectItem) {
-	if pending := strings.TrimSpace(st.projNewFolderPath); pending != "" {
-		st.modalNotice = ""
-		st.modalError = "Click Add to include the pending folder path, or clear it before saving."
+	if pending := strings.TrimSpace(st.projNewFolderPath.Peek()); pending != "" {
+		st.modalNotice.Set("")
+		st.modalError.Set("Click Add to include the pending folder path, or clear it before saving.")
 		return
 	}
 	if len(st.projFolders) == 0 {
-		st.modalNotice = ""
-		st.modalError = "At least one folder path is required."
+		st.modalNotice.Set("")
+		st.modalError.Set("At least one folder path is required.")
 		return
 	}
 	normalized := make([]userstores.ProjectFolderSettings, 0, len(st.projFolders))
@@ -156,8 +155,8 @@ func saveProjectModal(st *appStore, proj *model.ProjectItem) {
 		clean := filepath.Clean(strings.TrimSpace(f.Path))
 		access, err := userstores.NormalizeFolderAccess(f.Access)
 		if err != nil {
-			st.modalNotice = ""
-			st.modalError = err.Error()
+			st.modalNotice.Set("")
+			st.modalError.Set(err.Error())
 			return
 		}
 		label := strings.TrimSpace(f.Label)
@@ -176,7 +175,7 @@ func saveProjectModal(st *appStore, proj *model.ProjectItem) {
 		})
 	}
 	ensureSinglePrimaryFolder(normalized)
-	name := strings.TrimSpace(st.projNameDraft)
+	name := strings.TrimSpace(st.projNameDraft.Peek())
 	if st.ctrl != nil {
 		err := st.ctrl.SaveProjectSettings(userstores.ProjectWorkspaceSettings{
 			WorkspaceKey: proj.WorkspaceKey,
@@ -184,27 +183,29 @@ func saveProjectModal(st *appStore, proj *model.ProjectItem) {
 			Folders:      normalized,
 		})
 		if err != nil {
-			st.modalNotice = ""
-			st.modalError = err.Error()
+			st.modalNotice.Set("")
+			st.modalError.Set(err.Error())
 			return
 		}
 	}
 	st.projFolders = slices.Clone(normalized)
-	st.projNameDraft = name
+	st.projNameDraft.Set(name)
 	st.projBaselineName = name
 	st.projBaselineFolders = slices.Clone(normalized)
-	st.modalError = ""
-	st.modalNotice = "Saved project settings."
+	st.modalError.Set("")
+	st.modalNotice.Set("Saved project settings.")
+	st.projRev.Update(func(n int) int { return n + 1 })
 	st.syncNow()
 }
 
-func renderProjectModal(c *ui.Context, st *appStore, tok CatppuccinTokens) {
-	vm := st.vm
+func renderProjectModal(st *appStore) {
+	vm := st.vm.Get()
+	tok := st.tokens.Get()
 	proj := vm.ModalProject
 	if proj == nil {
-		ui.Column(c).Fill().Padding(20).Gap(12).Children(func() {
-			ui.Text(c, "Project not found").FontSize(14).TextColor(tok.FG)
-			actionButton(c, tok, "Close", "default", func() { st.closeModal(true) })
+		ui.Column().Style(styleFull, s.Padding(20), s.Gap(12)).Children(func() {
+			ui.Text("Project not found").Style(s.FontSize(14), s.TextColor(tok.FG))
+			actionButton(st, "Close", "default", func() { st.closeModal(true) })
 		})
 		return
 	}
@@ -225,239 +226,234 @@ func renderProjectModal(c *ui.Context, st *appStore, tok CatppuccinTokens) {
 		hostSubtitle += " · Local workspace"
 	}
 
-	ui.Column(c).Fill().Children(func() {
+	ui.Column().Style(styleFull).Children(func() {
 		// Unified header matching Settings modal chrome.
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Padding(12, 18).BorderWidth(0, 0, 1, 0).BorderColor(tok.BorderSubtle).Shrink(0).Gap(12).Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Gap(10).Grow(1).MinWidth(0).Children(func() {
-				ui.Box(c).Size(30, 30).Radius(radiusSM).Background(tok.SurfaceContainer).Border(1, tok.BorderSubtle).AlignItems(ui.Center).Justify(ui.Center).Shrink(0).Children(func() {
-					icon(c, "i-folder", 14, tok.Primary)
+		ui.Row().Style(styleRowBetween, s.Padding(12, 18), s.BorderWidth(0, 0, 1, 0), s.BorderColor(tok.BorderSubtle), s.NoShrink(true), s.Gap(12)).Children(func() {
+			ui.Row().Style(s.Align(s.Center), s.Gap(10), s.Grow(1), s.MinWidth(0)).Children(func() {
+				ui.Box().Style(s.Width(30), s.Height(30), s.Radius(radiusSM), s.Background(tok.SurfaceContainer), s.BorderWidth(1), s.BorderColor(tok.BorderSubtle), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Children(func() {
+					icon("i-folder", 14, tok.Primary)
 				})
-				ui.Column(c).Gap(1).Grow(1).MinWidth(0).Clip().Children(func() {
-					ui.Text(c, "Project Settings").FontSize(14).FontWeight(600).TextColor(tok.FG)
-					ui.Row(c).AlignItems(ui.Center).Gap(6).FillWidth().MinWidth(0).Children(func() {
-						statusDot(c, tok, hostDotState, 6)
-						ui.Text(c, hostSubtitle).Grow(1).MinWidth(0).FontSize(11.5).TextColor(tok.Faint).SingleLine().Ellipsis("…")
+				ui.Column().Style(s.Gap(1), s.Grow(1), s.MinWidth(0), s.Overflow(s.Clip)).Children(func() {
+					ui.Text("Project Settings").Style(s.FontSize(14), s.FontWeight(s.Semibold), s.TextColor(tok.FG))
+					ui.Row().Style(s.Align(s.Center), s.Gap(6), s.Width(s.Fill), s.MinWidth(0)).Children(func() {
+						statusDot(st, hostDotState, 6)
+						ui.Text(hostSubtitle).Style(s.Grow(1), s.MinWidth(0), s.FontSize(11.5), s.TextColor(tok.Faint), styleTruncate)
 					})
 				})
 			})
-			ui.Row(c).AlignItems(ui.Center).Gap(8).Shrink(0).Children(func() {
-				kbdCap(c, "Esc")
-				ghostIconBtn(c, "i-close", "Close project settings", func() { st.closeModal(true) })
+			ui.Row().Style(s.Align(s.Center), s.Gap(8), s.NoShrink(true)).Children(func() {
+				kbdCap(st, "Esc")
+				ghostIconBtn(st, "i-close", "Close project settings", func() { st.closeModal(true) })
 			})
 		})
 
-		layout.ScrollArea(c, layout.ScrollAreaProps{}, func() {
-			ui.Column(c).FillWidth().Padding(16, 18).Gap(14).Children(func() {
-				if st.modalError != "" {
-					feedback.Alert(c, st.modalError, feedback.AlertProps{Type: feedback.Error, Variant: feedback.Soft}).FillWidth()
-				} else if st.modalNotice != "" {
-					feedback.Alert(c, st.modalNotice, feedback.AlertProps{Type: feedback.Success, Variant: feedback.Soft}).FillWidth()
+		ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Padding(16, 18), s.Gap(14)).Children(func() {
+				if errMsg := st.modalError.Get(); errMsg != "" {
+					alertBanner(st, errMsg, "error")
+				} else if notice := st.modalNotice.Get(); notice != "" {
+					alertBanner(st, notice, "success")
 				}
 
 				// General section.
-				ui.Column(c).FillWidth().Gap(8).Children(func() {
-					sectionLabel(c, tok, "GENERAL")
-					formField(c, tok, "Name", func() {
-						field.Input(c, &st.projNameDraft, field.InputProps{
-							Placeholder: "Display name for this project",
-						}).Label("Project name")
+				ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+					sectionLabel(st, "GENERAL")
+					formFieldReq(st, "Name", false, "", func() {
+						ui.TextInput(st.projNameDraft).
+							Placeholder("Display name for this project").
+							Label("Project name").
+							Style(s.Width(s.Fill))
 					})
-					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-						ui.Text(c, "Workspace key").FontSize(11.5).TextColor(tok.Faint).Shrink(0)
-						ui.Text(c, proj.WorkspaceKey).Grow(1).MinWidth(0).Font("monospace").FontSize(11).TextColor(tok.Muted).SingleLine().TruncateMiddle()
+					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8), s.Overflow(s.Clip)).Children(func() {
+						ui.Text("Workspace key").Style(s.FontSize(11.5), s.TextColor(tok.Faint), s.NoShrink(true))
+						ui.Box().Style(s.Grow(1), s.MinWidth(0), s.Overflow(s.Clip)).Children(func() {
+							ui.Text(proj.WorkspaceKey).Style(s.Width(s.Fill), s.Font(fontMono), s.FontSize(11), s.TextColor(tok.Muted), styleTruncate)
+						})
 					})
 				})
 
 				// Folders section.
-				ui.Column(c).FillWidth().Gap(8).Children(func() {
-					ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(8).Children(func() {
-						ui.Row(c).AlignItems(ui.Center).Gap(8).MinWidth(0).Children(func() {
-							sectionLabel(c, tok, fmt.Sprintf("FOLDERS · %d/%d", len(st.projFolders), maxProjectFoldersUI))
-							ui.Text(c, "Primary folder is the default cwd").FontSize(11).TextColor(tok.Faint).SingleLine().Ellipsis("…")
-						})
-						if !vm.ModalProjectHostRemote && st.pickFolders != nil && len(st.projFolders) < maxProjectFoldersUI {
-							actionButton(c, tok, "Browse…", "default", func() {
-								go func() {
-									paths, err := st.pickFolders()
-									st.post(func() {
-										if err != nil {
-											st.modalNotice = ""
-											st.modalError = err.Error()
-											st.requestInvalidate()
-											return
-										}
-										for _, p := range paths {
-											addProjectFolder(st, p)
-										}
-										st.requestInvalidate()
-									})
-								}()
+				ui.Dynamic(func() {
+					_ = st.projRev.Get()
+					ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+						ui.Row().Style(styleRowBetween, s.Gap(8)).Children(func() {
+							ui.Row().Style(s.Align(s.Center), s.Gap(8), s.MinWidth(0)).Children(func() {
+								sectionLabel(st, fmt.Sprintf("FOLDERS · %d/%d", len(st.projFolders), maxProjectFoldersUI))
+								ui.Text("Primary folder is the default cwd").Style(s.FontSize(11), s.TextColor(tok.Faint), styleTruncate)
 							})
-						}
-					})
-
-					removeIdx := -1
-					primaryIdx := -1
-					ui.Column(c).FillWidth().Gap(8).Children(func() {
-						for i := range st.projFolders {
-							folder := &st.projFolders[i]
-							c.Key("pf:" + folder.Path)
-							known, avail := folderAvailability(proj, folder.Path)
-							dotState := "idle"
-							if known {
-								if avail {
-									dotState = "online"
-								} else {
-									dotState = "warn"
-								}
+							if !vm.ModalProjectHostRemote && st.pickFolders != nil && len(st.projFolders) < maxProjectFoldersUI {
+								actionButton(st, "Browse…", "default", func() {
+									go func() {
+										paths, err := st.pickFolders()
+										st.post(func() {
+											if err != nil {
+												st.modalNotice.Set("")
+												st.modalError.Set(err.Error())
+												return
+											}
+											for _, p := range paths {
+												addProjectFolder(st, p)
+											}
+										})
+									}()
+								})
 							}
-							layout.Block(c, layout.BlockProps{Variant: layout.BlockOutlined}).
-								FillWidth().
-								Padding(10, 12).
-								Gap(8).
-								Children(func() {
-									// Top line: availability dot + path + primary/unavailable tags.
-									ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-										statusDot(c, tok, dotState, 6)
-										ui.Text(c, folder.Path).Grow(1).MinWidth(0).Font("monospace").FontSize(11.5).TextColor(tok.FG).SingleLine().TruncateMiddle()
-										if known && !avail {
-											badgePill(c, "Missing", "warn")
-										}
-										if folder.Primary {
-											badgePill(c, "Primary", "accent")
-										}
-									})
-									// Controls line: label + access + set primary + remove.
-									ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-										ui.Box(c).Width(148).Shrink(0).Children(func() {
-											field.Input(c, &folder.Label, field.InputProps{
-												Placeholder: "Label",
-												Size:        theme.Small,
-											}).Label(fmt.Sprintf("Folder label %d", i+1))
-										})
-										ui.Box(c).Width(126).Shrink(0).Children(func() {
-											field.Select(c, &folder.Access, field.SelectProps{
-												Size: theme.Small,
-												Options: []field.SelectOption{
-													{Value: userstores.FolderAccessReadWrite, Label: "Read / write"},
-													{Value: userstores.FolderAccessReadOnly, Label: "Read only"},
-												},
-											}).Label(fmt.Sprintf("Folder access %d", i+1))
-										})
-										ui.Box(c).Grow(1)
-										if !folder.Primary {
-											idx := i
-											actionButton(c, tok, "Set primary", "default", func() {
-												primaryIdx = idx
+						})
+
+						ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+							for i := range st.projFolders {
+								idx := i
+								folder := st.projFolders[idx]
+								known, avail := folderAvailability(proj, folder.Path)
+								dotState := "idle"
+								if known {
+									if avail {
+										dotState = "online"
+									} else {
+										dotState = "warn"
+									}
+								}
+								cardBox(st, func() {
+									ui.Column().Key("pf:"+folder.Path).Style(s.Width(s.Fill), s.Padding(10, 12), s.Gap(8)).Children(func() {
+										ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8), s.Overflow(s.Clip)).Children(func() {
+											statusDot(st, dotState, 6)
+											ui.Box().Style(s.Grow(1), s.MinWidth(0), s.Overflow(s.Clip)).Children(func() {
+												ui.Text(folder.Path).Style(s.Width(s.Fill), s.Font(fontMono), s.FontSize(11.5), s.TextColor(tok.FG), styleTruncate)
 											})
-										}
-										if len(st.projFolders) > 1 {
-											idx := i
-											ghostIconBtn(c, "i-trash", "Remove folder", func() {
-												removeIdx = idx
-											})
-										}
+											if known && !avail {
+												badgePill(st, "Missing", "warn")
+											}
+											if folder.Primary {
+												badgePill(st, "Primary", "accent")
+											}
+										})
+										labelSig := ui.NewSignal(folder.Label)
+										accessSig := ui.NewSignal(folder.Access)
+										ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+											ui.TextInput(labelSig).
+												Placeholder("Label").
+												Label(fmt.Sprintf("Folder label %d", idx+1)).
+												OnChange(func() {
+													if idx < len(st.projFolders) {
+														st.projFolders[idx].Label = labelSig.Peek()
+														st.projRev.Update(func(n int) int { return n + 1 })
+													}
+												}).
+												Style(s.Width(148), s.NoShrink(true), s.FontSize(12))
+											ui.Select(accessSig, []string{userstores.FolderAccessReadWrite, userstores.FolderAccessReadOnly}).
+												Label(fmt.Sprintf("Folder access %d", idx+1)).
+												OnChange(func() {
+													if idx < len(st.projFolders) {
+														st.projFolders[idx].Access = accessSig.Peek()
+														st.projRev.Update(func(n int) int { return n + 1 })
+													}
+												}).
+												Style(s.Width(136), s.NoShrink(true), s.FontSize(12))
+											ui.Box().Style(s.Grow(1))
+											if !folder.Primary {
+												actionButton(st, "Set primary", "default", func() {
+													for j := range st.projFolders {
+														st.projFolders[j].Primary = (j == idx)
+													}
+													st.modalError.Set("")
+													st.modalNotice.Set("")
+													st.projRev.Update(func(n int) int { return n + 1 })
+												})
+											}
+											if len(st.projFolders) > 1 {
+												ghostIconBtn(st, "i-trash", "Remove folder", func() {
+													if len(st.projFolders) <= 1 || idx >= len(st.projFolders) {
+														return
+													}
+													wasPrimary := st.projFolders[idx].Primary
+													st.projFolders = slices.Delete(st.projFolders, idx, idx+1)
+													if wasPrimary {
+														ensureSinglePrimaryFolder(st.projFolders)
+													}
+													st.modalError.Set("")
+													st.modalNotice.Set("")
+													st.projRev.Update(func(n int) int { return n + 1 })
+												})
+											}
+										})
 									})
 								})
+							}
+						})
+
+						if len(st.projFolders) < maxProjectFoldersUI {
+							ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+								ui.TextInput(st.projNewFolderPath).
+									OnSubmit(func() { addProjectFolder(st, st.projNewFolderPath.Peek()) }).
+									Placeholder("/absolute/path/to/folder").
+									Label("Add folder path").
+									Style(s.Grow(1), s.MinWidth(0), s.FontSize(12))
+								actionButton(st, "Add", "default", func() {
+									addProjectFolder(st, st.projNewFolderPath.Peek())
+								})
+							})
 						}
 					})
-					if primaryIdx >= 0 && primaryIdx < len(st.projFolders) {
-						for i := range st.projFolders {
-							st.projFolders[i].Primary = (i == primaryIdx)
-						}
-						st.modalError = ""
-						st.modalNotice = ""
-					}
-					if removeIdx >= 0 && removeIdx < len(st.projFolders) && len(st.projFolders) > 1 {
-						wasPrimary := st.projFolders[removeIdx].Primary
-						st.projFolders = slices.Delete(st.projFolders, removeIdx, removeIdx+1)
-						if wasPrimary {
-							ensureSinglePrimaryFolder(st.projFolders)
-						}
-						st.modalError = ""
-						st.modalNotice = ""
-					}
-
-					// Inline add-folder bar.
-					if len(st.projFolders) < maxProjectFoldersUI {
-						ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-							var addInp ui.Element
-							ui.Box(c).Grow(1).MinWidth(0).Children(func() {
-								addInp = field.Input(c, &st.projNewFolderPath, field.InputProps{
-									Placeholder: "/absolute/path/to/folder",
-									Size:        theme.Small,
-								}).Label("Add folder path")
-							})
-							if addInp.Submitted() {
-								addProjectFolder(st, st.projNewFolderPath)
-							}
-							actionButton(c, tok, "Add", "default", func() {
-								addProjectFolder(st, st.projNewFolderPath)
-							})
-						})
-					}
 				})
 
 				// Connected runtimes section.
 				if len(vm.ModalProjectRuntimes) > 0 {
-					ui.Column(c).FillWidth().Gap(8).Children(func() {
-						sectionLabel(c, tok, fmt.Sprintf("RUNTIMES · %d", len(vm.ModalProjectRuntimes)))
-						layout.Block(c, layout.BlockProps{Variant: layout.BlockOutlined}).
-							FillWidth().
-							Children(func() {
-								for i, rt := range vm.ModalProjectRuntimes {
-									if i > 0 {
-										hDivider(c)
-									}
-									stateTone := "ok"
-									switch rt.State {
-									case "failed", "error", "offline":
-										stateTone = "danger"
-									case "auth_required", "starting", "working", "running":
-										stateTone = "warn"
-									}
-									sessLabel := "No sessions"
-									if rt.SessionCount == 1 {
-										sessLabel = "1 session"
-									} else if rt.SessionCount > 1 {
-										sessLabel = fmt.Sprintf("%d sessions", rt.SessionCount)
-									}
-									folderSupport := "Primary only"
-									if rt.SupportsAdditionalDirectories {
-										folderSupport = "Multi-folder"
-									}
-									ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Padding(9, 12).Gap(10).Children(func() {
-										ui.Row(c).AlignItems(ui.Center).Gap(8).Grow(1).MinWidth(0).Children(func() {
-											icon(c, agentIconID(rt.ID), 14, tok.Primary)
-											ui.Text(c, rt.DisplayName).FontSize(12.5).FontWeight(500).TextColor(tok.FG).SingleLine().Ellipsis("…")
-											badgePill(c, model.NonEmpty(rt.StateLabel, rt.State), stateTone)
-										})
-										ui.Row(c).AlignItems(ui.Center).Gap(8).Shrink(0).Children(func() {
-											ui.Text(c, sessLabel).FontSize(11).TextColor(tok.Faint).NoWrap()
-											badgePill(c, folderSupport, "")
-										})
-									})
+					ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+						sectionLabel(st, fmt.Sprintf("RUNTIMES · %d", len(vm.ModalProjectRuntimes)))
+						cardBox(st, func() {
+							for i, rt := range vm.ModalProjectRuntimes {
+								if i > 0 {
+									hDivider(st)
 								}
-							})
+								stateTone := "ok"
+								switch rt.State {
+								case "failed", "error", "offline":
+									stateTone = "danger"
+								case "auth_required", "starting", "working", "running":
+									stateTone = "warn"
+								}
+								sessLabel := "No sessions"
+								if rt.SessionCount == 1 {
+									sessLabel = "1 session"
+								} else if rt.SessionCount > 1 {
+									sessLabel = fmt.Sprintf("%d sessions", rt.SessionCount)
+								}
+								folderSupport := "Primary only"
+								if rt.SupportsAdditionalDirectories {
+									folderSupport = "Multi-folder"
+								}
+								ui.Row().Key("proj-rt:"+rt.ID).Style(styleRowBetween, s.Padding(9, 12), s.Gap(10)).Children(func() {
+									ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Grow(1), s.MinWidth(0)).Children(func() {
+										icon(agentIconID(rt.ID), 14, tok.Primary)
+										ui.Text(rt.DisplayName).Style(s.FontSize(12.5), s.FontWeight(s.Medium), s.TextColor(tok.FG), styleTruncate)
+										badgePill(st, model.NonEmpty(rt.StateLabel, rt.State), stateTone)
+									})
+									ui.Row().Style(s.Align(s.Center), s.Gap(8), s.NoShrink(true)).Children(func() {
+										ui.Text(sessLabel).Style(s.FontSize(11), s.TextColor(tok.Faint), s.NoWrap(true))
+										badgePill(st, folderSupport, "")
+									})
+								})
+							}
+						})
 					})
 				}
 			})
-		}).Grow(1).FillWidth().MinHeight(0)
+		})
 
 		// Footer with inline remove confirmation + unsaved indicator.
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Padding(12, 18).BorderWidth(1, 0, 0, 0).BorderColor(tok.BorderSubtle).Shrink(0).Gap(10).Children(func() {
-			if st.confirmRemoveProj == proj.WorkspaceKey {
-				ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-					ui.Text(c, "Remove project?").FontSize(12).FontWeight(500).TextColor(tok.Danger).NoWrap()
-					actionButton(c, tok, "Keep", "default", func() {
-						st.confirmRemoveProj = ""
+		ui.Row().Style(styleRowBetween, s.Padding(12, 18), s.BorderWidth(1, 0, 0, 0), s.BorderColor(tok.BorderSubtle), s.NoShrink(true), s.Gap(10)).Children(func() {
+			if st.confirmRemoveProj.Get() == proj.WorkspaceKey {
+				ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
+					ui.Text("Remove project?").Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(tok.Danger), s.NoWrap(true))
+					actionButton(st, "Keep", "default", func() {
+						st.confirmRemoveProj.Set("")
 					})
-					actionButton(c, tok, "Confirm remove", "danger", func() {
+					actionButton(st, "Confirm remove", "danger", func() {
 						if st.ctrl != nil {
 							if err := st.ctrl.RemoveProject(proj.WorkspaceKey); err != nil {
-								st.confirmRemoveProj = ""
-								st.modalNotice = ""
-								st.modalError = err.Error()
+								st.confirmRemoveProj.Set("")
+								st.modalNotice.Set("")
+								st.modalError.Set(err.Error())
 								return
 							}
 						}
@@ -465,18 +461,22 @@ func renderProjectModal(c *ui.Context, st *appStore, tok CatppuccinTokens) {
 					})
 				})
 			} else {
-				actionButton(c, tok, "Remove project", "danger", func() {
-					st.confirmRemoveProj = proj.WorkspaceKey
+				actionButton(st, "Remove project", "danger", func() {
+					st.confirmRemoveProj.Set(proj.WorkspaceKey)
 				})
 			}
 
-			ui.Row(c).AlignItems(ui.Center).Gap(8).Shrink(0).Children(func() {
-				if projectDraftDirty(st) {
-					badgePill(c, "Unsaved", "warn")
-				}
-				actionButton(c, tok, "Cancel", "ghost", func() { st.closeModal(true) })
-				actionButton(c, tok, "Save", "primary", func() {
-					saveProjectModal(st, proj)
+			ui.Dynamic(func() {
+				_ = st.projRev.Get()
+				dirty := projectDraftDirty(st)
+				ui.Row().Style(s.Align(s.Center), s.Gap(8), s.NoShrink(true)).Children(func() {
+					if dirty {
+						badgePill(st, "Unsaved", "warn")
+					}
+					actionButton(st, "Cancel", "ghost", func() { st.closeModal(true) })
+					actionButton(st, "Save", "primary", func() {
+						saveProjectModal(st, proj)
+					})
 				})
 			})
 		})

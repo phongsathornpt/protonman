@@ -6,75 +6,112 @@ import (
 	"regexp"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
-	"github.com/lobehub/lobe-mygo/pkg/code"
-	"github.com/lobehub/lobe-mygo/pkg/markdown"
+	"github.com/egoist/mygo/ui/markdown"
+	"github.com/egoist/mygo/ui/syntax"
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/desktopview"
 )
 
 var ansiEscapeRe = regexp.MustCompile(`\x1b\[[0-9;?]*[ -/]*[@-~]`)
 
-const maxCachedDiffs = 64
-
-func renderMarkdown(c *ui.Context, st *appStore, tok CatppuccinTokens, id, src string, streaming bool) ui.Element {
-	return ui.Box(c.Key("md:" + id + ":" + tok.Name)).FillWidth().Children(func() {
-		markdown.Markdown(c, src, markdown.MarkdownProps{
-			Variant:     markdown.Chat,
-			FontSize:    13,
-			LineHeight:  1.52,
-			Animated:    streaming,
-			Smoothing:   markdown.Balanced,
-			Granularity: markdown.ByWord,
-			OnLink: func(raw string) {
-				if st.openURL != nil && (strings.HasPrefix(raw, "https://") || strings.HasPrefix(raw, "http://") || strings.HasPrefix(raw, "mailto:")) {
-					st.openURL(raw)
-				}
+func buildMarkdownOptions(st *appStore, tok CatppuccinTokens) *markdown.Options {
+	codeColors := &markdown.CodeColors{Text: tok.FG}
+	codeColors.Tokens[syntax.TokenKeyword] = markdown.TokenStyle{Color: tok.SynKW}
+	codeColors.Tokens[syntax.TokenString] = markdown.TokenStyle{Color: tok.SynStr}
+	codeColors.Tokens[syntax.TokenEscape] = markdown.TokenStyle{Color: tok.SynNum}
+	codeColors.Tokens[syntax.TokenComment] = markdown.TokenStyle{Color: tok.SynCmt, Italic: true}
+	codeColors.Tokens[syntax.TokenNumber] = markdown.TokenStyle{Color: tok.SynNum}
+	codeColors.Tokens[syntax.TokenConstant] = markdown.TokenStyle{Color: tok.SynNum}
+	codeColors.Tokens[syntax.TokenType] = markdown.TokenStyle{Color: tok.SynType}
+	codeColors.Tokens[syntax.TokenFunction] = markdown.TokenStyle{Color: tok.SynFn}
+	codeColors.Tokens[syntax.TokenInserted] = markdown.TokenStyle{Color: tok.Success}
+	codeColors.Tokens[syntax.TokenDeleted] = markdown.TokenStyle{Color: tok.Danger}
+	return &markdown.Options{
+		PreserveLineBreaks: true,
+		WrapCode:           true,
+		Theme: &markdown.Theme{
+			FontSize:            13,
+			LineHeight:          1.52,
+			Text:                tok.FG,
+			Muted:               tok.Muted,
+			Link:                tok.Info,
+			Strong:              tok.FG,
+			Code:                tok.Primary,
+			CodeBackground:      tok.SurfaceHigh,
+			CodeBlockBackground: tok.SurfaceLowest,
+			CodeBlockBorder:     tok.OutlineVar,
+			CodeBlockRadius:     radiusMD,
+			CodeBlockPadding:    0.75,
+			CodeColors:          codeColors,
+			QuoteBar:            tok.Primary,
+			QuoteText:           tok.Muted,
+			Rule:                tok.OutlineVar,
+			TableBorder:         tok.OutlineVar,
+			TableHeader:         tok.SurfaceHigh,
+			TableStripe:         tok.ZebraRow,
+			Checkbox:            tok.Primary,
+		},
+		OnLink: func(raw string) bool {
+			if st.openURL != nil && (strings.HasPrefix(raw, "https://") || strings.HasPrefix(raw, "http://") || strings.HasPrefix(raw, "mailto:")) {
+				st.openURL(raw)
+				return true
+			}
+			return false
+		},
+		CodeBlock: func(b *markdown.CodeBlockView) {
+			markdown.DefaultCodeBlock(b)
+		},
+		Code: map[string]func(b *markdown.CodeBlockView){
+			"diff": func(b *markdown.CodeBlockView) {
+				ui.Dynamic(func() {
+					renderUnifiedDiffBlock(st, tok, b.Code())
+				})
 			},
-		})
-	})
+			"patch": func(b *markdown.CodeBlockView) {
+				ui.Dynamic(func() {
+					renderUnifiedDiffBlock(st, tok, b.Code())
+				})
+			},
+		},
+	}
 }
 
-func renderUnifiedDiffBlock(c *ui.Context, st *appStore, tok CatppuccinTokens, key, diffText string) {
+
+func renderUnifiedDiffBlock(st *appStore, tok CatppuccinTokens, diffText string) {
 	if strings.TrimSpace(diffText) == "" {
 		return
 	}
 	capped := desktopview.TruncateDisplayText(diffText, desktopview.MaxDiffDisplayLines, 64<<10)
 	patches, err := editor.ParsePatch(capped)
 	if err == nil && len(patches) > 0 && len(patches[0].Hunks) > 0 {
-		cacheKey := key + ":" + tok.Name
-		ds, ok := st.diffCache[cacheKey]
-		if !ok {
-			if len(st.diffCache) >= maxCachedDiffs {
-				clear(st.diffCache)
-			}
-			ds = &editor.DiffState{
-				Layout:        editor.DiffUnified,
-				FitContent:    true,
-				Wrap:          true,
-				NoScrollbars:  true,
-				NoLineNumbers: false,
-				Indicators:    editor.DiffClassic,
-				ContextLines:  3,
-				LineHeight:    1.38,
-				Font:          ui.Font{Size: 11.5},
-				Theme:         diffThemeForTokens(tok),
-			}
-			ds.SetPatch(patches[0])
-			st.diffCache[cacheKey] = ds
+		ds := &editor.DiffState{
+			Layout:        editor.DiffUnified,
+			FitContent:    true,
+			Wrap:          true,
+			NoScrollbars:  true,
+			NoLineNumbers: false,
+			Indicators:    editor.DiffClassic,
+			ContextLines:  3,
+			LineHeight:    1.38,
+			Font:          editor.Font{Size: 11.5},
+			Theme:         diffThemeForTokens(tok),
 		}
-		ui.Box(c).
-			FillWidth().
-			Radius(radiusSM).
-			Border(1, tok.OutlineVar).
-			Background(tok.SurfaceLowest).
-			Clip().
-			Children(func() {
-				editor.DiffView(c, ds).FillWidth()
-			})
+		ds.SetPatch(patches[0])
+		ui.Box().Style(
+			s.Width(s.Fill),
+			s.Radius(radiusSM),
+			s.BorderWidth(1),
+			s.BorderColor(tok.OutlineVar),
+			s.Background(tok.SurfaceLowest),
+			s.Overflow(s.Clip),
+		).Children(func() {
+			editor.DiffView(ds).Style(s.Width(s.Fill))
+		})
 		return
 	}
-	renderStyledDiffLines(c, tok, capped)
+	renderStyledDiffLines(tok, capped)
 }
 
 func diffThemeForTokens(tok CatppuccinTokens) *editor.Theme {
@@ -92,76 +129,106 @@ func diffThemeForTokens(tok CatppuccinTokens) *editor.Theme {
 	}
 }
 
-func renderStyledDiffLines(c *ui.Context, tok CatppuccinTokens, source string) {
-	ui.ScrollHorizontal(c).
-		FillWidth().
-		Radius(radiusSM).
-		Background(tok.SurfaceLowest).
-		Border(1, tok.OutlineVar).
-		Children(func() {
-			ui.Column(c).MinWidthPercent(100).Padding(6, 0).Gap(1).Children(func() {
-				lines := strings.Split(source, "\n")
-				if len(lines) > desktopview.MaxDiffDisplayLines {
-					lines = lines[:desktopview.MaxDiffDisplayLines]
+func renderStyledDiffLines(tok CatppuccinTokens, source string) {
+	ui.Box().Style(
+		s.Width(s.Fill),
+		s.Radius(radiusSM),
+		s.Background(tok.SurfaceLowest),
+		s.BorderWidth(1),
+		s.BorderColor(tok.OutlineVar),
+		s.Overflow(s.ScrollX),
+	).Children(func() {
+		ui.Column().Style(
+			s.MinWidth(s.Fill),
+			s.Padding(6, 0),
+			s.Gap(1),
+		).Children(func() {
+			lines := strings.Split(source, "\n")
+			if len(lines) > desktopview.MaxDiffDisplayLines {
+				lines = lines[:desktopview.MaxDiffDisplayLines]
+			}
+			for _, line := range lines {
+				fg := tok.Muted
+				bg := s.Transparent
+				switch {
+				case strings.HasPrefix(line, "diff --git "), strings.HasPrefix(line, "index "), strings.HasPrefix(line, "--- "), strings.HasPrefix(line, "+++ "):
+					fg = tok.Faint
+				case strings.HasPrefix(line, "@@"):
+					fg = tok.Info
+					bg = tok.InfoContainer
+				case strings.HasPrefix(line, "+"):
+					fg = tok.Success
+					bg = tok.SuccessContainer
+				case strings.HasPrefix(line, "-"):
+					fg = tok.Danger
+					bg = tok.DangerContainer
 				}
-				for _, line := range lines {
-					fg := tok.Muted
-					bg := ui.Transparent
-					switch {
-					case strings.HasPrefix(line, "diff --git "), strings.HasPrefix(line, "index "), strings.HasPrefix(line, "--- "), strings.HasPrefix(line, "+++ "):
-						fg = tok.Faint
-					case strings.HasPrefix(line, "@@"):
-						fg = tok.Info
-						bg = tok.InfoContainer
-					case strings.HasPrefix(line, "+"):
-						fg = tok.Success
-						bg = tok.SuccessContainer
-					case strings.HasPrefix(line, "-"):
-						fg = tok.Danger
-						bg = tok.DangerContainer
-					}
-					ui.Row(c).FillWidth().Padding(0, 10).Background(bg).Children(func() {
-						ui.Text(c, line).FontSize(11.5).TextColor(fg).NoWrap()
-					})
-				}
-			})
+				ui.Row().Style(
+					s.Width(s.Fill),
+					s.Padding(0, 10),
+					s.Background(bg),
+				).Children(func() {
+					ui.Text(line).Style(
+						s.FontSize(11.5),
+						s.TextColor(fg),
+						s.NoWrap(true),
+					)
+				})
+			}
 		})
+	})
 }
 
-func renderToolTextOutput(c *ui.Context, tok CatppuccinTokens, raw string) {
+func renderToolTextOutput(tok CatppuccinTokens, raw string) {
 	clean := ansiEscapeRe.ReplaceAllString(raw, "")
 	capped := desktopview.TruncateDisplayText(clean, desktopview.MaxToolOutputLines, desktopview.MaxToolOutputBytes)
-	ui.ScrollHorizontal(c).
-		FillWidth().
-		Padding(8, 10).
-		Radius(radiusSM).
-		Background(tok.SurfaceLowest).
-		Border(1, tok.BorderSubtle).
-		Children(func() {
-			ui.Column(c).Gap(1).Children(func() {
-				for _, line := range strings.Split(capped, "\n") {
-					fg := tok.Muted
-					switch {
-					case strings.HasPrefix(line, "PASS"):
-						fg = tok.Success
-					case strings.HasPrefix(line, "FAIL"), strings.HasPrefix(line, "ERROR"):
-						fg = tok.Danger
-					case strings.HasPrefix(line, "+") && !strings.HasPrefix(line, "+++"):
-						fg = tok.Success
-					case strings.HasPrefix(line, "-") && !strings.HasPrefix(line, "---"):
-						fg = tok.Danger
-					}
-					ui.Text(c, line).FontSize(11.5).TextColor(fg).NoWrap()
-				}
-			})
-		})
+	ui.Column().Style(
+		s.Width(s.Fill),
+		s.Padding(8, 10),
+		s.Radius(radiusSM),
+		s.Background(tok.SurfaceLowest),
+		s.BorderWidth(1),
+		s.BorderColor(tok.BorderSubtle),
+		s.Overflow(s.ScrollX),
+		s.Gap(1),
+	).Children(func() {
+		for _, line := range strings.Split(capped, "\n") {
+			fg := tok.Muted
+			switch {
+			case strings.HasPrefix(line, "PASS"):
+				fg = tok.Success
+			case strings.HasPrefix(line, "FAIL"), strings.HasPrefix(line, "ERROR"):
+				fg = tok.Danger
+			case strings.HasPrefix(line, "+") && !strings.HasPrefix(line, "+++"):
+				fg = tok.Success
+			case strings.HasPrefix(line, "-") && !strings.HasPrefix(line, "---"):
+				fg = tok.Danger
+			}
+			ui.Text(line).Style(s.FontSize(11.5), s.TextColor(fg), s.NoWrap(true))
+		}
+	})
 }
 
-func renderCommandSnippet(c *ui.Context, cmd string) ui.Element {
-	return code.Snippet(c, cmd, code.SnippetProps{
-		Language: "bash",
-		Prefix:   "$",
-		Variant:  code.Filled,
-		FontSize: 11.5,
-	}).FillWidth()
+func renderCommandSnippet(st *appStore, cmd string) ui.Element {
+	return ui.Row().Style(s.Dynamic(func() s.Attr {
+		tok := st.tokens.Get()
+		return s.Of(
+			s.Width(s.Fill),
+			s.Padding(6, 10),
+			s.Radius(radiusSM),
+			s.Background(tok.SurfaceLowest),
+			s.BorderWidth(1),
+			s.BorderColor(tok.OutlineVar),
+			s.Align(s.Center),
+			s.Gap(8),
+		)
+	})).Children(func() {
+		ui.Text("$").Style(s.Dynamic(func() s.Attr {
+			return s.Of(s.FontSize(11.5), s.Font(fontMono), s.TextColor(st.tokens.Get().Faint), s.NoShrink(true))
+		}))
+		ui.Text(cmd).Style(s.Dynamic(func() s.Attr {
+			return s.Of(s.Grow(1), s.MinWidth(0), s.FontSize(11.5), s.Font(fontMono), s.TextColor(st.tokens.Get().FG), s.NoWrap(true), s.Ellipsis("…"))
+		}))
+		copyButton(st, cmd, "Copy command")
+	})
 }

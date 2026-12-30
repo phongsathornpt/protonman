@@ -6,12 +6,62 @@ import (
 	"fmt"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/lobehub/lobe-mygo/pkg/lucide"
 )
 
-// Protonman retains only the four custom agent brand marks; every standard UI
-// glyph delegates to lobe-mygo's Lucide icon package.
+const iconPrefix = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">`
+const iconSuffix = `</svg>`
+
+var iconDefs = map[string]string{
+	"i-sidebar":      `<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/>`,
+	"i-search":       `<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>`,
+	"i-home":         `<path d="M3 10.5 12 4l9 6.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>`,
+	"i-plus":         `<path d="M12 5v14M5 12h14"/>`,
+	"i-close":        `<path d="M18 6 6 18M6 6l12 12"/>`,
+	"i-bolt":         `<path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/>`,
+	"i-folder":       `<path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>`,
+	"i-folder-open":  `<path d="M3 17V7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v1"/><path d="M3 17l2.2-6h15.6L19 18a2 2 0 0 1-1.9 1.4H5a2 2 0 0 1-2-2.4z"/>`,
+	"i-chev-down":    `<path d="m6 9 6 6 6-6"/>`,
+	"i-settings":     `<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 .99-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 .99 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51.99H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51.99z"/>`,
+	"i-check":        `<path d="m5 12 5 5L20 7"/>`,
+	"i-star":         `<path d="m12 3 2.7 5.5 6.1.9-4.4 4.3 1 6.1-5.4-2.9-5.4 2.9 1-6.1L3.2 9.4l6.1-.9L12 3Z"/>`,
+	"i-warn":         `<path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><path d="M12 9v4M12 17h.01"/>`,
+	"i-terminal":     `<path d="m4 17 6-6-6-6"/><path d="M12 19h8"/>`,
+	"i-panel-right":  `<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/>`,
+	"i-chev-right":   `<path d="m9 18 6-6-6-6"/>`,
+	"i-chev-left":    `<path d="m15 18-6-6 6-6"/>`,
+	"i-copy":         `<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>`,
+	"i-send":         `<path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/>`,
+	"i-stop":         `<rect x="7" y="7" width="10" height="10" rx="2"/>`,
+	"i-spark":        `<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9Z"/>`,
+	"i-help":         `<circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 0 1 5 .5c0 2-2.5 2-2.5 4"/><path d="M12 17h.01"/>`,
+	"i-expand":       `<path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/>`,
+	"i-collapse":     `<path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7"/>`,
+	"i-shield":       `<path d="M12 3l7 3v5c0 4.5-3 8.4-7 10-4-1.6-7-5.5-7-10V6l7-3Z"/>`,
+	"i-trash":        `<path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/>`,
+	"i-eye":          `<path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z"/><circle cx="12" cy="12" r="2.5"/>`,
+	"i-key":          `<circle cx="7.5" cy="15.5" r="4.5"/><path d="m21 2-9.6 9.6M15.5 7.5l3 3M18 5l2.5 2.5"/>`,
+	"i-globe":        `<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>`,
+	"i-cpu":          `<rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/>`,
+	"i-info":         `<circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/>`,
+	"i-check-circle": `<circle cx="12" cy="12" r="9"/><path d="m8.5 12.5 2.5 2.5 4.5-5"/>`,
+	"i-alert-circle": `<circle cx="12" cy="12" r="9"/><path d="M12 8v4M12 16h.01"/>`,
+	"i-palette":      `<path d="M12 3a9 9 0 0 0 0 18h1.5a2.5 2.5 0 0 0 2.5-2.5c0-.64-.24-1.22-.64-1.66a1.5 1.5 0 0 1 1.12-2.5H18a3 3 0 0 0 3-3A9 9 0 0 0 12 3Z"/><circle cx="7.5" cy="10.5" r="1"/><circle cx="11" cy="7.5" r="1"/><circle cx="15.5" cy="8.5" r="1"/>`,
+	"i-database":     `<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.66 3.58 3 8 3s8-1.34 8-3V5"/><path d="M4 12c0 1.66 3.58 3 8 3s8-1.34 8-3"/>`,
+	"i-file":         `<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/>`,
+	"i-refresh":      `<path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/>`,
+	"i-plug":         `<path d="M12 22v-5"/><path d="M9 8V2M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/>`,
+	"i-diff":         `<path d="M12 3v14M5 10h14M5 21h14"/>`,
+	"i-git":          `<circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><path d="M6 8.5v7M18 8.5v1a4 4 0 0 1-4 4H8.5"/>`,
+	"i-checks":       `<path d="m4 7 2 2 4-4M4 17l2 2 4-4M13 7h7M13 17h7"/>`,
+	"i-calc":         `<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 7h8M8 12h2M14 12h2M8 16h2M14 16h2"/>`,
+	"i-clock":        `<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>`,
+	"i-x-circle":     `<circle cx="12" cy="12" r="9"/><path d="m15 9-6 6M9 9l6 6"/>`,
+	"i-history":      `<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/>`,
+	"i-image":        `<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>`,
+}
+
 var rawIconSVGs = map[string]string{
 	"i-agent-protonman":   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="76 72 368 368"><path fill="currentColor" fill-rule="evenodd" d="M 158 134 C 158 122 168 112 180 112 L 270 112 C 327 112 365 150 365 204 C 365 258 327 296 270 296 L 222 296 L 222 378 C 222 390 212 400 200 400 L 180 400 C 168 400 158 390 158 378 Z M 222 170 L 222 238 L 264 238 C 287 238 303 224 303 204 C 303 184 287 170 264 170 Z"/><g transform="rotate(-24 256 262)"><path d="M 420 262 A 164 56 0 0 1 92 262" fill="none" stroke="currentColor" stroke-width="20" stroke-linecap="round"/></g><circle cx="405.82" cy="195.3" r="19" fill="currentColor"/></svg>`,
 	"i-agent-antigravity": `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><defs><linearGradient id="i-agy-grad" x1="42%" y1="88%" x2="60%" y2="6%"><stop offset="0%" stop-color="#3186FF"/><stop offset="42%" stop-color="#3186FF"/><stop offset="68%" stop-color="#0FA958"/><stop offset="86%" stop-color="#F4B400"/><stop offset="100%" stop-color="#EA4335"/></linearGradient></defs><path fill="url(#i-agy-grad)" d="M21.751 22.607c1.34 1.005 3.35.335 1.508-1.508C17.73 15.74 18.904 1 12.037 1 5.17 1 6.342 15.74.815 21.1c-2.01 2.009.167 2.511 1.507 1.506 5.192-3.517 4.857-9.714 9.715-9.714 4.857 0 4.522 6.197 9.714 9.715z"/></svg>`,
@@ -19,8 +69,15 @@ var rawIconSVGs = map[string]string{
 	"i-agent-codex":       `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="currentColor" d="M22.2819 9.8211a5.9847 5.9847 0 0 0-.5157-4.9108 6.0462 6.0462 0 0 0-6.5098-2.9A6.0651 6.0651 0 0 0 4.9807 4.1818a5.9847 5.9847 0 0 0-3.9977 2.9 6.0462 6.0462 0 0 0 .7427 7.0966 5.98 5.98 0 0 0 .511 4.9107 6.051 6.051 0 0 0 6.5146 2.9001A5.9847 5.9847 0 0 0 13.2599 24a6.0557 6.0557 0 0 0 5.7718-4.2058 5.9894 5.9894 0 0 0 3.9977-2.9001 6.0557 6.0557 0 0 0-.7475-7.0729zm-9.022 12.6081a4.4755 4.4755 0 0 1-2.8764-1.0408l.1419-.0804 4.7783-2.7582a.7948.7948 0 0 0 .3927-.6813v-6.7369l2.02 1.1686a.071.071 0 0 1 .038.052v5.5826a4.504 4.504 0 0 1-4.4945 4.4944zm-9.6607-4.1254a4.4708 4.4708 0 0 1-.5346-3.0137l.142.0852 4.783 2.7582a.7712.7712 0 0 0 .7806 0l5.8428-3.3685v2.3324a.0804.0804 0 0 1-.0332.0615L9.74 19.9502a4.4992 4.4992 0 0 1-6.1408-1.6464zM2.3408 7.8956a4.485 4.485 0 0 1 2.3655-1.9728V11.6a.7664.7664 0 0 0 .3879.6765l5.8144 3.3543-2.0201 1.1685a.0757.0757 0 0 1-.071 0l-4.8303-2.7865A4.504 4.504 0 0 1 2.3408 7.872zm16.5963 3.8558L13.1038 8.364 15.1192 7.2a.0757.0757 0 0 1 .071 0l4.8303 2.7913a4.4944 4.4944 0 0 1-.6765 8.1042v-5.6772a.79.79 0 0 0-.407-.667zm2.0107-3.0231l-.142-.0852-4.7735-2.7818a.7759.7759 0 0 0-.7854 0L9.409 9.2297V6.8974a.0662.0662 0 0 1 .0284-.0615l4.8303-2.7866a4.4992 4.4992 0 0 1 6.6802 4.66zM8.3065 12.863l-2.02-1.1638a.0804.0804 0 0 1-.038-.0567V6.0742a4.4992 4.4992 0 0 1 7.3757-3.4537l-.142.0805L8.704 5.459a.7948.7948 0 0 0-.3927.6813zm1.0976-2.3654l2.602-1.4998 2.6069 1.4998v2.9994l-2.5974 1.4997-2.6067-1.4997Z"/></svg>`,
 }
 
-var parsedBrandSVGs = func() map[string]*ui.SVG {
-	m := make(map[string]*ui.SVG, len(rawIconSVGs))
+var parsedIcons = func() map[string]*ui.SVG {
+	m := make(map[string]*ui.SVG, len(iconDefs)+len(rawIconSVGs))
+	for id, body := range iconDefs {
+		svg, err := ui.ParseSVG([]byte(iconPrefix + body + iconSuffix))
+		if err != nil {
+			panic(fmt.Sprintf("mygoui: invalid icon %s: %v", id, err))
+		}
+		m[id] = svg
+	}
 	for id, raw := range rawIconSVGs {
 		svg, err := ui.ParseSVG([]byte(raw))
 		if err != nil {
@@ -32,122 +89,17 @@ var parsedBrandSVGs = func() map[string]*ui.SVG {
 }()
 
 func iconSVG(id string) *ui.SVG {
-	if svg, ok := parsedBrandSVGs[id]; ok {
+	if svg, ok := parsedIcons[id]; ok {
 		return svg
 	}
-	switch id {
-	case "i-sidebar":
-		return lucide.PanelLeft()
-	case "i-search":
-		return lucide.Search()
-	case "i-home":
-		return lucide.Home()
-	case "i-plus":
-		return lucide.Plus()
-	case "i-close":
-		return lucide.X()
-	case "i-bolt":
-		return lucide.Zap()
-	case "i-sliders":
-		return lucide.SlidersHorizontal()
-	case "i-folder":
-		return lucide.Folder()
-	case "i-folder-open":
-		return lucide.FolderOpen()
-	case "i-chev-down":
-		return lucide.ChevronDown()
-	case "i-chev-right":
-		return lucide.ChevronRight()
-	case "i-chev-left", "i-back":
-		return lucide.ChevronLeft()
-	case "i-settings":
-		return lucide.Settings()
-	case "i-check", "i-check-circle":
-		return lucide.Check()
-	case "i-star":
-		return lucide.Star()
-	case "i-warn", "i-alert-circle":
-		return lucide.AlertTriangle()
-	case "i-terminal":
-		return lucide.Terminal()
-	case "i-panel-right":
-		return lucide.PanelRight()
-	case "i-copy":
-		return lucide.Copy()
-	case "i-send":
-		return lucide.Send()
-	case "i-stop":
-		return lucide.Square()
-	case "i-spark":
-		return lucide.Sparkles()
-	case "i-help":
-		return lucide.HelpCircle()
-	case "i-more-vert":
-		return lucide.EllipsisVertical()
-	case "i-expand":
-		return lucide.Maximize2()
-	case "i-collapse":
-		return lucide.Minimize2()
-	case "i-shield", "i-lock":
-		return lucide.Shield()
-	case "i-trash":
-		return lucide.Trash2()
-	case "i-eye":
-		return lucide.Eye()
-	case "i-eye-off":
-		return lucide.EyeOff()
-	case "i-key":
-		return lucide.Key()
-	case "i-user":
-		return lucide.User()
-	case "i-globe":
-		return lucide.Globe()
-	case "i-cpu":
-		return lucide.Cpu()
-	case "i-info":
-		return lucide.Info()
-	case "i-palette":
-		return lucide.Palette()
-	case "i-database":
-		return lucide.Database()
-	case "i-file":
-		return lucide.File()
-	case "i-refresh":
-		return lucide.RefreshCw()
-	case "i-download":
-		return lucide.Download()
-	case "i-plug":
-		return lucide.Plug()
-	case "i-git":
-		return lucide.GitBranch()
-	case "i-diff":
-		return lucide.Diff()
-	case "i-checks":
-		return lucide.ListChecks()
-	case "i-calc":
-		return lucide.Calculator()
-	case "i-clock":
-		return lucide.Clock()
-	case "i-x-circle":
-		return lucide.XCircle()
-	case "i-external":
-		return lucide.ExternalLink()
-	case "i-history":
-		return lucide.History()
-	case "i-image":
-		return lucide.Image()
-	case "i-arrow-up":
-		return lucide.ArrowUp()
-	default:
-		return lucide.Info()
-	}
+	return parsedIcons["i-info"]
 }
 
-func icon(c *ui.Context, id string, size float32, color ui.Color) ui.Element {
+func icon(id string, size float32, color s.Color) ui.Element {
 	if id == "i-agent-antigravity" {
-		return ui.Image(c, iconSVG(id)).Size(size, size).Shrink(0)
+		return ui.Image(iconSVG(id)).Style(s.Width(size), s.Height(size), s.NoShrink(true))
 	}
-	return ui.Icon(c, iconSVG(id)).Size(size, size).TextColor(color).Shrink(0)
+	return ui.Icon(iconSVG(id)).Style(s.Width(size), s.Height(size), s.TextColor(color), s.NoShrink(true))
 }
 
 func agentIconID(agentID string) string {

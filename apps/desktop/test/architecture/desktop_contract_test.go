@@ -144,6 +144,7 @@ func TestDesktopDoesNotDependOnCLIOrSDK(t *testing.T) {
 		"github.com/wailsapp/wails",
 		"github.com/a-h/templ",
 		"github.com/yuin/goldmark",
+		"github.com/lobehub/lobe-mygo",
 	} {
 		if strings.Contains(string(goMod), forbidden) {
 			t.Errorf("apps/desktop/go.mod must not require %s", forbidden)

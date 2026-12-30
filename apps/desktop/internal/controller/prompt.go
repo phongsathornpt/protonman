@@ -92,88 +92,6 @@ func extractMentionTokens(text string) []mentionToken {
 	return tokens
 }
 
-// AgentMention is one parsed delegated-agent mention token in composer text.
-type AgentMention struct {
-	Raw         string
-	Profile     string
-	StartOffset int
-	EndOffset   int
-}
-
-// ExtractAgentMentions returns every delegated-agent mention in text using
-// rune offsets matching the composer editor.
-func ExtractAgentMentions(text string) []AgentMention {
-	tokens := extractMentionTokens(text)
-	var mentions []AgentMention
-	for _, token := range tokens {
-		if profile, ok := isAgentMention(token.token); ok {
-			mentions = append(mentions, AgentMention{
-				Raw:         token.raw,
-				Profile:     profile,
-				StartOffset: token.startOffset,
-				EndOffset:   token.endOffset,
-			})
-		}
-	}
-	return mentions
-}
-
-// RemoveAgentMentions removes every mention of profile from text, dropping one
-// adjoining space so surrounding words stay separated cleanly.
-func RemoveAgentMentions(text string, profile string) string {
-	updated, _ := RemoveAgentMentionsWithCaret(text, profile, 0)
-	return updated
-}
-
-// RemoveAgentMentionsWithCaret removes every mention of profile and adjusts a
-// rune caret index so removing a chip does not jump the cursor unexpectedly.
-func RemoveAgentMentionsWithCaret(text string, profile string, caret int) (string, int) {
-	profile = strings.ToLower(strings.TrimSpace(profile))
-	if profile == "" {
-		return text, caret
-	}
-	runes := []rune(text)
-	if caret < 0 {
-		caret = 0
-	}
-	if caret > len(runes) {
-		caret = len(runes)
-	}
-	mentions := ExtractAgentMentions(text)
-	for i := len(mentions) - 1; i >= 0; i-- {
-		mention := mentions[i]
-		if mention.Profile != profile {
-			continue
-		}
-		start, end := mention.StartOffset, mention.EndOffset
-		if start < 0 {
-			start = 0
-		}
-		if end > len(runes) {
-			end = len(runes)
-		}
-		if start > end {
-			continue
-		}
-		if end < len(runes) && (runes[end] == ' ' || runes[end] == '\t') {
-			end++
-		} else if start > 0 && (runes[start-1] == ' ' || runes[start-1] == '\t') {
-			start--
-		}
-		if start >= end {
-			continue
-		}
-		switch {
-		case caret >= end:
-			caret -= end - start
-		case caret > start:
-			caret = start
-		}
-		runes = append(runes[:start], runes[end:]...)
-	}
-	return string(runes), caret
-}
-
 // isAgentMention reports whether the token names a delegatable agent profile.
 // Universal is the root orchestrator and is never a valid child profile.
 func isAgentMention(token string) (string, bool) {
@@ -199,12 +117,6 @@ func detectImageMIME(path string) string {
 	return "image/png"
 }
 
-// ExpandMentions processes all @file and @agent mentions in the prompt text.
-// It returns an error if a mentioned file does not exist.
-func ExpandMentions(text string, workDir string) (ExpandedPrompt, error) {
-	return ExpandPrompt(text, workDir, nil)
-}
-
 // ExpandPrompt expands @mentions and appends explicitly attached image paths,
 // deduplicating images already referenced in the prompt text.
 func ExpandPrompt(text string, workDir string, attachmentPaths []string) (ExpandedPrompt, error) {
@@ -220,6 +132,100 @@ func ExpandPrompt(text string, workDir string, attachmentPaths []string) (Expand
 		expanded.Attachments = PromptAttachmentsFromPaths(expanded.ImagePaths)
 	}
 	return expanded, nil
+}
+
+// ExpandPromptWithAttachments expands @mentions and appends pre-validated
+// attachments while preserving sniffed metadata (MIME, dimensions, size,
+// source) and allowing extensionless images when MIME is already known.
+func ExpandPromptWithAttachments(text string, workDir string, attachments []desktopstate.AttachmentState) (ExpandedPrompt, error) {
+	expanded, err := expandMentionsOnly(text, workDir)
+	if err != nil {
+		return ExpandedPrompt{}, err
+	}
+	if len(attachments) == 0 {
+		if len(expanded.ImagePaths) > 0 {
+			expanded.Attachments = PromptAttachmentsFromPaths(expanded.ImagePaths)
+		}
+		return expanded, nil
+	}
+	seen := make(map[string]int, len(expanded.ImagePaths)+len(attachments))
+	resultAtts := make([]desktopstate.AttachmentState, 0, len(expanded.ImagePaths)+len(attachments))
+	for _, p := range expanded.ImagePaths {
+		clean := filepath.Clean(p)
+		if _, exists := seen[clean]; exists {
+			continue
+		}
+		seen[clean] = len(resultAtts)
+		resultAtts = append(resultAtts, attachmentFromPath(clean, "Composer attachment"))
+	}
+	var addedNames []string
+	for _, att := range attachments {
+		raw := strings.TrimSpace(att.Path)
+		if raw == "" {
+			continue
+		}
+		fullPath := filepath.Clean(raw)
+		if !filepath.IsAbs(fullPath) && workDir != "" {
+			fullPath = filepath.Join(workDir, fullPath)
+		}
+		mime := strings.TrimSpace(att.MIME)
+		if mime == "" && !isImageFile(fullPath) {
+			return ExpandedPrompt{}, fmt.Errorf("unsupported image: %s", filepath.Base(fullPath))
+		}
+		info, err := os.Stat(fullPath)
+		if err != nil {
+			if os.IsNotExist(err) {
+				return ExpandedPrompt{}, fmt.Errorf("image not found: %s", filepath.Base(fullPath))
+			}
+			return ExpandedPrompt{}, fmt.Errorf("cannot access image %s: %w", filepath.Base(fullPath), err)
+		}
+		if info.IsDir() {
+			return ExpandedPrompt{}, fmt.Errorf("image is a directory: %s", filepath.Base(fullPath))
+		}
+		att.Path = fullPath
+		if att.Name == "" {
+			att.Name = filepath.Base(fullPath)
+		}
+		if att.MIME == "" {
+			att.MIME = detectImageMIME(fullPath)
+		}
+		if att.Format == "" {
+			att.Format = formatForMIME(att.MIME, filepath.Ext(fullPath))
+		}
+		if att.ID == "" {
+			att.ID = localAttachmentID(fullPath)
+		}
+		if idx, exists := seen[fullPath]; exists {
+			// Enrich mention-discovered entry with sniffed metadata.
+			resultAtts[idx] = att
+			continue
+		}
+		seen[fullPath] = len(resultAtts)
+		resultAtts = append(resultAtts, att)
+		expanded.ImagePaths = append(expanded.ImagePaths, fullPath)
+		addedNames = append(addedNames, att.Name)
+	}
+	expanded.Attachments = resultAtts
+	expanded = appendAttachmentMarker(expanded, addedNames)
+	return expanded, nil
+}
+
+func appendAttachmentMarker(expanded ExpandedPrompt, addedNames []string) ExpandedPrompt {
+	if len(addedNames) == 0 {
+		return expanded
+	}
+	marker := "[Attached: " + strings.Join(addedNames, ", ") + "]"
+	if strings.TrimSpace(expanded.DisplayText) == "" {
+		expanded.DisplayText = marker
+	} else {
+		expanded.DisplayText = strings.TrimRight(expanded.DisplayText, " \t\r\n") + "\n" + marker
+	}
+	if strings.TrimSpace(expanded.TurnPrompt) == "" {
+		expanded.TurnPrompt = marker
+	} else {
+		expanded.TurnPrompt = strings.TrimRight(expanded.TurnPrompt, " \t\r\n") + "\n\n" + marker
+	}
+	return expanded
 }
 
 func appendPromptAttachments(expanded ExpandedPrompt, workDir string, attachmentPaths []string) (ExpandedPrompt, error) {
@@ -265,18 +271,7 @@ func appendPromptAttachments(expanded ExpandedPrompt, workDir string, attachment
 		return expanded, nil
 	}
 	expanded.ImagePaths = append(expanded.ImagePaths, addedPaths...)
-	marker := "[Attached: " + strings.Join(addedNames, ", ") + "]"
-	if strings.TrimSpace(expanded.DisplayText) == "" {
-		expanded.DisplayText = marker
-	} else {
-		expanded.DisplayText = strings.TrimRight(expanded.DisplayText, " \t\r\n") + "\n" + marker
-	}
-	if strings.TrimSpace(expanded.TurnPrompt) == "" {
-		expanded.TurnPrompt = marker
-	} else {
-		expanded.TurnPrompt = strings.TrimRight(expanded.TurnPrompt, " \t\r\n") + "\n\n" + marker
-	}
-	return expanded, nil
+	return appendAttachmentMarker(expanded, addedNames), nil
 }
 
 func expandMentionsOnly(text string, workDir string) (ExpandedPrompt, error) {

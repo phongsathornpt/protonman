@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"strings"
 	"sync"
-	"unicode/utf8"
 )
 
 var (
@@ -594,28 +593,4 @@ func removeOrderID(order []string, id string) []string {
 		}
 	}
 	return order
-}
-
-// TerminalDisplayTitle formats a terminal row title from its command and
-// workspace basename, keeping the result bounded for compact chrome.
-func TerminalDisplayTitle(snapshot TerminalSnapshot, maxBytes int) string {
-	command := strings.TrimSpace(snapshot.Command)
-	if command == "" {
-		command = "shell"
-	}
-	workspace := strings.TrimRight(strings.TrimSpace(snapshot.Cwd), "/\\")
-	if idx := strings.LastIndexAny(workspace, "/\\"); idx >= 0 && idx+1 < len(workspace) {
-		workspace = workspace[idx+1:]
-	}
-	title := command
-	if workspace != "" {
-		title += " · " + workspace
-	}
-	if maxBytes > 0 && len(title) > maxBytes {
-		title = title[:maxBytes]
-		for len(title) > 0 && !utf8.ValidString(title) {
-			title = title[:len(title)-1]
-		}
-	}
-	return title
 }

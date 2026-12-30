@@ -203,11 +203,6 @@ func formatDurationSpan(start, end time.Time) string {
 	return fmt.Sprintf("%d:%02d", sec/60, sec%60)
 }
 
-func classifyToolVerb(title string) (verb, target string) {
-	verb, _, target, _, _ = ClassifyToolDetail(title, "")
-	return verb, target
-}
-
 func ClassifyToolDetail(title, acpKind string) (verb, server, target, icon string, tier int) {
 	trimmed := strings.TrimSpace(title)
 	lowerFull := strings.ToLower(trimmed)

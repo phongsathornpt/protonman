@@ -222,15 +222,6 @@ func NormalizeTheme(theme string) string {
 	}
 }
 
-func NormalizeRightBarTab(tab string) string {
-	switch strings.ToLower(strings.TrimSpace(tab)) {
-	case "terminal":
-		return "terminal"
-	default:
-		return "overview"
-	}
-}
-
 // RefreshCoalescer coalesces bursts of controller state notifications onto a
 // single delayed callback.
 type RefreshCoalescer struct {

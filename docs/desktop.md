@@ -1,12 +1,12 @@
 # Protonman Desktop
 
-Protonman Desktop is a pure-Go (`CGO_ENABLED=0`) **MyGo Native UI** frontend (`github.com/egoist/mygo v0.10.0` + `github.com/lobehub/lobe-mygo`) for the existing Protonman runtime. It renders directly on the GPU (Metal on macOS, Vulkan on Linux, D3D11 on Windows) with no WebView, HTML, JS, or Swift/CGo bridge. The Desktop starts or connects to `protonman --acp` and drives sessions through Agent Client Protocol (ACP) JSON-RPC over stdio.
+Protonman Desktop is a pure-Go (`CGO_ENABLED=0`) **MyGo Native UI** frontend (`github.com/egoist/mygo v1.0.0-beta.19`, no external UI component library) for the existing Protonman runtime. It renders directly on the GPU (Metal on macOS, Vulkan on Linux, D3D11 on Windows) with no WebView, HTML, JS, or Swift/CGo bridge. The Desktop starts or connects to `protonman --acp` and drives sessions through Agent Client Protocol (ACP) JSON-RPC over stdio.
 
 ## Architecture
 
 ```text
 protonman-desktop (MyGo Native UI, CGO_ENABLED=0)
-  apps/desktop/internal/mygoui (immediate-mode views + lobe-mygo + plugins/terminal)
+  apps/desktop/internal/mygoui (pure native MyGo v1 Signal views + ui.Split + ui/command + ui/markdown + plugins/terminal)
   apps/desktop/internal/desktopview (framework-neutral viewmodel + RuntimeController port)
   apps/desktop/internal/controller (framework-neutral ACP state)
             |

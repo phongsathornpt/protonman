@@ -323,13 +323,18 @@ func BuildViewModel(snap controller.Snapshot, ui ViewState, now time.Time, inclu
 			if agentID == "" {
 				agentID = controller.ProtonmanAgentID
 			}
-			if busy && s.Status == desktopstate.TaskRunning {
-				for _, ag := range snap.CLIAgents {
-					if ag.ID == agentID && ag.Features.SupportsSessionSteer {
-						canSteer = true
-						break
-					}
+			supportsImages := true
+			for _, ag := range snap.CLIAgents {
+				if ag.ID != agentID {
+					continue
 				}
+				if ag.State == "connected" {
+					supportsImages = ag.Features.SupportsPromptImage
+				}
+				if busy && s.Status == desktopstate.TaskRunning && ag.Features.SupportsSessionSteer {
+					canSteer = true
+				}
+				break
 			}
 			activeSess = &model.SessionItem{
 				ID:             s.ID,
@@ -345,6 +350,7 @@ func BuildViewModel(snap controller.Snapshot, ui ViewState, now time.Time, inclu
 				Reasoning:       model.NormalizeReasoningValue(s.Runtime.Reasoning),
 				PermissionMode:  model.NormalizePermissionModeValue(s.Runtime.PermissionMode),
 				AvailableModels: s.AvailableModels,
+				SupportsImages:  supportsImages,
 			}
 			if runtimeVM.Model == "" {
 				runtimeVM.Model = snap.ActiveModel
@@ -957,8 +963,27 @@ func BuildViewModel(snap controller.Snapshot, ui ViewState, now time.Time, inclu
 		}
 	}
 	authAgentID := strings.ToLower(strings.TrimSpace(ui.AuthAgentID))
-	if authAgentID == "" || model.FindAgent(agents, authAgentID) == nil {
+	authAgent := model.FindAgent(agents, authAgentID)
+	if authAgentID == "" || authAgent == nil {
 		authAgentID = controller.ProtonmanAgentID
+		authAgent = model.FindAgent(agents, authAgentID)
+	}
+	if authAgent != nil && !authAgent.IsProtonman {
+		state := authAgent.AuthState
+		if state == "" {
+			state = authAgent.State
+		}
+		authVM = model.AuthView{
+			State:           state,
+			Supported:       authAgent.AuthStatusSupported,
+			LogoutSupported: authAgent.LogoutSupported,
+			Busy:            authAgent.AuthBusy,
+			BusyMethodID:    authAgent.AuthBusyMethodID,
+			Progress:        authAgent.AuthProgress,
+			Error:           authAgent.AuthError,
+			Accounts:        authAgent.AuthAccounts,
+			Methods:         authAgent.AuthMethods,
+		}
 	}
 	return model.ViewModel{
 		Theme:                   theme,

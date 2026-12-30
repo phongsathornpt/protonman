@@ -78,14 +78,6 @@ func WithKeepAliveInterval(interval time.Duration) Option {
 	}
 }
 
-func WithRemoteACPCommand(command string) Option {
-	return func(c *Connector) {
-		if strings.TrimSpace(command) != "" {
-			c.remoteACPCommand = strings.TrimSpace(command)
-		}
-	}
-}
-
 func NewConnector(options ...Option) *Connector {
 	connector := &Connector{
 		keepAliveInterval: defaultKeepAliveEvery,

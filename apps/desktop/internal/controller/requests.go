@@ -132,13 +132,6 @@ func (c *controller) additionalDirectories(directories []string) []string {
 	return slices.Clone(directories)
 }
 
-func (c *controller) supportsSessionList() bool {
-	c.mu.RLock()
-	supported := c.features.SupportsSessionList
-	c.mu.RUnlock()
-	return supported
-}
-
 func (c *controller) supportsSessionResume() bool {
 	c.mu.RLock()
 	supported := c.features.SupportsSessionResume
@@ -146,51 +139,9 @@ func (c *controller) supportsSessionResume() bool {
 	return supported
 }
 
-func (c *controller) supportsLoadSession() bool {
-	c.mu.RLock()
-	supported := c.features.SupportsLoadSession
-	c.mu.RUnlock()
-	return supported
-}
-
-func (c *controller) supportsSessionDelete() bool {
-	c.mu.RLock()
-	supported := c.features.SupportsSessionDelete
-	c.mu.RUnlock()
-	return supported
-}
-
-func (c *controller) supportsSessionClose() bool {
-	c.mu.RLock()
-	supported := c.features.SupportsSessionClose
-	c.mu.RUnlock()
-	return supported
-}
-
-func (c *controller) supportsSessionTitle() bool {
-	c.mu.RLock()
-	supported := c.features.SupportsSessionTitle
-	c.mu.RUnlock()
-	return supported
-}
-
-func (c *controller) supportsSessionOptions() bool {
-	c.mu.RLock()
-	supported := c.features.SupportsSessionOptions
-	c.mu.RUnlock()
-	return supported
-}
-
 func (c *controller) supportsAuthStatus() bool {
 	c.mu.RLock()
 	supported := c.features.SupportsAuthStatus
-	c.mu.RUnlock()
-	return supported
-}
-
-func (c *controller) supportsLogout() bool {
-	c.mu.RLock()
-	supported := c.features.SupportsLogout
 	c.mu.RUnlock()
 	return supported
 }

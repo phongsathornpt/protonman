@@ -3,17 +3,29 @@
 package controller
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"fmt"
-	desktopstate "github.com/phongsathornpt/protonman/apps/desktop/internal/state"
-	"github.com/phongsathornpt/protonman/packages/shared/imageprep"
-	"github.com/phongsathornpt/protonman/packages/shared/safeio"
+	"image"
 	"log"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
+
+	desktopstate "github.com/phongsathornpt/protonman/apps/desktop/internal/state"
+	"github.com/phongsathornpt/protonman/packages/shared/imageprep"
+	"github.com/phongsathornpt/protonman/packages/shared/pathutil"
+	"github.com/phongsathornpt/protonman/packages/shared/safeio"
 )
+
+// maxPromptBase64Bytes keeps total encoded image data comfortably below
+// maxACPLineBytes (64 MiB) so JSON framing never triggers bufio.ErrTooLong.
+const maxPromptBase64Bytes = 48 * 1024 * 1024
 
 // expandedPromptBlocked reports why a prompt cannot be sent right now. An empty
 // reason means the prompt is sendable.
@@ -60,8 +72,8 @@ func (c *controller) cancelPendingQuestionsForNewMessageLocked(sessionID, agentI
 }
 
 func (c *controller) SendExpandedPrompt(prompt ExpandedPrompt) string {
-	text := strings.TrimSpace(prompt.DisplayText)
-	if text == "" {
+	prompt = normalizeExpandedPrompt(prompt)
+	if strings.TrimSpace(prompt.DisplayText) == "" {
 		return ""
 	}
 	mcpServers := c.mcpServersPayload()
@@ -104,6 +116,7 @@ func (c *controller) SendExpandedPrompt(prompt ExpandedPrompt) string {
 		}
 	}
 	if ok && busy && session.Status == desktopstate.TaskRunning && client != nil && connected && !historyLoading && c.featuresForAgentLocked(agentID).SupportsSessionSteer {
+		c.cancelPendingQuestionsForNewMessageLocked(sessionID, agentID, "User sent a new message")
 		if current := desktopstateSessionPointer(&c.state, sessionID, agentID); current != nil {
 			current.LastActivityAt = time.Now().UTC()
 		}
@@ -147,6 +160,7 @@ func (c *controller) SendExpandedPrompt(prompt ExpandedPrompt) string {
 		c.notify()
 		return reason
 	}
+	c.cancelPendingQuestionsForNewMessageLocked(sessionID, agentID, "User sent a new message")
 	c.clearMessageStreamsLocked(sessionID)
 	if current := desktopstateSessionPointer(&c.state, sessionID, agentID); current != nil {
 		current.LastActivityAt = time.Now().UTC()
@@ -182,19 +196,27 @@ func (c *controller) SendExpandedPrompt(prompt ExpandedPrompt) string {
 }
 
 func (c *controller) steerPrompt(client agentTransport, session desktopstate.SessionState, prompt ExpandedPrompt) {
-	blocks := []map[string]any{
-		{"type": "text", "text": prompt.TurnPrompt},
+	c.mu.RLock()
+	supportsImages := c.featuresForAgentLocked(session.AgentID).SupportsPromptImage
+	c.mu.RUnlock()
+	prep := c.preparePromptImageBlocks(prompt.Attachments, prompt.ImagePaths, supportsImages)
+	if len(prep.promotedPaths) > 0 {
+		c.applyPromotedAttachmentPaths(session.AgentID, session.ID, prep.promotedPaths)
 	}
-	for _, imgPath := range prompt.ImagePaths {
-		imgBytes, readErr := readBoundedPromptImage(imgPath)
-		if readErr != nil {
-			continue
-		}
-		blocks = append(blocks, map[string]any{
-			"type":     "image",
-			"mimeType": detectImageMIME(imgPath),
-			"data":     base64.StdEncoding.EncodeToString(imgBytes),
-		})
+	if prep.warning != "" {
+		c.appendSessionNotice(session.AgentID, session.ID, "Image attachment omitted", prep.warning, "warning")
+	}
+	blocks := make([]map[string]any, 0, 1+len(prep.imageBlocks)+len(prep.notes))
+	if strings.TrimSpace(prompt.TurnPrompt) != "" {
+		blocks = append(blocks, map[string]any{"type": "text", "text": prompt.TurnPrompt})
+	}
+	blocks = append(blocks, prep.imageBlocks...)
+	for _, note := range prep.notes {
+		blocks = append(blocks, map[string]any{"type": "text", "text": note})
+	}
+	if len(blocks) == 0 || (strings.TrimSpace(prompt.TurnPrompt) == "" && len(prep.imageBlocks) == 0) {
+		c.setStatus("Running · " + session.Title)
+		return
 	}
 	callCtx, cancel := context.WithTimeout(c.context(), reconnectRequestTimeout)
 	defer cancel()
@@ -249,39 +271,18 @@ func (c *controller) runPrompt(client agentTransport, session desktopstate.Sessi
 		authMethods := slices.Clone(features.AuthMethods)
 		supportsImages := features.SupportsPromptImage
 		c.mu.RUnlock()
-		promptBlocks := []map[string]any{
-			{"type": "text", "text": prompt.TurnPrompt},
+		prep := c.preparePromptImageBlocks(prompt.Attachments, prompt.ImagePaths, supportsImages)
+		if len(prep.promotedPaths) > 0 {
+			c.applyPromotedAttachmentPaths(session.AgentID, session.ID, prep.promotedPaths)
 		}
-		unreadableImages := 0
-		unsupportedImages := 0
-		if len(prompt.ImagePaths) > 0 && !supportsImages {
-			unsupportedImages = len(prompt.ImagePaths)
-		} else {
-			for _, imgPath := range prompt.ImagePaths {
-				imgBytes, readErr := readBoundedPromptImage(imgPath)
-				if readErr != nil {
-					unreadableImages++
-					log.Printf("desktop prompt image unreadable: %s: %v", imgPath, readErr)
-					continue
-				}
-				promptBlocks = append(promptBlocks, map[string]any{
-					"type":     "image",
-					"mimeType": detectImageMIME(imgPath),
-					"data":     base64.StdEncoding.EncodeToString(imgBytes),
-				})
-			}
+		if prep.warning != "" {
+			c.appendSessionNotice(session.AgentID, session.ID, "Image attachment omitted", prep.warning, "warning")
 		}
-		if unsupportedImages > 0 {
-			promptBlocks = append(promptBlocks, map[string]any{
-				"type": "text",
-				"text": fmt.Sprintf("[System note: %d attached image(s) were omitted because this agent does not advertise image prompt support.]", unsupportedImages),
-			})
-		}
-		if unreadableImages > 0 {
-			promptBlocks = append(promptBlocks, map[string]any{
-				"type": "text",
-				"text": fmt.Sprintf("[System note: %d attached image(s) could not be read and were omitted.]", unreadableImages),
-			})
+		promptBlocks := make([]map[string]any, 0, 1+len(prep.imageBlocks)+len(prep.notes))
+		promptBlocks = append(promptBlocks, map[string]any{"type": "text", "text": prompt.TurnPrompt})
+		promptBlocks = append(promptBlocks, prep.imageBlocks...)
+		for _, note := range prep.notes {
+			promptBlocks = append(promptBlocks, map[string]any{"type": "text", "text": note})
 		}
 		var meshCol *meshTurnCollector
 		meshEnabled := isCLIAgent(session.AgentID) && c.meshDelegationEnabled()
@@ -467,4 +468,194 @@ func readBoundedPromptImage(imgPath string) ([]byte, error) {
 		RejectSymlink:  true,
 		RequireRegular: true,
 	})
+}
+
+func normalizeExpandedPrompt(prompt ExpandedPrompt) ExpandedPrompt {
+	if len(prompt.ImagePaths) == 0 && len(prompt.Attachments) > 0 {
+		paths := make([]string, 0, len(prompt.Attachments))
+		for _, att := range prompt.Attachments {
+			if p := strings.TrimSpace(att.Path); p != "" {
+				paths = append(paths, p)
+			}
+		}
+		prompt.ImagePaths = paths
+	}
+	if strings.TrimSpace(prompt.DisplayText) == "" {
+		names := make([]string, 0, max(len(prompt.Attachments), len(prompt.ImagePaths)))
+		if len(prompt.Attachments) > 0 {
+			for _, att := range prompt.Attachments {
+				name := strings.TrimSpace(att.Name)
+				if name == "" && att.Path != "" {
+					name = filepath.Base(att.Path)
+				}
+				if name != "" {
+					names = append(names, name)
+				}
+			}
+		} else {
+			for _, p := range prompt.ImagePaths {
+				if trimmed := strings.TrimSpace(p); trimmed != "" {
+					names = append(names, filepath.Base(trimmed))
+				}
+			}
+		}
+		if len(names) > 0 {
+			marker := "[Attached: " + strings.Join(names, ", ") + "]"
+			prompt.DisplayText = marker
+			if strings.TrimSpace(prompt.TurnPrompt) == "" {
+				prompt.TurnPrompt = marker
+			}
+		}
+	}
+	return prompt
+}
+
+type preparedPromptImages struct {
+	imageBlocks   []map[string]any
+	notes         []string
+	warning       string
+	promotedPaths map[string]string
+}
+
+func (c *controller) preparePromptImageBlocks(attachments []desktopstate.AttachmentState, imagePaths []string, supportsImages bool) preparedPromptImages {
+	return c.preparePromptImageBlocksWithLimit(attachments, imagePaths, supportsImages, maxPromptBase64Bytes)
+}
+
+func (c *controller) preparePromptImageBlocksWithLimit(attachments []desktopstate.AttachmentState, imagePaths []string, supportsImages bool, maxBase64 int) preparedPromptImages {
+	entries := attachments
+	if len(entries) == 0 && len(imagePaths) > 0 {
+		entries = make([]desktopstate.AttachmentState, 0, len(imagePaths))
+		for _, p := range imagePaths {
+			clean := filepath.Clean(strings.TrimSpace(p))
+			if clean == "" {
+				continue
+			}
+			entries = append(entries, desktopstate.AttachmentState{
+				Name: filepath.Base(clean),
+				Path: clean,
+			})
+		}
+	}
+	var out preparedPromptImages
+	if len(entries) == 0 {
+		return out
+	}
+	var unreadable, unsupported, overBudget int
+	totalBase64 := 0
+	for _, att := range entries {
+		imgPath := strings.TrimSpace(att.Path)
+		if imgPath == "" {
+			continue
+		}
+		imgBytes, readErr := readBoundedPromptImage(imgPath)
+		if readErr == nil && isOwnedClipboardTempFile(att) {
+			if cachedPath, err := promoteClipboardAttachment(imgPath, imgBytes, att.MIME); err == nil {
+				if out.promotedPaths == nil {
+					out.promotedPaths = make(map[string]string)
+				}
+				out.promotedPaths[imgPath] = cachedPath
+			} else {
+				log.Printf("desktop clipboard attachment cache promote failed: %s: %v", imgPath, err)
+			}
+		}
+		if !supportsImages {
+			unsupported++
+			continue
+		}
+		if readErr != nil {
+			unreadable++
+			log.Printf("desktop prompt image unreadable: %s: %v", imgPath, readErr)
+			continue
+		}
+		mime := strings.TrimSpace(att.MIME)
+		if mime == "" {
+			if _, format, cfgErr := image.DecodeConfig(bytes.NewReader(imgBytes)); cfgErr == nil && format != "" {
+				mime = pathutil.ImageMIMEForPath("image." + format)
+			}
+		}
+		if mime == "" {
+			mime = detectImageMIME(imgPath)
+		}
+		prepared, prepErr := imageprep.Prepare(mime, base64.StdEncoding.EncodeToString(imgBytes), imageprep.DefaultPolicy())
+		if prepErr != nil {
+			unreadable++
+			log.Printf("desktop prompt image prepare failed: %s: %v", imgPath, prepErr)
+			continue
+		}
+		if totalBase64+len(prepared.Data) > maxBase64 {
+			overBudget++
+			log.Printf("desktop prompt image omitted (payload budget exceeded): %s", imgPath)
+			continue
+		}
+		totalBase64 += len(prepared.Data)
+		out.imageBlocks = append(out.imageBlocks, map[string]any{
+			"type":     "image",
+			"mimeType": prepared.MIMEType,
+			"data":     prepared.Data,
+		})
+	}
+	var warnParts []string
+	if unsupported > 0 {
+		out.notes = append(out.notes, fmt.Sprintf("[System note: %d attached image(s) were omitted because this agent does not advertise image prompt support.]", unsupported))
+		warnParts = append(warnParts, fmt.Sprintf("%d omitted because this agent does not support image prompts.", unsupported))
+	}
+	if unreadable > 0 {
+		out.notes = append(out.notes, fmt.Sprintf("[System note: %d attached image(s) could not be read and were omitted.]", unreadable))
+		warnParts = append(warnParts, fmt.Sprintf("%d could not be read or decoded.", unreadable))
+	}
+	if overBudget > 0 {
+		out.notes = append(out.notes, fmt.Sprintf("[System note: %d attached image(s) were omitted because the combined prompt payload exceeded the transport limit.]", overBudget))
+		warnParts = append(warnParts, fmt.Sprintf("%d exceeded the prompt payload size limit.", overBudget))
+	}
+	out.warning = strings.Join(warnParts, " ")
+	return out
+}
+
+func isOwnedClipboardTempFile(att desktopstate.AttachmentState) bool {
+	return att.Source == "clipboard" && strings.HasPrefix(filepath.Base(strings.TrimSpace(att.Path)), "protonman-clipboard-")
+}
+
+func promoteClipboardAttachment(srcPath string, raw []byte, mime string) (string, error) {
+	dir, err := attachmentCacheDir()
+	if err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(mime) == "" {
+		mime = "image/png"
+	}
+	digest := sha256.Sum256(raw)
+	ext := extensionForMIME(mime)
+	dst := filepath.Join(dir, hex.EncodeToString(digest[:])+ext)
+	if info, statErr := os.Stat(dst); statErr != nil || !info.Mode().IsRegular() {
+		if err := writeAttachmentCacheFile(dir, dst, raw); err != nil {
+			return "", err
+		}
+		pruneAttachmentCache(dir, dst, maxAttachmentCacheFiles, maxAttachmentCacheBytes, maxAttachmentCacheAge, time.Now())
+	}
+	_ = os.Remove(srcPath)
+	return dst, nil
+}
+
+func (c *controller) applyPromotedAttachmentPaths(agentID, sessionID string, promoted map[string]string) {
+	c.mu.Lock()
+	sess := desktopstateSessionPointer(&c.state, sessionID, agentID)
+	changed := false
+	if sess != nil {
+		for i := range sess.Timeline {
+			for j := range sess.Timeline[i].Attachments {
+				att := &sess.Timeline[i].Attachments[j]
+				if next, ok := promoted[att.Path]; ok && next != att.Path {
+					att.Path = next
+					changed = true
+				}
+			}
+		}
+	}
+	if changed {
+		c.revision++
+	}
+	c.mu.Unlock()
+	if changed {
+		c.notify()
+	}
 }

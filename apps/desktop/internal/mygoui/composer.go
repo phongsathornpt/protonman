@@ -6,363 +6,360 @@ import (
 	"fmt"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
-	"github.com/lobehub/lobe-mygo/pkg/choice"
-	"github.com/lobehub/lobe-mygo/pkg/feedback"
-	"github.com/lobehub/lobe-mygo/pkg/field"
-	"github.com/lobehub/lobe-mygo/pkg/layout"
-	"github.com/lobehub/lobe-mygo/pkg/overlay"
-	"github.com/lobehub/lobe-mygo/pkg/theme"
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/desktopview"
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/desktopview/model"
 )
 
-func renderComposer(c *ui.Context, st *appStore, tok CatppuccinTokens) {
-	vm := st.vm
-	ui.Column(c).FillWidth().AlignItems(ui.Center).Padding(4, 20, 12, 20).Shrink(0).Children(func() {
-		ui.Column(c).FillWidth().MaxWidth(820).Gap(5).Children(func() {
-			// Mention / slash suggest popover above composer (keyed so toggling it
-			// never shifts positional identity or drops focus from the composer card).
-			if st.suggestOpen {
-				renderSuggestList(c.Key("composer-suggest"), st, tok)
-			}
+func renderComposer(st *appStore) {
+	ui.Column().Style(s.Width(s.Fill), s.Align(s.Center), s.Padding(4, 20, 12, 20), s.NoShrink(true)).Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.MaxWidth(820), s.Gap(5)).Children(func() {
+			// Mention / slash suggest popover above composer
+			ui.Show(st.suggestOpen, func() {
+				renderSuggestList(st)
+			})
 
-			// Error line (attachment or send failure).
-			if st.composerError != "" {
-				closed := false
-				feedback.Alert(c.Key("composer-error"), st.composerError, feedback.AlertProps{
-					Type:    feedback.Error,
-					Variant: feedback.Soft,
-					Closed:  &closed,
-				}).FillWidth()
-				if closed {
-					st.composerError = ""
-				}
-			}
-
-			// Composer card with drag-over highlight.
-			border := tok.OutlineVar
-			bg := tok.SurfaceContainer
-			if st.composerDragOver {
-				border = tok.Primary
-				bg = tok.PrimaryContainer
-			}
-			card := ui.Column(c.Key("composer-card")).
-				FillWidth().
-				Padding(10, 12, 8, 12).
-				Radius(radiusLG).
-				Background(bg).
-				Border(1, border).
-				Gap(6)
-
-			if card.FileDragOver() {
-				st.composerDragOver = true
-			}
-			if files := card.DroppedFiles(); len(files) > 0 {
-				st.composerDragOver = false
-				st.addDraftAttachmentPaths(files)
-			}
-
-			card.Children(func() {
-				if st.composerDragOver {
-					ui.Row(c).FillWidth().Justify(ui.Center).AlignItems(ui.Center).Gap(6).Padding(4, 0).Children(func() {
-						icon(c, "i-image", 15, tok.Primary)
-						ui.Text(c, "Drop images to attach").FontSize(12).FontWeight(600).TextColor(tok.Primary)
-					})
-				}
-
-				// Removable subagent chips + image attachment chips.
-				if len(st.requestedSubagents) > 0 || len(vm.DraftAttachments) > 0 {
-					ui.Row(c).FillWidth().Gap(6).Wrap().Children(func() {
-						for _, sub := range st.requestedSubagents {
-							sub := sub
-							chip := ui.Row(c).
-								Padding(3, 8).Radius(radiusSM).
-								Background(tok.PrimaryContainer).
-								Border(1, tok.Primary).
-								AlignItems(ui.Center).Gap(5)
-							chip.Children(func() {
-								ui.Text(c, "@"+strings.ToUpper(sub)).FontSize(11).FontWeight(600).TextColor(tok.OnPrimaryContainer)
-								rm := ui.Text(c, "×").Label("Remove " + sub).FontSize(12).TextColor(tok.OnPrimaryContainer).Cursor(ui.CursorPointer)
-								if rm.Clicked() {
-									removeSubagentChip(st, sub)
-								}
-							})
-						}
-						for _, att := range vm.DraftAttachments {
-							att := att
-							chip := ui.Row(c).
-								Padding(3, 8).Radius(radiusSM).
-								Background(tok.SurfaceHigh).
-								Border(1, tok.OutlineVar).
-								AlignItems(ui.Center).Gap(5)
-							chip.Children(func() {
-								icon(c, "i-image", 11, tok.Primary)
-								ui.Text(c, att.Name).FontSize(11).TextColor(tok.FG)
-								if att.Width > 0 && att.Height > 0 {
-									ui.Textf(c, "%dx%d", att.Width, att.Height).FontSize(10.5).TextColor(tok.Faint)
-								}
-								rm := ui.Text(c, "×").Label("Remove " + att.Name).FontSize(12).TextColor(tok.Muted).Cursor(ui.CursorPointer)
-								if rm.Clicked() {
-									st.removeDraftAttachment(att.ID)
-								}
-							})
-						}
-					})
-				}
-
-				// Multi-line composer editor using lobe-mygo field.TextArea.
-				ed := field.TextArea(c, &st.composerText, field.TextAreaProps{
-					Variant:     field.InputBorderless,
-					Placeholder: "Ask Protonman anything… (@ file/agent, / command)",
-					MinRows:     2,
-					MaxRows:     7,
-				}).FillWidth().Label("Message composer")
-				if ed.Changed() {
-					updateSuggestState(st, st.composerText)
-				}
-				// OnPaste runs before text insertion so image/file pastes attach
-				// while plain-text pastes fall through cleanly.
-				svc := c.Services()
-				ed.OnPaste(func(string) bool {
-					return tryPasteClipboardImages(st, svc)
-				})
-				// OnTextKey intercepts Enter/suggest navigation synchronously before
-				// the multiline TextArea inserts a newline or moves the caret.
-				ed.OnTextKey(func(k ui.TextKey) bool {
-					if st.suggestOpen {
-						switch k.Key {
-						case ui.KeyDown:
-							if k.Mods == 0 {
-								items := currentSuggestions(st)
-								if len(items) > 0 {
-									st.suggestIndex = (st.suggestIndex + 1) % len(items)
-								}
-								return true
-							}
-						case ui.KeyUp:
-							if k.Mods == 0 {
-								items := currentSuggestions(st)
-								if len(items) > 0 {
-									st.suggestIndex = (st.suggestIndex - 1 + len(items)) % len(items)
-								}
-								return true
-							}
-						case ui.KeyEscape:
-							st.suggestOpen = false
-							return true
-						case ui.KeyEnter:
-							if k.Mods == 0 {
-								items := currentSuggestions(st)
-								if len(items) > 0 {
-									idx := st.suggestIndex
-									if idx < 0 || idx >= len(items) {
-										idx = 0
-									}
-									st.composerText = k.Text()
-									applySuggestion(st, items[idx])
-									k.SetText(st.composerText)
-									return true
-								}
-							}
-						}
-					}
-					if k.Key == ui.KeyEnter && k.Mods == 0 {
-						st.composerText = k.Text()
-						st.sendPrompt()
-						if st.composerText == "" {
-							k.SetText("")
-						}
-						return true
-					}
-					return false
-				})
-
-				// Single-row compact options toolbar + context meter + round send/stop button.
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(6).Children(func() {
-					ui.Row(c).AlignItems(ui.Center).Gap(5).Wrap().Grow(1).MinWidth(0).Children(func() {
-						ghostIconBtn(c, "i-image", "Attach images", func() {
-							if st.pickImages == nil {
-								return
-							}
-							go func() {
-								paths, err := st.pickImages()
-								if err != nil {
-									st.post(func() {
-										st.composerError = err.Error()
-										st.requestInvalidate()
-									})
-									return
-								}
-								if len(paths) > 0 {
-									st.post(func() { st.addDraftAttachmentPaths(paths) })
-								}
-							}()
-						})
-
-						// Model selector with concise label so toolbar fits on 1 row.
-						if len(vm.Runtime.AvailableModels) > 0 {
-							opts := make([]field.SelectOption, 0, len(vm.Runtime.AvailableModels))
-							curFull := vm.Runtime.Model
-							if vm.Runtime.Provider != "" && curFull != "" && !strings.Contains(curFull, "/") {
-								curFull = vm.Runtime.Provider + "/" + curFull
-							}
-							selected := curFull
-							seenShort := make(map[string]int, len(vm.Runtime.AvailableModels))
-							for _, full := range vm.Runtime.AvailableModels {
-								short := full
-								if _, m, ok := strings.Cut(full, "/"); ok {
-									short = m
-								}
-								seenShort[short]++
-							}
-							for _, full := range vm.Runtime.AvailableModels {
-								label := full
-								if _, m, ok := strings.Cut(full, "/"); ok && seenShort[m] == 1 {
-									label = m
-								}
-								opts = append(opts, field.SelectOption{Value: full, Label: label})
-								if full == curFull || full == vm.Runtime.Model {
-									selected = full
-								}
-							}
-							prev := selected
-							field.Select(c, &selected, field.SelectProps{
-								Options: opts,
-								Variant: field.InputFilled,
-								Size:    theme.Small,
-							}).MaxWidth(185).Label("Model")
-							if selected != prev && st.ctrl != nil {
-								if p, m, ok := strings.Cut(selected, "/"); ok {
-									st.ctrl.SetRuntimeModel(p, m)
-								} else {
-									st.ctrl.SetRuntimeModel(vm.Runtime.Provider, selected)
-								}
-								st.syncNow()
-							}
-						}
-
-						// Reasoning selector.
-						rVal := model.NonEmpty(vm.Runtime.Reasoning, "auto")
-						prevR := rVal
-						field.Select(c, &rVal, field.SelectProps{
-							Options: []field.SelectOption{
-								{Value: "auto", Label: "auto"},
-								{Value: "low", Label: "low"},
-								{Value: "medium", Label: "medium"},
-								{Value: "high", Label: "high"},
-							},
-							Variant: field.InputFilled,
-							Size:    theme.Small,
-						}).Label("Reasoning")
-						if rVal != prevR && st.ctrl != nil {
-							st.ctrl.SetRuntimeReasoning(rVal)
-							st.syncNow()
-						}
-
-						// Permission mode selector.
-						pVal := model.NonEmpty(vm.Runtime.PermissionMode, "ask")
-						prevP := pVal
-						field.Select(c, &pVal, field.SelectProps{
-							Options: []field.SelectOption{
-								{Value: "ask", Label: "ask"},
-								{Value: "plan", Label: "plan"},
-								{Value: "always-approve", Label: "always-approve"},
-							},
-							Variant: field.InputFilled,
-							Size:    theme.Small,
-						}).Label("Permission mode")
-						if pVal != prevP && st.ctrl != nil {
-							st.ctrl.SetRuntimePermissionMode(pVal)
-							st.syncNow()
-						}
-
-						// Skills picker popover.
-						activeSkills := 0
-						for _, sk := range vm.Inspector.Skills {
-							if sk.Active {
-								activeSkills++
-							}
-						}
-						skillLabel := "Skills"
-						if activeSkills > 0 {
-							skillLabel = fmt.Sprintf("Skills (%d)", activeSkills)
-						}
-						activeSID := ""
-						if vm.ActiveSession != nil {
-							activeSID = vm.ActiveSession.ID
-						}
-						btn := pillButton(c, tok, skillLabel, st.skillMenuOpen, func() {
-							st.skillMenuOpen = !st.skillMenuOpen
-						})
-						overlay.Popover(c, btn, &st.skillMenuOpen, overlay.PopoverProps{
-							Placement: overlay.Top,
-						}, func() {
-							ui.Column(c).Width(260).Gap(6).Children(func() {
-								if len(vm.Inspector.Skills) == 0 {
-									ui.Text(c, "No skills discovered").FontSize(12).TextColor(tok.Faint)
-									return
-								}
-								for _, sk := range vm.Inspector.Skills {
-									sk := sk
-									checked := sk.Active
-									cb := choice.Checkbox(c, &checked, sk.Name, choice.CheckboxProps{})
-									if cb.Changed() && st.ctrl != nil {
-										st.ctrl.ToggleSkill(activeSID, sk.Name)
-										st.syncNow()
-									}
-								}
-							})
-						})
-					})
-
-					// Right: Context window meter + round Send / Stop button.
-					ui.Row(c).AlignItems(ui.Center).Gap(8).Shrink(0).Children(func() {
-						if vm.Inspector.ContextLimit > 0 {
-							pct := float32(min(100, int((vm.Inspector.ContextUsed*100)/max(1, vm.Inspector.ContextLimit))))
-							fillColor := tok.Primary
-							if pct >= 92 {
-								fillColor = tok.Danger
-							} else if pct >= 80 {
-								fillColor = tok.Warn
-							}
-							ui.Row(c).AlignItems(ui.Center).Gap(6).Shrink(0).Children(func() {
-								feedback.Progress(c, pct, feedback.ProgressProps{
-									Size:  theme.Small,
-									Color: fillColor,
-								}).Width(46)
-								ui.Textf(c, "%d%%", int(pct)).FontSize(10.5).TextColor(tok.Faint).NoWrap().Shrink(0)
-							})
-						}
-						if vm.SessionBusy {
-							roundIconBtn(c, tok, "i-stop", "Stop", "danger", func() {
-								if st.ctrl != nil {
-									st.ctrl.CancelPrompt()
-								}
-								st.syncNow()
-							})
-						} else {
-							roundIconBtn(c, tok, "i-send", "Send", "primary", func() {
-								st.sendPrompt()
-							})
-						}
+			// Error line (attachment or send failure)
+			ui.Show(func() bool { return st.composerError.Get() != "" }, func() {
+				ui.Row().Style(s.Dynamic(func() s.Attr {
+					tok := st.tokens.Get()
+					return s.Of(s.Width(s.Fill), s.Padding(5, 10), s.Radius(radiusSM), s.Background(tok.DangerContainer), s.Align(s.Center), s.Justify(s.SpaceBetween))
+				})).Children(func() {
+					ui.Text(st.composerError).Style(s.Dynamic(func() s.Attr {
+						return s.Of(s.FontSize(11.5), s.TextColor(st.tokens.Get().Danger))
+					}))
+					ghostIconBtn(st, "i-close", "Dismiss error", func() {
+						st.clearComposerError()
 					})
 				})
 			})
 
-			// Shortcut / busy hint footer line.
-			ui.Row(c).FillWidth().Padding(0, 4).AlignItems(ui.Center).Gap(6).Children(func() {
-				if vm.SessionBusy {
-					statusDot(c, tok, "online", 6)
-					if vm.CanSteer {
-						ui.Text(c, "Running… ⏎ steer active turn · Stop to cancel").FontSize(10.5).TextColor(tok.Muted)
-					} else {
-						ui.Text(c, "Running… use Stop to cancel the active turn").FontSize(10.5).TextColor(tok.Muted)
-					}
-				} else {
-					ui.Text(c, "⏎ send · ⇧⏎ newline · / commands · @ files or agents").FontSize(10.5).TextColor(tok.Faint)
+			// Warning when attached images cannot be sent to the active agent
+			ui.Dynamic(func() {
+				vm := st.vm.Get()
+				if len(vm.DraftAttachments) == 0 || vm.Runtime.SupportsImages {
+					return
 				}
+				tok := st.tokens.Get()
+				ui.Row().Style(s.Width(s.Fill), s.Padding(5, 10), s.Radius(radiusSM), s.Background(tok.WarnContainer), s.BorderWidth(1), s.BorderColor(tok.Warn)).Children(func() {
+					ui.Text("Active agent does not advertise image support — attached images will be omitted.").Style(s.FontSize(11.5), s.TextColor(tok.Warn))
+				})
+			})
+
+			// Composer card with drag-over highlight
+			card := ui.Column().
+				Style(s.Dynamic(func() s.Attr {
+					tok := st.tokens.Get()
+					border := tok.OutlineVar
+					bg := tok.SurfaceContainer
+					if st.composerDragOver.Get() {
+						border = tok.Primary
+						bg = tok.PrimaryContainer
+					}
+					return s.Of(
+						s.Width(s.Fill),
+						s.Padding(10, 12, 8, 12),
+						s.Radius(radiusLG),
+						s.Background(bg),
+						s.BorderWidth(1),
+						s.BorderColor(border),
+						s.Gap(6),
+					)
+				})).
+				OnFileDragOver(func(over bool) { st.composerDragOver.Set(over) }).
+				OnFileDrop(func(files []string) {
+					st.composerDragOver.Set(false)
+					if st.ctrl == nil {
+						return
+					}
+					targetKey := st.activeDraftKey(st.ctrl.Snapshot())
+					st.addDraftAttachmentPathsAsync(targetKey, files)
+				})
+
+			card.Children(func() {
+				// Drag hint inside card without shifting layout
+				ui.Show(st.composerDragOver, func() {
+					ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center), s.Align(s.Center), s.Gap(6), s.Padding(4, 0)).Children(func() {
+						ui.Dynamic(func() {
+							tok := st.tokens.Get()
+							icon("i-image", 15, tok.Primary)
+							ui.Text("Drop images to attach").Style(s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(tok.Primary))
+						})
+					})
+				})
+
+				// Removable subagent chips + image attachment chips
+				ui.Dynamic(func() {
+					vm := st.vm.Get()
+					tok := st.tokens.Get()
+					subs := st.requestedSubagents.Get()
+					if len(subs) == 0 && len(vm.DraftAttachments) == 0 {
+						return
+					}
+					ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Wrap(true)).Children(func() {
+						for _, sub := range subs {
+							sub := sub
+							ui.Row().
+								Style(s.Padding(3, 8), s.Radius(radiusSM), s.Background(tok.PrimaryContainer), s.BorderWidth(1), s.BorderColor(tok.Primary), s.Align(s.Center), s.Gap(5)).
+								Children(func() {
+									ui.Text("@"+strings.ToUpper(sub)).Style(s.FontSize(11), s.FontWeight(s.Semibold), s.TextColor(tok.OnPrimaryContainer))
+									ui.Text("×").Label("Remove "+sub).Style(s.FontSize(12), s.TextColor(tok.OnPrimaryContainer), s.Cursor(s.CursorPointer)).OnClick(func() {
+										removeSubagentChip(st, sub)
+									})
+								})
+						}
+						for _, att := range vm.DraftAttachments {
+							att := att
+							ui.Row().
+								Style(s.Padding(3, 8), s.Radius(radiusSM), s.Background(tok.SurfaceHigh), s.BorderWidth(1), s.BorderColor(tok.OutlineVar), s.Align(s.Center), s.Gap(5)).
+								Children(func() {
+									ui.Row().
+										Label("Preview "+att.Name).
+										Role(ui.RoleButton).
+										Style(s.Align(s.Center), s.Gap(5), s.Cursor(s.CursorPointer)).
+										OnClick(func() { st.openImageViewer(att.ID) }).
+										Children(func() {
+											icon("i-image", 11, tok.Primary)
+											ui.Text(att.Name).Style(s.FontSize(11), s.TextColor(tok.FG))
+											if att.Width > 0 && att.Height > 0 {
+												ui.Textf("%dx%d", att.Width, att.Height).Style(s.FontSize(10), s.TextColor(tok.Faint))
+											}
+										})
+									ui.Text("×").
+										Label("Remove "+att.Name).
+										Role(ui.RoleButton).
+										Style(s.FontSize(12), s.TextColor(tok.Muted), s.Cursor(s.CursorPointer)).
+										OnClick(func() { st.removeDraftAttachment(att.ID) })
+								})
+						}
+					})
+				})
+
+				// Multi-line composer editor
+				ed := ui.TextArea(st.composerText).
+					OnChange(func() {
+						updateSuggestState(st, st.composerText.Peek())
+					}).
+					OnSubmit(func() {
+						st.sendPrompt()
+					}).
+					OnTextKey(func(ev ui.TextKey) bool {
+						return handleComposerTextKey(st, ev)
+					})
+				ed.Placeholder("Ask Protonman anything… (@ file/agent, / command)").
+					Label("Message composer").
+					Style(s.Width(s.Fill), s.MinHeight(48), s.MaxHeight(180), s.FontSize(13))
+
+				// Single-row compact options toolbar + context meter + round send/stop button
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(6)).Children(func() {
+					ui.Dynamic(func() {
+						vm := st.vm.Get()
+						tok := st.tokens.Get()
+
+						// Left: attach image, compact model, reasoning, permission mode, skills
+						ui.Row().Style(s.Align(s.Center), s.Gap(5), s.Wrap(true), s.Grow(1), s.MinWidth(0)).Children(func() {
+							if !vm.Runtime.SupportsImages {
+								ui.Row().
+									Label("Images not supported by active agent").
+									Role(ui.RoleButton).
+									Style(s.Width(28), s.Height(28), s.Align(s.Center), s.Justify(s.Center), s.Radius(radiusSM), s.Opacity(0.45), s.Cursor(s.CursorDefault)).
+									Children(func() {
+										icon("i-image", 15, tok.Faint)
+									})
+							} else {
+								ghostIconBtn(st, "i-image", "Attach images", func() {
+									if st.pickImages == nil || st.ctrl == nil {
+										return
+									}
+									targetKey := st.activeDraftKey(st.ctrl.Snapshot())
+									st.mu.Lock()
+									remaining := maxDraftAttachments - len(st.draftAttachmentsBySession[targetKey])
+									st.mu.Unlock()
+									go func() {
+										paths, err := st.pickImages()
+										if err != nil {
+											st.post(func() {
+												if st.ctrl != nil && st.activeDraftKey(st.ctrl.Snapshot()) == targetKey {
+													st.composerError.Set(err.Error())
+												}
+												st.mu.Lock()
+												st.draftErrorBySession[targetKey] = err.Error()
+												st.mu.Unlock()
+											})
+											return
+										}
+										if len(paths) > 0 {
+											if remaining <= 0 {
+												st.post(func() {
+													st.commitDraftAttachments(targetKey, nil, []string{fmt.Sprintf("Maximum %d images per prompt.", maxDraftAttachments)})
+												})
+												return
+											}
+											shots, errs := prepareDraftSnapshots(paths, remaining)
+											st.post(func() { st.commitDraftAttachments(targetKey, shots, errs) })
+										}
+									}()
+								})
+							}
+
+							// Model selector uses concise label so toolbar stays 1 row even with rightbar open
+							if len(vm.Runtime.AvailableModels) > 0 {
+								shortToFull := make(map[string]string, len(vm.Runtime.AvailableModels))
+								shortLabels := make([]string, 0, len(vm.Runtime.AvailableModels))
+								curFull := vm.Runtime.Model
+								if vm.Runtime.Provider != "" && curFull != "" && !strings.Contains(curFull, "/") {
+									curFull = vm.Runtime.Provider + "/" + curFull
+								}
+								curShort := vm.Runtime.Model
+								if _, m, ok := strings.Cut(curShort, "/"); ok {
+									curShort = m
+								}
+								for _, full := range vm.Runtime.AvailableModels {
+									short := full
+									if _, m, ok := strings.Cut(full, "/"); ok {
+										short = m
+									}
+									if _, dup := shortToFull[short]; dup {
+										short = full
+									}
+									shortToFull[short] = full
+									shortLabels = append(shortLabels, short)
+									if full == curFull || full == vm.Runtime.Model {
+										curShort = short
+									}
+								}
+								modelSig := ui.NewSignal(curShort)
+								ui.Select(modelSig, shortLabels).Label("Model").OnChange(func() {
+									if st.ctrl == nil {
+										return
+									}
+									v := modelSig.Peek()
+									if full, ok := shortToFull[v]; ok {
+										v = full
+									}
+									if p, m, ok := strings.Cut(v, "/"); ok {
+										st.ctrl.SetRuntimeModel(p, m)
+									} else {
+										st.ctrl.SetRuntimeModel(vm.Runtime.Provider, v)
+									}
+									st.syncNow()
+								}).Style(s.MaxWidth(175), s.FontSize(11.5))
+							}
+
+							// Reasoning selector
+							rSig := ui.NewSignal(model.NonEmpty(vm.Runtime.Reasoning, "auto"))
+							ui.Select(rSig, []string{"auto", "low", "medium", "high"}).Label("Reasoning").OnChange(func() {
+								if st.ctrl != nil {
+									st.ctrl.SetRuntimeReasoning(rSig.Peek())
+								}
+								st.syncNow()
+							}).Style(s.FontSize(11.5))
+
+							// Permission mode selector
+							pSig := ui.NewSignal(model.NonEmpty(vm.Runtime.PermissionMode, "ask"))
+							ui.Select(pSig, []string{"ask", "plan", "always-approve"}).Label("Permission mode").OnChange(func() {
+								if st.ctrl != nil {
+									st.ctrl.SetRuntimePermissionMode(pSig.Peek())
+								}
+								st.syncNow()
+							}).Style(s.FontSize(11.5))
+
+							// Skills picker toggle button
+							skillLabel := "Skills"
+							activeSkills := 0
+							for _, sk := range vm.Inspector.Skills {
+								if sk.Active {
+									activeSkills++
+								}
+							}
+							if activeSkills > 0 {
+								skillLabel = fmt.Sprintf("Skills (%d)", activeSkills)
+							}
+							activeSID := ""
+							if vm.ActiveSession != nil {
+								activeSID = vm.ActiveSession.ID
+							}
+							skillsOpen := ui.NewSignal(st.composerMenu.Peek() == "skills")
+							btn := pillButton(st, skillLabel, skillsOpen.Peek(), func() {
+								if st.composerMenu.Peek() == "skills" {
+									st.composerMenu.Set("")
+									skillsOpen.Set(false)
+								} else {
+									st.composerMenu.Set("skills")
+									skillsOpen.Set(true)
+								}
+							})
+							ui.Popover(btn, skillsOpen, func(panel ui.Element) {
+								panel.Style(s.Width(280), s.Padding(8), s.Gap(4), s.Background(tok.SurfaceContainer), s.BorderWidth(1), s.BorderColor(tok.Outline), s.Radius(radiusMD))
+								if len(vm.Inspector.Skills) == 0 {
+									ui.Text("No skills discovered").Style(s.FontSize(12), s.TextColor(tok.Faint), s.Padding(4))
+									return
+								}
+								for _, sk := range vm.Inspector.Skills {
+									sk := sk
+									checked := ui.NewSignal(sk.Active)
+									ui.Checkbox(checked, sk.Name).OnChange(func() {
+										if st.ctrl != nil {
+											st.ctrl.ToggleSkill(activeSID, sk.Name)
+										}
+										st.syncNow()
+									})
+								}
+							})
+						})
+
+						// Right: Context window meter + round Send / Stop button
+						ui.Row().Style(s.Align(s.Center), s.Gap(8), s.NoShrink(true)).Children(func() {
+							if vm.Inspector.ContextLimit > 0 {
+								pct := min(100, int((vm.Inspector.ContextUsed*100)/max(1, vm.Inspector.ContextLimit)))
+								fillColor := tok.Primary
+								if pct >= 92 {
+									fillColor = tok.Danger
+								} else if pct >= 80 {
+									fillColor = tok.Warn
+								}
+								ui.Row().Style(s.Align(s.Center), s.Gap(5), s.NoShrink(true)).Children(func() {
+									ui.Box().Style(s.Width(36), s.Height(4), s.Radius(2), s.Background(tok.SurfaceHigh), s.Overflow(s.Clip)).Children(func() {
+										ui.Box().Style(s.Width(float32(36*pct)/100), s.Height(4), s.Background(fillColor))
+									})
+									ui.Textf("%d%%", pct).Style(s.FontSize(10.5), s.TextColor(tok.Faint), s.NoWrap(true))
+								})
+							}
+							if vm.SessionBusy {
+								roundIconBtn(st, "i-stop", "Stop", "danger", func() {
+									if st.ctrl != nil {
+										st.ctrl.CancelPrompt()
+									}
+									st.syncNow()
+								})
+							} else {
+								roundIconBtn(st, "i-send", "Send", "primary", func() {
+									st.sendPrompt()
+								})
+							}
+						})
+					})
+				})
+			})
+
+			// Shortcut / busy hint footer line matching Wails ComposerBusyHint
+			ui.Dynamic(func() {
+				vm := st.vm.Get()
+				tok := st.tokens.Get()
+				ui.Row().Style(s.Width(s.Fill), s.Padding(0, 4), s.Align(s.Center), s.Gap(6)).Children(func() {
+					if vm.SessionBusy {
+						statusDot(st, "online", 6)
+						if vm.CanSteer {
+							ui.Text("Running… ⏎ steer active turn · Stop to cancel").Style(s.FontSize(10.5), s.TextColor(tok.Muted))
+						} else {
+							ui.Text("Running… use Stop to cancel the active turn").Style(s.FontSize(10.5), s.TextColor(tok.Muted))
+						}
+					} else {
+						ui.Text("⏎ send · ⇧⏎ newline · / commands · @ files or agents").Style(s.FontSize(10.5), s.TextColor(tok.Faint))
+					}
+				})
 			})
 		})
 	})
@@ -372,153 +369,210 @@ func currentSuggestions(st *appStore) []model.ComposerSuggestItem {
 	if st.ctrl == nil {
 		return nil
 	}
+	mode := st.suggestMode.Peek()
+	query := st.suggestQuery.Peek()
 	snap := st.ctrl.Snapshot()
 	workDir, _, isLocal, commands, skills := desktopview.ActiveSessionContext(snap)
-	if st.suggestMode == "/" {
-		if strings.HasPrefix(strings.ToLower(st.suggestQuery), "skill ") {
-			return desktopview.BuildSkillSuggestions(skills, strings.TrimSpace(st.suggestQuery[6:]))
+	if mode == "/" {
+		if strings.HasPrefix(strings.ToLower(query), "skill ") {
+			return desktopview.BuildSkillSuggestions(skills, strings.TrimSpace(query[6:]))
 		}
-		return desktopview.BuildSlashSuggestions(commands, st.suggestQuery)
+		return desktopview.BuildSlashSuggestions(commands, query)
 	}
-	return desktopview.BuildMentionSuggestions(workDir, isLocal, st.suggestQuery)
+	return desktopview.BuildMentionSuggestions(workDir, isLocal, query)
 }
 
-func renderSuggestList(c *ui.Context, st *appStore, tok CatppuccinTokens) {
-	items := currentSuggestions(st)
-	if len(items) == 0 {
-		return
-	}
-	selIdx := st.suggestIndex
-	if selIdx < 0 || selIdx >= len(items) {
-		selIdx = 0
-	}
-	layout.Block(c, layout.BlockProps{
-		Variant: layout.BlockOutlined,
-		Shadow:  true,
-	}).FillWidth().MaxHeight(216).Padding(4).Children(func() {
-		layout.ScrollArea(c, layout.ScrollAreaProps{}, func() {
-			ui.Column(c).FillWidth().Gap(2).Children(func() {
-				for i, it := range items {
-					it := it
-					row := ui.Row(c).
-						FillWidth().
-						Height(28).
-						PaddingX(8).
-						Radius(radiusSM).
-						AlignItems(ui.Center).
-						Justify(ui.SpaceBetween).
-						Gap(8).
-						Cursor(ui.CursorPointer)
-					if i == selIdx {
-						row.Background(tok.PrimaryContainer)
-					} else if row.Hovered() {
-						row.Background(tok.SurfaceHigh)
-					}
-					row.Children(func() {
-						ui.Row(c).AlignItems(ui.Center).Gap(6).Grow(1).MinWidth(0).Children(func() {
-							icon(c, model.NonEmpty(it.Icon, "i-file"), 12, tok.Primary)
-							ui.Text(c, it.Label).FontSize(12).FontWeight(500).TextColor(tok.FG).NoWrap()
+func renderSuggestList(st *appStore) {
+	ui.Dynamic(func() {
+		tok := st.tokens.Get()
+		_ = st.suggestMode.Get()
+		_ = st.suggestQuery.Get()
+		selIdx := st.suggestIndex.Get()
+		items := currentSuggestions(st)
+		if len(items) == 0 {
+			return
+		}
+		if selIdx < 0 || selIdx >= len(items) {
+			selIdx = 0
+		}
+		ui.Column().Style(
+			s.Width(s.Fill),
+			s.MaxHeight(220),
+			s.Overflow(s.Scroll),
+			s.Padding(6),
+			s.Gap(2),
+			s.Radius(radiusMD),
+			s.Background(tok.SurfaceContainer),
+			s.BorderWidth(1),
+			s.BorderColor(tok.Outline),
+		).Children(func() {
+			for i, it := range items {
+				it := it
+				bg := s.Transparent
+				if i == selIdx {
+					bg = tok.PrimaryContainer
+				}
+				ui.Row().
+					Style(s.Width(s.Fill), s.Padding(6, 8), s.Radius(radiusSM), s.Background(bg), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(8), s.Cursor(s.CursorPointer), s.Hover(s.Background(tok.SurfaceHigh))).
+					OnClick(func() { applySuggestion(st, it) }).
+					Children(func() {
+						ui.Row().Style(s.Align(s.Center), s.Gap(6), s.Grow(1), s.MinWidth(0)).Children(func() {
+							icon(model.NonEmpty(it.Icon, "i-file"), 12, tok.Primary)
+							ui.Text(it.Label).Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(tok.FG), s.NoWrap(true))
 							if it.Description != "" {
-								ui.Text(c, it.Description).Grow(1).MinWidth(0).FontSize(11).TextColor(tok.Faint).SingleLine().Ellipsis("…")
+								ui.Box().Style(s.Grow(1), s.MinWidth(0), s.Overflow(s.Clip)).Children(func() {
+									ui.Text(it.Description).Style(s.FontSize(11), s.TextColor(tok.Faint), styleTruncate)
+								})
 							}
 						})
 						if it.Badge != "" {
-							badgePill(c, it.Badge, "")
+							ui.Text(it.Badge).Style(s.FontSize(10), s.TextColor(tok.Muted), s.NoShrink(true))
 						}
 					})
-					if row.Clicked() {
-						applySuggestion(st, it)
-					}
-				}
-			})
-		}).FillWidth().MaxHeight(208)
+			}
+		})
 	})
 }
 
 func updateSuggestState(st *appStore, val string) {
 	if val == "" {
-		st.suggestOpen = false
+		st.suggestOpen.Set(false)
 		return
 	}
 	if strings.HasPrefix(val, "/") && !strings.Contains(val, "\n") {
-		st.suggestMode = "/"
-		st.suggestQuery = strings.TrimPrefix(val, "/")
-		st.suggestIndex = 0
-		st.suggestOpen = true
+		st.suggestMode.Set("/")
+		st.suggestQuery.Set(strings.TrimPrefix(val, "/"))
+		st.suggestIndex.Set(0)
+		st.suggestOpen.Set(true)
 		return
 	}
+	// Check trailing @token
 	if idx := strings.LastIndexByte(val, '@'); idx >= 0 {
 		if idx == 0 || val[idx-1] == ' ' || val[idx-1] == '\n' || val[idx-1] == '\t' {
 			token := val[idx+1:]
 			if !strings.ContainsAny(token, " \t\n") {
-				st.suggestMode = "@"
-				st.suggestQuery = token
-				st.suggestIndex = 0
-				st.suggestOpen = true
+				st.suggestMode.Set("@")
+				st.suggestQuery.Set(token)
+				st.suggestIndex.Set(0)
+				st.suggestOpen.Set(true)
 				return
 			}
 		}
 	}
-	st.suggestOpen = false
+	st.suggestOpen.Set(false)
 }
 
 func applySuggestion(st *appStore, it model.ComposerSuggestItem) {
-	cur := st.composerText
+	cur := st.composerText.Peek()
 	if it.Kind == "agent" {
 		name := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(it.InsertValue), "@"))
 		name = strings.TrimSpace(name)
 		if name != "" && name != "universal" {
+			subs := append([]string(nil), st.requestedSubagents.Peek()...)
 			found := false
-			for _, sName := range st.requestedSubagents {
+			for _, sName := range subs {
 				if sName == name {
 					found = true
 					break
 				}
 			}
 			if !found {
-				st.requestedSubagents = append(st.requestedSubagents, name)
+				subs = append(subs, name)
+				st.requestedSubagents.Set(subs)
 			}
 		}
 		if idx := strings.LastIndexByte(cur, '@'); idx >= 0 {
-			st.composerText = cur[:idx]
+			st.composerText.Set(cur[:idx])
 		}
-		st.suggestOpen = false
+		st.suggestOpen.Set(false)
 		return
 	}
-	if st.suggestMode == "/" {
-		st.composerText = it.InsertValue
+	if st.suggestMode.Peek() == "/" {
+		st.composerText.Set(it.InsertValue)
 	} else if idx := strings.LastIndexByte(cur, '@'); idx >= 0 {
-		st.composerText = cur[:idx] + it.InsertValue
+		st.composerText.Set(cur[:idx] + it.InsertValue)
 	}
-	st.suggestOpen = false
+	st.suggestOpen.Set(false)
 }
 
 func removeSubagentChip(st *appStore, name string) {
-	out := make([]string, 0, len(st.requestedSubagents))
-	for _, sName := range st.requestedSubagents {
+	cur := st.requestedSubagents.Peek()
+	out := make([]string, 0, len(cur))
+	for _, sName := range cur {
 		if sName != name {
 			out = append(out, sName)
 		}
 	}
-	st.requestedSubagents = out
+	st.requestedSubagents.Set(out)
 }
 
-func tryPasteClipboardImages(st *appStore, svc ui.Services) bool {
-	data := svc.ReadClipboardData(transfer.FileList, transfer.URIList, transfer.PNG)
+func handleComposerTextKey(st *appStore, ev ui.TextKey) bool {
+	if ev.Key == ui.KeyV && ev.Mods == ui.Cmd {
+		return tryPasteClipboardImages(st)
+	}
+	if st.suggestOpen.Peek() {
+		switch ev.Key {
+		case ui.KeyDown:
+			items := currentSuggestions(st)
+			if len(items) > 0 {
+				st.suggestIndex.Update(func(i int) int { return (i + 1) % len(items) })
+			}
+			return true
+		case ui.KeyUp:
+			items := currentSuggestions(st)
+			if len(items) > 0 {
+				st.suggestIndex.Update(func(i int) int { return (i - 1 + len(items)) % len(items) })
+			}
+			return true
+		case ui.KeyEnter:
+			if ev.Mods == 0 {
+				items := currentSuggestions(st)
+				if len(items) > 0 {
+					idx := st.suggestIndex.Peek()
+					if idx < 0 || idx >= len(items) {
+						idx = 0
+					}
+					applySuggestion(st, items[idx])
+					return true
+				}
+			}
+		case ui.KeyEscape:
+			st.suggestOpen.Set(false)
+			return true
+		}
+	}
+	if ev.Key == ui.KeyEnter && ev.Mods == 0 && !st.suggestOpen.Peek() {
+		st.sendPrompt()
+		return true
+	}
+	return false
+}
+
+func tryPasteClipboardImages(st *appStore) bool {
+	st.mu.Lock()
+	c := st.ctx
+	st.mu.Unlock()
+	if c == nil {
+		return false
+	}
+	cb := c.Clipboard()
+	data := cb.Data(transfer.FileList, transfer.URIList, transfer.PNG)
 	if files, err := data.Files(); err == nil && len(files) > 0 {
 		var imgFiles []string
 		for _, f := range files {
-			low := strings.ToLower(f)
-			if strings.HasSuffix(low, ".png") ||
-				strings.HasSuffix(low, ".jpg") ||
-				strings.HasSuffix(low, ".jpeg") ||
-				strings.HasSuffix(low, ".webp") ||
-				strings.HasSuffix(low, ".gif") {
+			if strings.HasSuffix(strings.ToLower(f), ".png") ||
+				strings.HasSuffix(strings.ToLower(f), ".jpg") ||
+				strings.HasSuffix(strings.ToLower(f), ".jpeg") ||
+				strings.HasSuffix(strings.ToLower(f), ".webp") ||
+				strings.HasSuffix(strings.ToLower(f), ".gif") {
 				imgFiles = append(imgFiles, f)
 			}
 		}
 		if len(imgFiles) > 0 {
-			st.addDraftAttachmentPaths(imgFiles)
+			if st.ctrl != nil {
+				targetKey := st.activeDraftKey(st.ctrl.Snapshot())
+				st.addDraftAttachmentPathsAsync(targetKey, imgFiles)
+			}
 			return true
 		}
 	}

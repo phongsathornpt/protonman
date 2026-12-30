@@ -67,6 +67,7 @@ func Run(
 	exited := make(chan struct{})
 
 	mygo.App.OnQuit(func() {
+		st.cleanupOwnedTempFiles()
 		if st.termHost != nil {
 			st.termHost.closeAll()
 		}
@@ -83,8 +84,8 @@ func Run(
 			MinHeight:     600,
 			StateKey:      "protonman-main",
 			TitleBarStyle: mygo.TitleBarHidden,
-			Content: ui.View(func(c *ui.Context) {
-				renderShell(c, st)
+			Content: ui.View(func() {
+				renderShell(st)
 			}),
 		}
 		if runtime.GOOS == "darwin" {
@@ -94,15 +95,6 @@ func Run(
 			winOpts.TrafficLightPosition = &mygo.Point{X: 16, Y: 16}
 		}
 		win := mygo.NewWindow(winOpts)
-		st.setWindow(win)
-
-		win.OnFileDrop(func(e *mygo.FileDropEvent) {
-			if e != nil && len(e.Paths) > 0 {
-				win.Update(func() {
-					st.addDraftAttachmentPaths(e.Paths)
-				})
-			}
-		})
 
 		st.pickImages = func() ([]string, error) {
 			return mygo.Dialog.Open(mygo.OpenDialogOptions{
