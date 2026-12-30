@@ -43,14 +43,36 @@ func TestProjectSettingsModalFlows(t *testing.T) {
 	st.openProjectModal("ws-multi")
 	tt.Frame()
 
+	waitFrames := func(cond func() bool) {
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			tt.Frame()
+			if cond() {
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+
 	// 1. Existing read_only access and custom labels are preserved on Save.
 	if err := tt.Click("Save"); err != nil {
 		t.Fatalf("save initial: %v", err)
 	}
-	if len(rc.savedProjects) != 1 {
-		t.Fatalf("expected 1 save, got %d", len(rc.savedProjects))
+	waitFrames(func() bool {
+		rc.mu.Lock()
+		defer rc.mu.Unlock()
+		return len(rc.savedProjects) == 1
+	})
+	rc.mu.Lock()
+	firstSaves := len(rc.savedProjects)
+	var saved userstores.ProjectWorkspaceSettings
+	if firstSaves > 0 {
+		saved = rc.savedProjects[0]
 	}
-	saved := rc.savedProjects[0]
+	rc.mu.Unlock()
+	if firstSaves != 1 {
+		t.Fatalf("expected 1 save, got %d", firstSaves)
+	}
 	if len(saved.Folders) != 2 {
 		t.Fatalf("expected 2 folders, got %+v", saved.Folders)
 	}
@@ -66,16 +88,6 @@ func TestProjectSettingsModalFlows(t *testing.T) {
 	tt.Frame()
 	if err := tt.Click("Save"); err != nil {
 		t.Fatalf("save with pending folder: %v", err)
-	}
-	waitFrames := func(cond func() bool) {
-		deadline := time.Now().Add(2 * time.Second)
-		for time.Now().Before(deadline) {
-			tt.Frame()
-			if cond() {
-				return
-			}
-			time.Sleep(5 * time.Millisecond)
-		}
 	}
 	waitFrames(func() bool {
 		rc.mu.Lock()

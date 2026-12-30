@@ -70,6 +70,9 @@ type appStore struct {
 	userClosedRightBar        map[string]bool
 	authMethodBusy            map[string]string
 	imageCache                map[string]cachedBitmap
+	thumbCache                map[string]cachedBitmap
+	thumbLoading              map[string]bool
+	thumbFailed               map[string]bool
 	lastSessionKey            string
 	projModalGen              uint64
 	remotePickerGen           uint64
@@ -149,6 +152,7 @@ type appStore struct {
 	authAgentID        *ui.Signal[string]
 	revision           *ui.Signal[int]
 	toolRev            *ui.Signal[int]
+	thumbRev           *ui.Signal[int]
 	providerSaving     *ui.Signal[bool]
 	providerSaved      *ui.Signal[bool]
 	providerErr        *ui.Signal[string]
@@ -221,6 +225,9 @@ func newAppStore(ctrl desktopview.RuntimeController, initialTheme string, termSv
 		userClosedRightBar:        make(map[string]bool),
 		authMethodBusy:            make(map[string]string),
 		imageCache:                make(map[string]cachedBitmap),
+		thumbCache:                make(map[string]cachedBitmap),
+		thumbLoading:              make(map[string]bool),
+		thumbFailed:               make(map[string]bool),
 		vm:                        ui.NewSignalFunc(model.ViewModel{}, nil),
 		themeName:                 themeSig,
 		osDark:                    osDarkSig,
@@ -293,6 +300,7 @@ func newAppStore(ctrl desktopview.RuntimeController, initialTheme string, termSv
 		authAgentID:         ui.NewSignal(controller.ProtonmanAgentID),
 		revision:            ui.NewSignal(0),
 		toolRev:             ui.NewSignal(0),
+		thumbRev:            ui.NewSignal(0),
 		providerSaving:      ui.NewSignal(false),
 		providerSaved:       ui.NewSignal(false),
 		providerErr:         ui.NewSignal(""),
