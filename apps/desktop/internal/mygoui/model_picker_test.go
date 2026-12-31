@@ -10,6 +10,7 @@ import (
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	desktopstate "github.com/phongsathornpt/protonman/apps/desktop/internal/state"
 )
 
 type recordingModelController struct {
@@ -137,5 +138,67 @@ func TestComposerModelPickerSelectAndFilter(t *testing.T) {
 	rc.mu.Unlock()
 	if gotCalls != 1 || gotP != "openai" || gotM != "gpt-5" {
 		t.Fatalf("expected SetRuntimeModel(openai, gpt-5), got calls=%d %s/%s", gotCalls, gotP, gotM)
+	}
+}
+
+func TestResolveCurrentModelAndSingleRowComposerToolbar(t *testing.T) {
+	full, short := resolveCurrentModel("protonman", "deepseek/deepseek-v4.1-flash", true)
+	if full != "deepseek/deepseek-v4.1-flash" || short != "deepseek-v4.1-flash" {
+		t.Fatalf("expected short deepseek-v4.1-flash, got full=%q short=%q", full, short)
+	}
+	full2, short2 := resolveCurrentModel("openrouter", "openrouter/deepseek/deepseek-v4.1-flash", true)
+	if full2 != "openrouter/deepseek/deepseek-v4.1-flash" || short2 != "deepseek-v4.1-flash" {
+		t.Fatalf("expected nested slash trimmed cleanly, got full=%q short=%q", full2, short2)
+	}
+
+	base := newFakeController(t.TempDir())
+	base.snap.ActiveProvider = "protonman"
+	base.snap.ActiveModel = "deepseek/deepseek-v4.1-flash"
+	sess := &base.snap.State.Sessions[0]
+	sess.Runtime.Provider = "protonman"
+	sess.Runtime.Model = "deepseek/deepseek-v4.1-flash"
+	sess.Runtime.Reasoning = "high"
+	sess.Runtime.PermissionMode = "always-approve"
+	sess.AvailableModels = []string{"deepseek/deepseek-v4.1-flash", "openai/gpt-5"}
+	sess.Usage = desktopstate.UsageState{Used: 15000, Size: 128000}
+	sess.Skills = []desktopstate.SkillState{{Name: "ui-ux-pro-max", Active: true}}
+
+	st := newAppStore(base, "mocha", nil)
+	st.activeView.Set("session")
+	st.syncNow()
+
+	tt := ui.NewTester(func() {
+		applyWindowTheme(ui.Current(), "mocha")
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(st.tokens.Get().Surface), style.Justify(style.End)).Children(func() {
+			renderComposer(st)
+		})
+	}, 860, 240)
+	tt.SetScale(2)
+	tt.Frame()
+
+	modelRect, ok := tt.Find("Model: deepseek/deepseek-v4.1-flash")
+	if !ok {
+		t.Fatalf("model trigger missing, texts=%v", tt.Texts())
+	}
+	reasonRect, ok := tt.Find("Reasoning")
+	if !ok {
+		t.Fatal("reasoning select missing")
+	}
+	permRect, ok := tt.Find("Permission mode")
+	if !ok {
+		t.Fatal("permission select missing")
+	}
+	skillsRect, ok := tt.Find("Skills (1)")
+	if !ok {
+		t.Fatal("skills pill missing")
+	}
+	if reasonRect.W >= 120 {
+		t.Fatalf("expected Reasoning select to hug label without 140px min-width, got w=%.1f", reasonRect.W)
+	}
+	if permRect.W >= 138 {
+		t.Fatalf("expected Permission mode select to hug label without 140px min-width, got w=%.1f", permRect.W)
+	}
+	if skillsRect.Y != modelRect.Y {
+		t.Fatalf("expected Skills (1) on same row as model pill, got model.Y=%.1f skills.Y=%.1f", modelRect.Y, skillsRect.Y)
 	}
 }

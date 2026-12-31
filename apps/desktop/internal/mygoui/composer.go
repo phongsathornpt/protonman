@@ -274,7 +274,7 @@ func renderComposer(st *appStore) {
 									st.ctrl.SetRuntimeReasoning(rSig.Peek())
 								}
 								st.syncNow()
-							}).Style(s.Height(28), s.Padding(0, 8), s.Radius(radiusSM), s.Background(tok.SurfaceLow), s.BorderWidth(1), s.BorderColor(tok.OutlineVar), s.TextColor(tok.FG), s.FontSize(11.5))
+							}).Style(s.Height(28), s.MinWidth(0), s.NoShrink(true), s.Padding(0, 8), s.Gap(6), s.Radius(radiusSM), s.Background(tok.SurfaceLow), s.BorderWidth(1), s.BorderColor(tok.OutlineVar), s.TextColor(tok.FG), s.FontSize(11.5))
 
 							// Permission mode selector
 							pSig := ui.NewSignal(model.NonEmpty(vm.Runtime.PermissionMode, "ask"))
@@ -292,7 +292,7 @@ func renderComposer(st *appStore) {
 									st.ctrl.SetRuntimePermissionMode(pSig.Peek())
 								}
 								st.syncNow()
-							}).Style(s.Height(28), s.Padding(0, 8), s.Radius(radiusSM), s.Background(tok.SurfaceLow), s.BorderWidth(1), s.BorderColor(tok.OutlineVar), s.TextColor(tok.FG), s.FontSize(11.5))
+							}).Style(s.Height(28), s.MinWidth(0), s.NoShrink(true), s.Padding(0, 8), s.Gap(6), s.Radius(radiusSM), s.Background(tok.SurfaceLow), s.BorderWidth(1), s.BorderColor(tok.OutlineVar), s.TextColor(tok.FG), s.FontSize(11.5))
 
 							// Skills picker toggle button
 							skillLabel := "Skills"

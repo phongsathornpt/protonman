@@ -39,6 +39,9 @@ func resolveCurrentModel(activeProvider, activeModel string, isProtonman bool) (
 	if _, m, ok := strings.Cut(short, "/"); ok {
 		short = m
 	}
+	if idx := strings.LastIndexByte(short, '/'); idx >= 0 && idx+1 < len(short) {
+		short = short[idx+1:]
+	}
 	if short == "" {
 		short = "Select model"
 	}
@@ -169,9 +172,10 @@ func renderComposerModelPicker(st *appStore, tok CatppuccinTokens, activeAgentID
 	anchor := ui.Row().
 		Label("Model: " + model.NonEmpty(curFull, curShort)).
 		Role(ui.RoleButton).
+		Tooltip(model.NonEmpty(curFull, curShort)).
 		Style(s.Of(
 			s.Height(28),
-			s.MaxWidth(196),
+			s.MaxWidth(210),
 			s.Padding(0, 8),
 			s.Gap(5),
 			s.Radius(radiusSM),
@@ -179,6 +183,7 @@ func renderComposerModelPicker(st *appStore, tok CatppuccinTokens, activeAgentID
 			s.BorderWidth(1),
 			s.BorderColor(border),
 			s.Align(s.Center),
+			s.Overflow(s.Clip),
 			s.Cursor(s.CursorPointer),
 			s.Hover(s.Background(tok.SurfaceHigh)),
 		)).
@@ -203,7 +208,9 @@ func renderComposerModelPicker(st *appStore, tok CatppuccinTokens, activeAgentID
 
 	anchor.Children(func() {
 		icon("i-cpu", 12, tok.Primary)
-		ui.Text(curShort).Style(s.FontSize(11.5), s.FontWeight(s.Medium), s.TextColor(tok.FG), s.Grow(1), s.MinWidth(0), styleTruncate)
+		ui.Box().Style(s.Grow(1), s.MinWidth(0), s.Overflow(s.Clip)).Children(func() {
+			ui.Text(curShort).Style(s.Width(s.Fill), s.FontSize(11.5), s.FontWeight(s.Medium), s.TextColor(tok.FG), styleTruncate)
+		})
 		icon("i-chev-down", 11, tok.Faint)
 	})
 

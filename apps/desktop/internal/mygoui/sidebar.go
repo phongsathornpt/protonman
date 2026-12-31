@@ -502,14 +502,14 @@ func renderSessionEntryRow(st *appStore, tok CatppuccinTokens, sess model.Sessio
 		} else if sess.Pinned {
 			icon("i-star", 11, tok.Primary)
 		}
-		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(1)).Children(func() {
-			ui.Text(sess.Title).Style(s.FontSize(12), s.TextColor(fg), styleTruncate)
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Overflow(s.Clip), s.Gap(1)).Children(func() {
+			ui.Text(sess.Title).Style(s.Width(s.Fill), s.FontSize(12), s.TextColor(fg), styleTruncate)
 			if projectBadge != "" {
-				ui.Text(projectBadge).Style(s.FontSize(11), s.TextColor(tok.Faint), styleTruncate)
+				ui.Text(projectBadge).Style(s.Width(s.Fill), s.FontSize(11), s.TextColor(tok.Faint), styleTruncate)
 			}
 		})
 		if sess.Time != "" {
-			ui.Text(sess.Time).Style(s.FontSize(11), s.TextColor(tok.Faint), s.NoShrink(true))
+			ui.Text(sess.Time).Style(s.FontSize(11), s.TextColor(tok.Faint), s.NoWrap(true), s.NoShrink(true))
 		}
 	})
 

@@ -189,6 +189,7 @@ func renderComposerAgentPicker(st *appStore, tok CatppuccinTokens, vm model.View
 			s.BorderWidth(1),
 			s.BorderColor(border),
 			s.Align(s.Center),
+			s.Overflow(s.Clip),
 			s.Cursor(s.CursorPointer),
 			s.Hover(s.Background(tok.SurfaceHigh)),
 		))
@@ -222,7 +223,9 @@ func renderComposerAgentPicker(st *appStore, tok CatppuccinTokens, vm model.View
 		} else {
 			icon(agentIconID(activeID), 13, tok.Primary)
 		}
-		ui.Text(triggerText).Style(s.FontSize(11.5), s.FontWeight(s.Medium), s.TextColor(tok.FG), s.Grow(1), s.MinWidth(0), styleTruncate)
+		ui.Box().Style(s.Grow(1), s.MinWidth(0), s.Overflow(s.Clip)).Children(func() {
+			ui.Text(triggerText).Style(s.Width(s.Fill), s.FontSize(11.5), s.FontWeight(s.Medium), s.TextColor(tok.FG), styleTruncate)
+		})
 		if pendingID == "" && !isRemote && activeState != "connected" && activeState != "idle" {
 			statusDot(st, agentSwitchStateDot(activeState), 6)
 		}
