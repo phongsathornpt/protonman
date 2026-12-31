@@ -332,11 +332,21 @@ func renderRightBarOverview(st *appStore) {
 					})
 				})
 
-				// Subagents (two-line card layout eliminates status/title clipping)
+				// Subagents (active-first, expandable progress cards)
 				if len(vm.Subagents) > 0 {
-					rbSection(st, tok, "subagents", "SUBAGENTS", fmt.Sprintf("%d", len(vm.Subagents)), true, func() {
+					ordered := orderedSubagents(vm.Subagents)
+					activeCount := len(model.ActiveSubagents(ordered))
+					saBadge := fmt.Sprintf("%d", len(ordered))
+					if activeCount > 0 {
+						if activeCount == len(ordered) {
+							saBadge = fmt.Sprintf("%d active", activeCount)
+						} else {
+							saBadge = fmt.Sprintf("%d/%d active", activeCount, len(ordered))
+						}
+					}
+					rbSection(st, tok, "subagents", "SUBAGENTS", saBadge, true, func() {
 						ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
-							for _, sa := range vm.Subagents {
+							for _, sa := range ordered {
 								renderRightBarSubagentCard(st, tok, sa)
 							}
 						})
@@ -446,6 +456,65 @@ func renderRightBarOverview(st *appStore) {
 	})
 }
 
+const maxVisibleSubagentSteps = 6
+
+func subagentStatusMeta(status string) (label, tone string, running bool) {
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case "running", "in_progress":
+		return "Working", "accent", true
+	case "starting":
+		return "Starting", "accent", true
+	case "pending", "queued":
+		return "Queued", "warn", false
+	case "requires_action":
+		return "Action", "warn", false
+	case "completed", "done", "ok", "success":
+		return "Done", "ok", false
+	case "failed", "error", "denied":
+		return "Failed", "danger", false
+	case "cancelled", "canceled", "interrupted":
+		return "Stopped", "", false
+	default:
+		return model.NonEmpty(strings.TrimSpace(status), "Idle"), "", false
+	}
+}
+
+func orderedSubagents(items []model.SubagentView) []model.SubagentView {
+	if len(items) <= 1 {
+		return items
+	}
+	out := make([]model.SubagentView, 0, len(items))
+	for _, sa := range items {
+		if sa.IsActive() {
+			out = append(out, sa)
+		}
+	}
+	for _, sa := range items {
+		if !sa.IsActive() {
+			out = append(out, sa)
+		}
+	}
+	return out
+}
+
+func subagentStepProgress(steps []model.SubagentStepView) (done, failed, activeIdx int) {
+	activeIdx = -1
+	for i, step := range steps {
+		switch strings.ToLower(strings.TrimSpace(step.Status)) {
+		case "completed", "done", "ok", "success":
+			done++
+		case "failed", "error", "denied":
+			failed++
+		case "running", "in_progress", "starting":
+			activeIdx = i
+		}
+	}
+	if activeIdx < 0 && len(steps) > 0 {
+		activeIdx = len(steps) - 1
+	}
+	return done, failed, activeIdx
+}
+
 func renderRightBarSubagentCard(st *appStore, tok CatppuccinTokens, sa model.SubagentView) {
 	id := "rb-sa-" + sa.ID
 	_ = st.toolRev.Get()
@@ -454,59 +523,160 @@ func renderRightBarSubagentCard(st *appStore, tok CatppuccinTokens, sa model.Sub
 	if profileLabel == "" {
 		profileLabel = "SUB"
 	}
-	tone := ""
-	running := sa.Status == "running" || sa.Status == "in_progress"
-	switch strings.ToLower(sa.Status) {
-	case "completed", "done":
-		tone = "ok"
-	case "running", "in_progress", "pending", "queued":
-		tone = "warn"
-	case "failed", "error":
-		tone = "danger"
+	statusLabel, statusTone, running := subagentStatusMeta(sa.Status)
+	task := model.NonEmpty(strings.TrimSpace(sa.Task), model.NonEmpty(strings.TrimSpace(sa.Profile), sa.ID))
+	summary := strings.TrimSpace(sa.Summary)
+	showSummary := summary != "" && !strings.EqualFold(summary, task)
+	runtimeHint := strings.TrimSpace(sa.RuntimeName)
+	if strings.EqualFold(runtimeHint, "protonman") || strings.EqualFold(runtimeHint, sa.Profile) || strings.EqualFold(runtimeHint, profileLabel) {
+		runtimeHint = ""
 	}
+	doneSteps, failedSteps, activeStepIdx := subagentStepProgress(sa.Steps)
+	totalSteps := len(sa.Steps)
+	hasRunningStep := false
+	if activeStepIdx >= 0 && activeStepIdx < totalSteps {
+		sLow := strings.ToLower(strings.TrimSpace(sa.Steps[activeStepIdx].Status))
+		hasRunningStep = sLow == "running" || sLow == "in_progress" || sLow == "starting"
+	}
+
+	cardBG := tok.SurfaceContainer
+	cardBorder := tok.BorderSubtle
+	if running {
+		cardBG = colorMix(tok.SurfaceContainer, tok.Primary, 0.06)
+		cardBorder = colorMix(tok.OutlineVar, tok.Primary, 0.45)
+	}
+
 	ui.Column().Style(
 		s.Width(s.Fill),
-		s.Padding(9, 10),
 		s.Radius(radiusMD),
-		s.Background(tok.SurfaceContainer),
+		s.Background(cardBG),
 		s.BorderWidth(1),
-		s.BorderColor(tok.BorderSubtle),
-		s.Gap(5),
+		s.BorderColor(cardBorder),
+		s.Overflow(s.Clip),
 	).Children(func() {
-		ui.Row().
-			Label(model.NonEmpty(sa.Task, sa.Profile)).
+		// Entire header (meta row + task title) acts as one generous toggle target.
+		ui.Column().
+			Label(task).
 			Role(ui.RoleButton).
-			Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(6), s.Cursor(s.CursorPointer)).
+			Tooltip(task).
+			Style(
+				s.Width(s.Fill),
+				s.Padding(9, 10),
+				s.Gap(6),
+				s.Cursor(s.CursorPointer),
+				s.Hover(s.Background(tok.SurfaceHigh)),
+				ui.Animate(timelineHoverAnim),
+			).
 			OnClick(func() { st.toggleToolOpen(id, open) }).
 			Children(func() {
-				ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
-					if running {
-						spinner(spinnerSM)
-					} else {
-						statusDot(st, sa.Status, 6)
-					}
-					badgePill(st, profileLabel, "accent")
-					if len(sa.Steps) > 0 {
-						ui.Textf("%d steps", len(sa.Steps)).Style(s.FontSize(11), s.TextColor(tok.Faint))
-					}
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(6)).Children(func() {
+					ui.Row().Style(s.Align(s.Center), s.Gap(5), s.Grow(1), s.MinWidth(0), s.Overflow(s.Clip)).Children(func() {
+						disclosureChevron(open, 10, tok.Faint)
+						if open && running && hasRunningStep {
+							ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(tok.Primary), s.NoShrink(true))
+						} else {
+							statusGlyph(st, tok, sa.Status, 11)
+						}
+						badgePill(st, profileLabel, "")
+						if runtimeHint != "" {
+							ui.Box().Style(s.Grow(1), s.MinWidth(0), s.Overflow(s.Clip)).Children(func() {
+								ui.Text(runtimeHint).Style(s.Width(s.Fill), s.FontSize(10.5), s.TextColor(tok.Faint), styleTruncate)
+							})
+						}
+					})
+					badgePill(st, statusLabel, statusTone)
 				})
-				badgePill(st, model.NonEmpty(sa.Status, "idle"), tone)
-			})
-		ui.Text(model.NonEmpty(sa.Task, sa.Profile)).Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(tok.FG), s.LineHeight(1.35))
-		if open {
-			if sa.Summary != "" {
-				ui.Text(sa.Summary).Style(s.FontSize(11), s.TextColor(tok.Muted), s.LineHeight(1.35))
-			}
-			if len(sa.Steps) > 0 {
-				ui.Column().Style(s.PaddingLeft(10), s.BorderWidth(0, 0, 0, 2), s.BorderColor(tok.BorderSubtle), s.Gap(3)).Children(func() {
-					for _, step := range sa.Steps {
-						ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
-							statusDot(st, step.Status, 5)
-							ui.Text(step.Title).Style(s.FontSize(11), s.TextColor(tok.Muted), styleTruncate)
+				ui.Box().Style(s.Width(s.Fill), s.Overflow(s.Clip)).Children(func() {
+					ui.Text(task).Style(s.Width(s.Fill), s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(tok.FG), s.LineHeight(1.35))
+				})
+				if !open && running && activeStepIdx >= 0 && activeStepIdx < totalSteps {
+					cur := sa.Steps[activeStepIdx]
+					ui.Row().Style(
+						s.Width(s.Fill),
+						s.Padding(4, 7),
+						s.Radius(radiusSM),
+						s.Background(tok.SurfaceLow),
+						s.Align(s.Center),
+						s.Gap(6),
+						s.Overflow(s.Clip),
+					).Children(func() {
+						if running && hasRunningStep {
+							ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(tok.Primary), s.NoShrink(true))
+						} else {
+							statusGlyph(st, tok, cur.Status, 10)
+						}
+						ui.Box().Tooltip(cur.Title).Style(s.Grow(1), s.MinWidth(0), s.Overflow(s.Clip)).Children(func() {
+							ui.Text(cur.Title).Style(s.Width(s.Fill), s.FontSize(11), s.TextColor(tok.Muted), styleTruncate)
 						})
+						ui.Textf("%d/%d", doneSteps, totalSteps).Style(s.FontSize(10.5), s.Font(fontMono), s.TextColor(tok.Faint), s.NoWrap(true), s.NoShrink(true))
+					})
+				}
+			})
+
+		if open && (showSummary || totalSteps > 0) {
+			ui.Column().Style(
+				s.Width(s.Fill),
+				s.Padding(7, 10, 9, 10),
+				s.Gap(7),
+				s.BorderWidth(1, 0, 0, 0),
+				s.BorderColor(tok.BorderSubtle),
+				s.Enter(s.Opacity(0), s.Translate(0, -4)),
+				s.Exit(s.Opacity(0), s.Translate(0, -2)),
+				ui.Animate(timelineFoldAnim),
+			).Children(func() {
+				if showSummary {
+					ui.Box().Style(s.Width(s.Fill), s.Overflow(s.Clip)).Children(func() {
+						ui.Text(summary).Style(s.Width(s.Fill), s.FontSize(11), s.TextColor(tok.Muted), s.LineHeight(1.38))
+					})
+				}
+				if totalSteps > 0 {
+					progressPct := float32((doneSteps+failedSteps)*100) / float32(max(1, totalSteps))
+					if running && progressPct < 8 {
+						progressPct = 8
 					}
-				})
-			}
+					barColor := tok.Primary
+					if !running && failedSteps > 0 {
+						barColor = tok.Danger
+					} else if !running && doneSteps == totalSteps {
+						barColor = tok.Success
+					}
+					ui.Column().Style(s.Width(s.Fill), s.Gap(5)).Children(func() {
+						ui.Row().Style(styleRowBetween, s.Gap(6)).Children(func() {
+							ui.Text("Steps").Style(s.FontSize(10.5), s.FontWeight(s.Semibold), s.TextColor(tok.Faint))
+							ui.Textf("%d/%d", doneSteps+failedSteps, totalSteps).Style(s.FontSize(10.5), s.Font(fontMono), s.TextColor(tok.Muted), s.NoWrap(true))
+						})
+						ui.Box().Style(s.Width(s.Fill), s.Height(3), s.Radius(2), s.Background(tok.SurfaceLowest), s.Overflow(s.Clip)).Children(func() {
+							ui.Box().Style(s.Width(s.Percent(progressPct)), s.Height(3), s.Background(barColor))
+						})
+						start := max(0, totalSteps-maxVisibleSubagentSteps)
+						if start > 0 {
+							ui.Textf("+%s", model.Plural(start, "earlier step", "earlier steps")).Style(s.FontSize(10.5), s.TextColor(tok.Faint), s.PaddingLeft(2))
+						}
+						ui.Column().Style(s.Width(s.Fill), s.PaddingLeft(9), s.BorderWidth(0, 0, 0, 2), s.BorderColor(tok.BorderSubtle), s.Gap(4)).Children(func() {
+							for _, step := range sa.Steps[start:] {
+								stLow := strings.ToLower(strings.TrimSpace(step.Status))
+								textColor := tok.Muted
+								weight := s.Regular
+								switch stLow {
+								case "running", "in_progress", "starting":
+									textColor = tok.FG
+									weight = s.Medium
+								case "completed", "done", "ok", "success":
+									textColor = tok.Faint
+								case "failed", "error", "denied":
+									textColor = tok.Danger
+								}
+								ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
+									statusGlyph(st, tok, step.Status, 10)
+									ui.Box().Tooltip(step.Title).Style(s.Grow(1), s.MinWidth(0), s.Overflow(s.Clip)).Children(func() {
+										ui.Text(step.Title).Style(s.Width(s.Fill), s.FontSize(11), s.FontWeight(weight), s.TextColor(textColor), styleTruncate)
+									})
+								})
+							}
+						})
+					})
+				}
+			})
 		}
 	})
 }
@@ -531,6 +701,14 @@ func renderMemoryRow(st *appStore, tok CatppuccinTokens, key, val, scope string)
 	})
 }
 
+func formatToolSubtitleLabel(sub string) string {
+	trimmed := strings.TrimSpace(sub)
+	if strings.HasPrefix(strings.ToLower(trimmed), "the subagent is working in the background") {
+		return "Background"
+	}
+	return sub
+}
+
 func renderToolSubtitle(tok CatppuccinTokens, sub string) {
 	if strings.HasPrefix(sub, "+") {
 		if addPart, delPart, ok := strings.Cut(sub, " -"); ok {
@@ -541,8 +719,9 @@ func renderToolSubtitle(tok CatppuccinTokens, sub string) {
 			return
 		}
 	}
+	label := formatToolSubtitleLabel(sub)
 	ui.Box().Tooltip(sub).Style(s.NoShrink(true), s.MaxWidth(120), s.Overflow(s.Clip)).Children(func() {
-		ui.Text(sub).Style(s.Width(s.Fill), s.FontSize(11), s.TextColor(tok.Faint), styleTruncate)
+		ui.Text(label).Style(s.Width(s.Fill), s.FontSize(11), s.TextColor(tok.Faint), styleTruncate)
 	})
 }
 
@@ -553,6 +732,9 @@ func formatRecentToolSummary(rt model.ToolSummary) (verb, target, ic string) {
 		clean := strings.TrimSpace(rt.Target)
 		if clean == "" {
 			clean = strings.TrimSpace(rt.Title)
+		}
+		if strings.EqualFold(v, "Subagent") && strings.EqualFold(clean, "subagent") {
+			return "", "Subagent", ic
 		}
 		if strings.Contains(clean, "/") && !strings.HasPrefix(clean, "http") && v != "Ran" {
 			clean = filepath.Base(clean)
