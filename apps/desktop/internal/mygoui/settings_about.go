@@ -36,10 +36,10 @@ func renderSettingsAbout(st *appStore) {
 				alertBanner(st, errMsg, "error")
 			}
 			if u.UnsupportedReason != "" {
-				ui.Text(u.UnsupportedReason).Style(s.FontSize(12), s.TextColor(tok.Muted), s.Padding(10), s.Radius(radiusSM), s.Background(tok.SurfaceContainer))
+				alertBanner(st, u.UnsupportedReason, "info")
 			}
 			if u.Error != "" {
-				ui.Text(u.Error).Style(s.FontSize(12), s.TextColor(tok.Danger), s.Padding(10), s.Radius(radiusSM), s.Background(tok.DangerContainer))
+				alertBanner(st, u.Error, "error")
 			}
 			if u.HasAvailable {
 				ui.Column().Style(s.Width(s.Fill), s.Padding(14), s.Radius(radiusMD), s.Background(tok.SurfaceContainer), s.BorderWidth(1), s.BorderColor(tok.Primary), s.Gap(8)).Children(func() {
@@ -125,7 +125,12 @@ func renderSettingsAbout(st *appStore) {
 				ui.Checkbox(autoDownload, "Automatically download updates").OnChange(func() { savePrefs() })
 				ui.Row().Style(styleRowBetween).Children(func() {
 					ui.Text("Release channel").Style(s.FontSize(12.5), s.TextColor(tok.Muted))
-					ui.Select(channelSig, []string{"stable", "prerelease"}).Label("Release channel").OnChange(func() { savePrefs() })
+					ui.SelectNamed(channelSig, []string{"stable", "prerelease"}, func(v string) string {
+						if v == "prerelease" {
+							return "Prerelease"
+						}
+						return "Stable"
+					}).Label("Release channel").OnChange(func() { savePrefs() })
 				})
 			})
 		})

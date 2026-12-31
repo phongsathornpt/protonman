@@ -39,14 +39,14 @@ func renderHome(st *appStore) {
 					ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
 						sectionLabel(st, "RECENT CONVERSATIONS")
 						if len(vm.Recent) == 0 {
-							ui.Row().Style(s.Width(s.Fill), s.Padding(16), s.Radius(radiusMD), s.Background(tok.SurfaceLow), s.BorderWidth(1), s.BorderColor(tok.BorderSubtle)).Children(func() {
-								ui.Text("No conversations yet. Start one above to begin.").Style(s.FontSize(12.5), s.TextColor(tok.Faint))
+							cardBox(st, func() {
+								emptyState(st, "i-history", "No conversations yet", "Start one above to begin.")
 							})
 						} else {
 							for _, entry := range vm.Recent {
 								entry := entry
 								ui.Row().
-									Key("recent:"+entry.Session.ID).
+									Key("recent:" + entry.Session.ID).
 									Style(s.Of(
 										s.Width(s.Fill),
 										s.Padding(10, 14),
@@ -91,7 +91,7 @@ func renderHome(st *appStore) {
 							for _, proj := range vm.Host.Projects {
 								proj := proj
 								ui.Row().
-									Key("home-proj:"+proj.ID).
+									Key("home-proj:" + proj.ID).
 									Style(s.Of(
 										s.Width(s.Fill),
 										s.Padding(10, 14),

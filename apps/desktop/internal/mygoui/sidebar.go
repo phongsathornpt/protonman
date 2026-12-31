@@ -90,7 +90,7 @@ func renderSidebar(st *appStore, bar ui.Reader[ui.TitleBar]) {
 					}).
 					Children(func() {
 						if vm.CreatingSession {
-							ui.Spinner().Style(s.Width(13), s.Height(13), s.AlignSelf(s.Center))
+							spinner(spinnerMD)
 						} else {
 							icon("i-plus", 13, tok.FG)
 						}
@@ -349,13 +349,13 @@ func collapsibleHeader(st *appStore, tok CatppuccinTokens, title string, count i
 			icon(chev, 11, tok.Faint)
 			sectionLabel(st, title)
 			if count > 0 {
-				ui.Textf("%d", count).Style(s.FontSize(10), s.TextColor(tok.Faint), s.Padding(0, 5), s.Radius(99), s.Background(tok.SurfaceContainer))
+				ui.Textf("%d", count).Style(s.FontSize(10.5), s.TextColor(tok.Faint), s.Padding(0, 5), s.Radius(99), s.Background(tok.SurfaceContainer))
 			}
 		})
 }
 
 func renderProjectTreeItem(st *appStore, tok CatppuccinTokens, proj model.ProjectItem, activeSessionID string, pinnedSet map[string]bool, renamingID, confirmDelID string) {
-	ui.Column().Key("proj:" + proj.ID).Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+	ui.Column().Key("proj:"+proj.ID).Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
 		folderIcon := "i-folder"
 		if proj.Expanded {
 			folderIcon = "i-folder-open"
@@ -406,6 +406,8 @@ func renderProjectTreeItem(st *appStore, tok CatppuccinTokens, proj model.Projec
 				}
 				if proj.TotalSessions > len(proj.Sessions) && !proj.ShowAll {
 					ui.Row().
+						Label(fmt.Sprintf("Show all (%d)", proj.TotalSessions)).
+						Role(ui.RoleButton).
 						Style(s.Padding(3, 8), s.Radius(radiusSM), s.Cursor(s.CursorPointer), s.Hover(s.Background(tok.SurfaceHigh))).
 						OnClick(func() {
 							st.mu.Lock()
@@ -457,7 +459,10 @@ func renderSessionEntryRow(st *appStore, tok CatppuccinTokens, sess model.Sessio
 		fg = tok.FG
 	}
 	row := ui.Row().
-		Key("sess:"+sess.ID).
+		Key("sess:" + sess.ID).
+		Label(sess.Title).
+		Role(ui.RoleButton).
+		Tooltip(sess.Title).
 		Style(s.Of(
 			s.Width(s.Fill),
 			s.Padding(5, 8),
@@ -500,31 +505,33 @@ func renderSessionEntryRow(st *appStore, tok CatppuccinTokens, sess model.Sessio
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(1)).Children(func() {
 			ui.Text(sess.Title).Style(s.FontSize(12), s.TextColor(fg), styleTruncate)
 			if projectBadge != "" {
-				ui.Text(projectBadge).Style(s.FontSize(10.5), s.TextColor(tok.Faint), styleTruncate)
+				ui.Text(projectBadge).Style(s.FontSize(11), s.TextColor(tok.Faint), styleTruncate)
 			}
 		})
 		if sess.Time != "" {
-			ui.Text(sess.Time).Style(s.FontSize(10.5), s.TextColor(tok.Faint), s.NoShrink(true))
+			ui.Text(sess.Time).Style(s.FontSize(11), s.TextColor(tok.Faint), s.NoShrink(true))
 		}
 	})
 
 	if confirmDelID == sess.ID {
-		ui.Row().Style(s.Width(s.Fill), s.Padding(4, 6), s.Gap(4), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Background(tok.DangerContainer), s.Radius(radiusSM)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Padding(6, 8), s.Gap(6), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Background(tok.DangerContainer), s.Radius(radiusSM)).Children(func() {
 			ui.Text("Delete?").Style(s.FontSize(11), s.FontWeight(s.Medium), s.TextColor(tok.Danger), s.NoShrink(true))
-			ui.Row().Style(s.Gap(4), s.NoShrink(true)).Children(func() {
+			ui.Row().Style(s.Gap(6), s.NoShrink(true)).Children(func() {
 				ui.Box().
 					Label("Cancel").
-					Style(s.Padding(2, 7), s.Radius(4), s.Background(tok.SurfaceHigh), s.Cursor(s.CursorPointer)).
+					Role(ui.RoleButton).
+					Style(s.Padding(4, 10), s.Radius(4), s.Background(tok.SurfaceHigh), s.Cursor(s.CursorPointer), s.Hover(s.Background(tok.SurfaceHighest))).
 					OnClick(func() {
 						st.confirmDeleteID.Set("")
 						st.syncNow()
 					}).
 					Children(func() {
-						ui.Text("No").Style(s.FontSize(10.5), s.TextColor(tok.FG))
+						ui.Text("No").Style(s.FontSize(11), s.TextColor(tok.FG))
 					})
 				ui.Box().
 					Label("Delete").
-					Style(s.Padding(2, 7), s.Radius(4), s.Background(tok.Danger), s.Cursor(s.CursorPointer)).
+					Role(ui.RoleButton).
+					Style(s.Padding(4, 10), s.Radius(4), s.Background(tok.Danger), s.Cursor(s.CursorPointer), s.Hover(s.Opacity(0.9))).
 					OnClick(func() {
 						st.confirmDeleteID.Set("")
 						if st.ctrl != nil {
@@ -533,7 +540,7 @@ func renderSessionEntryRow(st *appStore, tok CatppuccinTokens, sess model.Sessio
 						st.syncNow()
 					}).
 					Children(func() {
-						ui.Text("Yes").Style(s.FontSize(10.5), s.FontWeight(s.Semibold), s.TextColor(tok.OnPrimary))
+						ui.Text("Yes").Style(s.FontSize(11), s.FontWeight(s.Semibold), s.TextColor(tok.OnPrimary))
 					})
 			})
 		})

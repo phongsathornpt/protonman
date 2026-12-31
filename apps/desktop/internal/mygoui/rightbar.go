@@ -110,6 +110,7 @@ func rbHeaderTab(st *appStore, tok CatppuccinTokens, label string, active, dot b
 	}
 	ui.Row().
 		Label(label).
+		Role(ui.RoleTab).
 		Style(
 			s.Padding(4, 10),
 			s.Radius(radiusSM-1),
@@ -126,7 +127,7 @@ func rbHeaderTab(st *appStore, tok CatppuccinTokens, label string, active, dot b
 			}
 			ui.Text(label).Style(s.FontSize(11.5), s.FontWeight(s.Medium), s.TextColor(fg), s.NoWrap(true))
 			if count > 1 {
-				ui.Textf("%d", count).Style(s.FontSize(10), s.TextColor(tok.Faint))
+				ui.Textf("%d", count).Style(s.FontSize(10.5), s.TextColor(tok.Faint))
 			}
 		})
 }
@@ -140,6 +141,8 @@ func rbSection(st *appStore, tok CatppuccinTokens, id, title, badge string, defa
 			chev = "i-chev-down"
 		}
 		ui.Row().
+			Label(title).
+			Role(ui.RoleButton).
 			Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Cursor(s.CursorPointer), s.Padding(2, 0)).
 			OnClick(func() { st.toggleToolOpen("rb-sec:"+id, open) }).
 			Children(func() {
@@ -148,7 +151,7 @@ func rbSection(st *appStore, tok CatppuccinTokens, id, title, badge string, defa
 					sectionLabel(st, title)
 				})
 				if badge != "" {
-					ui.Text(badge).Style(s.FontSize(10.5), s.TextColor(tok.Faint), s.NoWrap(true))
+					ui.Text(badge).Style(s.FontSize(11), s.TextColor(tok.Faint), s.NoWrap(true))
 				}
 			})
 		if open {
@@ -197,16 +200,28 @@ func renderRightBarOverview(st *appStore) {
 									ui.Text(shortModel).Style(s.FontSize(11), s.TextColor(tok.Muted), styleTruncate)
 								}
 								if vm.Runtime.Reasoning != "" && vm.Runtime.Reasoning != "auto" {
-									badgePill(st, vm.Runtime.Reasoning, "info")
+									rLabel := vm.Runtime.Reasoning
+									if len(rLabel) > 0 {
+										rLabel = strings.ToUpper(rLabel[:1]) + rLabel[1:]
+									}
+									badgePill(st, rLabel, "info")
 								}
 								if vm.Runtime.PermissionMode != "" {
 									modeTone := ""
-									if vm.Runtime.PermissionMode == "always-approve" {
+									modeLabel := vm.Runtime.PermissionMode
+									switch vm.Runtime.PermissionMode {
+									case "always-approve":
 										modeTone = "warn"
-									} else if vm.Runtime.PermissionMode == "plan" {
+										modeLabel = "Auto-approve"
+									case "plan":
 										modeTone = "accent"
+										modeLabel = "Plan"
+									case "ask":
+										modeLabel = "Ask"
+									case "default":
+										modeLabel = "Default"
 									}
-									badgePill(st, vm.Runtime.PermissionMode, modeTone)
+									badgePill(st, modeLabel, modeTone)
 								}
 							})
 						}
@@ -221,9 +236,9 @@ func renderRightBarOverview(st *appStore) {
 							}
 							ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
 								ui.Row().Style(styleRowBetween).Children(func() {
-									ui.Text("Context window").Style(s.FontSize(10.5), s.TextColor(tok.Faint))
+									ui.Text("Context window").Style(s.FontSize(11), s.TextColor(tok.Faint))
 									ui.Textf("%s / %s (%d%%)", formatCompactTokens(vm.Inspector.ContextUsed), formatCompactTokens(vm.Inspector.ContextLimit), pct).
-										Style(s.FontSize(10.5), s.TextColor(tok.Muted))
+										Style(s.FontSize(11), s.Font(fontMono), s.TextColor(tok.Muted))
 								})
 								ui.Box().Style(s.Width(s.Fill), s.Height(4), s.Radius(2), s.Background(tok.SurfaceHigh), s.Overflow(s.Clip)).Children(func() {
 									frac := float32(pct) / 100.0
@@ -255,6 +270,7 @@ func renderRightBarOverview(st *appStore) {
 					}
 					ui.Row().
 						Label("Open Terminal tab").
+						Role(ui.RoleButton).
 						Style(s.Padding(8, 11), s.Radius(radiusSM), s.Background(tok.SurfaceHigh), s.BorderWidth(1), s.BorderColor(tok.OutlineVar), s.Align(s.Center), s.Gap(5), s.NoShrink(true), s.Cursor(s.CursorPointer), s.Hover(s.Background(tok.SurfaceHighest))).
 						OnClick(func() {
 							if len(vm.Terminals) == 0 && st.ctrl != nil {
@@ -296,7 +312,7 @@ func renderRightBarOverview(st *appStore) {
 								for _, td := range vm.Inspector.TodoItems {
 									ui.Row().Style(s.Width(s.Fill), s.Gap(7), s.Align(s.Center)).Children(func() {
 										if td.Status == "in_progress" {
-											ui.Spinner().Style(s.Width(9), s.Height(9), s.AlignSelf(s.Center))
+											spinner(spinnerSM)
 										} else {
 											statusDot(st, td.Status, 6)
 										}
@@ -332,15 +348,15 @@ func renderRightBarOverview(st *appStore) {
 					rbSection(st, tok, "tools", "RECENT TOOLS", fmt.Sprintf("%d", len(vm.Inspector.RecentTools)), true, func() {
 						ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
 							for _, rt := range vm.Inspector.RecentTools {
-								verb, target, verbIcon := formatRecentTool(rt.Title)
+								verb, target, verbIcon := formatRecentToolSummary(rt)
 								ui.Row().Style(s.Width(s.Fill), s.Padding(6, 8), s.Radius(radiusSM), s.Background(tok.SurfaceContainer), s.BorderWidth(1), s.BorderColor(tok.BorderSubtle), s.Align(s.Center), s.Gap(7)).Children(func() {
 									statusDot(st, rt.Status, 5)
 									icon(verbIcon, 11, tok.Muted)
 									if verb != "" {
 										ui.Text(verb).Style(s.FontSize(11), s.FontWeight(s.Medium), s.TextColor(tok.Muted), s.NoShrink(true))
 									}
-									ui.Box().Style(s.Grow(1), s.MinWidth(0), s.Overflow(s.Clip)).Children(func() {
-										ui.Text(target).Style(s.FontSize(11.5), s.TextColor(tok.FG), styleTruncate)
+									ui.Box().Tooltip(target).Style(s.Grow(1), s.MinWidth(0), s.Overflow(s.Clip)).Children(func() {
+										ui.Text(target).Style(s.Width(s.Fill), s.FontSize(11.5), s.TextColor(tok.FG), styleTruncate)
 									})
 									if rt.Subtitle != "" {
 										renderToolSubtitle(tok, rt.Subtitle)
@@ -376,7 +392,11 @@ func renderRightBarOverview(st *appStore) {
 								bg = tok.PrimaryContainer
 								border = tok.Primary
 							}
+							desc := strings.Join(strings.Fields(sk.Description), " ")
 							ui.Row().
+								Label(sk.Name).
+								Role(ui.RoleButton).
+								Tooltip(model.NonEmpty(desc, sk.Name)).
 								Style(s.Width(s.Fill), s.Padding(7, 9), s.Radius(radiusSM), s.Background(bg), s.BorderWidth(1), s.BorderColor(border), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(8), s.Cursor(s.CursorPointer), s.Hover(s.Background(tok.SurfaceHigh))).
 								OnClick(func() {
 									if st.ctrl != nil && vm.ActiveSession != nil {
@@ -385,10 +405,10 @@ func renderRightBarOverview(st *appStore) {
 									st.syncNow()
 								}).
 								Children(func() {
-									ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Overflow(s.Clip)).Children(func() {
-										ui.Text(sk.Name).Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(tok.FG), styleTruncate)
-										if sk.Description != "" {
-											ui.Text(sk.Description).Style(s.FontSize(10.5), s.TextColor(tok.Muted), styleTruncate)
+									ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Overflow(s.Clip), s.Gap(1)).Children(func() {
+										ui.Text(sk.Name).Style(s.Width(s.Fill), s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(tok.FG), styleTruncate)
+										if desc != "" {
+											ui.Text(desc).Style(s.Width(s.Fill), s.FontSize(11), s.TextColor(tok.Muted), styleTruncate)
 										}
 									})
 									if sk.Active {
@@ -454,18 +474,20 @@ func renderRightBarSubagentCard(st *appStore, tok CatppuccinTokens, sa model.Sub
 		s.Gap(5),
 	).Children(func() {
 		ui.Row().
+			Label(model.NonEmpty(sa.Task, sa.Profile)).
+			Role(ui.RoleButton).
 			Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(6), s.Cursor(s.CursorPointer)).
 			OnClick(func() { st.toggleToolOpen(id, open) }).
 			Children(func() {
 				ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
 					if running {
-						ui.Spinner().Style(s.Width(10), s.Height(10), s.AlignSelf(s.Center))
+						spinner(spinnerSM)
 					} else {
 						statusDot(st, sa.Status, 6)
 					}
 					badgePill(st, profileLabel, "accent")
 					if len(sa.Steps) > 0 {
-						ui.Textf("%d steps", len(sa.Steps)).Style(s.FontSize(10.5), s.TextColor(tok.Faint))
+						ui.Textf("%d steps", len(sa.Steps)).Style(s.FontSize(11), s.TextColor(tok.Faint))
 					}
 				})
 				badgePill(st, model.NonEmpty(sa.Status, "idle"), tone)
@@ -513,15 +535,31 @@ func renderToolSubtitle(tok CatppuccinTokens, sub string) {
 	if strings.HasPrefix(sub, "+") {
 		if addPart, delPart, ok := strings.Cut(sub, " -"); ok {
 			ui.Row().Style(s.Gap(4), s.NoShrink(true)).Children(func() {
-				ui.Text(addPart).Style(s.FontSize(10.5), s.FontWeight(s.Semibold), s.TextColor(tok.Success), s.NoWrap(true))
-				ui.Text("-"+delPart).Style(s.FontSize(10.5), s.FontWeight(s.Semibold), s.TextColor(tok.Danger), s.NoWrap(true))
+				ui.Text(addPart).Style(s.FontSize(11), s.Font(fontMono), s.FontWeight(s.Semibold), s.TextColor(tok.Success), s.NoWrap(true))
+				ui.Text("-"+delPart).Style(s.FontSize(11), s.Font(fontMono), s.FontWeight(s.Semibold), s.TextColor(tok.Danger), s.NoWrap(true))
 			})
 			return
 		}
 	}
-	ui.Box().Style(s.NoShrink(true), s.MaxWidth(84), s.Overflow(s.Clip)).Children(func() {
-		ui.Text(sub).Style(s.FontSize(10.5), s.TextColor(tok.Faint), styleTruncate)
+	ui.Box().Tooltip(sub).Style(s.NoShrink(true), s.MaxWidth(120), s.Overflow(s.Clip)).Children(func() {
+		ui.Text(sub).Style(s.Width(s.Fill), s.FontSize(11), s.TextColor(tok.Faint), styleTruncate)
 	})
+}
+
+func formatRecentToolSummary(rt model.ToolSummary) (verb, target, ic string) {
+	if rt.Verb != "" || rt.Icon != "" {
+		v := rt.Verb
+		ic = model.NonEmpty(rt.Icon, "i-file")
+		clean := strings.TrimSpace(rt.Target)
+		if clean == "" {
+			clean = strings.TrimSpace(rt.Title)
+		}
+		if strings.Contains(clean, "/") && !strings.HasPrefix(clean, "http") && v != "Ran" {
+			clean = filepath.Base(clean)
+		}
+		return v, clean, ic
+	}
+	return formatRecentTool(rt.Title)
 }
 
 func formatRecentTool(title string) (verb, target, ic string) {
@@ -585,6 +623,7 @@ func renderRightBarTerminal(st *appStore) {
 							}
 							ui.Row().
 								Label(label).
+								Role(ui.RoleTab).
 								Style(s.Padding(4, 9), s.Radius(radiusSM), s.Background(bg), s.BorderWidth(1), s.BorderColor(border), s.Align(s.Center), s.Gap(5), s.NoShrink(true), s.Cursor(s.CursorPointer), s.Hover(s.Background(tok.SurfaceHigh))).
 								OnClick(func() {
 									st.confirmTermAction.Set("")

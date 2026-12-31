@@ -78,7 +78,6 @@ func buildMarkdownOptions(st *appStore, tok CatppuccinTokens) *markdown.Options 
 	}
 }
 
-
 func renderUnifiedDiffBlock(st *appStore, tok CatppuccinTokens, diffText string) {
 	if strings.TrimSpace(diffText) == "" {
 		return
@@ -204,7 +203,7 @@ func renderToolTextOutput(tok CatppuccinTokens, raw string) {
 			case strings.HasPrefix(line, "-") && !strings.HasPrefix(line, "---"):
 				fg = tok.Danger
 			}
-			ui.Text(line).Style(s.FontSize(11.5), s.TextColor(fg), s.NoWrap(true))
+			ui.Text(line).Style(s.FontSize(11.5), s.Font(fontMono), s.TextColor(fg), s.NoWrap(true))
 		}
 	})
 }

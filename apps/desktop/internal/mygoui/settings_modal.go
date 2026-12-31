@@ -3,6 +3,8 @@
 package mygoui
 
 import (
+	"strings"
+
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/desktopview/model"
@@ -15,7 +17,6 @@ func renderSettingsModal(st *appStore) {
 	if tab == "profiles" {
 		tab = "agents"
 	}
-	detailKind := st.settingsDetailKind.Get()
 
 	ui.Row().Style(styleFull).Children(func() {
 		// Left grouped navigation rail matching Wails SettingsModalNav
@@ -38,7 +39,7 @@ func renderSettingsModal(st *appStore) {
 				ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
 					for _, group := range model.SettingsNavGroups() {
 						if group.Label != "" {
-							ui.Text(group.Label).Style(s.FontSize(10), s.FontWeight(s.Semibold), s.LetterSpacing(0.6), s.TextColor(tok.Faint), s.Padding(10, 8, 3, 8))
+							ui.Text(strings.ToUpper(group.Label)).Style(s.FontSize(10.5), s.FontWeight(s.Semibold), s.LetterSpacing(0.6), s.TextColor(tok.Faint), s.Padding(10, 8, 3, 8))
 						}
 						for _, tabID := range group.Tabs {
 							tabID := tabID
@@ -50,7 +51,7 @@ func renderSettingsModal(st *appStore) {
 					}
 
 					if len(vm.Host.Projects) > 0 {
-						ui.Text("PROJECTS").Style(s.FontSize(10), s.FontWeight(s.Semibold), s.LetterSpacing(0.6), s.TextColor(tok.Faint), s.Padding(12, 8, 3, 8))
+						ui.Text("PROJECTS").Style(s.FontSize(10.5), s.FontWeight(s.Semibold), s.LetterSpacing(0.6), s.TextColor(tok.Faint), s.Padding(12, 8, 3, 8))
 						for _, proj := range vm.Host.Projects {
 							proj := proj
 							renderSettingsNavRow(st, tok, "proj-"+proj.ID, "i-folder", proj.DisplayName, "", "", false, func() {
@@ -87,8 +88,7 @@ func renderSettingsModal(st *appStore) {
 					})
 				})
 				ui.Row().Style(s.Align(s.Center), s.Gap(8), s.NoShrink(true)).Children(func() {
-					_ = detailKind
-					kbdCap(st, "Esc")
+					kbdCap(st, "Esc").Label("Press Escape to close")
 					ghostIconBtn(st, "i-close", "Close settings", func() { st.closeModal(false) })
 				})
 			})
@@ -142,6 +142,7 @@ func renderSettingsNavRow(st *appStore, tok CatppuccinTokens, id, iconID, label,
 	}
 	ui.Row().
 		Label(label).
+		Role(ui.RoleButton).
 		Style(
 			s.Width(s.Fill),
 			s.Padding(7, 9),

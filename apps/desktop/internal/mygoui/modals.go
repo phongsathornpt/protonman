@@ -283,6 +283,8 @@ func renderRemotePickerModal(st *appStore) {
 				for _, entry := range rp.Entries {
 					entry := entry
 					ui.Row().
+						Label(entry.Name).
+						Role(ui.RoleButton).
 						Style(s.Width(s.Fill), s.Padding(6, 8), s.Radius(radiusSM), s.Gap(8), s.Align(s.Center), s.Cursor(s.CursorPointer), s.Hover(s.Background(tok.SurfaceHigh))).
 						OnClick(func() { loadDir(entry.Path) }).
 						Children(func() {

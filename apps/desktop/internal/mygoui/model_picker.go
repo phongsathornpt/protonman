@@ -152,7 +152,7 @@ func selectComposerModel(st *appStore, isProtonman bool, activeProvider string, 
 	st.syncNow()
 }
 
-func renderComposerModelPicker(st *appStore, tok CatppuccinTokens, activeAgentID string, rt model.RuntimeView) {
+func renderComposerModelPicker(st *appStore, tok CatppuccinTokens, activeAgentID string, rt model.RuntimeView, popoverAnchor ui.Element) {
 	if len(rt.AvailableModels) == 0 {
 		return
 	}
@@ -167,10 +167,10 @@ func renderComposerModelPicker(st *appStore, tok CatppuccinTokens, activeAgentID
 	}
 
 	anchor := ui.Row().
-		Label("Model: "+model.NonEmpty(curFull, curShort)).
+		Label("Model: " + model.NonEmpty(curFull, curShort)).
 		Role(ui.RoleButton).
 		Style(s.Of(
-			s.Height(26),
+			s.Height(28),
 			s.MaxWidth(196),
 			s.Padding(0, 8),
 			s.Gap(5),
@@ -185,6 +185,7 @@ func renderComposerModelPicker(st *appStore, tok CatppuccinTokens, activeAgentID
 		OnClick(func() {
 			next := !st.modelPickerOpen.Peek()
 			if next {
+				st.agentPickerOpen.Set(false)
 				st.composerMenu.Set("")
 				st.modelPickerQuery.Set("")
 				_, flat := buildModelGroups(rt.Provider, rt.Model, rt.AvailableModels, "", isProtonman)
@@ -206,7 +207,7 @@ func renderComposerModelPicker(st *appStore, tok CatppuccinTokens, activeAgentID
 		icon("i-chev-down", 11, tok.Faint)
 	})
 
-	ui.PopoverBase(anchor, st.modelPickerOpen, func(panel ui.Element) {
+	ui.PopoverBase(popoverAnchor, st.modelPickerOpen, func(panel ui.Element) {
 		panel.Style(
 			s.Width(320),
 			s.MaxHeight(360),
@@ -284,12 +285,11 @@ func renderComposerModelPicker(st *appStore, tok CatppuccinTokens, activeAgentID
 				total := len(allFlat)
 
 				if len(flat) == 0 {
-					ui.Column().Style(s.Width(s.Fill), s.Padding(24, 16), s.Align(s.Center), s.Gap(4)).Children(func() {
-						ui.Text("No matching models").Style(s.FontSize(12), s.TextColor(tok.Faint))
-						if q != "" {
-							ui.Textf("Filter: %q", q).Style(s.FontSize(11), s.TextColor(tok.Muted))
-						}
-					})
+					desc := ""
+					if q != "" {
+						desc = "Filter: " + q
+					}
+					emptyState(st, "i-search", "No matching models", desc)
 				} else {
 					ui.ScrollView().Style(s.Width(s.Fill), s.MaxHeight(264)).Children(func() {
 						ui.Column().Style(s.Width(s.Fill), s.Padding(6), s.Gap(2)).Children(func() {
@@ -298,47 +298,28 @@ func renderComposerModelPicker(st *appStore, tok CatppuccinTokens, activeAgentID
 							for _, grp := range groups {
 								if showHeaders {
 									ui.Row().Style(s.Width(s.Fill), s.Padding(6, 8, 3, 8), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
-										ui.Text(strings.ToUpper(grp.Provider)).Style(s.FontSize(10), s.FontWeight(s.Bold), s.TextColor(tok.Faint))
-										ui.Textf("%d", len(grp.Items)).Style(s.FontSize(10), s.TextColor(tok.Faint))
+										ui.Text(strings.ToUpper(grp.Provider)).Style(s.FontSize(10.5), s.FontWeight(s.Bold), s.TextColor(tok.Faint))
+										ui.Textf("%d", len(grp.Items)).Style(s.FontSize(10.5), s.TextColor(tok.Faint))
 									})
 								}
 								for _, opt := range grp.Items {
 									opt := opt
 									idx := flatIdx
 									flatIdx++
-									rowBG := s.Transparent
 									textCol := tok.FG
 									weight := s.Regular
 									if opt.Active {
-										rowBG = tok.PrimaryContainer
 										textCol = tok.OnPrimaryContainer
 										weight = s.Semibold
-									} else if idx == hi {
-										rowBG = tok.SurfaceHigh
 									}
-									ui.Row().
-										Label(opt.Full).
-										Role(ui.RoleButton).
-										Style(s.Of(
-											s.Width(s.Fill),
-											s.Padding(7, 10),
-											s.Radius(radiusSM),
-											s.Background(rowBG),
-											s.Align(s.Center),
-											s.Justify(s.SpaceBetween),
-											s.Gap(8),
-											s.Cursor(s.CursorPointer),
-											s.Hover(s.Background(tok.SurfaceHigh)),
-										)).
-										OnClick(func() {
-											selectComposerModel(st, isProtonman, rt.Provider, opt)
-										}).
-										Children(func() {
-											ui.Text(opt.Name).Style(s.FontSize(12), s.FontWeight(weight), s.TextColor(textCol), s.Grow(1), s.MinWidth(0), styleTruncate)
-											if opt.Active {
-												icon("i-check", 13, tok.Primary)
-											}
-										})
+									pickerRow(tok, opt.Full, opt.Active, idx == hi, func() {
+										selectComposerModel(st, isProtonman, rt.Provider, opt)
+									}, func() {
+										ui.Text(opt.Name).Style(s.FontSize(12), s.FontWeight(weight), s.TextColor(textCol), s.Grow(1), s.MinWidth(0), styleTruncate)
+										if opt.Active {
+											icon("i-check", 13, tok.Primary)
+										}
+									})
 								}
 							}
 						})
@@ -350,21 +331,11 @@ func renderComposerModelPicker(st *appStore, tok CatppuccinTokens, activeAgentID
 				if strings.TrimSpace(q) != "" {
 					countText = model.Plural(len(flat), "match", "matches") + " of " + countText
 				}
-				ui.Row().Style(
-					s.Width(s.Fill),
-					s.Padding(6, 10),
-					s.Background(tok.SurfaceLowest),
-					s.BorderWidth(1, 0, 0, 0),
-					s.BorderColor(tok.BorderSubtle),
-					s.Align(s.Center),
-					s.Justify(s.SpaceBetween),
-					s.Gap(8),
-					s.NoShrink(true),
-				).Children(func() {
-					ui.Text(countText).Style(s.FontSize(10.5), s.TextColor(tok.Faint))
-					ui.Text("↑↓ navigate · ⏎ select · esc").Style(s.FontSize(10), s.TextColor(tok.Faint))
+				pickerFooter(tok, nil, func() {
+					ui.Text(countText).Style(s.FontSize(11), s.TextColor(tok.Faint))
+					ui.Text("↑↓ navigate · ⏎ select · esc").Style(s.FontSize(11), s.TextColor(tok.Faint))
 				})
 			})
 		})
-	}, ui.Placement{Side: ui.SideTop, Align: s.Start, Offset: 6, EdgeMargin: 8})
+	}, ui.Placement{Side: ui.SideTop, Align: s.Start, Offset: 8, EdgeMargin: 8})
 }

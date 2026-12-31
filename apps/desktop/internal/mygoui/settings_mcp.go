@@ -71,8 +71,11 @@ func renderSettingsMCP(st *appStore) {
 									bg = tok.PrimaryContainer
 								}
 								ui.Row().
+									Label(item.Name).
+									Role(ui.RoleButton).
 									Style(s.Width(s.Fill), s.Padding(8, 10), s.Radius(radiusSM), s.Background(bg), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(8), s.Cursor(s.CursorPointer), s.Hover(s.Background(tok.SurfaceHigh))).
 									OnClick(func() {
+										st.confirmDeleteMCP.Set("")
 										st.settingsDetailKind.Set("mcp")
 										st.settingsDetailID.Set(item.Name)
 										st.mcpErr.Set("")
@@ -80,7 +83,7 @@ func renderSettingsMCP(st *appStore) {
 									Children(func() {
 										ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Overflow(s.Clip)).Children(func() {
 											ui.Text(item.Name).Style(s.FontSize(12.5), s.FontWeight(s.Medium), s.TextColor(tok.FG), styleTruncate)
-											ui.Text(item.Command).Style(s.FontSize(10.5), s.TextColor(tok.Faint), styleTruncate)
+											ui.Text(item.Command).Tooltip(item.Command).Style(s.FontSize(11), s.TextColor(tok.Faint), styleTruncate)
 										})
 										if hasErr {
 											statusDot(st, "error", 7)
@@ -113,48 +116,40 @@ func renderSettingsMCP(st *appStore) {
 					}
 					if !editing {
 						if vm.MCP.Error != "" {
-							ui.Row().Style(s.Width(s.Fill), s.Padding(8, 10), s.Radius(radiusSM), s.Background(tok.DangerContainer), s.Gap(6), s.Align(s.Center)).Children(func() {
-								icon("i-warn", 13, tok.Danger)
-								ui.Text(vm.MCP.Error).Style(s.FontSize(12), s.TextColor(tok.Danger))
-							})
+							alertBanner(st, vm.MCP.Error, "error")
 						}
-						ui.Text("Select an MCP server or click New. Environment variable values are read from Protonman's process environment and never persisted.").
-							Style(s.FontSize(12.5), s.TextColor(tok.Faint))
+						emptyState(st, "i-plug", "No server selected", "Select an MCP server or click New. Environment variable values are read from Protonman's process environment and never persisted.")
 						return
 					}
 					// Show inline form error or server-scoped backend error.
 					if msg := st.mcpErr.Get(); msg != "" {
-						ui.Row().Style(s.Width(s.Fill), s.Padding(8, 10), s.Radius(radiusSM), s.Background(tok.DangerContainer), s.Gap(6), s.Align(s.Center)).Children(func() {
-							icon("i-warn", 13, tok.Danger)
-							ui.Text(msg).Style(s.FontSize(12), s.TextColor(tok.Danger))
-						})
+						alertBanner(st, msg, "error")
 					} else if msg := vm.MCP.Error; msg != "" && mcpErrorMatchesServer(msg, detailID) {
-						ui.Row().Style(s.Width(s.Fill), s.Padding(8, 10), s.Radius(radiusSM), s.Background(tok.DangerContainer), s.Gap(6), s.Align(s.Center)).Children(func() {
-							icon("i-warn", 13, tok.Danger)
-							ui.Text(msg).Style(s.FontSize(12), s.TextColor(tok.Danger))
-						})
+						alertBanner(st, msg, "error")
 					}
-					formField(tok, "Name", func() {
+					formField(st, "Name", func() {
 						ui.TextInput(nameSig).Label("MCP server name").Style(s.Width(s.Fill)).OnChange(func() { st.settingsDirty.Set(true) })
 					})
-					formField(tok, "Command", func() {
+					formField(st, "Command", func() {
 						ui.TextInput(cmdSig).Label("MCP command").Style(s.Width(s.Fill)).OnChange(func() { st.settingsDirty.Set(true) })
 					})
-					formField(tok, "Arguments (one per line)", func() {
+					formField(st, "Arguments (one per line)", func() {
 						ui.TextArea(argsSig).Label("MCP arguments").Style(s.Width(s.Fill), s.MinHeight(80)).OnChange(func() { st.settingsDirty.Set(true) })
 					})
-					formField(tok, "Environment variable names (one per line)", func() {
+					formField(st, "Environment variable names (one per line)", func() {
 						ui.TextArea(envSig).Label("MCP env var names").Style(s.Width(s.Fill), s.MinHeight(70)).OnChange(func() { st.settingsDirty.Set(true) })
 					})
 					ui.Row().Style(styleRowBetween, s.PaddingTop(8)).Children(func() {
 						if detailKind == "mcp" && detailID != "" {
-							actionButton(st, "Delete", "danger", func() {
+							inlineConfirmDelete(st, st.confirmDeleteMCP, detailID, "Delete MCP server?", "Delete", "Confirm delete", func() {
 								if st.ctrl != nil {
 									if err := st.ctrl.RemoveMCPIntegration(detailID); err != nil {
+										st.confirmDeleteMCP.Set("")
 										st.mcpErr.Set(err.Error())
 										return
 									}
 								}
+								st.confirmDeleteMCP.Set("")
 								st.mcpErr.Set("")
 								st.settingsDirty.Set(false)
 								st.settingsDetailKind.Set("")
@@ -205,7 +200,7 @@ func renderSettingsMCP(st *appStore) {
 		})
 
 		// Sticky Reconnect ACP footer (also surfaces unrelated server error count)
-		ui.Row().Style(styleRowBetween, s.Padding(10, 20), s.Background(tok.SurfaceLowest), s.BorderWidth(1, 0, 0, 0), s.BorderColor(tok.BorderSubtle), s.NoShrink(true)).Children(func() {
+		settingsFooterDock(st, func() {
 			msg := "Reconnect ACP to apply MCP changes to active sessions."
 			fg := tok.Muted
 			if vm.MCP.Error != "" && !mcpErrorMatchesServer(vm.MCP.Error, detailID) {
@@ -213,6 +208,7 @@ func renderSettingsMCP(st *appStore) {
 				fg = tok.Danger
 			}
 			ui.Text(msg).Style(s.FontSize(11.5), s.TextColor(fg), styleTruncate, s.Grow(1))
+		}, func() {
 			actionButton(st, "Reconnect ACP", "default", func() {
 				if st.ctrl != nil {
 					st.ctrl.ReconnectMCP()

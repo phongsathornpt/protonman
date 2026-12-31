@@ -13,13 +13,40 @@ import (
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/desktopview/model"
 )
 
+func statusGlyph(st *appStore, tok CatppuccinTokens, status string, size float32) {
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case "completed", "done", "ok", "success":
+		icon("i-check-circle", size, tok.Success)
+	case "failed", "error", "denied", "cancelled":
+		icon("i-x-circle", size, tok.Danger)
+	case "running", "in_progress", "working":
+		spinner(size)
+	case "pending", "queued":
+		icon("i-clock", size, tok.Faint)
+	default:
+		statusDot(st, status, max(6, size-4))
+	}
+}
+
 func renderTimeline(st *appStore) {
 	scroller := ui.NewScrollState()
 	hasItems := ui.NewMemo(func() bool {
 		return len(st.vm.Get().Timeline) > 0
 	})
 	items := ui.NewMemoFunc(func() []model.TimelineEntry {
-		return st.vm.Get().Timeline
+		vm := st.vm.Get()
+		tl := vm.Timeline
+		if vm.SessionBusy && len(tl) > 0 && vm.NewerTimelineItems == 0 {
+			last := tl[len(tl)-1]
+			streamingNow := last.Streaming || (last.Kind == "thinking" && last.ThinkActive)
+			if !streamingNow {
+				out := make([]model.TimelineEntry, len(tl)+1)
+				copy(out, tl)
+				out[len(tl)] = model.TimelineEntry{ID: "__working__", Kind: "working"}
+				return out
+			}
+		}
+		return tl
 	}, nil)
 
 	ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0)).Children(func() {
@@ -91,9 +118,23 @@ func renderTimeline(st *appStore) {
 						Style(s.Position(s.Absolute), s.Bottom(12), s.Left(0), s.Right(0), s.Justify(s.Center), s.Gap(8)).
 						Children(func() {
 							ui.Dynamic(func() {
+								tok := st.tokens.Get()
 								newer := st.vm.Get().NewerTimelineItems
+								floatingBtn := func(label, iconID string, onClick func()) {
+									ui.Row().
+										Label(label).
+										Role(ui.RoleButton).
+										Style(s.Padding(6, 12), s.Radius(radiusXL), s.Background(tok.SurfaceHighest), s.BorderWidth(1), s.BorderColor(tok.Outline), s.Align(s.Center), s.Gap(5), s.Cursor(s.CursorPointer), s.Hover(s.Background(tok.PrimaryContainer))).
+										OnClick(onClick).
+										Children(func() {
+											if iconID != "" {
+												icon(iconID, 12, tok.FG)
+											}
+											ui.Text(label).Style(s.FontSize(11.5), s.FontWeight(s.Medium), s.TextColor(tok.FG), s.NoWrap(true))
+										})
+								}
 								if newer > 0 {
-									pillButton(st, fmt.Sprintf("Load newer (%d)", newer), false, func() {
+									floatingBtn(fmt.Sprintf("Load newer (%d)", newer), "i-chev-down", func() {
 										nextOff := st.timelineOffset.Peek() - desktopview.DefaultTimelinePageSize
 										if nextOff <= 0 {
 											nextOff = 0
@@ -102,7 +143,7 @@ func renderTimeline(st *appStore) {
 										st.timelineOffset.Set(nextOff)
 										st.syncNow()
 									})
-									pillButton(st, "Jump to latest", false, func() {
+									floatingBtn("Jump to latest", "i-chev-down", func() {
 										st.timelineOffset.Set(0)
 										st.timelineFollow.Set(true)
 										st.syncNow()
@@ -111,7 +152,7 @@ func renderTimeline(st *appStore) {
 									})
 									return
 								}
-								pillButton(st, "Jump to bottom", false, func() {
+								floatingBtn("Jump to bottom", "i-chev-down", func() {
 									st.timelineFollow.Set(true)
 									scroller.ScrollTo(0, scroller.MaxY())
 									st.scrollBottomTick.Update(func(n int) int { return n + 1 })
@@ -131,7 +172,7 @@ func renderTimeline(st *appStore) {
 						ui.Column().Style(s.Width(s.Fill), s.Align(s.Center), s.Padding(28, 24)).Children(func() {
 							ui.Column().Style(s.Width(s.Fill), s.MaxWidth(640), s.Gap(14)).Children(func() {
 								ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
-									ui.Spinner().Style(s.Width(14), s.Height(14), s.AlignSelf(s.Center))
+									spinner(spinnerLG)
 									ui.Text(msg).Style(s.FontSize(12.5), s.TextColor(tok.Muted))
 								})
 								for _, w := range []float32{220, 420, 340, 260} {
@@ -141,11 +182,17 @@ func renderTimeline(st *appStore) {
 						})
 						return
 					}
+					heroIcon := "i-agent-protonman"
+					heroName := "Protonman"
+					if vm.ActiveAgent != nil {
+						heroIcon = agentIconID(vm.ActiveAgent.ID)
+						heroName = model.NonEmpty(vm.ActiveAgent.DisplayName, heroName)
+					}
 					ui.Column().Style(styleFull, s.Align(s.Center), s.Justify(s.Center), s.Gap(12), s.Padding(24)).Children(func() {
-						icon("i-agent-protonman", 30, tok.Primary)
+						icon(heroIcon, 30, tok.Primary)
 						ui.Text("Start a conversation").Style(s.FontSize(17), s.FontWeight(s.Semibold), s.TextColor(tok.FG))
-						ui.Text("Ask Protonman to inspect code, make edits, run tests, or delegate to specialist agents.").
-							Style(s.FontSize(12.5), s.TextColor(tok.Muted))
+						ui.Text("Ask "+heroName+" to inspect code, make edits, run tests, or delegate to specialist agents.").
+							Style(s.FontSize(12.5), s.TextColor(tok.Muted), s.TextAlign(s.Center))
 						ui.Row().Style(s.Gap(8), s.Wrap(true), s.Justify(s.Center), s.PaddingTop(6)).Children(func() {
 							for _, prompt := range []string{
 								"Explain this repository structure",
@@ -155,6 +202,7 @@ func renderTimeline(st *appStore) {
 								prompt := prompt
 								pillButton(st, prompt, false, func() {
 									st.composerText.Set(prompt)
+									st.composerFocusPending.Set(true)
 								})
 							}
 						})
@@ -188,12 +236,14 @@ func renderLiveSubagentsDock(st *appStore) {
 					chev = "i-chev-down"
 				}
 				ui.Row().
+					Label("Toggle running subagents").
+					Role(ui.RoleButton).
 					Style(s.Width(s.Fill), s.Padding(6, 10), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Cursor(s.CursorPointer), s.Hover(s.Background(tok.SurfaceHigh))).
 					OnClick(func() { st.toggleToolOpen("live-subagents-dock", open) }).
 					Children(func() {
 						ui.Row().Style(s.Align(s.Center), s.Gap(7)).Children(func() {
 							icon(chev, 11, tok.Faint)
-							ui.Spinner().Style(s.Width(12), s.Height(12), s.AlignSelf(s.Center))
+							spinner(spinnerMD)
 							ui.Textf("%s running", model.Plural(len(activeSAs), "subagent", "subagents")).
 								Style(s.FontSize(11.5), s.FontWeight(s.Semibold), s.TextColor(tok.FG))
 						})
@@ -240,6 +290,15 @@ func resolveSubagentProfile(e model.TimelineEntry, subagents []model.SubagentVie
 
 func renderTimelineEntry(st *appStore, tok CatppuccinTokens, subagents []model.SubagentView, e model.TimelineEntry) {
 	switch e.Kind {
+	case "working":
+		agentName := "Protonman"
+		if vm := st.vm.Peek(); vm.ActiveAgent != nil && strings.TrimSpace(vm.ActiveAgent.DisplayName) != "" {
+			agentName = vm.ActiveAgent.DisplayName
+		}
+		ui.Row().Style(s.Width(s.Fill), s.Padding(10, 2), s.Align(s.Center), s.Gap(8)).Children(func() {
+			spinner(spinnerMD)
+			ui.Text(agentName+" is thinking…").Style(s.FontSize(12), s.TextColor(tok.Muted))
+		})
 	case "user":
 		renderUserEntry(st, tok, e)
 	case "assistant":
@@ -327,7 +386,7 @@ func renderPlanCard(st *appStore, tok CatppuccinTokens, e model.TimelineEntry) {
 		ui.Column().Style(s.Gap(5)).Children(func() {
 			for _, td := range e.TodoItems {
 				ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
-					statusDot(st, td.Status, 6)
+					statusGlyph(st, tok, td.Status, 12)
 					fg := tok.Muted
 					if td.Status == "completed" {
 						fg = tok.Faint
@@ -368,20 +427,33 @@ func renderUserEntry(st *appStore, tok CatppuccinTokens, e model.TimelineEntry) 
 		bubbleStyle = append(bubbleStyle, s.Width(w+padH*2+2))
 	}
 	ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Padding(8, 0)).Children(func() {
-		bubble := ui.Column().Style(bubbleStyle...)
-		if hasText {
-			bubble = bubble.ContextMenu(func(m *ui.Menu) {
-				m.Item("Copy message").OnClick(func() {
-					st.copyText(displayText, "message")
-				})
-			})
-		}
-		bubble.Children(func() {
-			if hasAtts {
-				renderUserAttachmentGrid(st, tok, e.Attachments)
-			}
+		ui.Column().Style(s.Align(s.End), s.Gap(4)).Children(func() {
+			bubble := ui.Column().Style(bubbleStyle...)
 			if hasText {
-				ui.Text(displayText).Style(s.FontSize(13), s.TextColor(tok.FG), s.LineHeight(1.5)).Selectable()
+				bubble = bubble.ContextMenu(func(m *ui.Menu) {
+					m.Item("Copy message").OnClick(func() {
+						st.copyText(displayText, "message")
+					})
+				})
+			}
+			bubble.Children(func() {
+				if hasAtts {
+					renderUserAttachmentGrid(st, tok, e.Attachments)
+				}
+				if hasText {
+					ui.Text(displayText).Style(s.FontSize(13), s.TextColor(tok.FG), s.LineHeight(1.5)).Selectable()
+				}
+			})
+			if hasText {
+				ui.Row().
+					Label("Copy message").
+					Role(ui.RoleButton).
+					Style(s.Padding(2, 6), s.Radius(radiusSM), s.Align(s.Center), s.Gap(4), s.Cursor(s.CursorPointer), s.Hover(s.Background(tok.SurfaceHigh))).
+					OnClick(func() { st.copyText(displayText, "message") }).
+					Children(func() {
+						icon("i-copy", 11, tok.Faint)
+						ui.Text("Copy").Style(s.FontSize(11), s.TextColor(tok.Faint))
+					})
 			}
 		})
 	})
@@ -394,7 +466,7 @@ func renderAssistantEntry(st *appStore, tok CatppuccinTokens, e model.TimelineEn
 		}
 		if e.Streaming && strings.TrimSpace(e.Text) == "" && strings.TrimSpace(e.Thinking) == "" {
 			ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Padding(4, 0)).Children(func() {
-				ui.Spinner().Style(s.Width(13), s.Height(13), s.AlignSelf(s.Center))
+				spinner(spinnerMD)
 				ui.Text("Working…").Style(s.FontSize(12.5), s.TextColor(tok.Muted))
 			})
 		}
@@ -428,7 +500,10 @@ func renderAssistantEntry(st *appStore, tok CatppuccinTokens, e model.TimelineEn
 						ui.Text("Copy").Style(s.FontSize(11), s.TextColor(tok.Faint))
 					})
 				if e.Duration != "" {
-					ui.Text(e.Duration).Style(s.FontSize(10.5), s.TextColor(tok.Faint))
+					ui.Row().Tooltip("Turn duration: "+e.Duration).Style(s.Align(s.Center), s.Gap(4)).Children(func() {
+						icon("i-clock", 11, tok.Faint)
+						ui.Text(e.Duration).Style(s.FontSize(11), s.Font(fontMono), s.TextColor(tok.Faint))
+					})
 				}
 			})
 		}
@@ -461,19 +536,24 @@ func renderActivityGroup(st *appStore, tok CatppuccinTokens, subagents []model.S
 				headerColor = tok.Primary
 			}
 			ui.Row().
+				Label("Toggle activity group: "+summary).
+				Role(ui.RoleButton).
 				Style(s.Width(s.Fill), s.Padding(8, 12), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Cursor(s.CursorPointer), s.Hover(s.Background(tok.SurfaceHigh))).
 				OnClick(func() { st.toggleToolOpen(e.ID, open) }).
 				Children(func() {
 					ui.Row().Style(s.Align(s.Center), s.Gap(7), s.Grow(1), s.MinWidth(0)).Children(func() {
 						icon(chev, 12, tok.Faint)
 						if e.GroupActive {
-							ui.Spinner().Style(s.Width(11), s.Height(11), s.AlignSelf(s.Center))
+							spinner(spinnerSM)
 						} else if e.GroupFailed > 0 {
 							statusDot(st, "error", 6)
 						} else {
 							statusDot(st, "completed", 6)
 						}
 						ui.Text(summary).Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(headerColor), styleTruncate)
+						if e.GroupMeta != "" {
+							ui.Text("· "+e.GroupMeta).Style(s.FontSize(11), s.TextColor(tok.Faint), s.NoShrink(true))
+						}
 					})
 					if e.Duration != "" {
 						ui.Text(e.Duration).Style(s.FontSize(11), s.TextColor(tok.Faint), s.NoShrink(true))
@@ -520,19 +600,21 @@ func renderThinkingDisclosure(st *appStore, tok CatppuccinTokens, id, text strin
 				chev = "i-chev-down"
 			}
 			ui.Row().
+				Label("Toggle "+label).
+				Role(ui.RoleButton).
 				Style(s.Width(s.Fill), s.Padding(6, 10), s.Gap(6), s.Align(s.Center), s.Cursor(s.CursorPointer), s.Hover(s.Background(tok.SurfaceHigh))).
 				OnClick(func() { st.toggleToolOpen(id, open) }).
 				Children(func() {
 					icon(chev, 11, tok.Faint)
 					if active {
-						ui.Spinner().Style(s.Width(11), s.Height(11), s.AlignSelf(s.Center))
+						spinner(spinnerSM)
 					} else {
 						icon("i-spark", 11, tok.Primary)
 					}
 					ui.Text(label).Style(s.FontSize(11.5), s.FontWeight(s.Medium), s.TextColor(tok.Muted))
 				})
 			if open {
-				ui.Text(text).Style(s.Padding(4, 12, 10, 26), s.FontSize(11.5), s.TextColor(tok.Faint), s.LineHeight(1.5)).Selectable()
+				ui.Text(text).Style(s.Padding(4, 12, 10, 26), s.FontSize(12), s.TextColor(tok.Muted), s.LineHeight(1.52)).Selectable()
 			}
 		})
 	})
@@ -549,34 +631,36 @@ func renderToolStepCard(st *appStore, tok CatppuccinTokens, id string, step mode
 			if open {
 				chev = "i-chev-down"
 			}
+			verb := model.NonEmpty(step.Verb, step.Title)
 			ui.Row().
+				Label("Toggle tool step: "+verb).
+				Role(ui.RoleButton).
 				Style(s.Width(s.Fill), s.Padding(6, 10), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(6), s.Cursor(s.CursorPointer), s.Hover(s.Background(tok.SurfaceHigh))).
 				OnClick(func() { st.toggleToolOpen(id, open) }).
 				Children(func() {
 					ui.Row().Style(s.Align(s.Center), s.Gap(6), s.Grow(1), s.MinWidth(0)).Children(func() {
 						icon(chev, 10, tok.Faint)
 						if active {
-							ui.Spinner().Style(s.Width(10), s.Height(10), s.AlignSelf(s.Center))
+							spinner(spinnerSM)
 						} else {
-							statusDot(st, step.Status, 6)
+							statusGlyph(st, tok, step.Status, 12)
 						}
-						verb := model.NonEmpty(step.Verb, step.Title)
 						ui.Text(verb).Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(tok.FG), s.NoWrap(true))
 						if step.Badge != "" {
 							badgePill(st, step.Badge, step.BadgeTone)
 						}
 						if step.Target != "" && step.Target != verb {
-							ui.Box().Style(s.Grow(1), s.MinWidth(0), s.Overflow(s.Clip)).Children(func() {
+							ui.Box().Tooltip(step.Target).Style(s.Grow(1), s.MinWidth(0), s.Overflow(s.Clip)).Children(func() {
 								ui.Text(step.Target).Style(s.FontSize(11.5), s.TextColor(tok.Muted), styleTruncate)
 							})
 						}
 						if step.DiffAdd > 0 || step.DiffDel > 0 {
 							ui.Row().Style(s.Gap(4), s.NoShrink(true)).Children(func() {
 								if step.DiffAdd > 0 {
-									ui.Textf("+%d", step.DiffAdd).Style(s.FontSize(10.5), s.FontWeight(s.Semibold), s.TextColor(tok.Success), s.Padding(1, 5), s.Radius(4), s.Background(tok.SuccessContainer), s.NoWrap(true))
+									ui.Textf("+%d", step.DiffAdd).Style(s.FontSize(11), s.Font(fontMono), s.FontWeight(s.Semibold), s.TextColor(tok.Success), s.Padding(1, 5), s.Radius(4), s.Background(tok.SuccessContainer), s.NoWrap(true))
 								}
 								if step.DiffDel > 0 {
-									ui.Textf("-%d", step.DiffDel).Style(s.FontSize(10.5), s.FontWeight(s.Semibold), s.TextColor(tok.Danger), s.Padding(1, 5), s.Radius(4), s.Background(tok.DangerContainer), s.NoWrap(true))
+									ui.Textf("-%d", step.DiffDel).Style(s.FontSize(11), s.Font(fontMono), s.FontWeight(s.Semibold), s.TextColor(tok.Danger), s.Padding(1, 5), s.Radius(4), s.Background(tok.DangerContainer), s.NoWrap(true))
 								}
 							})
 						}
@@ -586,18 +670,18 @@ func renderToolStepCard(st *appStore, tok CatppuccinTokens, id string, step mode
 							badgePill(st, fmt.Sprintf("exit %d", step.ExitCode), "danger")
 						}
 						if active {
-							ui.Text("running").Style(s.FontSize(10.5), s.TextColor(tok.Warn))
+							ui.Text("running").Style(s.FontSize(11), s.TextColor(tok.Warn))
 						} else if step.Duration != "" {
-							ui.Text(step.Duration).Style(s.FontSize(10.5), s.TextColor(tok.Faint))
+							ui.Text(step.Duration).Style(s.FontSize(11), s.Font(fontMono), s.TextColor(tok.Faint))
 						}
 					})
 				})
 			if open {
 				ui.Column().Style(s.Width(s.Fill), s.Padding(6, 8, 8, 8), s.Gap(6), s.BorderWidth(1, 0, 0, 0), s.BorderColor(tok.BorderSubtle)).Children(func() {
 					if step.Command != "" {
-						ui.Row().Style(s.Width(s.Fill), s.Padding(5, 8), s.Radius(4), s.Background(tok.SurfaceLowest), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
-							ui.Text("$ "+step.Command).Style(s.FontSize(11.5), s.TextColor(tok.FG), s.Grow(1)).Selectable()
-							ghostIconBtn(st, "i-copy", "Copy command", func() { st.copyText(step.Command, "command") })
+						ui.Row().Style(s.Width(s.Fill), s.Padding(5, 8), s.Radius(radiusXS), s.Background(tok.SurfaceLowest), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(6)).Children(func() {
+							ui.Text("$ "+step.Command).Style(s.FontSize(11.5), s.Font(fontMono), s.TextColor(tok.FG), s.Grow(1)).Selectable()
+							copyButton(st, step.Command, "Copy command")
 						})
 					}
 					if strings.TrimSpace(step.RawInput) != "" {
@@ -606,6 +690,8 @@ func renderToolStepCard(st *appStore, tok CatppuccinTokens, id string, step mode
 							chev = "i-chev-down"
 						}
 						ui.Row().
+							Label("Tool arguments").
+							Role(ui.RoleButton).
 							Style(s.Gap(4), s.Align(s.Center), s.Cursor(s.CursorPointer)).
 							OnClick(func() { st.toggleToolOpen(id+":args", argsOpen) }).
 							Children(func() {
@@ -646,6 +732,8 @@ func renderHistoricalToolRow(st *appStore, tok CatppuccinTokens, e model.Timelin
 		open := st.isToolOpen(e.ID, false)
 		ui.Column().Style(s.Width(s.Fill), s.Radius(radiusSM), s.Background(tok.SurfaceLowest), s.BorderWidth(1), s.BorderColor(tok.BorderSubtle)).Children(func() {
 			ui.Row().
+				Label("Toggle historical tool: "+model.NonEmpty(e.Title, "Historical tool")).
+				Role(ui.RoleButton).
 				Style(s.Width(s.Fill), s.Padding(4, 8), s.Gap(6), s.Align(s.Center), s.Cursor(s.CursorPointer)).
 				OnClick(func() { st.toggleToolOpen(e.ID, open) }).
 				Children(func() {
@@ -682,12 +770,14 @@ func renderSubagentCard(st *appStore, tok CatppuccinTokens, sa model.SubagentVie
 			s.Gap(6),
 		).Children(func() {
 			ui.Row().
+				Label("Toggle subagent: "+model.NonEmpty(sa.Task, sa.Profile)).
+				Role(ui.RoleButton).
 				Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(6), s.Cursor(s.CursorPointer)).
 				OnClick(func() { st.toggleToolOpen(id, open) }).
 				Children(func() {
 					ui.Row().Style(s.Align(s.Center), s.Gap(6), s.Grow(1), s.MinWidth(0)).Children(func() {
 						if sa.Status == "running" || sa.Status == "in_progress" {
-							ui.Spinner().Style(s.Width(10), s.Height(10), s.AlignSelf(s.Center))
+							spinner(spinnerSM)
 						} else {
 							statusDot(st, sa.Status, 7)
 						}

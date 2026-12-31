@@ -37,6 +37,7 @@ func renderSettingsProviders(st *appStore) {
 	typeSig := ui.NewSignal(initType)
 	baseURLSig := ui.NewSignal(initBaseURL)
 	apiKeySig := ui.NewSignal("")
+	showAPIKey := ui.NewSignal(false)
 	modelSig := ui.NewSignal(initModel)
 	activateSig := ui.NewSignal(initActivate)
 
@@ -102,8 +103,11 @@ func renderSettingsProviders(st *appStore) {
 									bg = tok.PrimaryContainer
 								}
 								ui.Row().
+									Label(p.Name).
+									Role(ui.RoleButton).
 									Style(s.Width(s.Fill), s.Padding(8, 10), s.Radius(radiusSM), s.Background(bg), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Cursor(s.CursorPointer), s.Hover(s.Background(tok.SurfaceHigh))).
 									OnClick(func() {
+										st.confirmDeleteProv.Set("")
 										st.settingsDetailKind.Set("provider")
 										st.settingsDetailID.Set(p.ID)
 										st.providerSaved.Set(false)
@@ -112,7 +116,7 @@ func renderSettingsProviders(st *appStore) {
 									Children(func() {
 										ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
 											ui.Text(p.Name).Style(s.FontSize(12.5), s.FontWeight(s.Medium), s.TextColor(tok.FG), styleTruncate)
-											ui.Text(p.Protocol).Style(s.FontSize(10.5), s.TextColor(tok.Faint))
+											ui.Text(p.Protocol).Style(s.FontSize(11), s.TextColor(tok.Faint))
 										})
 										if p.IsActive {
 											statusDot(st, "connected", 6)
@@ -146,34 +150,71 @@ func renderSettingsProviders(st *appStore) {
 						return
 					}
 					if errMsg := st.providerErr.Get(); errMsg != "" {
-						ui.Text(errMsg).Style(s.FontSize(12), s.TextColor(tok.Danger), s.Padding(8), s.Background(tok.DangerContainer), s.Radius(radiusSM))
+						alertBanner(st, errMsg, "error")
 					}
 					if st.providerSaved.Get() {
-						ui.Text("Saved").Style(s.FontSize(12), s.TextColor(tok.Success), s.Padding(6, 10), s.Background(tok.SuccessContainer), s.Radius(radiusSM))
+						alertBanner(st, "Saved", "success")
 					}
-					formField(tok, "Name", func() {
+					formField(st, "Name", func() {
 						ui.TextInput(nameSig).Label("Provider name").Style(s.Width(s.Fill)).OnChange(func() { st.settingsDirty.Set(true) })
 					})
-					formField(tok, "Protocol", func() {
-						ui.Select(typeSig, []string{"openai", "anthropic", "openai-responses"}).Label("Provider protocol").OnChange(func() { st.settingsDirty.Set(true) })
+					formField(st, "Protocol", func() {
+						ui.SelectNamed(typeSig, []string{"openai", "anthropic", "openai-responses"}, func(v string) string {
+							switch v {
+							case "anthropic":
+								return "Anthropic"
+							case "openai-responses":
+								return "OpenAI Responses"
+							default:
+								return "OpenAI Chat"
+							}
+						}).Label("Provider protocol").OnChange(func() { st.settingsDirty.Set(true) })
 					})
-					formField(tok, "Base URL", func() {
+					formField(st, "Base URL", func() {
 						ui.TextInput(baseURLSig).Placeholder("https://api.example.com/v1").Label("Base URL").Style(s.Width(s.Fill)).OnChange(func() { st.settingsDirty.Set(true) })
 					})
-					formField(tok, "API Key", func() {
-						ui.TextInput(apiKeySig).Placeholder("Leave blank to keep existing key").Label("API key").Style(s.Width(s.Fill)).OnChange(func() { st.settingsDirty.Set(true) })
+					formField(st, "API Key", func() {
+						ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
+							ui.TextInput(apiKeySig).
+								Password(func() bool { return !showAPIKey.Get() }).
+								Placeholder("Leave blank to keep existing key").
+								Label("API key").
+								Style(s.Grow(1), s.MinWidth(0)).
+								OnChange(func() { st.settingsDirty.Set(true) })
+							ui.Dynamic(func() {
+								toggleLabel := "Show"
+								icColor := tok.Muted
+								if showAPIKey.Get() {
+									toggleLabel = "Hide"
+									icColor = tok.Primary
+								}
+								ui.Row().
+									Label(toggleLabel+" API key").
+									Role(ui.RoleButton).
+									Tooltip(toggleLabel+" API key").
+									Style(s.Height(30), s.Padding(0, 9), s.Gap(5), s.Radius(radiusSM), s.Align(s.Center), s.NoShrink(true), s.Cursor(s.CursorPointer), s.Hover(s.Background(tok.SurfaceHigh))).
+									OnClick(func() {
+										showAPIKey.Update(func(v bool) bool { return !v })
+									}).
+									Children(func() {
+										icon("i-eye", 13, icColor)
+										ui.Text(toggleLabel).Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(icColor), s.NoWrap(true))
+									})
+							})
+						})
 					})
-					formField(tok, "Default Model", func() {
+					formField(st, "Default Model", func() {
 						ui.TextInput(modelSig).Label("Default model").Style(s.Width(s.Fill)).OnChange(func() { st.settingsDirty.Set(true) })
 					})
 					if prevName != "" {
 						ui.Row().Style(s.Width(s.Fill), s.PaddingTop(4)).Children(func() {
-							actionButton(st, "Delete provider", "danger", func() {
+							inlineConfirmDelete(st, st.confirmDeleteProv, prevName, "Delete provider?", "Delete provider", "Confirm delete", func() {
 								if st.ctrl == nil {
 									return
 								}
 								st.ctrl.DeleteProvider(prevName, func(err error) {
 									st.post(func() {
+										st.confirmDeleteProv.Set("")
 										if err != nil {
 											st.providerErr.Set(err.Error())
 											return
@@ -193,8 +234,9 @@ func renderSettingsProviders(st *appStore) {
 
 		// Unified sticky bottom dock with Save and Save & Activate
 		if editing {
-			ui.Row().Style(styleRowBetween, s.Padding(10, 20), s.Background(tok.SurfaceLowest), s.BorderWidth(1, 0, 0, 0), s.BorderColor(tok.BorderSubtle), s.NoShrink(true), s.Gap(8)).Children(func() {
+			settingsFooterDock(st, func() {
 				ui.Text("Profiles apply immediately to new turns.").Style(s.FontSize(11), s.TextColor(tok.Faint), styleTruncate)
+			}, func() {
 				ui.Row().Style(s.Gap(8), s.NoShrink(true)).Children(func() {
 					actionButton(st, "Cancel", "ghost", func() {
 						st.settingsDirty.Set(false)
@@ -210,12 +252,5 @@ func renderSettingsProviders(st *appStore) {
 				})
 			})
 		}
-	})
-}
-
-func formField(tok CatppuccinTokens, label string, content func()) {
-	ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
-		ui.Text(label).Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(tok.Muted))
-		content()
 	})
 }

@@ -20,26 +20,26 @@ import (
 
 type recordingController struct {
 	*fakeController
-	mu              sync.Mutex
-	newInProject    []string
-	deletedSessions []string
-	killedTerms     []string
-	closedTerms     []string
-	clearedTerms    []string
-	savedProjects   []userstores.ProjectWorkspaceSettings
-	removedProjects []string
-	addedRemote     []string
-	authRefreshed     int
-	authMethods       []string
-	loggedOut         int
-	agentAuthCalls    []string
-	agentAuthRefresh  []string
-	agentLoggedOut    []string
-	disconnectedIDs   []string
-	recheckedAgents   int
-	removedMCP      []string
-	savedPerms      []controller.PermissionSettingsSnapshot
-	listedDirs      []string
+	mu               sync.Mutex
+	newInProject     []string
+	deletedSessions  []string
+	killedTerms      []string
+	closedTerms      []string
+	clearedTerms     []string
+	savedProjects    []userstores.ProjectWorkspaceSettings
+	removedProjects  []string
+	addedRemote      []string
+	authRefreshed    int
+	authMethods      []string
+	loggedOut        int
+	agentAuthCalls   []string
+	agentAuthRefresh []string
+	agentLoggedOut   []string
+	disconnectedIDs  []string
+	recheckedAgents  int
+	removedMCP       []string
+	savedPerms       []controller.PermissionSettingsSnapshot
+	listedDirs       []string
 }
 
 func (r *recordingController) NewSessionInProject(pid, _ string) {

@@ -47,6 +47,11 @@ type memoryEntry struct {
 	v string
 }
 
+type composerDraftCarry struct {
+	fromKey       string
+	targetAgentID string
+}
+
 type appStore struct {
 	ctrl        desktopview.RuntimeController
 	termSvc     *terminalservice.Terminals
@@ -79,100 +84,108 @@ type appStore struct {
 	pendingSawCreating        bool
 	pendingBaseSessionID      string
 	pendingBaseAgentID        string
+	pendingSwitchAgentID      string
+	pendingSwitchProjID       string
+	pendingDraftCarry         *composerDraftCarry
 	projModalGen              uint64
 	remotePickerGen           uint64
 
 	// Fine-grained reactive signals consumed directly by views.
-	vm                 *ui.Signal[model.ViewModel]
-	themeName          *ui.Signal[string]
-	osDark             *ui.Signal[bool]
-	tokens             *ui.Memo[CatppuccinTokens]
-	sidebarWidth       *ui.Signal[float32]
-	rightBarWidth      *ui.Signal[float32]
-	sidebarCollapsed   *ui.Signal[bool]
-	projectsCollapsed  *ui.Signal[bool]
-	pinnedCollapsed    *ui.Signal[bool]
-	rightBarOpen       *ui.Signal[bool]
-	rightBarTab        *ui.Signal[string]
-	rightBarExpanded   *ui.Signal[bool]
-	wsMemory           *ui.Signal[[]memoryEntry]
-	glMemory           *ui.Signal[[]memoryEntry]
-	searchOpen         *ui.Signal[bool]
-	searchFocusPending *ui.Signal[bool]
-	searchQuery        *ui.Signal[string]
-	filterMode         *ui.Signal[string]
-	agentFilter        *ui.Signal[string]
-	showAllSessions    *ui.Signal[bool]
-	renamingSessionID  *ui.Signal[string]
-	renamingDraft      *ui.Signal[string]
-	confirmDeleteID    *ui.Signal[string]
-	timelineLimit      *ui.Signal[int]
-	timelineOffset     *ui.Signal[int]
-	timelineFollow     *ui.Signal[bool]
-	scrollBottomTick   *ui.Signal[int]
-	activeView         *ui.Signal[string]
-	composerText       *ui.Signal[string]
-	composerError      *ui.Signal[string]
-	composerDragOver   *ui.Signal[bool]
-	composerMenu       *ui.Signal[string]
-	modelPickerOpen    *ui.Signal[bool]
-	modelPickerQuery   *ui.Signal[string]
-	modelPickerIndex   *ui.Signal[int]
-	suggestOpen        *ui.Signal[bool]
-	suggestQuery       *ui.Signal[string]
-	suggestMode        *ui.Signal[string] // "" | "@" | "/"
-	suggestIndex       *ui.Signal[int]
-	requestedSubagents *ui.Signal[[]string]
-	questionStep       *ui.Signal[int]
-	activeTerminalID   *ui.Signal[string]
-	termFocusPending   *ui.Signal[bool]
-	termFocused        *ui.Signal[bool]
-	confirmTermAction  *ui.Signal[string]
-	termHost           *terminalHost
-	cmdPalette         *command.State
-	modal              *ui.Signal[string]
-	modalOpen          *ui.Signal[bool]
-	settingsTab        *ui.Signal[string]
-	agentsSubTab       *ui.Signal[string]
-	permSubTab         *ui.Signal[string]
-	settingsDetailKind *ui.Signal[string]
-	settingsDetailID   *ui.Signal[string]
-	settingsPreset     *ui.Signal[string]
-	settingsDirty      *ui.Signal[bool]
-	settingsDirtyBar   *ui.Signal[bool]
-	settingsPendingNav *ui.Signal[string]
-	modalProjectID     *ui.Signal[string]
-	confirmRemoveProj  *ui.Signal[string]
-	confirmDeleteMCP   *ui.Signal[string]
-	confirmDeleteProv  *ui.Signal[string]
-	confirmDeleteAgent *ui.Signal[string]
-	modalNotice        *ui.Signal[string]
-	modalError         *ui.Signal[string]
-	confirmUpdateBusy  *ui.Signal[bool]
-	updateBusySessions *ui.Signal[int]
-	updateBusyTerms    *ui.Signal[int]
-	imageID            *ui.Signal[string]
-	imageZoom          *ui.Signal[int]
-	imageRotate        *ui.Signal[int]
-	remotePicker       *ui.Signal[*model.RemotePickerView]
-	hostID             *ui.Signal[string]
-	expandedProjID     *ui.Signal[string]
-	projectCollapsed   *ui.Signal[bool]
-	authAgentID        *ui.Signal[string]
-	revision           *ui.Signal[int]
-	toolRev            *ui.Signal[int]
-	thumbRev           *ui.Signal[int]
-	providerSaving     *ui.Signal[bool]
-	providerSaved      *ui.Signal[bool]
-	providerErr        *ui.Signal[string]
-	permSaving         *ui.Signal[bool]
-	permErr            *ui.Signal[string]
-	permRulesInit      string
-	permRulesDraft     *ui.Signal[[]controller.PermissionRuleSnapshot]
-	profileSaving      *ui.Signal[bool]
-	profileErr         *ui.Signal[string]
-	mcpErr             *ui.Signal[string]
-	remotePickerErr    *ui.Signal[string]
+	vm                    *ui.Signal[model.ViewModel]
+	themeName             *ui.Signal[string]
+	osDark                *ui.Signal[bool]
+	tokens                *ui.Memo[CatppuccinTokens]
+	sidebarWidth          *ui.Signal[float32]
+	rightBarWidth         *ui.Signal[float32]
+	sidebarCollapsed      *ui.Signal[bool]
+	projectsCollapsed     *ui.Signal[bool]
+	pinnedCollapsed       *ui.Signal[bool]
+	rightBarOpen          *ui.Signal[bool]
+	rightBarTab           *ui.Signal[string]
+	rightBarExpanded      *ui.Signal[bool]
+	wsMemory              *ui.Signal[[]memoryEntry]
+	glMemory              *ui.Signal[[]memoryEntry]
+	searchOpen            *ui.Signal[bool]
+	searchFocusPending    *ui.Signal[bool]
+	searchQuery           *ui.Signal[string]
+	filterMode            *ui.Signal[string]
+	agentFilter           *ui.Signal[string]
+	showAllSessions       *ui.Signal[bool]
+	renamingSessionID     *ui.Signal[string]
+	renamingDraft         *ui.Signal[string]
+	confirmDeleteID       *ui.Signal[string]
+	timelineLimit         *ui.Signal[int]
+	timelineOffset        *ui.Signal[int]
+	timelineFollow        *ui.Signal[bool]
+	scrollBottomTick      *ui.Signal[int]
+	activeView            *ui.Signal[string]
+	composerText          *ui.Signal[string]
+	composerError         *ui.Signal[string]
+	composerDragOver      *ui.Signal[bool]
+	composerFocused       *ui.Signal[bool]
+	composerFocusPending  *ui.Signal[bool]
+	composerMenu          *ui.Signal[string]
+	agentPickerOpen       *ui.Signal[bool]
+	agentPickerIndex      *ui.Signal[int]
+	pendingAgentSwitchSig *ui.Signal[string]
+	modelPickerOpen       *ui.Signal[bool]
+	modelPickerQuery      *ui.Signal[string]
+	modelPickerIndex      *ui.Signal[int]
+	suggestOpen           *ui.Signal[bool]
+	suggestQuery          *ui.Signal[string]
+	suggestMode           *ui.Signal[string] // "" | "@" | "/"
+	suggestIndex          *ui.Signal[int]
+	requestedSubagents    *ui.Signal[[]string]
+	questionStep          *ui.Signal[int]
+	activeTerminalID      *ui.Signal[string]
+	termFocusPending      *ui.Signal[bool]
+	termFocused           *ui.Signal[bool]
+	confirmTermAction     *ui.Signal[string]
+	termHost              *terminalHost
+	cmdPalette            *command.State
+	modal                 *ui.Signal[string]
+	modalOpen             *ui.Signal[bool]
+	settingsTab           *ui.Signal[string]
+	agentsSubTab          *ui.Signal[string]
+	permSubTab            *ui.Signal[string]
+	settingsDetailKind    *ui.Signal[string]
+	settingsDetailID      *ui.Signal[string]
+	settingsPreset        *ui.Signal[string]
+	settingsDirty         *ui.Signal[bool]
+	settingsDirtyBar      *ui.Signal[bool]
+	settingsPendingNav    *ui.Signal[string]
+	modalProjectID        *ui.Signal[string]
+	confirmRemoveProj     *ui.Signal[string]
+	confirmDeleteMCP      *ui.Signal[string]
+	confirmDeleteProv     *ui.Signal[string]
+	confirmDeleteAgent    *ui.Signal[string]
+	modalNotice           *ui.Signal[string]
+	modalError            *ui.Signal[string]
+	confirmUpdateBusy     *ui.Signal[bool]
+	updateBusySessions    *ui.Signal[int]
+	updateBusyTerms       *ui.Signal[int]
+	imageID               *ui.Signal[string]
+	imageZoom             *ui.Signal[int]
+	imageRotate           *ui.Signal[int]
+	remotePicker          *ui.Signal[*model.RemotePickerView]
+	hostID                *ui.Signal[string]
+	expandedProjID        *ui.Signal[string]
+	projectCollapsed      *ui.Signal[bool]
+	authAgentID           *ui.Signal[string]
+	revision              *ui.Signal[int]
+	toolRev               *ui.Signal[int]
+	thumbRev              *ui.Signal[int]
+	providerSaving        *ui.Signal[bool]
+	providerSaved         *ui.Signal[bool]
+	providerErr           *ui.Signal[string]
+	permSaving            *ui.Signal[bool]
+	permErr               *ui.Signal[string]
+	permRulesInit         string
+	permRulesDraft        *ui.Signal[[]controller.PermissionRuleSnapshot]
+	profileSaving         *ui.Signal[bool]
+	profileErr            *ui.Signal[string]
+	mcpErr                *ui.Signal[string]
+	remotePickerErr       *ui.Signal[string]
 
 	// Agent runtime editor draft signals.
 	agentInitKey        string
@@ -249,99 +262,104 @@ func newAppStore(ctrl desktopview.RuntimeController, initialTheme string, termSv
 		rightBarTab:               ui.NewSignal("overview"),
 		rightBarExpanded:          ui.NewSignal(false),
 		wsMemory:                  ui.NewSignalFunc([]memoryEntry(nil), nil),
-		glMemory:            ui.NewSignalFunc([]memoryEntry(nil), nil),
-		searchOpen:          ui.NewSignal(false),
-		searchFocusPending:  ui.NewSignal(false),
-		searchQuery:         ui.NewSignal(""),
-		filterMode:          ui.NewSignal("all"),
-		agentFilter:         ui.NewSignal(""),
-		showAllSessions:     ui.NewSignal(false),
-		renamingSessionID:   ui.NewSignal(""),
-		renamingDraft:       ui.NewSignal(""),
-		confirmDeleteID:     ui.NewSignal(""),
-		timelineLimit:       ui.NewSignal(desktopview.DefaultTimelinePageSize),
-		timelineOffset:      ui.NewSignal(0),
-		timelineFollow:      ui.NewSignal(true),
-		scrollBottomTick:    ui.NewSignal(0),
-		activeView:          ui.NewSignal("home"),
-		composerText:        ui.NewSignal(""),
-		composerError:       ui.NewSignal(""),
-		composerDragOver:    ui.NewSignal(false),
-		composerMenu:        ui.NewSignal(""),
-		modelPickerOpen:     ui.NewSignal(false),
-		modelPickerQuery:    ui.NewSignal(""),
-		modelPickerIndex:    ui.NewSignal(0),
-		suggestOpen:         ui.NewSignal(false),
-		suggestQuery:        ui.NewSignal(""),
-		suggestMode:         ui.NewSignal(""),
-		suggestIndex:        ui.NewSignal(0),
-		requestedSubagents:  ui.NewSignalFunc([]string(nil), equalStringSlices),
-		questionStep:        ui.NewSignal(0),
-		activeTerminalID:    ui.NewSignal(""),
-		termFocusPending:    ui.NewSignal(false),
-		termFocused:         ui.NewSignal(false),
-		confirmTermAction:   ui.NewSignal(""),
-		cmdPalette:          pal,
-		modal:               ui.NewSignal(""),
-		modalOpen:           ui.NewSignal(false),
-		settingsTab:         ui.NewSignal("general"),
-		agentsSubTab:        ui.NewSignal("runtimes"),
-		permSubTab:          ui.NewSignal("policy"),
-		settingsDetailKind:  ui.NewSignal(""),
-		settingsDetailID:    ui.NewSignal(""),
-		settingsPreset:      ui.NewSignal(""),
-		settingsDirty:       ui.NewSignal(false),
-		settingsDirtyBar:    ui.NewSignal(false),
-		settingsPendingNav:  ui.NewSignal(""),
-		modalProjectID:      ui.NewSignal(""),
-		confirmRemoveProj:   ui.NewSignal(""),
-		confirmDeleteMCP:    ui.NewSignal(""),
-		confirmDeleteProv:   ui.NewSignal(""),
-		confirmDeleteAgent:  ui.NewSignal(""),
-		modalNotice:         ui.NewSignal(""),
-		modalError:          ui.NewSignal(""),
-		confirmUpdateBusy:   ui.NewSignal(false),
-		updateBusySessions:  ui.NewSignal(0),
-		updateBusyTerms:     ui.NewSignal(0),
-		imageID:             ui.NewSignal(""),
-		imageZoom:           ui.NewSignal(100),
-		imageRotate:         ui.NewSignal(0),
-		remotePicker:        ui.NewSignalFunc[*model.RemotePickerView](nil, nil),
-		hostID:              ui.NewSignal(controller.ProtonmanAgentID),
-		expandedProjID:      ui.NewSignal(""),
-		projectCollapsed:    ui.NewSignal(false),
-		authAgentID:         ui.NewSignal(controller.ProtonmanAgentID),
-		revision:            ui.NewSignal(0),
-		toolRev:             ui.NewSignal(0),
-		thumbRev:            ui.NewSignal(0),
-		providerSaving:      ui.NewSignal(false),
-		providerSaved:       ui.NewSignal(false),
-		providerErr:         ui.NewSignal(""),
-		permSaving:          ui.NewSignal(false),
-		permErr:             ui.NewSignal(""),
-		permRulesDraft:      ui.NewSignalFunc[[]controller.PermissionRuleSnapshot](nil, nil),
-		profileSaving:       ui.NewSignal(false),
-		profileErr:          ui.NewSignal(""),
-		mcpErr:              ui.NewSignal(""),
-		remotePickerErr:     ui.NewSignal(""),
-		agentIDDraft:        ui.NewSignal(""),
-		agentNewName:        ui.NewSignal(""),
-		agentNewCommand:     ui.NewSignal(""),
-		agentNewArgs:        ui.NewSignal(""),
-		agentNewEnv:         ui.NewSignal(""),
-		agentAuthDraft:      ui.NewSignal(""),
-		agentEnabledDraft:   ui.NewSignal(true),
-		agentAutoStartDraft: ui.NewSignal(false),
-		agentIDFieldErr:     ui.NewSignal(""),
-		agentCmdFieldErr:    ui.NewSignal(""),
-		agentSaving:         ui.NewSignal(false),
-		profEnabledDraft:    ui.NewSignal(true),
-		profProfileDraft:    ui.NewSignal("universal"),
-		profRuntimeDraft:    ui.NewSignal(controller.ProtonmanAgentID),
-		profReasoningDraft:  ui.NewSignal("auto"),
-		projNameDraft:       ui.NewSignal(""),
-		projNewFolderPath:   ui.NewSignal(""),
-		projRev:             ui.NewSignal(0),
+		glMemory:                  ui.NewSignalFunc([]memoryEntry(nil), nil),
+		searchOpen:                ui.NewSignal(false),
+		searchFocusPending:        ui.NewSignal(false),
+		searchQuery:               ui.NewSignal(""),
+		filterMode:                ui.NewSignal("all"),
+		agentFilter:               ui.NewSignal(""),
+		showAllSessions:           ui.NewSignal(false),
+		renamingSessionID:         ui.NewSignal(""),
+		renamingDraft:             ui.NewSignal(""),
+		confirmDeleteID:           ui.NewSignal(""),
+		timelineLimit:             ui.NewSignal(desktopview.DefaultTimelinePageSize),
+		timelineOffset:            ui.NewSignal(0),
+		timelineFollow:            ui.NewSignal(true),
+		scrollBottomTick:          ui.NewSignal(0),
+		activeView:                ui.NewSignal("home"),
+		composerText:              ui.NewSignal(""),
+		composerError:             ui.NewSignal(""),
+		composerDragOver:          ui.NewSignal(false),
+		composerFocused:           ui.NewSignal(false),
+		composerFocusPending:      ui.NewSignal(false),
+		composerMenu:              ui.NewSignal(""),
+		agentPickerOpen:           ui.NewSignal(false),
+		agentPickerIndex:          ui.NewSignal(0),
+		pendingAgentSwitchSig:     ui.NewSignal(""),
+		modelPickerOpen:           ui.NewSignal(false),
+		modelPickerQuery:          ui.NewSignal(""),
+		modelPickerIndex:          ui.NewSignal(0),
+		suggestOpen:               ui.NewSignal(false),
+		suggestQuery:              ui.NewSignal(""),
+		suggestMode:               ui.NewSignal(""),
+		suggestIndex:              ui.NewSignal(0),
+		requestedSubagents:        ui.NewSignalFunc([]string(nil), equalStringSlices),
+		questionStep:              ui.NewSignal(0),
+		activeTerminalID:          ui.NewSignal(""),
+		termFocusPending:          ui.NewSignal(false),
+		termFocused:               ui.NewSignal(false),
+		confirmTermAction:         ui.NewSignal(""),
+		cmdPalette:                pal,
+		modal:                     ui.NewSignal(""),
+		modalOpen:                 ui.NewSignal(false),
+		settingsTab:               ui.NewSignal("general"),
+		agentsSubTab:              ui.NewSignal("runtimes"),
+		permSubTab:                ui.NewSignal("policy"),
+		settingsDetailKind:        ui.NewSignal(""),
+		settingsDetailID:          ui.NewSignal(""),
+		settingsPreset:            ui.NewSignal(""),
+		settingsDirty:             ui.NewSignal(false),
+		settingsDirtyBar:          ui.NewSignal(false),
+		settingsPendingNav:        ui.NewSignal(""),
+		modalProjectID:            ui.NewSignal(""),
+		confirmRemoveProj:         ui.NewSignal(""),
+		confirmDeleteMCP:          ui.NewSignal(""),
+		confirmDeleteProv:         ui.NewSignal(""),
+		confirmDeleteAgent:        ui.NewSignal(""),
+		modalNotice:               ui.NewSignal(""),
+		modalError:                ui.NewSignal(""),
+		confirmUpdateBusy:         ui.NewSignal(false),
+		updateBusySessions:        ui.NewSignal(0),
+		updateBusyTerms:           ui.NewSignal(0),
+		imageID:                   ui.NewSignal(""),
+		imageZoom:                 ui.NewSignal(100),
+		imageRotate:               ui.NewSignal(0),
+		remotePicker:              ui.NewSignalFunc[*model.RemotePickerView](nil, nil),
+		hostID:                    ui.NewSignal(controller.ProtonmanAgentID),
+		expandedProjID:            ui.NewSignal(""),
+		projectCollapsed:          ui.NewSignal(false),
+		authAgentID:               ui.NewSignal(controller.ProtonmanAgentID),
+		revision:                  ui.NewSignal(0),
+		toolRev:                   ui.NewSignal(0),
+		thumbRev:                  ui.NewSignal(0),
+		providerSaving:            ui.NewSignal(false),
+		providerSaved:             ui.NewSignal(false),
+		providerErr:               ui.NewSignal(""),
+		permSaving:                ui.NewSignal(false),
+		permErr:                   ui.NewSignal(""),
+		permRulesDraft:            ui.NewSignalFunc[[]controller.PermissionRuleSnapshot](nil, nil),
+		profileSaving:             ui.NewSignal(false),
+		profileErr:                ui.NewSignal(""),
+		mcpErr:                    ui.NewSignal(""),
+		remotePickerErr:           ui.NewSignal(""),
+		agentIDDraft:              ui.NewSignal(""),
+		agentNewName:              ui.NewSignal(""),
+		agentNewCommand:           ui.NewSignal(""),
+		agentNewArgs:              ui.NewSignal(""),
+		agentNewEnv:               ui.NewSignal(""),
+		agentAuthDraft:            ui.NewSignal(""),
+		agentEnabledDraft:         ui.NewSignal(true),
+		agentAutoStartDraft:       ui.NewSignal(false),
+		agentIDFieldErr:           ui.NewSignal(""),
+		agentCmdFieldErr:          ui.NewSignal(""),
+		agentSaving:               ui.NewSignal(false),
+		profEnabledDraft:          ui.NewSignal(true),
+		profProfileDraft:          ui.NewSignal("universal"),
+		profRuntimeDraft:          ui.NewSignal(controller.ProtonmanAgentID),
+		profReasoningDraft:        ui.NewSignal("auto"),
+		projNameDraft:             ui.NewSignal(""),
+		projNewFolderPath:         ui.NewSignal(""),
+		projRev:                   ui.NewSignal(0),
 	}
 	st.tokens = ui.NewMemo(func() CatppuccinTokens {
 		return resolveTokens(themeSig.Get(), osDarkSig.Get())
@@ -431,15 +449,103 @@ func (s *appStore) syncNow() {
 	if snap.Theme != "" && s.themeName.Peek() == "" {
 		s.themeName.Set(desktopview.NormalizeTheme(snap.Theme))
 	}
+	var readyAgentID, readyProjID string
+	var failedSwitchToast string
+	var authSwitchAgentID, authSwitchAgentName string
+	clearPendingSig := false
+	if s.pendingSwitchAgentID != "" {
+		target := s.pendingSwitchAgentID
+		var found *controller.CLIAgentSnapshot
+		for i := range snap.CLIAgents {
+			if snap.CLIAgents[i].ID == target {
+				found = &snap.CLIAgents[i]
+				break
+			}
+		}
+		if found == nil || !found.Enabled {
+			s.pendingSwitchAgentID = ""
+			s.pendingSwitchProjID = ""
+			s.pendingDraftCarry = nil
+			clearPendingSig = true
+			failedSwitchToast = "Selected agent is no longer available"
+		} else {
+			switch found.State {
+			case "connected":
+				readyAgentID = target
+				readyProjID = s.pendingSwitchProjID
+				s.pendingSwitchAgentID = ""
+				s.pendingSwitchProjID = ""
+				clearPendingSig = true
+			case "auth_required":
+				authSwitchAgentID = found.ID
+				authSwitchAgentName = found.DisplayName
+				s.pendingSwitchAgentID = ""
+				s.pendingSwitchProjID = ""
+				s.pendingDraftCarry = nil
+				clearPendingSig = true
+			case "failed", "missing":
+				reason := model.NonEmpty(found.Error, model.AgentStateLabel(found.State))
+				failedSwitchToast = found.DisplayName + " unavailable: " + reason
+				s.pendingSwitchAgentID = ""
+				s.pendingSwitchProjID = ""
+				s.pendingDraftCarry = nil
+				clearPendingSig = true
+			}
+		}
+	}
+	if clearPendingSig {
+		s.mu.Unlock()
+		s.pendingAgentSwitchSig.Set("")
+		if readyAgentID != "" {
+			s.newSessionInProject(readyProjID, readyAgentID)
+			return
+		}
+		if authSwitchAgentID != "" {
+			s.showToast("Sign in required for " + authSwitchAgentName)
+			s.openAgentDetail(authSwitchAgentID)
+			return
+		}
+		if failedSwitchToast != "" {
+			s.showToast(failedSwitchToast)
+		}
+		s.mu.Lock()
+	}
+
 	key := s.activeDraftKey(snap)
 	if s.lastSessionKey != "" && s.lastSessionKey != key {
-		s.draftsBySession[s.lastSessionKey] = s.composerText.Peek()
-		s.composerText.Set(s.draftsBySession[key])
-		s.composerError.Set(s.draftErrorBySession[key])
-		s.requestedSubagents.Set(nil)
+		newAgent, _, _ := strings.Cut(key, "::")
+		if carry := s.pendingDraftCarry; carry != nil && newAgent == carry.targetAgentID {
+			text := s.draftsBySession[carry.fromKey]
+			if s.lastSessionKey == carry.fromKey {
+				text = s.composerText.Peek()
+			}
+			delete(s.draftsBySession, carry.fromKey)
+			s.composerText.Set(text)
+			if atts := s.draftAttachmentsBySession[carry.fromKey]; len(atts) > 0 {
+				s.draftAttachmentsBySession[key] = append([]desktopstate.AttachmentState(nil), atts...)
+				delete(s.draftAttachmentsBySession, carry.fromKey)
+			}
+			if carry.fromKey != s.lastSessionKey {
+				s.requestedSubagents.Set(nil)
+			}
+			s.composerError.Set(s.draftErrorBySession[key])
+			s.composerFocusPending.Set(true)
+			s.pendingDraftCarry = nil
+		} else {
+			s.draftsBySession[s.lastSessionKey] = s.composerText.Peek()
+			s.composerText.Set(s.draftsBySession[key])
+			s.composerError.Set(s.draftErrorBySession[key])
+			s.requestedSubagents.Set(nil)
+			if carry != nil && !s.pendingNewSession && s.pendingSwitchAgentID == "" {
+				s.pendingDraftCarry = nil
+			}
+		}
 		s.timelineFollow.Set(true)
 		s.scrollBottomTick.Update(func(n int) int { return n + 1 })
 		s.rightBarOpen.Set(!s.userClosedRightBar[key] && s.activeView.Peek() == "session")
+		if pid := strings.TrimSpace(snap.State.ActiveProjectID); pid != "" {
+			s.expandedProjIDs[pid] = true
+		}
 	}
 	s.lastSessionKey = key
 	if s.pendingNewSession {
@@ -452,6 +558,9 @@ func (s *appStore) syncNow() {
 		if newSessionArrived || createEndedWithoutSession {
 			s.pendingNewSession = false
 			s.pendingSawCreating = false
+			if createEndedWithoutSession {
+				s.pendingDraftCarry = nil
+			}
 		}
 	}
 	if s.activeView.Peek() == "session" && snap.State.ActiveSessionID == "" && !s.pendingNewSession {
@@ -606,7 +715,17 @@ func (s *appStore) beginPendingNewSession(fn func()) {
 	s.syncNow()
 }
 
+func (s *appStore) clearPendingAgentSwitch() {
+	s.mu.Lock()
+	s.pendingSwitchAgentID = ""
+	s.pendingSwitchProjID = ""
+	s.pendingDraftCarry = nil
+	s.mu.Unlock()
+	s.pendingAgentSwitchSig.Set("")
+}
+
 func (s *appStore) goHome() {
+	s.clearPendingAgentSwitch()
 	s.pendingNewSession = false
 	s.pendingSawCreating = false
 	s.activeView.Set("home")
@@ -614,6 +733,7 @@ func (s *appStore) goHome() {
 }
 
 func (s *appStore) selectSession(agentID, sessionID string) {
+	s.clearPendingAgentSwitch()
 	s.pendingNewSession = false
 	s.pendingSawCreating = false
 	s.activeView.Set("session")
@@ -627,6 +747,7 @@ func (s *appStore) selectSession(agentID, sessionID string) {
 }
 
 func (s *appStore) newSession() {
+	s.clearPendingAgentSwitch()
 	s.beginPendingNewSession(func() {
 		if s.ctrl != nil {
 			s.ctrl.NewSession()

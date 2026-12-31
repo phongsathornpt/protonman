@@ -184,7 +184,7 @@ func renderAgentCard(st *appStore, tok CatppuccinTokens, ag model.AgentView) {
 				ui.Row().Style(s.Align(s.Center), s.Gap(8), s.NoShrink(true)).Children(func() {
 					badgePill(st, ag.StateLabel, agentStateTone(ag.State))
 					if !ag.IsProtonman {
-						ui.Switch(enabledSig, "").Label("Enable "+ag.DisplayName).OnChange(func() {
+						ui.Switch(enabledSig, "").Label("Enable " + ag.DisplayName).OnChange(func() {
 							if st.ctrl == nil {
 								return
 							}
@@ -515,7 +515,7 @@ func renderAgentEditor(st *appStore, tok CatppuccinTokens, existing *model.Agent
 		})
 
 		// Sticky bottom dock with inline delete/reset confirm + Unsaved indicator + error echo.
-		ui.Row().Style(styleRowBetween, s.Padding(12, 20), s.Background(tok.SurfaceLowest), s.BorderWidth(1, 0, 0, 0), s.BorderColor(tok.BorderSubtle), s.NoShrink(true), s.Gap(8)).Children(func() {
+		settingsFooterDock(st, func() {
 			if existing != nil {
 				label := "Reset to defaults"
 				confirmPrompt := "Reset defaults?"
@@ -525,44 +525,33 @@ func renderAgentEditor(st *appStore, tok CatppuccinTokens, existing *model.Agent
 					confirmPrompt = "Delete agent?"
 					confirmBtn = "Confirm delete"
 				}
-				if st.confirmDeleteAgent.Get() == existing.ID {
-					ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
-						ui.Text(confirmPrompt).Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(tok.Danger), s.NoWrap(true))
-						actionButton(st, "Keep", "default", func() {
+				inlineConfirmDelete(st, st.confirmDeleteAgent, existing.ID, confirmPrompt, label, confirmBtn, func() {
+					if st.ctrl == nil {
+						return
+					}
+					existingID := existing.ID
+					displayName := existing.DisplayName
+					st.runAsync(func() error {
+						return st.ctrl.ResetOrDeleteAgent(existingID)
+					}, func(err error) {
+						if err != nil {
 							st.confirmDeleteAgent.Set("")
-						})
-						actionButton(st, confirmBtn, "danger", func() {
-							if st.ctrl == nil {
-								return
-							}
-							existingID := existing.ID
-							displayName := existing.DisplayName
-							st.runAsync(func() error {
-								return st.ctrl.ResetOrDeleteAgent(existingID)
-							}, func(err error) {
-								if err != nil {
-									st.confirmDeleteAgent.Set("")
-									st.modalError.Set(err.Error())
-									return
-								}
-								st.confirmDeleteAgent.Set("")
-								st.settingsDirty.Set(false)
-								st.settingsDetailKind.Set("")
-								st.settingsDetailID.Set("")
-								st.agentInitKey = ""
-								st.modalNotice.Set("Removed custom settings for " + displayName)
-								st.syncNow()
-							})
-						})
+							st.modalError.Set(err.Error())
+							return
+						}
+						st.confirmDeleteAgent.Set("")
+						st.settingsDirty.Set(false)
+						st.settingsDetailKind.Set("")
+						st.settingsDetailID.Set("")
+						st.agentInitKey = ""
+						st.modalNotice.Set("Removed custom settings for " + displayName)
+						st.syncNow()
 					})
-				} else {
-					actionButton(st, label, "danger", func() {
-						st.confirmDeleteAgent.Set(existing.ID)
-					})
-				}
+				})
 			} else {
 				ui.Box()
 			}
+		}, func() {
 			ui.Row().Style(s.Align(s.Center), s.Gap(8), s.NoShrink(true)).Children(func() {
 				if st.settingsDirty.Get() {
 					badgePill(st, "Unsaved", "warn")
@@ -578,4 +567,3 @@ func renderAgentEditor(st *appStore, tok CatppuccinTokens, existing *model.Agent
 		})
 	})
 }
-

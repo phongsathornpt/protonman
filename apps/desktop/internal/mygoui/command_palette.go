@@ -12,12 +12,12 @@ import (
 func buildCommandItems(st *appStore) []command.Item {
 	vm := st.vm.Get()
 	items := []command.Item{
-		{ID: "new-session", Title: "New Conversation", Detail: "Start a new chat", Keywords: "chat new conversation"},
+		{ID: "new-session", Title: "New Conversation", Detail: "Start a new chat", Keywords: "chat new conversation", Shortcut: ui.KeyShortcut{Mods: ui.Cmd, Key: ui.KeyN}},
 		{ID: "go-home", Title: "Go Home", Detail: "Overview and recent sessions", Keywords: "home overview"},
 		{ID: "search-sessions", Title: "Search Conversations", Detail: "Open sidebar search", Keywords: "search find filter", Shortcut: ui.KeyShortcut{Mods: ui.Cmd, Key: ui.KeyF}},
 		{ID: "toggle-sidebar", Title: "Toggle Sidebar", Detail: "Show or hide left rail", Keywords: "sidebar rail collapse", Shortcut: ui.KeyShortcut{Mods: ui.Cmd, Key: ui.KeyB}},
 		{ID: "toggle-rightbar", Title: "Toggle Workspace Pane", Detail: "Show or hide right pane", Keywords: "rightbar terminal overview inspect", Shortcut: ui.KeyShortcut{Mods: ui.Cmd, Key: ui.KeyI}},
-		{ID: "settings-general", Title: "Settings: General", Detail: "Theme and preferences", Keywords: "settings preferences"},
+		{ID: "settings-general", Title: "Settings: General", Detail: "Theme and preferences", Keywords: "settings preferences", Shortcut: ui.KeyShortcut{Mods: ui.Cmd, Key: ui.KeyComma}},
 		{ID: "settings-agents", Title: "Settings: Agents (Runtimes)", Detail: "Manage ACP runtimes", Keywords: "agents runtimes acp"},
 		{ID: "settings-profiles", Title: "Settings: Agents (Profiles)", Detail: "Delegation and subagent profiles", Keywords: "profiles subagents str agi int"},
 		{ID: "settings-auth", Title: "Settings: Authentication", Detail: "Sign in and accounts", Keywords: "auth login sign in account"},

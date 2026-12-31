@@ -63,7 +63,7 @@ func renderSettingsPermissions(st *appStore) {
 		ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
 			ui.Column().Style(s.Width(s.Fill), s.Padding(18, 20), s.Gap(14)).Children(func() {
 				if errMsg := st.permErr.Get(); errMsg != "" {
-					ui.Text(errMsg).Style(s.FontSize(12), s.TextColor(tok.Danger), s.Padding(8), s.Background(tok.DangerContainer), s.Radius(radiusSM))
+					alertBanner(st, errMsg, "error")
 				}
 				switch sub {
 				case "rules":
@@ -103,7 +103,16 @@ func renderSettingsPermissions(st *appStore) {
 					ui.Column().Style(s.Width(s.Fill), s.Padding(12), s.Radius(radiusMD), s.Background(tok.SurfaceLow), s.BorderWidth(1), s.BorderColor(tok.BorderSubtle), s.Gap(8)).Children(func() {
 						sectionLabel(st, "ADD RULE")
 						ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
-							ui.Select(newRuleAction, []string{"deny", "ask", "allow"}).Label("Rule action").Style(s.FontSize(12))
+							ui.SelectNamed(newRuleAction, []string{"deny", "ask", "allow"}, func(v string) string {
+								switch v {
+								case "allow":
+									return "Allow"
+								case "ask":
+									return "Ask"
+								default:
+									return "Deny"
+								}
+							}).Label("Rule action").Style(s.FontSize(12))
 							ui.TextInput(newRuleTool).Placeholder("tool (e.g. bash)").Label("Rule tool").Style(s.Width(140), s.FontSize(12))
 							ui.TextInput(newRulePattern).Placeholder("pattern (e.g. rm -rf *)").Label("Rule pattern").Style(s.Grow(1), s.FontSize(12))
 							actionButton(st, "Add", "default", func() {
@@ -129,17 +138,35 @@ func renderSettingsPermissions(st *appStore) {
 					})
 
 				case "safety":
-					formField(tok, "Protected paths (one per line)", func() {
+					formField(st, "Protected paths (one per line)", func() {
 						ui.TextArea(protectedSig).Label("Protected paths").Style(s.Width(s.Fill), s.MinHeight(120)).OnChange(func() { st.settingsDirty.Set(true) })
 					})
 					ui.Checkbox(outsideWritesSig, "Allow writes outside authorized workspace").OnChange(func() { st.settingsDirty.Set(true) })
 				default:
-					formField(tok, "Permission mode", func() {
-						ui.Select(modeSig, []string{"ask", "plan", "always-approve"}).Label("Permission mode").OnChange(func() { st.settingsDirty.Set(true) })
-						ui.Text("ask prompts before risky calls · plan stays read-only · always-approve runs autonomously.").Style(s.FontSize(11), s.TextColor(tok.Faint))
+					formField(st, "Permission mode", func() {
+						ui.SelectNamed(modeSig, []string{"ask", "plan", "always-approve"}, func(v string) string {
+							switch v {
+							case "plan":
+								return "Plan"
+							case "always-approve":
+								return "Auto-approve"
+							default:
+								return "Ask"
+							}
+						}).Label("Permission mode").OnChange(func() { st.settingsDirty.Set(true) })
+						ui.Text("Ask prompts before risky calls · Plan stays read-only · Auto-approve runs autonomously.").Style(s.FontSize(11), s.TextColor(tok.Faint))
 					})
-					formField(tok, "Default action", func() {
-						ui.Select(defaultActionSig, []string{"ask", "allow", "deny"}).Label("Default action").OnChange(func() { st.settingsDirty.Set(true) })
+					formField(st, "Default action", func() {
+						ui.SelectNamed(defaultActionSig, []string{"ask", "allow", "deny"}, func(v string) string {
+							switch v {
+							case "allow":
+								return "Allow"
+							case "deny":
+								return "Deny"
+							default:
+								return "Ask"
+							}
+						}).Label("Default action").OnChange(func() { st.settingsDirty.Set(true) })
 						ui.Text("Fallback decision when no static rule matches a tool call.").Style(s.FontSize(11), s.TextColor(tok.Faint))
 					})
 					ui.Checkbox(sessionGrantsSig, "Reuse narrow read-only session grants").OnChange(func() { st.settingsDirty.Set(true) })
@@ -149,11 +176,12 @@ func renderSettingsPermissions(st *appStore) {
 		})
 
 		// Unified sticky bottom dock matching Wails
-		ui.Row().Style(styleRowBetween, s.Padding(10, 20), s.Background(tok.SurfaceLowest), s.BorderWidth(1, 0, 0, 0), s.BorderColor(tok.BorderSubtle), s.NoShrink(true), s.Gap(10)).Children(func() {
+		settingsFooterDock(st, func() {
 			ui.Row().Style(s.Align(s.Center), s.Gap(6), s.Grow(1), s.MinWidth(0)).Children(func() {
 				icon("i-shield", 12, tok.Faint)
 				ui.Text("Applies to new local tool calls. Deny > Ask > Allow.").Style(s.FontSize(11), s.TextColor(tok.Faint), styleTruncate)
 			})
+		}, func() {
 			ui.Row().Style(s.Gap(8), s.NoShrink(true)).Children(func() {
 				actionButton(st, "Refresh", "default", func() {
 					if st.ctrl != nil {

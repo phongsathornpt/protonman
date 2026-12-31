@@ -13,10 +13,15 @@ const (
 	fontSans = `-apple-system, "SF Pro Text", "IBM Plex Sans", "Sukhumvit Set", "Noto Sans Thai", "Helvetica Neue", Arial, sans-serif`
 	fontMono = `"JetBrains Mono", "SF Mono", Menlo, Monaco, Consolas, monospace`
 
+	radiusXS = float32(4)
 	radiusSM = float32(6)
 	radiusMD = float32(8)
 	radiusLG = float32(12)
 	radiusXL = float32(16)
+
+	spinnerSM = float32(10)
+	spinnerMD = float32(12)
+	spinnerLG = float32(16)
 )
 
 // CatppuccinTokens holds semantic color tokens for the four Catppuccin palettes.

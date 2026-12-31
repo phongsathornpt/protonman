@@ -52,37 +52,38 @@ func renderTopbar(st *appStore, bar ui.Reader[ui.TitleBar]) {
 								icon("i-home", 12, tok.Muted)
 								ui.Text("Home").Style(s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(tok.FG))
 							})
-							ui.Text(vm.Host.Name+" · overview").Style(s.FontSize(10.5), s.TextColor(tok.Faint), styleTruncate)
+							ui.Text(vm.Host.Name+" · overview").Style(s.FontSize(11), s.TextColor(tok.Faint), styleTruncate)
 							return
 						}
 						title := "New Conversation"
 						if vm.ActiveSession != nil {
 							title = vm.ActiveSession.Title
 						}
-						ui.Text(title).Style(s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(tok.FG), styleTruncate)
+						ui.Text(title).Tooltip(title).Style(s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(tok.FG), styleTruncate)
 						ui.Row().Style(s.Align(s.Center), s.Gap(5), s.MinWidth(0), s.Overflow(s.Clip)).Children(func() {
 							ui.Text("Home").
 								Label("Go Home").
-								Style(s.FontSize(10.5), s.TextColor(tok.Faint), s.NoShrink(true), s.Cursor(s.CursorPointer), s.Hover(s.TextColor(tok.FG))).
+								Role(ui.RoleButton).
+								Style(s.FontSize(11), s.TextColor(tok.Faint), s.NoShrink(true), s.Cursor(s.CursorPointer), s.Hover(s.TextColor(tok.FG))).
 								OnClick(func() { st.goHome() })
-							ui.Text("·").Style(s.FontSize(10.5), s.TextColor(tok.Faint), s.NoShrink(true))
+							ui.Text("·").Style(s.FontSize(11), s.TextColor(tok.Faint), s.NoShrink(true))
 							if vm.ActiveAgent != nil {
 								ui.Row().Style(s.Align(s.Center), s.Gap(4), s.NoShrink(true)).Children(func() {
 									icon(agentIconID(vm.ActiveAgent.ID), 11, tok.Muted)
-									ui.Text(vm.ActiveAgent.DisplayName).Style(s.FontSize(10.5), s.TextColor(tok.Muted), styleTruncate)
+									ui.Text(vm.ActiveAgent.DisplayName).Style(s.FontSize(11), s.TextColor(tok.Muted), styleTruncate)
 								})
 							} else {
-								ui.Text(vm.Host.Name).Style(s.FontSize(10.5), s.TextColor(tok.Muted), styleTruncate, s.NoShrink(true))
+								ui.Text(vm.Host.Name).Style(s.FontSize(11), s.TextColor(tok.Muted), styleTruncate, s.NoShrink(true))
 							}
 							if vm.ActiveProj != nil {
-								ui.Text("·").Style(s.FontSize(10.5), s.TextColor(tok.Faint), s.NoShrink(true))
-								ui.Text(vm.ActiveProj.Name).Style(s.FontSize(10.5), s.TextColor(tok.Muted), styleTruncate, s.MinWidth(0), s.Shrink(1))
+								ui.Text("·").Style(s.FontSize(11), s.TextColor(tok.Faint), s.NoShrink(true))
+								ui.Text(vm.ActiveProj.Name).Tooltip(vm.ActiveProj.Name).Style(s.FontSize(11), s.TextColor(tok.Muted), styleTruncate, s.MinWidth(0), s.Shrink(1))
 							}
 							if vm.ActiveSession != nil && vm.ActiveSession.WorktreeBranch != "" {
-								ui.Text("·").Style(s.FontSize(10.5), s.TextColor(tok.Faint), s.NoShrink(true))
+								ui.Text("·").Style(s.FontSize(11), s.TextColor(tok.Faint), s.NoShrink(true))
 								ui.Row().Style(s.Align(s.Center), s.Gap(3), s.MinWidth(0), s.Shrink(1), s.Overflow(s.Clip)).Children(func() {
-									icon("i-git", 10.5, tok.Primary)
-									ui.Text(vm.ActiveSession.WorktreeBranch).Style(s.FontSize(10.5), s.TextColor(tok.Primary), styleTruncate, s.MinWidth(0), s.Shrink(1))
+									icon("i-git", 11, tok.Primary)
+									ui.Text(vm.ActiveSession.WorktreeBranch).Tooltip(vm.ActiveSession.WorktreeBranch).Style(s.FontSize(11), s.TextColor(tok.Primary), styleTruncate, s.MinWidth(0), s.Shrink(1))
 								})
 							}
 						})

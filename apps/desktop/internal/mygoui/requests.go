@@ -45,6 +45,8 @@ func renderPermissionCard(st *appStore, tok CatppuccinTokens, p model.Permission
 	}
 
 	ui.Column().
+		Focusable().
+		Label(model.NonEmpty(p.Title, "Permission required")).
 		Style(
 			s.Width(s.Fill),
 			s.Padding(12, 14),
@@ -87,8 +89,8 @@ func renderPermissionCard(st *appStore, tok CatppuccinTokens, p model.Permission
 			})
 			if p.Command != "" {
 				ui.Row().Style(s.Width(s.Fill), s.Padding(6, 10), s.Radius(radiusSM), s.Background(tok.SurfaceLowest), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
-					ui.Text(p.Command).Style(s.FontSize(11.5), s.TextColor(tok.FG), s.Grow(1)).Selectable()
-					ghostIconBtn(st, "i-copy", "Copy permission command", func() { st.copyText(p.Command, "command") })
+					ui.Text(p.Command).Style(s.Font(fontMono), s.FontSize(11.5), s.TextColor(tok.FG), s.Grow(1)).Selectable()
+					copyButton(st, p.Command, "Copy permission command")
 				})
 			} else if p.Detail != "" && !(p.RawJSON != "" && strings.HasPrefix(p.Detail, "Tool request:\n")) {
 				ui.Text(p.Detail).Style(s.FontSize(12), s.TextColor(tok.Muted))
@@ -103,6 +105,8 @@ func renderPermissionCard(st *appStore, tok CatppuccinTokens, p model.Permission
 						chev = "i-chev-down"
 					}
 					ui.Row().
+						Label("Show raw parameters (JSON)").
+						Role(ui.RoleButton).
 						Style(s.Gap(4), s.Align(s.Center), s.Cursor(s.CursorPointer)).
 						OnClick(func() { st.toggleToolOpen(key, rawOpen) }).
 						Children(func() {
@@ -133,10 +137,13 @@ func renderPermissionCard(st *appStore, tok CatppuccinTokens, p model.Permission
 						bg = tok.DangerContainer
 						fg = tok.Danger
 						border = tok.Danger
-						hint = "Esc"
+						if opt.ID == denyID {
+							hint = "Esc"
+						}
 					}
 					ui.Row().
 						Label(opt.Name).
+						Role(ui.RoleButton).
 						Style(
 							s.Padding(6, 12), s.Radius(radiusSM),
 							s.BorderWidth(1), s.BorderColor(border),
@@ -152,7 +159,7 @@ func renderPermissionCard(st *appStore, tok CatppuccinTokens, p model.Permission
 						Children(func() {
 							ui.Text(opt.Name).Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(fg), s.NoWrap(true))
 							if hint != "" {
-								ui.Text(hint).Style(s.FontSize(9.5), s.TextColor(fg), s.Opacity(0.72), s.NoWrap(true))
+								ui.Text(hint).Style(s.FontSize(11), s.Font(fontMono), s.TextColor(fg), s.NoWrap(true))
 							}
 						})
 				}
@@ -274,15 +281,18 @@ func renderQuestionCard(st *appStore, tok CatppuccinTokens, q model.QuestionCard
 		st.syncNow()
 	}
 
-	card := ui.Column().Style(
-		s.Width(s.Fill),
-		s.Padding(12, 14),
-		s.Radius(radiusMD),
-		s.Background(tok.SurfaceContainer),
-		s.BorderWidth(1),
-		s.BorderColor(tok.Primary),
-		s.Gap(8),
-	).OnKey(func(ev ui.KeyEvent) bool {
+	card := ui.Column().
+		Focusable().
+		Label(q.Question).
+		Style(
+			s.Width(s.Fill),
+			s.Padding(12, 14),
+			s.Radius(radiusMD),
+			s.Background(tok.SurfaceContainer),
+			s.BorderWidth(1),
+			s.BorderColor(tok.Primary),
+			s.Gap(8),
+		).OnKey(func(ev ui.KeyEvent) bool {
 		if ev.Key == ui.KeyEscape {
 			skipAll()
 			return true
@@ -362,6 +372,7 @@ func renderQuestionCard(st *appStore, tok CatppuccinTokens, q model.QuestionCard
 				}
 				ui.Row().
 					Label(opt).
+					Role(ui.RoleButton).
 					Style(
 						s.Width(s.Fill),
 						s.Padding(7, 10),
@@ -376,7 +387,7 @@ func renderQuestionCard(st *appStore, tok CatppuccinTokens, q model.QuestionCard
 					).
 					OnClick(func() { submitAnswer(opt) }).
 					Children(func() {
-						ui.Box().Style(s.Width(20), s.Height(20), s.Radius(4), s.Background(numBG), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Children(func() {
+						ui.Box().Style(s.Width(20), s.Height(20), s.Radius(radiusXS), s.Background(numBG), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Children(func() {
 							ui.Text(fmt.Sprintf("%d", i+1)).Style(s.FontSize(11), s.FontWeight(s.Semibold), s.TextColor(numFG))
 						})
 						ui.Text(opt).Style(s.FontSize(12), s.TextColor(tok.FG), s.Grow(1))
@@ -391,7 +402,7 @@ func renderQuestionCard(st *appStore, tok CatppuccinTokens, q model.QuestionCard
 				submitLabel = "Next"
 			}
 			ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center), s.PaddingTop(2)).Children(func() {
-				ui.Box().Style(s.Width(20), s.Height(20), s.Radius(4), s.Background(tok.SurfaceHigh), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Children(func() {
+				ui.Box().Style(s.Width(20), s.Height(20), s.Radius(radiusXS), s.Background(tok.SurfaceHigh), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Children(func() {
 					ui.Text(fmt.Sprintf("%d", len(q.Options)+1)).Style(s.FontSize(11), s.FontWeight(s.Semibold), s.TextColor(tok.Muted))
 				})
 				ui.TextInput(otherText).

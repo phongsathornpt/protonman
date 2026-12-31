@@ -121,8 +121,7 @@ func renderSettingsAuth(st *appStore) {
 			for _, ag := range vm.Agents {
 				if ag.Enabled && ag.State == "auth_required" && ag.ID != targetID {
 					other := ag
-					ui.Row().Style(s.Width(s.Fill), s.Padding(8, 12), s.Radius(radiusSM), s.Background(tok.WarnContainer), s.BorderWidth(1), s.BorderColor(tok.Warn), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(8)).Children(func() {
-						ui.Text(other.DisplayName+" also needs sign-in.").Style(s.FontSize(12), s.TextColor(tok.Warn))
+					alertBanner(st, other.DisplayName+" also needs sign-in.", "warn").Children(func() {
 						actionButton(st, "Manage "+other.DisplayName, "default", func() {
 							st.authAgentID.Set(other.ID)
 							if st.ctrl != nil {

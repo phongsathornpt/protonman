@@ -15,12 +15,8 @@ import (
 
 func renderComposer(st *appStore) {
 	ui.Column().Style(s.Width(s.Fill), s.Align(s.Center), s.Padding(4, 20, 12, 20), s.NoShrink(true)).Children(func() {
-		ui.Column().Style(s.Width(s.Fill), s.MaxWidth(820), s.Gap(5)).Children(func() {
-			// Mention / slash suggest popover above composer
-			ui.Show(st.suggestOpen, func() {
-				renderSuggestList(st)
-			})
-
+		composerStack := ui.Column().Style(s.Width(s.Fill), s.MaxWidth(820), s.Gap(5))
+		composerStack.Children(func() {
 			// Error line (attachment or send failure)
 			ui.Show(func() bool { return st.composerError.Get() != "" }, func() {
 				ui.Row().Style(s.Dynamic(func() s.Attr {
@@ -42,13 +38,10 @@ func renderComposer(st *appStore) {
 				if len(vm.DraftAttachments) == 0 || vm.Runtime.SupportsImages {
 					return
 				}
-				tok := st.tokens.Get()
-				ui.Row().Style(s.Width(s.Fill), s.Padding(5, 10), s.Radius(radiusSM), s.Background(tok.WarnContainer), s.BorderWidth(1), s.BorderColor(tok.Warn)).Children(func() {
-					ui.Text("Active agent does not advertise image support — attached images will be omitted.").Style(s.FontSize(11.5), s.TextColor(tok.Warn))
-				})
+				alertBanner(st, "Active agent does not advertise image support — attached images will be omitted.", "warn")
 			})
 
-			// Composer card with drag-over highlight
+			// Composer card with drag-over and focus highlight
 			card := ui.Column().
 				Style(s.Dynamic(func() s.Attr {
 					tok := st.tokens.Get()
@@ -57,10 +50,12 @@ func renderComposer(st *appStore) {
 					if st.composerDragOver.Get() {
 						border = tok.Primary
 						bg = tok.PrimaryContainer
+					} else if st.composerFocused.Get() {
+						border = tok.Primary
 					}
 					return s.Of(
 						s.Width(s.Fill),
-						s.Padding(10, 12, 8, 12),
+						s.Padding(0, 0, 8, 0),
 						s.Radius(radiusLG),
 						s.Background(bg),
 						s.BorderWidth(1),
@@ -78,14 +73,21 @@ func renderComposer(st *appStore) {
 					st.addDraftAttachmentPathsAsync(targetKey, files)
 				})
 
+			// Floating @mention / /command suggest popover anchored above composer stack (zero layout jump or banner overlap)
+			ui.PopoverBase(composerStack, st.suggestOpen, func(panel ui.Element) {
+				renderSuggestList(st, panel)
+			}, ui.Placement{Side: ui.SideTop, Align: s.Start, Offset: 8, EdgeMargin: 8})
+
 			card.Children(func() {
-				// Drag hint inside card without shifting layout
+				// Overlay drag hint inside card without shifting layout
 				ui.Show(st.composerDragOver, func() {
-					ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center), s.Align(s.Center), s.Gap(6), s.Padding(4, 0)).Children(func() {
+					ui.Row().Style(s.Position(s.Absolute), s.Top(0), s.Bottom(0), s.Left(0), s.Right(0), s.Justify(s.Center), s.Align(s.Center), s.Gap(6), s.Radius(radiusLG)).Children(func() {
 						ui.Dynamic(func() {
 							tok := st.tokens.Get()
-							icon("i-image", 15, tok.Primary)
-							ui.Text("Drop images to attach").Style(s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(tok.Primary))
+							ui.Row().Style(s.Padding(6, 12), s.Radius(radiusSM), s.Background(tok.SurfaceContainer), s.BorderWidth(1), s.BorderColor(tok.Primary), s.Align(s.Center), s.Gap(6)).Children(func() {
+								icon("i-image", 15, tok.Primary)
+								ui.Text("Drop images to attach").Style(s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(tok.Primary))
+							})
 						})
 					})
 				})
@@ -98,14 +100,14 @@ func renderComposer(st *appStore) {
 					if len(subs) == 0 && len(vm.DraftAttachments) == 0 {
 						return
 					}
-					ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Wrap(true)).Children(func() {
+					ui.Row().Style(s.Width(s.Fill), s.Padding(10, 12, 0, 12), s.Gap(6), s.Wrap(true)).Children(func() {
 						for _, sub := range subs {
 							sub := sub
 							ui.Row().
 								Style(s.Padding(3, 8), s.Radius(radiusSM), s.Background(tok.PrimaryContainer), s.BorderWidth(1), s.BorderColor(tok.Primary), s.Align(s.Center), s.Gap(5)).
 								Children(func() {
 									ui.Text("@"+strings.ToUpper(sub)).Style(s.FontSize(11), s.FontWeight(s.Semibold), s.TextColor(tok.OnPrimaryContainer))
-									ui.Text("×").Label("Remove "+sub).Style(s.FontSize(12), s.TextColor(tok.OnPrimaryContainer), s.Cursor(s.CursorPointer)).OnClick(func() {
+									ui.Text("×").Label("Remove "+sub).Role(ui.RoleButton).Style(s.FontSize(12), s.TextColor(tok.OnPrimaryContainer), s.Cursor(s.CursorPointer)).OnClick(func() {
 										removeSubagentChip(st, sub)
 									})
 								})
@@ -124,7 +126,7 @@ func renderComposer(st *appStore) {
 											icon("i-image", 11, tok.Primary)
 											ui.Text(att.Name).Style(s.FontSize(11), s.TextColor(tok.FG))
 											if att.Width > 0 && att.Height > 0 {
-												ui.Textf("%dx%d", att.Width, att.Height).Style(s.FontSize(10), s.TextColor(tok.Faint))
+												ui.Textf("%dx%d", att.Width, att.Height).Style(s.FontSize(11), s.Font(fontMono), s.TextColor(tok.Faint))
 											}
 										})
 									ui.Text("×").
@@ -137,23 +139,61 @@ func renderComposer(st *appStore) {
 					})
 				})
 
-				// Multi-line composer editor
-				ed := ui.TextArea(st.composerText).
-					OnChange(func() {
-						updateSuggestState(st, st.composerText.Peek())
+				// Multi-line flush composer editor (click anywhere in card padding to focus)
+				var ed *ui.TextAreaElement
+				ui.Column().
+					Style(s.Width(s.Fill), s.Padding(10, 12, 2, 12), s.Cursor(s.CursorText)).
+					OnClick(func() {
+						if ed != nil {
+							ed.Focus()
+						}
 					}).
-					OnSubmit(func() {
-						st.sendPrompt()
-					}).
-					OnTextKey(func(ev ui.TextKey) bool {
-						return handleComposerTextKey(st, ev)
+					Children(func() {
+						ed = ui.TextAreaBase(st.composerText).
+							Lines(2, 8).
+							OnChange(func() {
+								updateSuggestState(st, st.composerText.Peek())
+							}).
+							OnSubmit(func() {
+								st.sendPrompt()
+							}).
+							OnTextKey(func(ev ui.TextKey) bool {
+								return handleComposerTextKey(st, ev)
+							})
+						ed.Placeholder(func() string {
+							vm := st.vm.Get()
+							name := "Protonman"
+							if vm.ActiveAgent != nil && strings.TrimSpace(vm.ActiveAgent.DisplayName) != "" {
+								name = vm.ActiveAgent.DisplayName
+							}
+							return "Ask " + name + " anything… (@ file/agent, / command)"
+						}).
+							Label("Message composer").
+							OnFocus(func(focused bool) { st.composerFocused.Set(focused) }).
+							Style(s.Dynamic(func() s.Attr {
+								tok := st.tokens.Get()
+								return s.Of(
+									s.Width(s.Fill),
+									s.MinHeight(46),
+									s.MaxHeight(180),
+									s.Padding(2, 2),
+									s.Background(s.Transparent),
+									s.BorderWidth(0),
+									s.TextColor(tok.FG),
+									s.FontSize(13),
+									s.LineHeight(1.48),
+								)
+							}))
+						ui.Watch(st.composerFocusPending.Get, func(pending, _ bool) {
+							if pending {
+								st.composerFocusPending.Set(false)
+								ed.Focus()
+							}
+						})
 					})
-				ed.Placeholder("Ask Protonman anything… (@ file/agent, / command)").
-					Label("Message composer").
-					Style(s.Width(s.Fill), s.MinHeight(48), s.MaxHeight(180), s.FontSize(13))
 
 				// Single-row compact options toolbar + context meter + round send/stop button
-				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(6)).Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Padding(0, 12, 0, 12), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(6)).Children(func() {
 					ui.Dynamic(func() {
 						vm := st.vm.Get()
 						tok := st.tokens.Get()
@@ -162,8 +202,10 @@ func renderComposer(st *appStore) {
 						ui.Row().Style(s.Align(s.Center), s.Gap(5), s.Wrap(true), s.Grow(1), s.MinWidth(0)).Children(func() {
 							if !vm.Runtime.SupportsImages {
 								ui.Row().
-									Label("Images not supported by active agent").
 									Role(ui.RoleButton).
+									Label("Images not supported by active agent").
+									Tooltip("Active agent does not advertise image support").
+									Disabled(true).
 									Style(s.Width(28), s.Height(28), s.Align(s.Center), s.Justify(s.Center), s.Radius(radiusSM), s.Opacity(0.45), s.Cursor(s.CursorDefault)).
 									Children(func() {
 										icon("i-image", 15, tok.Faint)
@@ -204,30 +246,53 @@ func renderComposer(st *appStore) {
 								})
 							}
 
+							// ACP agent picker popover (starts a new session on switch, preserving draft)
+							renderComposerAgentPicker(st, tok, vm, composerStack)
+
 							// Searchable, provider-grouped model picker popover
 							activeAgentID := ""
 							if vm.ActiveSession != nil {
 								activeAgentID = vm.ActiveSession.AgentID
 							}
-							renderComposerModelPicker(st, tok, activeAgentID, vm.Runtime)
+							renderComposerModelPicker(st, tok, activeAgentID, vm.Runtime, composerStack)
 
-							// Reasoning selector
+							// Reasoning selector (unified 28px dark-theme control with friendly labels)
 							rSig := ui.NewSignal(model.NonEmpty(vm.Runtime.Reasoning, "auto"))
-							ui.Select(rSig, []string{"auto", "low", "medium", "high"}).Label("Reasoning").OnChange(func() {
+							ui.SelectNamed(rSig, []string{"auto", "low", "medium", "high"}, func(v string) string {
+								switch v {
+								case "low":
+									return "Low"
+								case "medium":
+									return "Medium"
+								case "high":
+									return "High"
+								default:
+									return "Auto"
+								}
+							}).Label("Reasoning").Tooltip("Reasoning effort").OnChange(func() {
 								if st.ctrl != nil {
 									st.ctrl.SetRuntimeReasoning(rSig.Peek())
 								}
 								st.syncNow()
-							}).Style(s.FontSize(11.5))
+							}).Style(s.Height(28), s.Padding(0, 8), s.Radius(radiusSM), s.Background(tok.SurfaceLow), s.BorderWidth(1), s.BorderColor(tok.OutlineVar), s.TextColor(tok.FG), s.FontSize(11.5))
 
 							// Permission mode selector
 							pSig := ui.NewSignal(model.NonEmpty(vm.Runtime.PermissionMode, "ask"))
-							ui.Select(pSig, []string{"ask", "plan", "always-approve"}).Label("Permission mode").OnChange(func() {
+							ui.SelectNamed(pSig, []string{"ask", "plan", "always-approve"}, func(v string) string {
+								switch v {
+								case "plan":
+									return "Plan"
+								case "always-approve":
+									return "Auto-approve"
+								default:
+									return "Ask"
+								}
+							}).Label("Permission mode").Tooltip("Permission mode").OnChange(func() {
 								if st.ctrl != nil {
 									st.ctrl.SetRuntimePermissionMode(pSig.Peek())
 								}
 								st.syncNow()
-							}).Style(s.FontSize(11.5))
+							}).Style(s.Height(28), s.Padding(0, 8), s.Radius(radiusSM), s.Background(tok.SurfaceLow), s.BorderWidth(1), s.BorderColor(tok.OutlineVar), s.TextColor(tok.FG), s.FontSize(11.5))
 
 							// Skills picker toggle button
 							skillLabel := "Skills"
@@ -250,11 +315,12 @@ func renderComposer(st *appStore) {
 									st.composerMenu.Set("")
 									skillsOpen.Set(false)
 								} else {
+									st.agentPickerOpen.Set(false)
 									st.modelPickerOpen.Set(false)
 									st.composerMenu.Set("skills")
 									skillsOpen.Set(true)
 								}
-							})
+							}).Style(s.Height(28))
 							ui.Popover(btn, skillsOpen, func(panel ui.Element) {
 								panel.Style(s.Width(280), s.Padding(8), s.Gap(4), s.Background(tok.SurfaceContainer), s.BorderWidth(1), s.BorderColor(tok.Outline), s.Radius(radiusMD))
 								if len(vm.Inspector.Skills) == 0 {
@@ -284,11 +350,12 @@ func renderComposer(st *appStore) {
 								} else if pct >= 80 {
 									fillColor = tok.Warn
 								}
-								ui.Row().Style(s.Align(s.Center), s.Gap(5), s.NoShrink(true)).Children(func() {
+								tip := fmt.Sprintf("Context window: %s / %s tokens (%d%%)", formatCompactTokens(vm.Inspector.ContextUsed), formatCompactTokens(vm.Inspector.ContextLimit), pct)
+								ui.Row().Tooltip(tip).Style(s.Align(s.Center), s.Gap(5), s.NoShrink(true)).Children(func() {
 									ui.Box().Style(s.Width(36), s.Height(4), s.Radius(2), s.Background(tok.SurfaceHigh), s.Overflow(s.Clip)).Children(func() {
 										ui.Box().Style(s.Width(float32(36*pct)/100), s.Height(4), s.Background(fillColor))
 									})
-									ui.Textf("%d%%", pct).Style(s.FontSize(10.5), s.TextColor(tok.Faint), s.NoWrap(true))
+									ui.Textf("%d%%", pct).Style(s.FontSize(11), s.Font(fontMono), s.TextColor(tok.Muted), s.NoWrap(true))
 								})
 							}
 							if vm.SessionBusy {
@@ -299,9 +366,13 @@ func renderComposer(st *appStore) {
 									st.syncNow()
 								})
 							} else {
-								roundIconBtn(st, "i-send", "Send", "primary", func() {
+								canSend := strings.TrimSpace(st.composerText.Get()) != "" || len(vm.DraftAttachments) > 0
+								btn := roundIconBtn(st, "i-send", "Send", "primary", func() {
 									st.sendPrompt()
 								})
+								if !canSend {
+									btn.Disabled(true).Style(s.Opacity(0.42), s.Cursor(s.CursorDefault))
+								}
 							}
 						})
 					})
@@ -316,12 +387,12 @@ func renderComposer(st *appStore) {
 					if vm.SessionBusy {
 						statusDot(st, "online", 6)
 						if vm.CanSteer {
-							ui.Text("Running… ⏎ steer active turn · Stop to cancel").Style(s.FontSize(10.5), s.TextColor(tok.Muted))
+							ui.Text("Running… ⏎ steer active turn · Stop to cancel").Style(s.FontSize(11), s.TextColor(tok.Muted))
 						} else {
-							ui.Text("Running… use Stop to cancel the active turn").Style(s.FontSize(10.5), s.TextColor(tok.Muted))
+							ui.Text("Running… use Stop to cancel the active turn").Style(s.FontSize(11), s.TextColor(tok.Muted))
 						}
 					} else {
-						ui.Text("⏎ send · ⇧⏎ newline · / commands · @ files or agents").Style(s.FontSize(10.5), s.TextColor(tok.Faint))
+						ui.Text("⏎ send · ⇧⏎ newline · / commands · @ files or agents").Style(s.FontSize(11), s.TextColor(tok.Faint))
 					}
 				})
 			})
@@ -336,17 +407,30 @@ func currentSuggestions(st *appStore) []model.ComposerSuggestItem {
 	mode := st.suggestMode.Peek()
 	query := st.suggestQuery.Peek()
 	snap := st.ctrl.Snapshot()
-	workDir, _, isLocal, commands, skills := desktopview.ActiveSessionContext(snap)
+	workDir, agentID, isLocal, commands, skills := desktopview.ActiveSessionContext(snap)
 	if mode == "/" {
 		if strings.HasPrefix(strings.ToLower(query), "skill ") {
 			return desktopview.BuildSkillSuggestions(skills, strings.TrimSpace(query[6:]))
 		}
 		return desktopview.BuildSlashSuggestions(commands, query)
 	}
-	return desktopview.BuildMentionSuggestions(workDir, isLocal, query)
+	includeAgents := agentID == "" || agentID == "protonman"
+	return desktopview.BuildMentionSuggestionsWithAgents(workDir, isLocal, includeAgents, query)
 }
 
-func renderSuggestList(st *appStore) {
+func renderSuggestList(st *appStore, panel ui.Element) {
+	panel.Style(s.Dynamic(func() s.Attr {
+		tok := st.tokens.Get()
+		return s.Of(
+			s.Width(500),
+			s.MaxWidth(760),
+			s.Radius(radiusMD),
+			s.Background(tok.SurfaceContainer),
+			s.BorderWidth(1),
+			s.BorderColor(tok.Outline),
+			s.Overflow(s.Clip),
+		)
+	}))
 	ui.Dynamic(func() {
 		tok := st.tokens.Get()
 		_ = st.suggestMode.Get()
@@ -354,46 +438,49 @@ func renderSuggestList(st *appStore) {
 		selIdx := st.suggestIndex.Get()
 		items := currentSuggestions(st)
 		if len(items) == 0 {
+			ui.Row().Style(s.Width(s.Fill), s.Padding(12, 14), s.Justify(s.Center)).Children(func() {
+				ui.Text("No matching suggestions").Style(s.FontSize(12), s.TextColor(tok.Faint))
+			})
 			return
 		}
 		if selIdx < 0 || selIdx >= len(items) {
 			selIdx = 0
 		}
-		ui.Column().Style(
-			s.Width(s.Fill),
-			s.MaxHeight(220),
-			s.Overflow(s.Scroll),
-			s.Padding(6),
-			s.Gap(2),
-			s.Radius(radiusMD),
-			s.Background(tok.SurfaceContainer),
-			s.BorderWidth(1),
-			s.BorderColor(tok.Outline),
-		).Children(func() {
-			for i, it := range items {
-				it := it
-				bg := s.Transparent
-				if i == selIdx {
-					bg = tok.PrimaryContainer
-				}
-				ui.Row().
-					Style(s.Width(s.Fill), s.Padding(6, 8), s.Radius(radiusSM), s.Background(bg), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(8), s.Cursor(s.CursorPointer), s.Hover(s.Background(tok.SurfaceHigh))).
-					OnClick(func() { applySuggestion(st, it) }).
-					Children(func() {
-						ui.Row().Style(s.Align(s.Center), s.Gap(6), s.Grow(1), s.MinWidth(0)).Children(func() {
-							icon(model.NonEmpty(it.Icon, "i-file"), 12, tok.Primary)
-							ui.Text(it.Label).Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(tok.FG), s.NoWrap(true))
-							if it.Description != "" {
-								ui.Box().Style(s.Grow(1), s.MinWidth(0), s.Overflow(s.Clip)).Children(func() {
-									ui.Text(it.Description).Style(s.FontSize(11), s.TextColor(tok.Faint), styleTruncate)
-								})
+		ui.ScrollView().Style(s.Width(s.Fill), s.MaxHeight(252)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Padding(6), s.Gap(2)).Children(func() {
+				for i, it := range items {
+					it := it
+					desc := strings.Join(strings.Fields(it.Description), " ")
+					bg := s.Transparent
+					if i == selIdx {
+						bg = tok.PrimaryContainer
+					}
+					ui.Row().
+						Label(it.Label).
+						Role(ui.RoleButton).
+						Tooltip(model.NonEmpty(desc, it.Label)).
+						Style(s.Width(s.Fill), s.Padding(6, 8), s.Radius(radiusSM), s.Background(bg), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(8), s.Cursor(s.CursorPointer), s.Hover(s.Background(tok.SurfaceHigh))).
+						OnClick(func() { applySuggestion(st, it) }).
+						Children(func() {
+							ui.Row().Style(s.Align(s.Center), s.Gap(6), s.Grow(1), s.MinWidth(0)).Children(func() {
+								icon(model.NonEmpty(it.Icon, "i-file"), 12, tok.Primary)
+								ui.Text(it.Label).Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(tok.FG), s.NoWrap(true), s.NoShrink(true))
+								if desc != "" {
+									ui.Box().Style(s.Grow(1), s.MinWidth(0), s.Overflow(s.Clip)).Children(func() {
+										ui.Text(desc).Style(s.Width(s.Fill), s.FontSize(11), s.TextColor(tok.Faint), styleTruncate)
+									})
+								}
+							})
+							if it.Badge != "" {
+								ui.Text(it.Badge).Style(s.FontSize(11), s.TextColor(tok.Muted), s.NoShrink(true))
 							}
 						})
-						if it.Badge != "" {
-							ui.Text(it.Badge).Style(s.FontSize(10), s.TextColor(tok.Muted), s.NoShrink(true))
-						}
-					})
-			}
+				}
+			})
+		})
+		pickerFooter(tok, nil, func() {
+			ui.Box()
+			ui.Text("↑↓ navigate · ⏎ insert · esc").Style(s.FontSize(11), s.TextColor(tok.Faint))
 		})
 	})
 }

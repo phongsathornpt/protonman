@@ -364,7 +364,12 @@ func renderProjectModal(st *appStore) {
 													}
 												}).
 												Style(s.Width(148), s.NoShrink(true), s.FontSize(12))
-											ui.Select(accessSig, []string{userstores.FolderAccessReadWrite, userstores.FolderAccessReadOnly}).
+											ui.SelectNamed(accessSig, []string{userstores.FolderAccessReadWrite, userstores.FolderAccessReadOnly}, func(v string) string {
+												if v == userstores.FolderAccessReadOnly {
+													return "Read-only"
+												}
+												return "Read & write"
+											}).
 												Label(fmt.Sprintf("Folder access %d", idx+1)).
 												OnChange(func() {
 													if idx < len(st.projFolders) {

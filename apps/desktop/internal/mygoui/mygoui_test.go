@@ -225,7 +225,7 @@ func (f *fakeController) SaveMCPIntegration(name, cmd, argsJSON, envJSON string)
 	return nil
 }
 func (f *fakeController) RemoveMCPIntegration(string) error { return nil }
-func (f *fakeController) ReconnectMCP()               { f.mu.Lock(); f.reconnectedMCP++; f.mu.Unlock() }
+func (f *fakeController) ReconnectMCP()                     { f.mu.Lock(); f.reconnectedMCP++; f.mu.Unlock() }
 func (f *fakeController) RefreshPermissionSettingsAsync() {
 }
 func (f *fakeController) SavePermissionSettingsAsync(_ controller.PermissionSettingsSnapshot, onDone func(error)) {

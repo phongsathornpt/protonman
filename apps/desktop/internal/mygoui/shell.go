@@ -19,8 +19,25 @@ func renderShell(st *appStore) {
 		}
 		st.cmdPalette.Open.Update(func(v bool) bool { return !v })
 	})
+	// Cmd+N starts a new conversation (unless a modal or focused terminal owns it).
+	ui.Shortcut(ui.Cmd, ui.KeyN, func() {
+		if st.modalOpen.Peek() || st.terminalFocused() {
+			return
+		}
+		st.newSession()
+	})
+	// Cmd+, opens Settings (standard macOS shortcut).
+	ui.Shortcut(ui.Cmd, ui.KeyComma, func() {
+		if st.terminalFocused() {
+			return
+		}
+		st.openSettings("general")
+	})
 	// Cmd+F owns sidebar search.
 	ui.Shortcut(ui.Cmd, ui.KeyF, func() {
+		if st.modalOpen.Peek() || st.terminalFocused() {
+			return
+		}
 		st.searchOpen.Set(true)
 		st.searchFocusPending.Set(true)
 		st.sidebarCollapsed.Set(false)
@@ -39,6 +56,9 @@ func renderShell(st *appStore) {
 		}
 	})
 	ui.Shortcut(0, ui.KeyF2, func() {
+		if st.modalOpen.Peek() || st.terminalFocused() {
+			return
+		}
 		vm := st.vm.Peek()
 		if vm.ActiveSession != nil {
 			st.renamingSessionID.Set(vm.ActiveSession.ID)
@@ -49,6 +69,19 @@ func renderShell(st *appStore) {
 	ui.Shortcut(0, ui.KeyEscape, func() {
 		if st.cmdPalette.Open.Peek() {
 			st.cmdPalette.Open.Set(false)
+			return
+		}
+		if st.agentPickerOpen.Peek() {
+			st.agentPickerOpen.Set(false)
+			return
+		}
+		if st.modelPickerOpen.Peek() {
+			st.modelPickerOpen.Set(false)
+			st.modelPickerQuery.Set("")
+			return
+		}
+		if st.composerMenu.Peek() != "" {
+			st.composerMenu.Set("")
 			return
 		}
 		if st.modalOpen.Peek() {
@@ -68,6 +101,11 @@ func renderShell(st *appStore) {
 				return
 			}
 			st.closeModal(false)
+			return
+		}
+		if st.confirmDeleteID.Peek() != "" {
+			st.confirmDeleteID.Set("")
+			st.syncNow()
 			return
 		}
 		if st.confirmTermAction.Peek() != "" {
@@ -132,15 +170,10 @@ func (s *appStore) terminalFocused() bool {
 func renderMainColumn(st *appStore, bar ui.Reader[ui.TitleBar]) {
 	ui.Column().
 		Style(s.Dynamic(func() s.Attr {
-			tok := st.tokens.Get()
-			bg := tok.Surface
-			if st.composerDragOver.Get() {
-				bg = tok.PrimaryContainer
-			}
 			return s.Of(
 				s.Width(s.Fill), s.Height(s.Fill),
 				s.MinWidth(minConversationWidth),
-				s.Background(bg),
+				s.Background(st.tokens.Get().Surface),
 			)
 		})).
 		OnFileDragOver(func(over bool) {

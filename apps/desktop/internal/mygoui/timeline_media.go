@@ -290,6 +290,7 @@ func renderAttachmentTile(st *appStore, tok CatppuccinTokens, att model.Attachme
 
 	ui.Column().
 		Label("View image "+att.Name).
+		Tooltip(att.Name).
 		Role(ui.RoleButton).
 		Style(s.Width(w), s.Gap(5), s.Cursor(s.CursorPointer), s.NoShrink(true)).
 		OnClick(func() { st.openImageViewer(att.ID) }).
@@ -320,7 +321,7 @@ func renderAttachmentTile(st *appStore, tok CatppuccinTokens, att model.Attachme
 						s.Align(s.Center), s.Justify(s.Center),
 					).
 					Children(func() {
-						ui.Spinner().Style(s.Width(16), s.Height(16))
+						spinner(spinnerLG)
 					})
 			} else {
 				ui.Row().
@@ -342,7 +343,7 @@ func renderAttachmentTile(st *appStore, tok CatppuccinTokens, att model.Attachme
 						ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Overflow(s.Clip), s.Gap(1)).Children(func() {
 							ui.Text(att.Name).Style(s.FontSize(11.5), s.FontWeight(s.Medium), s.TextColor(tok.FG), styleTruncate)
 							if meta != "" {
-								ui.Text(meta).Style(s.FontSize(10.5), s.TextColor(tok.Faint), styleTruncate)
+								ui.Text(meta).Style(s.FontSize(11), s.Font(fontMono), s.TextColor(tok.Faint), styleTruncate)
 							}
 						})
 					})
@@ -352,10 +353,10 @@ func renderAttachmentTile(st *appStore, tok CatppuccinTokens, att model.Attachme
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(8), s.Padding(1, 2, 0, 2)).Children(func() {
 				ui.Row().Style(s.Align(s.Center), s.Gap(4), s.Grow(1), s.MinWidth(0)).Children(func() {
 					icon("i-image", 11, tok.Primary)
-					ui.Text(att.Name).Style(s.FontSize(10.5), s.TextColor(tok.Muted), s.Grow(1), s.MinWidth(0), styleTruncate)
+					ui.Text(att.Name).Style(s.FontSize(11), s.TextColor(tok.Muted), s.Grow(1), s.MinWidth(0), styleTruncate)
 				})
 				if showMeta && w >= 200 && meta != "" {
-					ui.Text(meta).Style(s.FontSize(10), s.TextColor(tok.Faint), s.NoWrap(true), s.NoShrink(true))
+					ui.Text(meta).Style(s.FontSize(11), s.Font(fontMono), s.TextColor(tok.Faint), s.NoWrap(true), s.NoShrink(true))
 				}
 			})
 		})

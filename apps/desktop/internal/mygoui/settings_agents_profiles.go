@@ -50,6 +50,15 @@ func renderSettingsProfilesPane(st *appStore) {
 	readOnly := prof.Disconnected || prof.Unsupported
 	saving := st.profileSaving.Get() || prof.Saving
 	runtimeOpts := enabledRuntimeOptions(vm)
+	runtimeLabel := func(id string) string {
+		if id == controller.ProtonmanAgentID {
+			return "Protonman"
+		}
+		if ag := model.FindAgent(vm.Agents, id); ag != nil && strings.TrimSpace(ag.DisplayName) != "" {
+			return ag.DisplayName
+		}
+		return id
+	}
 
 	initKey := profileInitKey(prof)
 	if !st.settingsDirty.Peek() && st.profInitKey != initKey {
@@ -101,7 +110,12 @@ func renderSettingsProfilesPane(st *appStore) {
 						})
 						ui.Row().Style(styleRowBetween, s.Gap(8)).Children(func() {
 							ui.Text("Root session profile").Style(s.FontSize(12.5), s.TextColor(tok.Muted))
-							ui.Select(st.profProfileDraft, []string{"universal", "strength", "agility", "intelligence"}).
+							ui.SelectNamed(st.profProfileDraft, []string{"universal", "strength", "agility", "intelligence"}, func(v string) string {
+								if len(v) > 0 {
+									return strings.ToUpper(v[:1]) + v[1:]
+								}
+								return v
+							}).
 								Label("Root profile").
 								Disabled(readOnly).
 								OnChange(func() { st.settingsDirty.Set(true) }).
@@ -110,7 +124,7 @@ func renderSettingsProfilesPane(st *appStore) {
 						if len(runtimeOpts) > 1 {
 							ui.Row().Style(styleRowBetween, s.Gap(8)).Children(func() {
 								ui.Text("Root runtime").Style(s.FontSize(12.5), s.TextColor(tok.Muted))
-								ui.Select(st.profRuntimeDraft, runtimeOpts).
+								ui.SelectNamed(st.profRuntimeDraft, runtimeOpts, runtimeLabel).
 									Label("Root runtime").
 									Disabled(readOnly).
 									OnChange(func() { st.settingsDirty.Set(true) }).
@@ -119,7 +133,12 @@ func renderSettingsProfilesPane(st *appStore) {
 						}
 						ui.Row().Style(styleRowBetween, s.Gap(8)).Children(func() {
 							ui.Text("Global reasoning effort").Style(s.FontSize(12.5), s.TextColor(tok.Muted))
-							ui.Select(st.profReasoningDraft, []string{"auto", "low", "medium", "high"}).
+							ui.SelectNamed(st.profReasoningDraft, []string{"auto", "low", "medium", "high"}, func(v string) string {
+								if len(v) > 0 {
+									return strings.ToUpper(v[:1]) + v[1:]
+								}
+								return v
+							}).
 								Label("Global reasoning").
 								Disabled(readOnly).
 								OnChange(func() { st.settingsDirty.Set(true) }).
@@ -150,8 +169,8 @@ func renderSettingsProfilesPane(st *appStore) {
 									badgePill(st, sp.ShortLabel, "accent")
 								})
 								if len(runtimeOpts) > 1 {
-									ui.Select(rtSig, runtimeOpts).
-										Label(sp.Profile + " runtime").
+									ui.SelectNamed(rtSig, runtimeOpts, runtimeLabel).
+										Label(sp.Profile+" runtime").
 										Disabled(readOnly).
 										OnChange(func() {
 											st.settingsDirty.Set(true)
@@ -185,7 +204,7 @@ func renderSettingsProfilesPane(st *appStore) {
 											selectOpts = append(selectOpts, displaySig.Peek())
 										}
 										ui.Select(displaySig, selectOpts).
-											Label(sp.Profile + " model").
+											Label(sp.Profile+" model").
 											Disabled(readOnly).
 											OnChange(func() {
 												v := displaySig.Peek()
@@ -199,14 +218,19 @@ func renderSettingsProfilesPane(st *appStore) {
 									} else {
 										ui.TextInput(modelSig).
 											Placeholder("Inherit Universal model").
-											Label(sp.Profile + " model").
+											Label(sp.Profile+" model").
 											Disabled(readOnly).
 											OnChange(func() { st.settingsDirty.Set(true) }).
 											Style(s.Width(s.Fill), s.FontSize(12))
 									}
 								})
-								ui.Select(reasonSig, []string{"auto", "low", "medium", "high"}).
-									Label(sp.Profile + " reasoning").
+								ui.SelectNamed(reasonSig, []string{"auto", "low", "medium", "high"}, func(v string) string {
+									if len(v) > 0 {
+										return strings.ToUpper(v[:1]) + v[1:]
+									}
+									return v
+								}).
+									Label(sp.Profile+" reasoning").
 									Disabled(readOnly).
 									OnChange(func() { st.settingsDirty.Set(true) }).
 									Style(s.Width(108), s.NoShrink(true), s.FontSize(12))
@@ -214,7 +238,7 @@ func renderSettingsProfilesPane(st *appStore) {
 
 							if modelsLoading {
 								ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
-									ui.Spinner().Style(s.Width(10), s.Height(10), s.AlignSelf(s.Center))
+									spinner(spinnerSM)
 									ui.Text("Loading models…").Style(s.FontSize(11), s.TextColor(tok.Faint))
 								})
 							} else if modelsErr != "" {
@@ -227,9 +251,10 @@ func renderSettingsProfilesPane(st *appStore) {
 		})
 
 		// Unified sticky bottom dock with safe truncation, Unsaved pill, and disabled Save while saving.
-		ui.Row().Style(styleRowBetween, s.Padding(10, 20), s.Background(tok.SurfaceLowest), s.BorderWidth(1, 0, 0, 0), s.BorderColor(tok.BorderSubtle), s.NoShrink(true), s.Gap(10)).Children(func() {
+		settingsFooterDock(st, func() {
 			ui.Text("Delegation & overrides apply to future spawns; root profile applies to new sessions.").
 				Style(s.Grow(1), s.MinWidth(0), s.FontSize(11), s.TextColor(tok.Faint), styleTruncate)
+		}, func() {
 			ui.Row().Style(s.Align(s.Center), s.Gap(8), s.NoShrink(true)).Children(func() {
 				if st.settingsDirty.Get() {
 					badgePill(st, "Unsaved", "warn")

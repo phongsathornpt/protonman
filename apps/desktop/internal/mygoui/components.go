@@ -3,6 +3,8 @@
 package mygoui
 
 import (
+	"time"
+
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -94,7 +96,7 @@ func actionButtonOpts(st *appStore, label, tone string, disabled, loading bool, 
 				border = tok.Primary
 			case "danger":
 				bg = tok.DangerContainer
-				hoverBG = tok.DangerContainer
+				hoverBG = colorMix(tok.Danger, tok.SurfaceContainer, 0.24)
 				fg = tok.Danger
 				border = tok.Danger
 			case "ghost":
@@ -140,7 +142,7 @@ func actionButtonOpts(st *appStore, label, tone string, disabled, loading bool, 
 		})
 	btn.Children(func() {
 		if loading {
-			ui.Spinner().Style(s.Width(11), s.Height(11), s.AlignSelf(s.Center))
+			spinner(spinnerMD)
 		}
 		ui.Text(label).Style(s.NoWrap(true))
 	})
@@ -192,8 +194,8 @@ func roundIconBtn(st *appStore, iconID, label, tone string, onClick func()) ui.E
 				border = tok.OutlineVar
 			}
 			return s.Of(
-				s.Width(30), s.Height(30),
-				s.Radius(15),
+				s.Width(28), s.Height(28),
+				s.Radius(14),
 				s.BorderWidth(1),
 				s.BorderColor(border),
 				s.Background(bg),
@@ -221,6 +223,7 @@ func roundIconBtn(st *appStore, iconID, label, tone string, onClick func()) ui.E
 
 func copyButton(st *appStore, text, label string) ui.Element {
 	copied := ui.NewSignal(false)
+	var cancelReset func()
 	btn := ui.Row().
 		Label(label).
 		Role(ui.RoleButton).
@@ -239,6 +242,17 @@ func copyButton(st *appStore, text, label string) ui.Element {
 		OnClick(func() {
 			st.copyText(text, "")
 			copied.Set(true)
+			if cancelReset != nil {
+				cancelReset()
+			}
+			st.mu.Lock()
+			c := st.ctx
+			st.mu.Unlock()
+			if c != nil {
+				cancelReset = c.After(1500*time.Millisecond, func() {
+					copied.Set(false)
+				})
+			}
 		})
 	btn.Children(func() {
 		ui.Dynamic(func() {
@@ -251,6 +265,102 @@ func copyButton(st *appStore, text, label string) ui.Element {
 		})
 	})
 	return btn
+}
+
+func spinner(size float32) ui.Element {
+	return ui.Spinner().Style(s.Width(size), s.Height(size), s.AlignSelf(s.Center))
+}
+
+func formField(st *appStore, label string, content func()) ui.Element {
+	return formFieldReq(st, label, false, "", content)
+}
+
+func settingsFooterDock(st *appStore, left, right func()) ui.Element {
+	return ui.Row().Style(s.Dynamic(func() s.Attr {
+		tok := st.tokens.Get()
+		return s.Of(
+			s.Width(s.Fill),
+			s.Align(s.Center),
+			s.Justify(s.SpaceBetween),
+			s.Padding(10, 20),
+			s.Gap(10),
+			s.Background(tok.SurfaceLowest),
+			s.BorderWidth(1, 0, 0, 0),
+			s.BorderColor(tok.BorderSubtle),
+			s.NoShrink(true),
+		)
+	})).Children(func() {
+		if left != nil {
+			left()
+		} else {
+			ui.Box()
+		}
+		if right != nil {
+			right()
+		}
+	})
+}
+
+func inlineConfirmDelete(st *appStore, confirmSig *ui.Signal[string], matchID, prompt, btnLabel, confirmLabel string, onConfirm func()) {
+	ui.Dynamic(func() {
+		tok := st.tokens.Get()
+		if confirmSig.Get() == matchID {
+			ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
+				ui.Text(prompt).Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(tok.Danger), s.NoWrap(true))
+				actionButton(st, "Keep", "default", func() {
+					confirmSig.Set("")
+				})
+				actionButton(st, confirmLabel, "danger", onConfirm)
+			})
+		} else {
+			actionButton(st, btnLabel, "danger", func() {
+				confirmSig.Set(matchID)
+			})
+		}
+	})
+}
+
+func pickerRow(tok CatppuccinTokens, label string, active, highlighted bool, onClick func(), children func()) ui.Element {
+	rowBG := s.Transparent
+	if active {
+		rowBG = tok.PrimaryContainer
+	} else if highlighted {
+		rowBG = tok.SurfaceHigh
+	}
+	return ui.Row().
+		Label(label).
+		Role(ui.RoleButton).
+		Style(s.Of(
+			s.Width(s.Fill),
+			s.Padding(7, 10),
+			s.Radius(radiusSM),
+			s.Background(rowBG),
+			s.Align(s.Center),
+			s.Justify(s.SpaceBetween),
+			s.Gap(8),
+			s.Cursor(s.CursorPointer),
+			s.Hover(s.Background(tok.SurfaceHigh)),
+		)).
+		OnClick(onClick).
+		Children(children)
+}
+
+func pickerFooter(tok CatppuccinTokens, onClick func(), children func()) ui.Element {
+	row := ui.Row().Style(s.Of(
+		s.Width(s.Fill),
+		s.Padding(7, 12),
+		s.Background(tok.SurfaceLowest),
+		s.BorderWidth(1, 0, 0, 0),
+		s.BorderColor(tok.BorderSubtle),
+		s.Align(s.Center),
+		s.Justify(s.SpaceBetween),
+		s.Gap(8),
+		s.NoShrink(true),
+	))
+	if onClick != nil {
+		row.Role(ui.RoleButton).Style(s.Cursor(s.CursorPointer), s.Hover(s.Background(tok.SurfaceHigh))).OnClick(onClick)
+	}
+	return row.Children(children)
 }
 
 func kbdCap(st *appStore, key string) ui.Element {
@@ -266,7 +376,7 @@ func kbdCap(st *appStore, key string) ui.Element {
 		)
 	})).Children(func() {
 		ui.Text(key).Style(s.Dynamic(func() s.Attr {
-			return s.Of(s.FontSize(10), s.FontWeight(s.Medium), s.TextColor(st.tokens.Get().Faint), s.NoWrap(true))
+			return s.Of(s.FontSize(10.5), s.FontWeight(s.Medium), s.TextColor(st.tokens.Get().Faint), s.NoWrap(true))
 		}))
 	})
 }
@@ -309,7 +419,7 @@ func badgePill(st *appStore, text, tone string) ui.Element {
 			case "info":
 				fg = tok.Info
 			}
-			return s.Of(s.FontSize(10), s.FontWeight(s.Semibold), s.TextColor(fg), s.NoWrap(true))
+			return s.Of(s.FontSize(10.5), s.FontWeight(s.Semibold), s.TextColor(fg), s.NoWrap(true))
 		}))
 	})
 }
@@ -433,12 +543,12 @@ func emptyState(st *appStore, iconID, title, desc string) ui.Element {
 		}
 		if title != "" {
 			ui.Text(title).Style(s.Dynamic(func() s.Attr {
-				return s.Of(s.FontSize(12.5), s.FontWeight(s.Semibold), s.TextColor(st.tokens.Get().Muted))
+				return s.Of(s.FontSize(12.5), s.FontWeight(s.Semibold), s.TextColor(st.tokens.Get().Muted), s.TextAlign(s.Center))
 			}))
 		}
 		if desc != "" {
 			ui.Text(desc).Style(s.Dynamic(func() s.Attr {
-				return s.Of(s.FontSize(11.5), s.TextColor(st.tokens.Get().Faint), s.Wrap(true))
+				return s.Of(s.MaxWidth(420), s.FontSize(11.5), s.TextColor(st.tokens.Get().Faint), s.TextAlign(s.Center), s.Wrap(true))
 			}))
 		}
 	})
@@ -464,5 +574,3 @@ func formFieldReq(st *appStore, label string, required bool, errText string, con
 		}
 	})
 }
-
-
