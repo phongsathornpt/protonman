@@ -311,14 +311,26 @@ func TestAllDesktopInteractiveFeatures(t *testing.T) {
 		t.Fatalf("expected AddRemoteProject(/home/repo), got %v", rc.addedRemote)
 	}
 
-	// 7. Project settings save
+	// 7. Project settings save (runs via st.runAsync when bound to ui.Tester ctx)
 	st.openProjectModal("proj-1")
 	tt.Frame()
 	if err := tt.Click("Save"); err != nil {
 		t.Fatalf("save project: %v", err)
 	}
-	if len(rc.savedProjects) != 1 {
-		t.Fatalf("expected SaveProjectSettings call")
+	deadline := time.Now().Add(2 * time.Second)
+	savedCount := 0
+	for {
+		tt.Frame()
+		rc.mu.Lock()
+		savedCount = len(rc.savedProjects)
+		rc.mu.Unlock()
+		if savedCount == 1 || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if savedCount != 1 {
+		t.Fatalf("expected SaveProjectSettings call, got %d", savedCount)
 	}
 	st.closeModal(true)
 
