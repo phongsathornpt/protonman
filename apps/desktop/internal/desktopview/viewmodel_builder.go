@@ -440,15 +440,20 @@ func BuildViewModel(snap controller.Snapshot, ui ViewState, now time.Time, inclu
 									inspector.DiffDel += del
 									sub = fmt.Sprintf("+%d -%d", add, del)
 								}
+								verb, _, tgt, ic, _ := ClassifyToolDetail(tit.Title, tit.ToolKind)
+								tgt = CleanToolTarget(verb, tgt, s.Workspace)
 								recentTools = append(recentTools, model.ToolSummary{
 									Title:    tit.Title,
+									Verb:     verb,
+									Target:   tgt,
+									Icon:     ic,
 									Subtitle: sub,
 									Status:   tit.Status,
 								})
 								idx++
 								continue
 							}
-							step := buildToolStepView(tit, idx, collectInspector, &inspector, &recentTools, hooks)
+							step := buildToolStepView(tit, idx, s.Workspace, collectInspector, &inspector, &recentTools, hooks)
 							if step.Status == "failed" || step.Status == "error" {
 								meta.failedCnt++
 							}

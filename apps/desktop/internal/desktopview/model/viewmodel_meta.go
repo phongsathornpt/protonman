@@ -275,7 +275,7 @@ func NormalizeReasoningValue(value string) string {
 
 func NormalizePermissionModeValue(value string) string {
 	v := strings.ToLower(strings.TrimSpace(value))
-	if v == "" {
+	if v == "" || v == "default" {
 		return "ask"
 	}
 	return v

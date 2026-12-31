@@ -217,6 +217,9 @@ type TimelineEntry struct {
 
 type ToolSummary struct {
 	Title    string
+	Verb     string
+	Target   string
+	Icon     string
 	Subtitle string
 	Status   string
 }
