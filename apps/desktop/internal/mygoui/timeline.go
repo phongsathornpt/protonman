@@ -5,6 +5,7 @@ package mygoui
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -12,6 +13,53 @@ import (
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/desktopview"
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/desktopview/model"
 )
+
+// Shared chat timeline motion tokens (GPU-composited paint/pose, reduced-motion safe).
+var (
+	timelineFollowAnim = ui.Animation{Duration: 220 * time.Millisecond, Ease: ui.EaseOut}
+	timelineHoverAnim  = &ui.Transition{
+		Animation: ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseOut},
+		Colors:    true,
+	}
+	timelineChevronAnim = &ui.Transition{
+		Animation: ui.Animation{Duration: 160 * time.Millisecond, Ease: ui.EaseOut},
+		Pose:      true,
+	}
+	timelineFoldAnim = &ui.Transition{
+		Animation:    ui.Animation{Duration: 160 * time.Millisecond, Ease: ui.EaseOut},
+		ExitDuration: 110 * time.Millisecond,
+		ExitEase:     ui.EaseIn,
+		Opacity:      true,
+		Pose:         true,
+	}
+	timelineWorkingAnim = &ui.Transition{
+		Animation:    ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseOut},
+		ExitDuration: 120 * time.Millisecond,
+		ExitEase:     ui.EaseIn,
+		Opacity:      true,
+		Pose:         true,
+	}
+	timelinePillAnim = &ui.Transition{
+		Animation:    ui.Animation{Duration: 180 * time.Millisecond, Ease: ui.EaseOut},
+		ExitDuration: 120 * time.Millisecond,
+		ExitEase:     ui.EaseIn,
+		Opacity:      true,
+		Pose:         true,
+		Colors:       true,
+	}
+)
+
+func disclosureChevron(open bool, size float32, color s.Color) {
+	deg := float32(0)
+	if open {
+		deg = 90
+	}
+	ui.Box().
+		Style(s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true), s.Rotate(deg), ui.Animate(timelineChevronAnim)).
+		Children(func() {
+			icon("i-chev-right", size, color)
+		})
+}
 
 func statusGlyph(st *appStore, tok CatppuccinTokens, status string, size float32) {
 	switch strings.ToLower(strings.TrimSpace(status)) {
@@ -90,7 +138,7 @@ func renderTimeline(st *appStore) {
 		ui.Box().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0)).Children(func() {
 			ui.Show(hasItems, func() {
 				// Retained virtualized list stays mounted across streaming tokens.
-				ui.List(items, func(e model.TimelineEntry) string {
+				listEl := ui.List(items, func(e model.TimelineEntry) string {
 					if e.ID != "" {
 						return e.ID
 					}
@@ -107,15 +155,25 @@ func renderTimeline(st *appStore) {
 					})
 				}).
 					FollowEnd().
-					TrackScroll(scroller).
-					Style(s.Width(s.Fill), s.Height(s.Fill))
+					FollowAnimation(timelineFollowAnim)
+				listEl.TrackScroll(scroller).Style(s.Width(s.Fill), s.Height(s.Fill))
+				st.mu.Lock()
+				st.holdTimeline = func() {
+					listEl.HoldPlace()
+				}
+				st.mu.Unlock()
 
 				// Floating jump/load-newer strip when paged into history or scrolled up.
 				ui.Show(func() bool {
 					return st.vm.Get().NewerTimelineItems > 0 || (scroller.MaxY() > 0 && scroller.Y()+48 < scroller.MaxY())
 				}, func() {
 					ui.Row().
-						Style(s.Position(s.Absolute), s.Bottom(12), s.Left(0), s.Right(0), s.Justify(s.Center), s.Gap(8)).
+						Style(
+							s.Position(s.Absolute), s.Bottom(12), s.Left(0), s.Right(0), s.Justify(s.Center), s.Gap(8),
+							s.Enter(s.Opacity(0), s.Translate(0, 8)),
+							s.Exit(s.Opacity(0), s.Translate(0, 6)),
+							ui.Animate(timelinePillAnim),
+						).
 						Children(func() {
 							ui.Dynamic(func() {
 								tok := st.tokens.Get()
@@ -124,7 +182,7 @@ func renderTimeline(st *appStore) {
 									ui.Row().
 										Label(label).
 										Role(ui.RoleButton).
-										Style(s.Padding(6, 12), s.Radius(radiusXL), s.Background(tok.SurfaceHighest), s.BorderWidth(1), s.BorderColor(tok.Outline), s.Align(s.Center), s.Gap(5), s.Cursor(s.CursorPointer), s.Hover(s.Background(tok.PrimaryContainer))).
+										Style(s.Padding(6, 12), s.Radius(radiusXL), s.Background(tok.SurfaceHighest), s.BorderWidth(1), s.BorderColor(tok.Outline), s.Align(s.Center), s.Gap(5), s.Cursor(s.CursorPointer), s.Hover(s.Background(tok.PrimaryContainer)), ui.Animate(timelineHoverAnim)).
 										OnClick(onClick).
 										Children(func() {
 											if iconID != "" {
@@ -231,18 +289,14 @@ func renderLiveSubagentsDock(st *appStore) {
 				s.BorderWidth(1), s.BorderColor(tok.OutlineVar),
 				s.Overflow(s.Clip),
 			).Children(func() {
-				chev := "i-chev-right"
-				if open {
-					chev = "i-chev-down"
-				}
 				ui.Row().
 					Label("Toggle running subagents").
 					Role(ui.RoleButton).
-					Style(s.Width(s.Fill), s.Padding(6, 10), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Cursor(s.CursorPointer), s.Hover(s.Background(tok.SurfaceHigh))).
+					Style(s.Width(s.Fill), s.Padding(6, 10), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Cursor(s.CursorPointer), s.Hover(s.Background(tok.SurfaceHigh)), ui.Animate(timelineHoverAnim)).
 					OnClick(func() { st.toggleToolOpen("live-subagents-dock", open) }).
 					Children(func() {
 						ui.Row().Style(s.Align(s.Center), s.Gap(7)).Children(func() {
-							icon(chev, 11, tok.Faint)
+							disclosureChevron(open, 11, tok.Faint)
 							spinner(spinnerMD)
 							ui.Textf("%s running", model.Plural(len(activeSAs), "subagent", "subagents")).
 								Style(s.FontSize(11.5), s.FontWeight(s.Semibold), s.TextColor(tok.FG))
@@ -250,7 +304,12 @@ func renderLiveSubagentsDock(st *appStore) {
 						badgePill(st, "live", "warn")
 					})
 				if open {
-					ui.Column().Style(s.Width(s.Fill), s.Padding(4, 10, 8, 10), s.Gap(4), s.BorderWidth(1, 0, 0, 0), s.BorderColor(tok.BorderSubtle)).Children(func() {
+					ui.Column().Style(
+						s.Width(s.Fill), s.Padding(4, 10, 8, 10), s.Gap(4), s.BorderWidth(1, 0, 0, 0), s.BorderColor(tok.BorderSubtle),
+						s.Enter(s.Opacity(0), s.Translate(0, -4)),
+						s.Exit(s.Opacity(0), s.Translate(0, -2)),
+						ui.Animate(timelineFoldAnim),
+					).Children(func() {
 						for _, sa := range activeSAs {
 							detail := sa.Summary
 							if len(sa.Steps) > 0 {
@@ -295,7 +354,12 @@ func renderTimelineEntry(st *appStore, tok CatppuccinTokens, subagents []model.S
 		if vm := st.vm.Peek(); vm.ActiveAgent != nil && strings.TrimSpace(vm.ActiveAgent.DisplayName) != "" {
 			agentName = vm.ActiveAgent.DisplayName
 		}
-		ui.Row().Style(s.Width(s.Fill), s.Padding(10, 2), s.Align(s.Center), s.Gap(8)).Children(func() {
+		ui.Row().Style(
+			s.Width(s.Fill), s.Padding(10, 2), s.Align(s.Center), s.Gap(8),
+			s.Enter(s.Opacity(0), s.Translate(0, 6)),
+			s.Exit(s.Opacity(0)),
+			ui.Animate(timelineWorkingAnim),
+		).Children(func() {
 			spinner(spinnerMD)
 			ui.Text(agentName+" is thinking…").Style(s.FontSize(12), s.TextColor(tok.Muted))
 		})
@@ -510,73 +574,166 @@ func renderAssistantEntry(st *appStore, tok CatppuccinTokens, e model.TimelineEn
 	})
 }
 
+func redundantToolTarget(verb, target string) bool {
+	t := strings.TrimSpace(target)
+	if t == "" {
+		return true
+	}
+	if strings.EqualFold(t, strings.TrimSpace(verb)) {
+		return true
+	}
+	switch strings.ToLower(strings.TrimSpace(verb)) {
+	case "list":
+		return strings.EqualFold(t, "ls")
+	case "read":
+		return strings.EqualFold(t, "read")
+	case "subagent":
+		return strings.EqualFold(t, "subagent")
+	case "grep", "searched":
+		return strings.EqualFold(t, "grep")
+	case "find":
+		return strings.EqualFold(t, "find")
+	case "git":
+		return strings.EqualFold(t, "git")
+	default:
+		return false
+	}
+}
+
+func toolStepIconColor(tok CatppuccinTokens, step model.ToolStepView) s.Color {
+	switch strings.ToLower(strings.TrimSpace(step.Status)) {
+	case "failed", "error", "denied":
+		return tok.Danger
+	}
+	if step.DiffAdd > 0 || step.DiffDel > 0 {
+		return tok.Success
+	}
+	switch step.Verb {
+	case "Edited", "Write", "Patch", "Restore":
+		return tok.Success
+	default:
+		return tok.Muted
+	}
+}
+
+func cleanToolOutputPreview(raw string) string {
+	if !strings.Contains(raw, "<background-result") {
+		return raw
+	}
+	lines := strings.Split(raw, "\n")
+	kept := make([]string, 0, len(lines))
+	for _, line := range lines {
+		trim := strings.TrimSpace(line)
+		if strings.HasPrefix(trim, "The subagent is working in the background") {
+			if idx := strings.Index(trim, "<background-result"); idx >= 0 {
+				trim = strings.TrimSpace(trim[:idx])
+				if trim != "" {
+					kept = append(kept, trim)
+				}
+				continue
+			}
+		}
+		if strings.HasPrefix(trim, "<background-result") || strings.HasPrefix(trim, "</background-result") {
+			continue
+		}
+		if strings.HasPrefix(trim, "DO NOT sleep, poll, proactively check") {
+			continue
+		}
+		kept = append(kept, line)
+	}
+	cleaned := strings.TrimSpace(strings.Join(kept, "\n"))
+	if cleaned == "" {
+		return raw
+	}
+	return cleaned
+}
+
 func renderActivityGroup(st *appStore, tok CatppuccinTokens, subagents []model.SubagentView, e model.TimelineEntry) {
 	summary := e.GroupSummary
 	if summary == "" {
 		summary = fmt.Sprintf("%d steps", len(e.GroupSteps))
 	}
+	defaultOpen := e.GroupActive || e.GroupFailed > 0
 	ui.Dynamic(func() {
 		_ = st.toolRev.Get()
-		open := st.isToolOpen(e.ID, true)
-		ui.Column().Style(
-			s.Width(s.Fill),
-			s.Margin(4, 0),
-			s.Radius(radiusLG),
-			s.Background(tok.SurfaceLow),
-			s.BorderWidth(1),
-			s.BorderColor(tok.OutlineVar),
-			s.Overflow(s.Clip),
-		).Children(func() {
-			chev := "i-chev-right"
-			if open {
-				chev = "i-chev-down"
-			}
-			headerColor := tok.Muted
-			if e.GroupActive {
-				headerColor = tok.Primary
-			}
+		open := st.isToolOpen(e.ID, defaultOpen)
+		headerColor := tok.Muted
+		if e.GroupActive {
+			headerColor = tok.Primary
+		} else if e.GroupFailed > 0 {
+			headerColor = tok.Danger
+		}
+		ui.Column().Style(s.Width(s.Fill), s.Margin(2, 0), s.Gap(2)).Children(func() {
 			ui.Row().
 				Label("Toggle activity group: "+summary).
 				Role(ui.RoleButton).
-				Style(s.Width(s.Fill), s.Padding(8, 12), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Cursor(s.CursorPointer), s.Hover(s.Background(tok.SurfaceHigh))).
+				Style(
+					s.Width(s.Fill),
+					s.Padding(3, 6),
+					s.Margin(0, -6),
+					s.Radius(radiusSM),
+					s.Align(s.Center),
+					s.Gap(7),
+					s.Cursor(s.CursorPointer),
+					s.Hover(s.Background(tok.SurfaceLow)),
+					ui.Animate(timelineHoverAnim),
+				).
 				OnClick(func() { st.toggleToolOpen(e.ID, open) }).
 				Children(func() {
 					ui.Row().Style(s.Align(s.Center), s.Gap(7), s.Grow(1), s.MinWidth(0)).Children(func() {
-						icon(chev, 12, tok.Faint)
 						if e.GroupActive {
 							spinner(spinnerSM)
 						} else if e.GroupFailed > 0 {
-							statusDot(st, "error", 6)
+							ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(tok.Danger), s.NoShrink(true))
 						} else {
-							statusDot(st, "completed", 6)
+							ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(tok.Success), s.NoShrink(true))
 						}
-						ui.Text(summary).Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(headerColor), styleTruncate)
-						if e.GroupMeta != "" {
-							ui.Text("· "+e.GroupMeta).Style(s.FontSize(11), s.TextColor(tok.Faint), s.NoShrink(true))
+						ui.Box().Style(s.MinWidth(0), s.Overflow(s.Clip)).Children(func() {
+							ui.Text(summary).Style(s.FontSize(12.5), s.FontWeight(s.Medium), s.TextColor(headerColor), styleTruncate)
+						})
+						if e.GroupDiffAdd > 0 || e.GroupDiffDel > 0 {
+							ui.Row().Style(s.Gap(4), s.NoShrink(true)).Children(func() {
+								if e.GroupDiffAdd > 0 {
+									ui.Textf("+%d", e.GroupDiffAdd).Style(s.FontSize(11), s.Font(fontMono), s.FontWeight(s.Semibold), s.TextColor(tok.Success), s.NoWrap(true))
+								}
+								if e.GroupDiffDel > 0 {
+									ui.Textf("-%d", e.GroupDiffDel).Style(s.FontSize(11), s.Font(fontMono), s.FontWeight(s.Semibold), s.TextColor(tok.Danger), s.NoWrap(true))
+								}
+							})
+						}
+						if e.GroupFailed > 0 {
+							badgePill(st, fmt.Sprintf("%d failed", e.GroupFailed), "danger")
+						}
+						if !open && e.GroupActive && e.GroupLive != "" {
+							ui.Box().Style(s.Grow(1), s.MinWidth(0), s.Overflow(s.Clip)).Children(func() {
+								ui.Text("· "+e.GroupLive).Style(s.FontSize(11.5), s.TextColor(tok.Primary), styleTruncate)
+							})
+						} else if e.GroupMeta != "" {
+							ui.Text("· "+e.GroupMeta).Style(s.FontSize(11), s.TextColor(tok.Faint), s.NoWrap(true), s.NoShrink(true))
 						}
 					})
-					if e.Duration != "" {
-						ui.Text(e.Duration).Style(s.FontSize(11), s.TextColor(tok.Faint), s.NoShrink(true))
-					}
+					ui.Row().Style(s.Align(s.Center), s.Gap(6), s.NoShrink(true)).Children(func() {
+						if e.Duration != "" {
+							ui.Text("("+e.Duration+")").Style(s.FontSize(11), s.Font(fontMono), s.TextColor(tok.Faint), s.NoWrap(true))
+						}
+						disclosureChevron(open, 11, tok.Faint)
+					})
 				})
 			if open {
 				ui.Column().Style(
 					s.Width(s.Fill),
-					s.Padding(6, 12, 10, 14),
-					s.BorderWidth(1, 0, 0, 0),
-					s.BorderColor(tok.BorderSubtle),
+					s.MarginLeft(3),
+					s.Padding(2, 0, 2, 14),
+					s.BorderWidth(0, 0, 0, 1),
+					s.BorderColor(tok.OutlineVar),
+					s.Gap(2),
+					s.Enter(s.Opacity(0), s.Translate(0, -4)),
+					s.Exit(s.Opacity(0), s.Translate(0, -2)),
+					ui.Animate(timelineFoldAnim),
 				).Children(func() {
-					ui.Column().Style(
-						s.Width(s.Fill),
-						s.PaddingLeft(10),
-						s.BorderWidth(0, 0, 0, 2),
-						s.BorderColor(tok.OutlineVar),
-						s.Gap(6),
-					).Children(func() {
-						for _, child := range e.GroupSteps {
-							renderTimelineEntry(st, tok, subagents, child)
-						}
-					})
+					for _, child := range e.GroupSteps {
+						renderTimelineEntry(st, tok, subagents, child)
+					}
 				})
 			}
 		})
@@ -584,37 +741,65 @@ func renderActivityGroup(st *appStore, tok CatppuccinTokens, subagents []model.S
 }
 
 func renderThinkingDisclosure(st *appStore, tok CatppuccinTokens, id, text string, active bool, duration string) {
-	label := "Thought process"
+	label := "Thought"
 	if active {
 		label = "Thinking…"
-	}
-	if duration != "" {
-		label += " · " + duration
 	}
 	ui.Dynamic(func() {
 		_ = st.toolRev.Get()
 		open := st.isToolOpen(id, active)
-		ui.Column().Style(s.Width(s.Fill), s.Radius(radiusMD), s.Background(tok.SurfaceLow), s.BorderWidth(1), s.BorderColor(tok.BorderSubtle), s.Overflow(s.Clip)).Children(func() {
-			chev := "i-chev-right"
-			if open {
-				chev = "i-chev-down"
-			}
+		ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
 			ui.Row().
 				Label("Toggle "+label).
 				Role(ui.RoleButton).
-				Style(s.Width(s.Fill), s.Padding(6, 10), s.Gap(6), s.Align(s.Center), s.Cursor(s.CursorPointer), s.Hover(s.Background(tok.SurfaceHigh))).
+				Style(
+					s.Width(s.Fill),
+					s.Padding(3, 6),
+					s.Margin(0, -6),
+					s.Radius(radiusSM),
+					s.Gap(7),
+					s.Align(s.Center),
+					s.Justify(s.SpaceBetween),
+					s.Cursor(s.CursorPointer),
+					s.Hover(s.Background(tok.SurfaceLow)),
+					ui.Animate(timelineHoverAnim),
+				).
 				OnClick(func() { st.toggleToolOpen(id, open) }).
 				Children(func() {
-					icon(chev, 11, tok.Faint)
-					if active {
-						spinner(spinnerSM)
-					} else {
-						icon("i-spark", 11, tok.Primary)
-					}
-					ui.Text(label).Style(s.FontSize(11.5), s.FontWeight(s.Medium), s.TextColor(tok.Muted))
+					ui.Row().Style(s.Align(s.Center), s.Gap(7), s.Grow(1), s.MinWidth(0)).Children(func() {
+						if active {
+							spinner(spinnerSM)
+						} else {
+							icon("i-spark", 11, tok.Primary)
+						}
+						ui.Text(label).Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(tok.Muted), s.NoWrap(true))
+						if !open && strings.TrimSpace(text) != "" {
+							preview := desktopview.FirstLinePreview(text, 72)
+							ui.Box().Style(s.Grow(1), s.MinWidth(0), s.Overflow(s.Clip)).Children(func() {
+								ui.Text(preview).Style(s.FontSize(11.5), s.TextColor(tok.Faint), styleTruncate)
+							})
+						}
+					})
+					ui.Row().Style(s.Align(s.Center), s.Gap(6), s.NoShrink(true)).Children(func() {
+						if duration != "" {
+							ui.Text(duration).Style(s.FontSize(11), s.Font(fontMono), s.TextColor(tok.Faint), s.NoWrap(true))
+						}
+						disclosureChevron(open, 10, tok.Faint)
+					})
 				})
 			if open {
-				ui.Text(text).Style(s.Padding(4, 12, 10, 26), s.FontSize(12), s.TextColor(tok.Muted), s.LineHeight(1.52)).Selectable()
+				ui.Box().Style(
+					s.Width(s.Fill),
+					s.MarginLeft(5),
+					s.Padding(2, 4, 4, 12),
+					s.BorderWidth(0, 0, 0, 1),
+					s.BorderColor(tok.OutlineVar),
+					s.Enter(s.Opacity(0), s.Translate(0, -4)),
+					s.Exit(s.Opacity(0), s.Translate(0, -2)),
+					ui.Animate(timelineFoldAnim),
+				).Children(func() {
+					ui.Text(text).Style(s.FontSize(12), s.TextColor(tok.Muted), s.LineHeight(1.52)).Selectable()
+				})
 			}
 		})
 	})
@@ -623,97 +808,140 @@ func renderThinkingDisclosure(st *appStore, tok CatppuccinTokens, id, text strin
 func renderToolStepCard(st *appStore, tok CatppuccinTokens, id string, step model.ToolStepView, streaming bool) {
 	ui.Dynamic(func() {
 		_ = st.toolRev.Get()
-		open := st.isToolOpen(id, false)
+		failed := strings.EqualFold(step.Status, "failed") || strings.EqualFold(step.Status, "error") || (step.HasExitCode && step.ExitCode != 0)
+		open := st.isToolOpen(id, failed)
 		argsOpen := st.isToolOpen(id+":args", false)
 		active := streaming || step.Status == "running" || step.Status == "in_progress"
-		ui.Column().Style(s.Width(s.Fill), s.Radius(radiusMD), s.Background(tok.SurfaceContainer), s.BorderWidth(1), s.BorderColor(tok.BorderSubtle), s.Overflow(s.Clip)).Children(func() {
-			chev := "i-chev-right"
-			if open {
-				chev = "i-chev-down"
-			}
-			verb := model.NonEmpty(step.Verb, step.Title)
-			ui.Row().
+		verb := model.NonEmpty(step.Verb, step.Title)
+		showTarget := !redundantToolTarget(verb, step.Target)
+		hasDetails := step.Command != "" || strings.TrimSpace(step.RawInput) != "" || step.Text != "" || len(step.TodoItems) > 0
+		ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+			row := ui.Row().
 				Label("Toggle tool step: "+verb).
 				Role(ui.RoleButton).
-				Style(s.Width(s.Fill), s.Padding(6, 10), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(6), s.Cursor(s.CursorPointer), s.Hover(s.Background(tok.SurfaceHigh))).
-				OnClick(func() { st.toggleToolOpen(id, open) }).
-				Children(func() {
-					ui.Row().Style(s.Align(s.Center), s.Gap(6), s.Grow(1), s.MinWidth(0)).Children(func() {
-						icon(chev, 10, tok.Faint)
-						if active {
-							spinner(spinnerSM)
-						} else {
-							statusGlyph(st, tok, step.Status, 12)
-						}
-						ui.Text(verb).Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(tok.FG), s.NoWrap(true))
-						if step.Badge != "" {
-							badgePill(st, step.Badge, step.BadgeTone)
-						}
-						if step.Target != "" && step.Target != verb {
-							ui.Box().Tooltip(step.Target).Style(s.Grow(1), s.MinWidth(0), s.Overflow(s.Clip)).Children(func() {
-								ui.Text(step.Target).Style(s.FontSize(11.5), s.TextColor(tok.Muted), styleTruncate)
-							})
-						}
-						if step.DiffAdd > 0 || step.DiffDel > 0 {
-							ui.Row().Style(s.Gap(4), s.NoShrink(true)).Children(func() {
-								if step.DiffAdd > 0 {
-									ui.Textf("+%d", step.DiffAdd).Style(s.FontSize(11), s.Font(fontMono), s.FontWeight(s.Semibold), s.TextColor(tok.Success), s.Padding(1, 5), s.Radius(4), s.Background(tok.SuccessContainer), s.NoWrap(true))
-								}
-								if step.DiffDel > 0 {
-									ui.Textf("-%d", step.DiffDel).Style(s.FontSize(11), s.Font(fontMono), s.FontWeight(s.Semibold), s.TextColor(tok.Danger), s.Padding(1, 5), s.Radius(4), s.Background(tok.DangerContainer), s.NoWrap(true))
-								}
-							})
-						}
-					})
-					ui.Row().Style(s.Align(s.Center), s.Gap(6), s.NoShrink(true)).Children(func() {
-						if step.HasExitCode && step.ExitCode != 0 {
-							badgePill(st, fmt.Sprintf("exit %d", step.ExitCode), "danger")
-						}
-						if active {
-							ui.Text("running").Style(s.FontSize(11), s.TextColor(tok.Warn))
-						} else if step.Duration != "" {
-							ui.Text(step.Duration).Style(s.FontSize(11), s.Font(fontMono), s.TextColor(tok.Faint))
-						}
-					})
+				Style(
+					s.Width(s.Fill),
+					s.Padding(3, 6),
+					s.Margin(0, -6),
+					s.Radius(radiusSM),
+					s.Align(s.Center),
+					s.Justify(s.SpaceBetween),
+					s.Gap(8),
+					s.Cursor(s.CursorPointer),
+					s.Hover(s.Background(tok.SurfaceLow)),
+					ui.Animate(timelineHoverAnim),
+				).
+				OnClick(func() {
+					if hasDetails {
+						st.toggleToolOpen(id, open)
+					}
 				})
-			if open {
-				ui.Column().Style(s.Width(s.Fill), s.Padding(6, 8, 8, 8), s.Gap(6), s.BorderWidth(1, 0, 0, 0), s.BorderColor(tok.BorderSubtle)).Children(func() {
+			row.Children(func() {
+				ui.Row().Style(s.Align(s.Center), s.Gap(7), s.Grow(1), s.MinWidth(0)).Children(func() {
+					if active {
+						spinner(spinnerSM)
+					} else if failed {
+						icon("i-x-circle", 11.5, tok.Danger)
+					} else {
+						icon(model.NonEmpty(step.Icon, "i-file"), 11.5, toolStepIconColor(tok, step))
+					}
+					ui.Text(verb).Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(tok.FG), s.NoWrap(true), s.NoShrink(true))
+					if step.Badge != "" {
+						badgePill(st, step.Badge, step.BadgeTone)
+					}
+					if showTarget {
+						ui.Box().Tooltip(step.Target).Style(s.MinWidth(0), s.Overflow(s.Clip)).Children(func() {
+							ui.Text(step.Target).Style(s.FontSize(11.5), s.TextColor(tok.Muted), styleTruncate)
+						})
+					}
+					if step.Meta != "" {
+						ui.Text(step.Meta).Style(s.FontSize(11), s.Font(fontMono), s.TextColor(tok.Faint), s.NoWrap(true), s.NoShrink(true))
+					}
+					if step.DiffAdd > 0 || step.DiffDel > 0 {
+						ui.Row().Style(s.Gap(4), s.NoShrink(true)).Children(func() {
+							if step.DiffAdd > 0 {
+								ui.Textf("+%d", step.DiffAdd).Style(s.FontSize(11), s.Font(fontMono), s.FontWeight(s.Semibold), s.TextColor(tok.Success), s.NoWrap(true))
+							}
+							if step.DiffDel > 0 {
+								ui.Textf("-%d", step.DiffDel).Style(s.FontSize(11), s.Font(fontMono), s.FontWeight(s.Semibold), s.TextColor(tok.Danger), s.NoWrap(true))
+							}
+						})
+					}
+				})
+				ui.Row().Style(s.Align(s.Center), s.Gap(6), s.NoShrink(true)).Children(func() {
+					if step.HasExitCode && step.ExitCode != 0 {
+						badgePill(st, fmt.Sprintf("exit %d", step.ExitCode), "danger")
+					}
+					if active {
+						ui.Text("running").Style(s.FontSize(11), s.TextColor(tok.Primary), s.NoWrap(true))
+					} else if step.Duration != "" {
+						ui.Text(step.Duration).Style(s.FontSize(11), s.Font(fontMono), s.TextColor(tok.Faint), s.NoWrap(true))
+					}
+					if hasDetails {
+						disclosureChevron(open, 10, tok.Faint)
+					} else {
+						ui.Box().Style(s.Width(10), s.NoShrink(true))
+					}
+				})
+			})
+			if open && hasDetails {
+				ui.Column().Style(
+					s.Width(s.Fill),
+					s.MarginLeft(5),
+					s.Padding(4, 0, 6, 12),
+					s.BorderWidth(0, 0, 0, 1),
+					s.BorderColor(tok.OutlineVar),
+					s.Gap(6),
+					s.Enter(s.Opacity(0), s.Translate(0, -4)),
+					s.Exit(s.Opacity(0), s.Translate(0, -2)),
+					ui.Animate(timelineFoldAnim),
+				).Children(func() {
 					if step.Command != "" {
-						ui.Row().Style(s.Width(s.Fill), s.Padding(5, 8), s.Radius(radiusXS), s.Background(tok.SurfaceLowest), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(6)).Children(func() {
-							ui.Text("$ "+step.Command).Style(s.FontSize(11.5), s.Font(fontMono), s.TextColor(tok.FG), s.Grow(1)).Selectable()
+						ui.Row().Style(
+							s.Width(s.Fill),
+							s.Padding(5, 8),
+							s.Radius(radiusSM),
+							s.Background(tok.SurfaceLowest),
+							s.BorderWidth(1),
+							s.BorderColor(tok.BorderSubtle),
+							s.Align(s.Start),
+							s.Justify(s.SpaceBetween),
+							s.Gap(8),
+						).Children(func() {
+							ui.Box().Style(s.Grow(1), s.MinWidth(0), s.Overflow(s.Clip)).Children(func() {
+								ui.Text("$ "+step.Command).Style(s.Width(s.Fill), s.FontSize(11.5), s.Font(fontMono), s.TextColor(tok.FG), s.LineHeight(1.4)).Selectable()
+							})
 							copyButton(st, step.Command, "Copy command")
 						})
 					}
 					if strings.TrimSpace(step.RawInput) != "" {
-						chev := "i-chev-right"
-						if argsOpen {
-							chev = "i-chev-down"
-						}
 						ui.Row().
 							Label("Tool arguments").
 							Role(ui.RoleButton).
-							Style(s.Gap(4), s.Align(s.Center), s.Cursor(s.CursorPointer)).
+							Style(s.Gap(5), s.Padding(2, 4), s.Margin(0, -4), s.Radius(radiusSM), s.Align(s.Center), s.Cursor(s.CursorPointer), s.Hover(s.Background(tok.SurfaceLow)), ui.Animate(timelineHoverAnim)).
 							OnClick(func() { st.toggleToolOpen(id+":args", argsOpen) }).
 							Children(func() {
-								icon(chev, 10, tok.Faint)
+								disclosureChevron(argsOpen, 10, tok.Faint)
 								ui.Text("Arguments").Style(s.FontSize(11), s.TextColor(tok.Faint))
 							})
 						if argsOpen {
-							renderToolTextOutput(tok, step.RawInput)
+							ui.Box().Style(s.Width(s.Fill), s.Enter(s.Opacity(0), s.Translate(0, -4)), s.Exit(s.Opacity(0)), ui.Animate(timelineFoldAnim)).Children(func() {
+								renderToolOutputBox(st, tok, "Arguments", step.RawInput)
+							})
 						}
 					}
 					if step.Text != "" {
 						if desktopview.IsUnifiedDiff(step.Text) {
 							renderUnifiedDiffBlock(st, tok, step.Text)
 						} else {
-							renderToolTextOutput(tok, step.Text)
+							renderToolOutputBox(st, tok, verb+" output", cleanToolOutputPreview(step.Text))
 						}
 					}
 					if len(step.TodoItems) > 0 {
 						ui.Column().Style(s.Gap(3)).Children(func() {
 							for _, td := range step.TodoItems {
 								ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
-									statusDot(st, td.Status, 6)
+									statusGlyph(st, tok, td.Status, 10)
 									ui.Text(td.Text).Style(s.FontSize(11.5), s.TextColor(tok.Muted))
 								})
 							}
@@ -726,27 +954,55 @@ func renderToolStepCard(st *appStore, tok CatppuccinTokens, id string, step mode
 }
 
 func renderHistoricalToolRow(st *appStore, tok CatppuccinTokens, e model.TimelineEntry) {
+	title := model.NonEmpty(e.Title, "Historical tool")
 	preview := desktopview.FirstLinePreview(e.Text, 80)
 	ui.Dynamic(func() {
 		_ = st.toolRev.Get()
 		open := st.isToolOpen(e.ID, false)
-		ui.Column().Style(s.Width(s.Fill), s.Radius(radiusSM), s.Background(tok.SurfaceLowest), s.BorderWidth(1), s.BorderColor(tok.BorderSubtle)).Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Gap(2), s.Overflow(s.Clip)).Children(func() {
 			ui.Row().
-				Label("Toggle historical tool: "+model.NonEmpty(e.Title, "Historical tool")).
+				Label("Toggle historical tool: "+title).
 				Role(ui.RoleButton).
-				Style(s.Width(s.Fill), s.Padding(4, 8), s.Gap(6), s.Align(s.Center), s.Cursor(s.CursorPointer)).
+				Style(
+					s.Width(s.Fill),
+					s.Padding(3, 6),
+					s.Margin(0, -6),
+					s.Radius(radiusSM),
+					s.Gap(7),
+					s.Align(s.Center),
+					s.Justify(s.SpaceBetween),
+					s.Cursor(s.CursorPointer),
+					s.Hover(s.Background(tok.SurfaceLow)),
+					ui.Animate(timelineHoverAnim),
+				).
 				OnClick(func() { st.toggleToolOpen(e.ID, open) }).
 				Children(func() {
-					icon("i-history", 11, tok.Faint)
-					ui.Text(model.NonEmpty(e.Title, "Historical tool")).Style(s.FontSize(11), s.FontWeight(s.Medium), s.TextColor(tok.Muted), s.NoWrap(true))
-					if preview != "" {
-						ui.Box().Style(s.Grow(1), s.MinWidth(0), s.Overflow(s.Clip)).Children(func() {
-							ui.Text(preview).Style(s.FontSize(11), s.TextColor(tok.Faint), styleTruncate)
-						})
+					ui.Row().Style(s.Align(s.Center), s.Gap(7), s.Grow(1), s.MinWidth(0)).Children(func() {
+						icon("i-history", 11, tok.Faint)
+						ui.Text(title).Style(s.FontSize(11.5), s.FontWeight(s.Medium), s.TextColor(tok.Muted), s.NoWrap(true), s.NoShrink(true))
+						if preview != "" {
+							ui.Box().Style(s.Grow(1), s.MinWidth(0), s.Overflow(s.Clip)).Children(func() {
+								ui.Text(preview).Style(s.Width(s.Fill), s.FontSize(11), s.TextColor(tok.Faint), styleTruncate)
+							})
+						}
+					})
+					if e.Text != "" {
+						disclosureChevron(open, 10, tok.Faint)
 					}
 				})
 			if open && e.Text != "" {
-				renderToolTextOutput(tok, e.Text)
+				ui.Box().Style(
+					s.Width(s.Fill),
+					s.MarginLeft(5),
+					s.Padding(2, 0, 4, 12),
+					s.BorderWidth(0, 0, 0, 1),
+					s.BorderColor(tok.OutlineVar),
+					s.Enter(s.Opacity(0), s.Translate(0, -4)),
+					s.Exit(s.Opacity(0)),
+					ui.Animate(timelineFoldAnim),
+				).Children(func() {
+					renderToolOutputBox(st, tok, title, e.Text)
+				})
 			}
 		})
 	})
@@ -757,51 +1013,91 @@ func renderSubagentCard(st *appStore, tok CatppuccinTokens, sa model.SubagentVie
 	if profileLabel == "" {
 		profileLabel = strings.ToUpper(model.NonEmpty(sa.Profile, "SUB"))
 	}
+	statusLabel, statusTone, running := subagentStatusMeta(sa.Status)
+	task := model.NonEmpty(strings.TrimSpace(sa.Task), model.NonEmpty(strings.TrimSpace(sa.Profile), sa.ID))
+	summary := strings.TrimSpace(sa.Summary)
+	showSummary := summary != "" && !strings.EqualFold(summary, task)
+	doneSteps, failedSteps, activeStepIdx := subagentStepProgress(sa.Steps)
+	totalSteps := len(sa.Steps)
+	hasRunningStep := false
+	if activeStepIdx >= 0 && activeStepIdx < totalSteps {
+		sLow := strings.ToLower(strings.TrimSpace(sa.Steps[activeStepIdx].Status))
+		hasRunningStep = sLow == "running" || sLow == "in_progress" || sLow == "starting"
+	}
 	ui.Dynamic(func() {
 		_ = st.toolRev.Get()
-		open := st.isToolOpen(id, true)
-		ui.Column().Style(
-			s.Width(s.Fill),
-			s.Padding(10, 12),
-			s.Radius(radiusLG),
-			s.Background(tok.SurfaceContainer),
-			s.BorderWidth(1),
-			s.BorderColor(tok.OutlineVar),
-			s.Gap(6),
-		).Children(func() {
+		open := st.isToolOpen(id, running || failedSteps > 0)
+		hasBody := showSummary || totalSteps > 0
+		ui.Column().Style(s.Width(s.Fill), s.Margin(2, 0), s.Gap(2)).Children(func() {
 			ui.Row().
-				Label("Toggle subagent: "+model.NonEmpty(sa.Task, sa.Profile)).
+				Label("Toggle subagent: "+task).
 				Role(ui.RoleButton).
-				Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(6), s.Cursor(s.CursorPointer)).
-				OnClick(func() { st.toggleToolOpen(id, open) }).
+				Tooltip(task).
+				Style(
+					s.Width(s.Fill),
+					s.Padding(3, 6),
+					s.Margin(0, -6),
+					s.Radius(radiusSM),
+					s.Align(s.Center),
+					s.Justify(s.SpaceBetween),
+					s.Gap(7),
+					s.Cursor(s.CursorPointer),
+					s.Hover(s.Background(tok.SurfaceLow)),
+					ui.Animate(timelineHoverAnim),
+				).
+				OnClick(func() {
+					if hasBody {
+						st.toggleToolOpen(id, open)
+					}
+				}).
 				Children(func() {
-					ui.Row().Style(s.Align(s.Center), s.Gap(6), s.Grow(1), s.MinWidth(0)).Children(func() {
-						if sa.Status == "running" || sa.Status == "in_progress" {
-							spinner(spinnerSM)
+					ui.Row().Style(s.Align(s.Center), s.Gap(7), s.Grow(1), s.MinWidth(0)).Children(func() {
+						if open && running && hasRunningStep {
+							ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(tok.Primary), s.NoShrink(true))
 						} else {
-							statusDot(st, sa.Status, 7)
+							statusGlyph(st, tok, sa.Status, 11)
 						}
-						badgePill(st, profileLabel, "accent")
+						badgePill(st, profileLabel, "")
 						ui.Box().Style(s.Grow(1), s.MinWidth(0), s.Overflow(s.Clip)).Children(func() {
-							ui.Text(model.NonEmpty(sa.Task, sa.Profile)).Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(tok.FG), styleTruncate)
+							ui.Text(task).Style(s.Width(s.Fill), s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(tok.FG), styleTruncate)
 						})
 					})
-					badgePill(st, sa.Status, model.StatusTone(sa.Status, sa.Task))
-				})
-			if open {
-				if sa.Summary != "" {
-					ui.Text(sa.Summary).Style(s.FontSize(12), s.TextColor(tok.Muted))
-				}
-				if len(sa.Steps) > 0 {
-					ui.Column().Style(s.PaddingLeft(12), s.BorderWidth(0, 0, 0, 2), s.BorderColor(tok.BorderSubtle), s.Gap(3)).Children(func() {
-						for _, step := range sa.Steps {
-							ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
-								statusDot(st, step.Status, 5)
-								ui.Text(step.Title).Style(s.FontSize(11), s.TextColor(tok.Muted), styleTruncate)
-							})
+					ui.Row().Style(s.Align(s.Center), s.Gap(6), s.NoShrink(true)).Children(func() {
+						if totalSteps > 0 {
+							ui.Textf("%d/%d", doneSteps+failedSteps, totalSteps).Style(s.FontSize(11), s.Font(fontMono), s.TextColor(tok.Faint), s.NoWrap(true))
+						}
+						badgePill(st, statusLabel, statusTone)
+						if hasBody {
+							disclosureChevron(open, 10, tok.Faint)
 						}
 					})
-				}
+				})
+			if open && hasBody {
+				ui.Column().Style(
+					s.Width(s.Fill),
+					s.MarginLeft(5),
+					s.Padding(3, 0, 4, 12),
+					s.BorderWidth(0, 0, 0, 1),
+					s.BorderColor(tok.OutlineVar),
+					s.Gap(4),
+					s.Enter(s.Opacity(0), s.Translate(0, -4)),
+					s.Exit(s.Opacity(0), s.Translate(0, -2)),
+					ui.Animate(timelineFoldAnim),
+				).Children(func() {
+					if showSummary {
+						ui.Text(summary).Style(s.FontSize(11.5), s.TextColor(tok.Muted), s.LineHeight(1.4))
+					}
+					if totalSteps > 0 {
+						for _, step := range sa.Steps {
+							ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
+								statusGlyph(st, tok, step.Status, 10)
+								ui.Box().Tooltip(step.Title).Style(s.Grow(1), s.MinWidth(0), s.Overflow(s.Clip)).Children(func() {
+									ui.Text(step.Title).Style(s.Width(s.Fill), s.FontSize(11), s.TextColor(tok.Muted), styleTruncate)
+								})
+							})
+						}
+					}
+				})
 			}
 		})
 	})

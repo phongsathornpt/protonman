@@ -178,6 +178,76 @@ func renderStyledDiffLines(tok CatppuccinTokens, source string) {
 	})
 }
 
+func renderToolOutputBox(st *appStore, tok CatppuccinTokens, label, raw string) {
+	clean := ansiEscapeRe.ReplaceAllString(raw, "")
+	capped := desktopview.TruncateDisplayText(clean, desktopview.MaxToolOutputLines, desktopview.MaxToolOutputBytes)
+	lineCount := 0
+	if trimmed := strings.TrimRight(capped, "\n"); trimmed != "" {
+		lineCount = strings.Count(trimmed, "\n") + 1
+	}
+	headerLabel := label
+	if headerLabel == "" {
+		headerLabel = "Output"
+	}
+	ui.Column().Style(
+		s.Width(s.Fill),
+		s.Radius(radiusSM),
+		s.Background(tok.SurfaceLowest),
+		s.BorderWidth(1),
+		s.BorderColor(tok.BorderSubtle),
+		s.Overflow(s.Clip),
+	).Children(func() {
+		ui.Row().Style(
+			s.Width(s.Fill),
+			s.Padding(4, 8, 4, 10),
+			s.Background(tok.SurfaceLow),
+			s.BorderWidth(0, 0, 1, 0),
+			s.BorderColor(tok.BorderSubtle),
+			s.Align(s.Center),
+			s.Justify(s.SpaceBetween),
+			s.Gap(8),
+		).Children(func() {
+			ui.Row().Style(s.Align(s.Center), s.Gap(6), s.Grow(1), s.MinWidth(0)).Children(func() {
+				ui.Box().Style(s.MinWidth(0), s.Overflow(s.Clip)).Children(func() {
+					ui.Text(headerLabel).Style(s.FontSize(10.5), s.Font(fontMono), s.TextColor(tok.Faint), styleTruncate)
+				})
+				if lineCount > 0 {
+					ui.Textf("%d %s", lineCount, func() string {
+						if lineCount == 1 {
+							return "line"
+						}
+						return "lines"
+					}()).Style(s.FontSize(10.5), s.Font(fontMono), s.TextColor(tok.Faint), s.NoWrap(true), s.NoShrink(true))
+				}
+			})
+			copyButton(st, clean, "Copy "+strings.ToLower(headerLabel))
+		})
+		body := func() {
+			ui.Column().Style(s.MinWidth(s.Fill), s.Padding(7, 10), s.Gap(1)).Children(func() {
+				for _, line := range strings.Split(capped, "\n") {
+					fg := tok.Muted
+					switch {
+					case strings.HasPrefix(line, "PASS"):
+						fg = tok.Success
+					case strings.HasPrefix(line, "FAIL"), strings.HasPrefix(line, "--- FAIL"), strings.HasPrefix(line, "ERROR"):
+						fg = tok.Danger
+					case strings.HasPrefix(line, "+") && !strings.HasPrefix(line, "+++"):
+						fg = tok.Success
+					case strings.HasPrefix(line, "-") && !strings.HasPrefix(line, "---"):
+						fg = tok.Danger
+					}
+					ui.Text(line).Style(s.FontSize(11.5), s.Font(fontMono), s.TextColor(fg), s.NoWrap(true))
+				}
+			})
+		}
+		if lineCount > 14 {
+			ui.ScrollView().Style(s.Width(s.Fill), s.MaxHeight(280), s.Overflow(s.ScrollX)).Children(body)
+		} else {
+			ui.Box().Style(s.Width(s.Fill), s.Overflow(s.ScrollX)).Children(body)
+		}
+	})
+}
+
 func renderToolTextOutput(tok CatppuccinTokens, raw string) {
 	clean := ansiEscapeRe.ReplaceAllString(raw, "")
 	capped := desktopview.TruncateDisplayText(clean, desktopview.MaxToolOutputLines, desktopview.MaxToolOutputBytes)

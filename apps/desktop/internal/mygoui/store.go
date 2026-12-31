@@ -89,6 +89,7 @@ type appStore struct {
 	pendingDraftCarry         *composerDraftCarry
 	projModalGen              uint64
 	remotePickerGen           uint64
+	holdTimeline              func()
 
 	// Fine-grained reactive signals consumed directly by views.
 	vm                    *ui.Signal[model.ViewModel]
@@ -1128,8 +1129,12 @@ func (s *appStore) isToolOpen(id string, defaultOpen bool) bool {
 
 func (s *appStore) toggleToolOpen(id string, current bool) {
 	s.mu.Lock()
+	hold := s.holdTimeline
 	s.openToolIDs[id] = !current
 	s.mu.Unlock()
+	if hold != nil {
+		hold()
+	}
 	s.toolRev.Update(func(n int) int { return n + 1 })
 }
 
