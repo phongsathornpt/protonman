@@ -6,10 +6,8 @@ import (
 	"encoding/json"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/lobehub/lobe-mygo/pkg/feedback"
-	"github.com/lobehub/lobe-mygo/pkg/field"
-	"github.com/lobehub/lobe-mygo/pkg/layout"
 )
 
 func mcpErrorMatchesServer(errMsg, name string) bool {
@@ -19,89 +17,83 @@ func mcpErrorMatchesServer(errMsg, name string) bool {
 	return strings.Contains(strings.ToLower(errMsg), strings.ToLower(name))
 }
 
-func renderSettingsMCP(c *ui.Context, st *appStore, tok CatppuccinTokens) {
-	vm := st.vm
-	detailID := st.settingsDetailID
-	detailKind := st.settingsDetailKind
-	winW, _ := c.Size()
-	narrow := winW < 820
-	editing := detailKind == "mcp" || detailKind == "mcp-new"
+func renderSettingsMCP(st *appStore) {
+	vm := st.vm.Get()
+	tok := st.tokens.Get()
+	detailID := st.settingsDetailID.Get()
+	detailKind := st.settingsDetailKind.Get()
 
-	initKey := detailKind + ":" + detailID
-	if editing && st.mcpInitKey != initKey {
-		st.mcpInitKey = initKey
-		st.mcpName = ""
-		st.mcpCmd = ""
-		st.mcpArgs = ""
-		st.mcpEnv = ""
-		if detailKind == "mcp" && detailID != "" {
-			for _, item := range vm.MCP.Items {
-				if item.Name == detailID {
-					st.mcpName = item.Name
-					st.mcpCmd = item.Command
-					st.mcpArgs = item.Args
-					st.mcpEnv = item.Env
-					break
-				}
+	initName, initCmd, initArgs, initEnv := "", "", "", ""
+	if detailKind == "mcp" && detailID != "" {
+		for _, item := range vm.MCP.Items {
+			if item.Name == detailID {
+				initName = item.Name
+				initCmd = item.Command
+				initArgs = item.Args
+				initEnv = item.Env
+				break
 			}
 		}
 	}
+	nameSig := ui.NewSignal(initName)
+	cmdSig := ui.NewSignal(initCmd)
+	argsSig := ui.NewSignal(initArgs)
+	envSig := ui.NewSignal(initEnv)
 
-	ui.Column(c).Fill().Children(func() {
-		ui.Row(c).Grow(1).FillWidth().MinHeight(0).Children(func() {
+	narrow := ui.Current().Size().Get().Width < 820
+	editing := detailKind == "mcp" || detailKind == "mcp-new"
+
+	ui.Column().Style(styleFull).Children(func() {
+		ui.Row().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0)).Children(func() {
 			if !narrow || !editing {
-				listCol := ui.Column(c).FillHeight()
+				// Left list with per-server error dots
+				listStyle := s.Of(s.Width(240), s.NoShrink(true), s.Height(s.Fill), s.BorderWidth(0, 1, 0, 0), s.BorderColor(tok.BorderSubtle))
 				if narrow {
-					listCol.Grow(1).FillWidth()
-				} else {
-					listCol.Width(240).Shrink(0).BorderWidth(0, 1, 0, 0).BorderColor(tok.BorderSubtle)
+					listStyle = s.Of(s.Grow(1), s.Width(s.Fill), s.Height(s.Fill))
 				}
-				listCol.Children(func() {
-					ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Padding(12, 14).BorderWidth(0, 0, 1, 0).BorderColor(tok.BorderSubtle).Shrink(0).Children(func() {
-						ui.Text(c, "MCP Servers").FontSize(13).FontWeight(600).TextColor(tok.FG)
-						pillButton(c, tok, "New", false, func() {
-							st.settingsDetailKind = "mcp-new"
-							st.settingsDetailID = ""
-							st.mcpInitKey = ""
-							st.mcpErr = ""
+				ui.Column().Style(listStyle).Children(func() {
+					ui.Row().Style(styleRowBetween, s.Padding(12, 14), s.BorderWidth(0, 0, 1, 0), s.BorderColor(tok.BorderSubtle), s.NoShrink(true)).Children(func() {
+						ui.Text("MCP Servers").Style(s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(tok.FG))
+						pillButton(st, "New", false, func() {
+							st.settingsDetailKind.Set("mcp-new")
+							st.settingsDetailID.Set("")
+							st.mcpErr.Set("")
 						})
 					})
-					layout.ScrollArea(c, layout.ScrollAreaProps{}, func() {
-						ui.Column(c).FillWidth().Padding(8).Gap(4).Children(func() {
+					ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
+						ui.Column().Style(s.Width(s.Fill), s.Padding(8), s.Gap(4)).Children(func() {
 							for _, item := range vm.MCP.Items {
 								item := item
 								active := detailKind == "mcp" && detailID == item.Name
 								hasErr := mcpErrorMatchesServer(vm.MCP.Error, item.Name)
-								bg := ui.Transparent
+								bg := s.Transparent
 								if active {
 									bg = tok.PrimaryContainer
 								}
-								row := ui.Row(c).
-									FillWidth().Padding(8, 10).Radius(radiusSM).Background(bg).
-									AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(8).Cursor(ui.CursorPointer)
-								if row.Hovered() && !active {
-									row.Background(tok.SurfaceHigh)
-								}
-								row.Children(func() {
-									ui.Column(c).Grow(1).MinWidth(0).Clip().Children(func() {
-										ui.Text(c, item.Name).FontSize(12.5).FontWeight(500).TextColor(tok.FG).NoWrap()
-										ui.Text(c, item.Command).FontSize(10.5).TextColor(tok.Faint).NoWrap()
+								ui.Row().
+									Label(item.Name).
+									Role(ui.RoleButton).
+									Style(s.Width(s.Fill), s.Padding(8, 10), s.Radius(radiusSM), s.Background(bg), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(8), s.Cursor(s.CursorPointer), s.Hover(s.Background(tok.SurfaceHigh))).
+									OnClick(func() {
+										st.confirmDeleteMCP.Set("")
+										st.settingsDetailKind.Set("mcp")
+										st.settingsDetailID.Set(item.Name)
+										st.mcpErr.Set("")
+									}).
+									Children(func() {
+										ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Overflow(s.Clip)).Children(func() {
+											ui.Text(item.Name).Style(s.FontSize(12.5), s.FontWeight(s.Medium), s.TextColor(tok.FG), styleTruncate)
+											ui.Text(item.Command).Tooltip(item.Command).Style(s.FontSize(11), s.TextColor(tok.Faint), styleTruncate)
+										})
+										if hasErr {
+											statusDot(st, "error", 7)
+										} else {
+											statusDot(st, "connected", 6)
+										}
 									})
-									if hasErr {
-										statusDot(c, tok, "error", 7)
-									} else {
-										statusDot(c, tok, "connected", 6)
-									}
-								})
-								if row.Clicked() {
-									st.settingsDetailKind = "mcp"
-									st.settingsDetailID = item.Name
-									st.mcpInitKey = ""
-									st.mcpErr = ""
-								}
 							}
 						})
-					}).Grow(1).FillWidth().MinHeight(0)
+					})
 				})
 			}
 
@@ -109,126 +101,115 @@ func renderSettingsMCP(c *ui.Context, st *appStore, tok CatppuccinTokens) {
 				return
 			}
 
-			layout.ScrollArea(c, layout.ScrollAreaProps{}, func() {
-				ui.Column(c).FillWidth().Padding(18, 20).Gap(12).Children(func() {
+			// Right editor
+			ui.ScrollView().Style(s.Grow(1), s.Height(s.Fill)).Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Padding(18, 20), s.Gap(12)).Children(func() {
 					if narrow {
-						ghostLinkBtn(c, "← Back to MCP servers", func() {
-							if st.settingsDirty {
-								st.settingsDirtyBar = true
+						ghostLinkBtn(st, "← Back to MCP servers", func() {
+							if st.settingsDirty.Peek() {
+								st.settingsDirtyBar.Set(true)
 								return
 							}
-							st.settingsDetailKind = ""
-							st.settingsDetailID = ""
-							st.mcpInitKey = ""
+							st.settingsDetailKind.Set("")
+							st.settingsDetailID.Set("")
 						})
 					}
 					if !editing {
 						if vm.MCP.Error != "" {
-							feedback.Alert(c, vm.MCP.Error, feedback.AlertProps{Type: feedback.Error, Variant: feedback.Soft}).FillWidth()
+							alertBanner(st, vm.MCP.Error, "error")
 						}
-						ui.Text(c, "Select an MCP server or click New. Environment variable values are read from Protonman's process environment and never persisted.").
-							FontSize(12.5).TextColor(tok.Faint)
+						emptyState(st, "i-plug", "No server selected", "Select an MCP server or click New. Environment variable values are read from Protonman's process environment and never persisted.")
 						return
 					}
-					if msg := vm.MCP.Error; msg != "" && mcpErrorMatchesServer(msg, detailID) {
-						feedback.Alert(c, msg, feedback.AlertProps{Type: feedback.Error, Variant: feedback.Soft}).FillWidth()
+					// Show inline form error or server-scoped backend error.
+					if msg := st.mcpErr.Get(); msg != "" {
+						alertBanner(st, msg, "error")
+					} else if msg := vm.MCP.Error; msg != "" && mcpErrorMatchesServer(msg, detailID) {
+						alertBanner(st, msg, "error")
 					}
-					formField(c, tok, "Name", func() {
-						ui.Box(c).FillWidth().Children(func() {
-							if field.Input(c, &st.mcpName, field.InputProps{}).Label("MCP server name").Changed() {
-								st.settingsDirty = true
-							}
-						})
+					formField(st, "Name", func() {
+						ui.TextInput(nameSig).Label("MCP server name").Style(s.Width(s.Fill)).OnChange(func() { st.settingsDirty.Set(true) })
 					})
-					formField(c, tok, "Command", func() {
-						ui.Box(c).FillWidth().Children(func() {
-							if field.Input(c, &st.mcpCmd, field.InputProps{}).Label("MCP command").Changed() {
-								st.settingsDirty = true
-							}
-						})
+					formField(st, "Command", func() {
+						ui.TextInput(cmdSig).Label("MCP command").Style(s.Width(s.Fill)).OnChange(func() { st.settingsDirty.Set(true) })
 					})
-					formField(c, tok, "Arguments (one per line)", func() {
-						ui.Box(c).FillWidth().Children(func() {
-							if field.TextArea(c, &st.mcpArgs, field.TextAreaProps{MinRows: 3, MaxRows: 8}).Label("MCP arguments").Changed() {
-								st.settingsDirty = true
-							}
-						})
+					formField(st, "Arguments (one per line)", func() {
+						ui.TextArea(argsSig).Label("MCP arguments").Style(s.Width(s.Fill), s.MinHeight(80)).OnChange(func() { st.settingsDirty.Set(true) })
 					})
-					formField(c, tok, "Environment variable names (one per line)", func() {
-						ui.Box(c).FillWidth().Children(func() {
-							if field.TextArea(c, &st.mcpEnv, field.TextAreaProps{MinRows: 3, MaxRows: 8}).Label("MCP env var names").Changed() {
-								st.settingsDirty = true
-							}
-						})
+					formField(st, "Environment variable names (one per line)", func() {
+						ui.TextArea(envSig).Label("MCP env var names").Style(s.Width(s.Fill), s.MinHeight(70)).OnChange(func() { st.settingsDirty.Set(true) })
 					})
-					ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Padding(8, 0, 0, 0).Gap(8).Children(func() {
+					ui.Row().Style(styleRowBetween, s.PaddingTop(8)).Children(func() {
 						if detailKind == "mcp" && detailID != "" {
-							if st.confirmDeleteMCP == detailID {
-								ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-									ui.Text(c, "Delete server?").FontSize(12).FontWeight(500).TextColor(tok.Danger).NoWrap()
-									actionButton(c, tok, "Keep", "default", func() {
-										st.confirmDeleteMCP = ""
-									})
-									actionButton(c, tok, "Confirm delete", "danger", func() {
-										if st.ctrl != nil {
-											st.ctrl.RemoveMCPIntegration(detailID)
-										}
-										st.confirmDeleteMCP = ""
-										st.settingsDirty = false
-										st.settingsDetailKind = ""
-										st.settingsDetailID = ""
-										st.mcpInitKey = ""
-										st.syncNow()
-									})
-								})
-							} else {
-								actionButton(c, tok, "Delete", "danger", func() {
-									st.confirmDeleteMCP = detailID
-								})
-							}
-						} else {
-							ui.Box(c)
-						}
-						ui.Row(c).Gap(8).Children(func() {
-							actionButton(c, tok, "Cancel", "ghost", func() {
-								st.confirmDeleteMCP = ""
-								st.settingsDirty = false
-								st.settingsDetailKind = ""
-								st.settingsDetailID = ""
-								st.mcpInitKey = ""
+							inlineConfirmDelete(st, st.confirmDeleteMCP, detailID, "Delete MCP server?", "Delete", "Confirm delete", func() {
+								if st.ctrl != nil {
+									if err := st.ctrl.RemoveMCPIntegration(detailID); err != nil {
+										st.confirmDeleteMCP.Set("")
+										st.mcpErr.Set(err.Error())
+										return
+									}
+								}
+								st.confirmDeleteMCP.Set("")
+								st.mcpErr.Set("")
+								st.settingsDirty.Set(false)
+								st.settingsDetailKind.Set("")
+								st.settingsDetailID.Set("")
+								st.syncNow()
 							})
-							actionButton(c, tok, "Save", "primary", func() {
+						} else {
+							ui.Box()
+						}
+						ui.Row().Style(s.Gap(8)).Children(func() {
+							actionButton(st, "Cancel", "ghost", func() {
+								st.settingsDirty.Set(false)
+								st.settingsDetailKind.Set("")
+								st.settingsDetailID.Set("")
+							})
+							actionButton(st, "Save", "primary", func() {
 								if st.ctrl == nil {
 									return
 								}
-								argsJSON, _ := json.Marshal(splitNonEmptyLines(st.mcpArgs))
-								envJSON, _ := json.Marshal(splitNonEmptyLines(st.mcpEnv))
-								st.ctrl.SaveMCPIntegration(
-									strings.TrimSpace(st.mcpName),
-									strings.TrimSpace(st.mcpCmd),
+								argsJSON, err := json.Marshal(splitNonEmptyLines(argsSig.Peek()))
+								if err != nil {
+									st.mcpErr.Set("Invalid MCP arguments: " + err.Error())
+									return
+								}
+								envJSON, err := json.Marshal(splitNonEmptyLines(envSig.Peek()))
+								if err != nil {
+									st.mcpErr.Set("Invalid MCP environment variables: " + err.Error())
+									return
+								}
+								if err := st.ctrl.SaveMCPIntegration(
+									strings.TrimSpace(nameSig.Peek()),
+									strings.TrimSpace(cmdSig.Peek()),
 									string(argsJSON),
 									string(envJSON),
-								)
-								st.settingsDirty = false
+								); err != nil {
+									st.mcpErr.Set(err.Error())
+									return
+								}
+								st.mcpErr.Set("")
+								st.settingsDirty.Set(false)
 								st.showToast("Saved MCP server")
 								st.syncNow()
 							})
 						})
 					})
 				})
-			}).Grow(1).FillHeight().MinHeight(0)
+			})
 		})
 
-		// Sticky Reconnect ACP footer.
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Padding(10, 20).Background(tok.SurfaceLowest).BorderWidth(1, 0, 0, 0).BorderColor(tok.BorderSubtle).Shrink(0).Children(func() {
+		// Sticky Reconnect ACP footer (also surfaces unrelated server error count)
+		settingsFooterDock(st, func() {
 			msg := "Reconnect ACP to apply MCP changes to active sessions."
 			fg := tok.Muted
 			if vm.MCP.Error != "" && !mcpErrorMatchesServer(vm.MCP.Error, detailID) {
 				msg = "Server issue: " + vm.MCP.Error
 				fg = tok.Danger
 			}
-			ui.Text(c, msg).FontSize(11.5).TextColor(fg).NoWrap().Grow(1)
-			actionButton(c, tok, "Reconnect ACP", "default", func() {
+			ui.Text(msg).Style(s.FontSize(11.5), s.TextColor(fg), styleTruncate, s.Grow(1))
+		}, func() {
+			actionButton(st, "Reconnect ACP", "default", func() {
 				if st.ctrl != nil {
 					st.ctrl.ReconnectMCP()
 				}

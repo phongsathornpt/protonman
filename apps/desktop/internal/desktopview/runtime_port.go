@@ -69,8 +69,8 @@ type RuntimeController interface {
 	RefreshProvidersAsync()
 	SaveProvider(params controller.ProvidersSaveParams, onDone func(err error))
 	DeleteProvider(providerName string, onDone func(err error))
-	SaveMCPIntegration(name, command, argsJSON, envJSON string)
-	RemoveMCPIntegration(name string)
+	SaveMCPIntegration(name, command, argsJSON, envJSON string) error
+	RemoveMCPIntegration(name string) error
 	ReconnectMCP()
 	RefreshPermissionSettingsAsync()
 	SavePermissionSettingsAsync(settings controller.PermissionSettingsSnapshot, onDone func(error))
@@ -154,6 +154,7 @@ type ViewState struct {
 	ShowAllProjIDs          map[string]bool
 	Query                   string
 	TimelineLimit           int
+	TimelineOffset          int
 	Modal                   string
 	SettingsTab             string
 	SettingsDetailKind      string
@@ -219,15 +220,6 @@ func NormalizeTheme(theme string) string {
 		return strings.ToLower(strings.TrimSpace(theme))
 	default:
 		return "mocha"
-	}
-}
-
-func NormalizeRightBarTab(tab string) string {
-	switch strings.ToLower(strings.TrimSpace(tab)) {
-	case "terminal":
-		return "terminal"
-	default:
-		return "overview"
 	}
 }
 

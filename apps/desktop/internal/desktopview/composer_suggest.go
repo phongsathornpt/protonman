@@ -54,7 +54,7 @@ func ActiveSessionContext(snap controller.Snapshot) (workspace string, agentID s
 		skills = s.Skills
 		break
 	}
-	isLocal = agentID == "" || agentID == controller.ProtonmanAgentID
+	isLocal = !strings.HasPrefix(agentID, "ssh:")
 	if workspace == "" && isLocal {
 		projectID := strings.TrimSpace(snap.State.ActiveProjectID)
 		for i := range snap.State.Projects {
@@ -173,6 +173,10 @@ func BuildSlashSuggestions(commands []desktopstate.AvailableCommandState, query 
 }
 
 func BuildMentionSuggestions(workspace string, isLocal bool, query string) []model.ComposerSuggestItem {
+	return BuildMentionSuggestionsWithAgents(workspace, isLocal, true, query)
+}
+
+func BuildMentionSuggestionsWithAgents(workspace string, isLocal, includeAgents bool, query string) []model.ComposerSuggestItem {
 	q := strings.TrimSpace(query)
 	q = strings.TrimPrefix(q, "./")
 	qLower := strings.ToLower(filepath.ToSlash(q))
@@ -180,22 +184,24 @@ func BuildMentionSuggestions(workspace string, isLocal bool, query string) []mod
 	prefix := make([]model.ComposerSuggestItem, 0, maxSuggestResults)
 	contains := make([]model.ComposerSuggestItem, 0, maxSuggestResults)
 
-	for _, agent := range delegatableAgentSuggestions {
-		if qLower != "" && !strings.HasPrefix(agent.Name, qLower) && !strings.Contains(agent.Name, qLower) {
-			continue
-		}
-		item := model.ComposerSuggestItem{
-			Kind:        "agent",
-			Label:       "@" + agent.Name,
-			InsertValue: "@" + agent.Name + " ",
-			Description: agent.Desc,
-			Badge:       "agent",
-			Icon:        "i-bolt",
-		}
-		if qLower == "" || strings.HasPrefix(agent.Name, qLower) {
-			prefix = append(prefix, item)
-		} else {
-			contains = append(contains, item)
+	if includeAgents {
+		for _, agent := range delegatableAgentSuggestions {
+			if qLower != "" && !strings.HasPrefix(agent.Name, qLower) && !strings.Contains(agent.Name, qLower) {
+				continue
+			}
+			item := model.ComposerSuggestItem{
+				Kind:        "agent",
+				Label:       "@" + agent.Name,
+				InsertValue: "@" + agent.Name + " ",
+				Description: agent.Desc,
+				Badge:       "agent",
+				Icon:        "i-bolt",
+			}
+			if qLower == "" || strings.HasPrefix(agent.Name, qLower) {
+				prefix = append(prefix, item)
+			} else {
+				contains = append(contains, item)
+			}
 		}
 	}
 
@@ -240,7 +246,7 @@ func BuildMentionSuggestions(workspace string, isLocal bool, query string) []mod
 				item := model.ComposerSuggestItem{
 					Kind:        "dir",
 					Label:       relSlash + "/",
-					InsertValue: "@" + relSlash + "/",
+					InsertValue: controller.FormatMentionToken(relSlash, true),
 					Badge:       "dir",
 					Icon:        "i-folder",
 				}
@@ -253,7 +259,7 @@ func BuildMentionSuggestions(workspace string, isLocal bool, query string) []mod
 				item := model.ComposerSuggestItem{
 					Kind:        "file",
 					Label:       relSlash,
-					InsertValue: "@" + relSlash + " ",
+					InsertValue: controller.FormatMentionToken(relSlash, false),
 					Badge:       "file",
 					Icon:        "i-file",
 				}

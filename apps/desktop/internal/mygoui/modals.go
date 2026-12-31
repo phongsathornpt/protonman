@@ -9,75 +9,95 @@ import (
 	_ "image/gif"
 	_ "image/jpeg"
 	_ "image/png"
-	"os"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/lobehub/lobe-mygo/pkg/feedback"
-	"github.com/lobehub/lobe-mygo/pkg/layout"
-	"github.com/lobehub/lobe-mygo/pkg/motion"
-	"github.com/lobehub/lobe-mygo/pkg/theme"
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/desktopview"
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/desktopview/model"
+	"github.com/phongsathornpt/protonman/packages/shared/imageprep"
+	"github.com/phongsathornpt/protonman/packages/shared/safeio"
 )
 
-func renderModals(c *ui.Context, st *appStore, tok CatppuccinTokens) {
-	if !st.modalOpen {
-		return
-	}
-	tk := theme.TokensOf(c)
-
-	width := float32(980)
-	height := float32(720)
-	switch st.modal {
-	case "image":
-		width = 900
-		height = 680
-	case "project":
-		width = 680
-		height = 640
-	case "remote-picker":
-		width = 600
-		height = 480
-	}
-
-	wasOpen := st.modalOpen
-	ui.DialogBase(c, &st.modalOpen, func(backdrop, panel ui.Element) {
-		backdrop.Background(tok.Scrim).Padding(20).AlignItems(ui.Center).Justify(ui.Center).Transition(motion.Backdrop())
-		panel.
-			Width(width).MaxWidthPercent(100).
-			Height(height).MaxHeightPercent(100).
-			Background(tok.Surface).
-			Border(1, tok.Outline).
-			Radius(radiusLG).
-			Clip().
-			Transition(motion.Modal())
-		if tk != nil {
-			tk.Elevate(panel, theme.BoxShadow)
-		}
-		panel.Children(func() {
-			switch st.modal {
-			case "settings":
-				renderSettingsModal(c, st, tok)
-			case "image":
-				renderImageViewerModal(c, st, tok)
-			case "project":
-				renderProjectModal(c, st, tok)
-			case "remote-picker":
-				renderRemotePickerModal(c, st, tok)
+func renderModals(st *appStore) {
+	// Refuse outside-click / Escape dismissal when stepping back from Agent Editor
+	// or when Settings has unsaved changes.
+	ui.Watch(st.modalOpen.Get, func(open, prev bool) {
+		if prev && !open && st.modal.Peek() == "settings" {
+			if st.settingsTab.Peek() == "agents" && st.agentsSubTab.Peek() == "runtimes" && st.settingsDetailKind.Peek() != "" {
+				if st.settingsDirty.Peek() {
+					st.settingsPendingNav.Set("__agent-back__")
+					st.settingsDirtyBar.Set(true)
+				} else {
+					st.confirmDeleteAgent.Set("")
+					st.settingsDetailKind.Set("")
+					st.settingsDetailID.Set("")
+					st.agentInitKey = ""
+					st.agentIDFieldErr.Set("")
+					st.agentCmdFieldErr.Set("")
+					st.syncNow()
+				}
+				st.modalOpen.Set(true)
+				return
 			}
-		})
+			if st.settingsDirty.Peek() {
+				st.settingsPendingNav.Set("__close__")
+				st.settingsDirtyBar.Set(true)
+				st.modalOpen.Set(true)
+				return
+			}
+		}
+		if prev && !open && st.modal.Peek() != "" {
+			st.modal.Set("")
+		}
 	})
 
-	// Refuse outside-click / Escape dismissal when Settings has unsaved changes.
-	if wasOpen && !st.modalOpen {
-		if st.modal == "settings" && st.settingsDirty {
-			st.modalOpen = true
-			st.settingsPendingNav = "__close__"
-			st.settingsDirtyBar = true
-		} else {
-			st.modal = ""
-		}
-	}
+	ui.DialogBase(st.modalOpen, func(backdrop, panel ui.Element) {
+		backdrop.
+			Style(s.Dynamic(func() s.Attr {
+				return s.Of(s.Background(st.tokens.Get().Scrim), s.Align(s.Center), s.Justify(s.Center), s.Padding(20))
+			}))
+
+		panel.Style(s.Dynamic(func() s.Attr {
+			tok := st.tokens.Get()
+			w := float32(980)
+			h := float32(720)
+			switch st.modal.Get() {
+			case "image":
+				w = 900
+				h = 680
+			case "project":
+				w = 620
+				h = 520
+			case "remote-picker":
+				w = 600
+				h = 480
+			}
+			return s.Of(
+				s.Width(w), s.MaxWidth(s.Fill),
+				s.Height(h), s.MaxHeight(s.Fill),
+				s.Background(tok.Surface),
+				s.BorderWidth(1),
+				s.BorderColor(tok.Outline),
+				s.Radius(radiusLG),
+				s.Overflow(s.Clip),
+			)
+		}))
+
+		panel.Children(func() {
+			ui.Dynamic(func() {
+				switch st.modal.Get() {
+				case "settings":
+					renderSettingsModal(st)
+				case "image":
+					renderImageViewerModal(st)
+				case "project":
+					renderProjectModal(st)
+				case "remote-picker":
+					renderRemotePickerModal(st)
+				}
+			})
+		})
+	})
 }
 
 func rotateImage(src image.Image, deg int) image.Image {
@@ -125,7 +145,10 @@ func loadViewerBitmap(st *appStore, id, path string, rot int) (ui.ImageSource, f
 	if path == "" {
 		return nil, 0, 0
 	}
-	raw, err := os.ReadFile(path)
+	raw, err := safeio.ReadFileBounded(path, imageprep.MaxSnapshotBytes, safeio.ReadOptions{
+		RejectSymlink:  true,
+		RequireRegular: true,
+	})
 	if err != nil || len(raw) == 0 {
 		return nil, 0, 0
 	}
@@ -133,6 +156,12 @@ func loadViewerBitmap(st *appStore, id, path string, rot int) (ui.ImageSource, f
 	if err != nil {
 		if decoded, dErr := ui.DecodeImage(raw); dErr == nil {
 			w, h := ui.ImageSize(decoded)
+			st.mu.Lock()
+			if len(st.imageCache) > 24 {
+				clear(st.imageCache)
+			}
+			st.imageCache[key] = cachedBitmap{src: decoded, w: w, h: h}
+			st.mu.Unlock()
 			return decoded, w, h
 		}
 		return nil, 0, 0
@@ -150,11 +179,12 @@ func loadViewerBitmap(st *appStore, id, path string, rot int) (ui.ImageSource, f
 	return bmp, w, h
 }
 
-func renderImageViewerModal(c *ui.Context, st *appStore, tok CatppuccinTokens) {
-	zoom := st.imageZoom
-	rot := st.imageRotate
-	id := st.imageID
-	vm := st.vm
+func renderImageViewerModal(st *appStore) {
+	tok := st.tokens.Get()
+	zoom := st.imageZoom.Get()
+	rot := st.imageRotate.Get()
+	id := st.imageID.Get()
+	vm := st.vm.Get()
 
 	var imgSrc ui.ImageSource
 	var imgW, imgH float32
@@ -166,122 +196,110 @@ func renderImageViewerModal(c *ui.Context, st *appStore, tok CatppuccinTokens) {
 		if att, ok := desktopview.FindAttachmentInSnapshot(st.ctrl.Snapshot(), id); ok {
 			title = model.NonEmpty(att.Name, title)
 			imgSrc, imgW, imgH = loadViewerBitmap(st, id, att.Path, rot)
+		} else if att, ok := st.findDraftAttachment(id); ok {
+			title = model.NonEmpty(att.Name, title)
+			imgSrc, imgW, imgH = loadViewerBitmap(st, id, att.Path, rot)
 		}
 	}
 
-	ui.Column(c).Fill().Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Padding(12, 16).BorderWidth(0, 0, 1, 0).BorderColor(tok.BorderSubtle).Shrink(0).Children(func() {
-			ui.Text(c, title).FontSize(13).FontWeight(600).TextColor(tok.FG).NoWrap()
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-				pillButton(c, tok, "-", false, func() {
-					st.imageZoom = max(25, st.imageZoom-25)
+	ui.Column().Style(styleFull).Children(func() {
+		ui.Row().Style(styleRowBetween, s.Padding(12, 16), s.BorderWidth(0, 0, 1, 0), s.BorderColor(tok.BorderSubtle), s.NoShrink(true)).Children(func() {
+			ui.Text(title).Style(s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(tok.FG), styleTruncate)
+			ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+				pillButton(st, "-", false, func() {
+					st.imageZoom.Update(func(z int) int { return max(25, z-25) })
 				})
-				ui.Textf(c, "%d%%", zoom).FontSize(11.5).TextColor(tok.Muted)
-				pillButton(c, tok, "+", false, func() {
-					st.imageZoom = min(400, st.imageZoom+25)
+				ui.Textf("%d%%", zoom).Style(s.FontSize(11.5), s.TextColor(tok.Muted))
+				pillButton(st, "+", false, func() {
+					st.imageZoom.Update(func(z int) int { return min(400, z+25) })
 				})
-				pillButton(c, tok, fmt.Sprintf("Rotate %d°", rot), false, func() {
-					st.imageRotate = (st.imageRotate + 90) % 360
+				pillButton(st, fmt.Sprintf("Rotate %d°", rot), false, func() {
+					st.imageRotate.Update(func(r int) int { return (r + 90) % 360 })
 				})
 				if zoom != 100 || rot != 0 {
-					pillButton(c, tok, "Reset", false, func() {
-						st.imageZoom = 100
-						st.imageRotate = 0
+					pillButton(st, "Reset", false, func() {
+						st.imageZoom.Set(100)
+						st.imageRotate.Set(0)
 					})
 				}
-				kbdCap(c, "Esc")
-				ghostIconBtn(c, "i-close", "Close image viewer", func() { st.closeModal(true) })
+				ghostIconBtn(st, "i-close", "Close image viewer", func() { st.closeModal(true) })
 			})
 		})
-		scroll := ui.ScrollBoth(c).Grow(1).FillWidth().Background(tok.SurfaceLowest).Padding(16)
-		sb := scroll.Bounds()
-		scroll.Children(func() {
-			inner := ui.Column(c).Center()
-			if sb.W > 32 {
-				inner.MinWidth(sb.W - 32)
-			}
-			if sb.H > 32 {
-				inner.MinHeight(sb.H - 32)
-			}
-			inner.Children(func() {
+		ui.Box().Style(s.Grow(1), s.Width(s.Fill), s.Overflow(s.ScrollBoth), s.Background(tok.SurfaceLowest), s.Padding(16)).Children(func() {
+			ui.Box().Style(s.MinWidth(s.Fill), s.MinHeight(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 				if imgSrc != nil {
+					src := imgSrc
 					scale := float32(zoom) / 100.0
 					if imgW > 0 && imgH > 0 {
-						ui.Image(c, imgSrc).Size(imgW*scale, imgH*scale).Shrink(0)
+						ui.Image(func() ui.ImageSource { return src }).
+							Style(s.Width(imgW*scale), s.Height(imgH*scale), s.NoShrink(true))
 					} else {
-						ui.Image(c, imgSrc).MaxWidthPercent(100).MaxHeightPercent(100)
+						ui.Image(func() ui.ImageSource { return src }).Style(s.MaxWidth(s.Fill), s.MaxHeight(s.Fill))
 					}
 				} else {
-					ui.Text(c, "Preview unavailable").FontSize(13).TextColor(tok.Faint)
+					ui.Text("Preview unavailable").Style(s.FontSize(13), s.TextColor(tok.Faint))
 				}
 			})
 		})
 	})
 }
 
-func renderRemotePickerModal(c *ui.Context, st *appStore, tok CatppuccinTokens) {
-	rp := st.remotePicker
-	ui.Column(c).Fill().Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Padding(14, 18).BorderWidth(0, 0, 1, 0).BorderColor(tok.BorderSubtle).Shrink(0).Children(func() {
-			ui.Text(c, "Browse remote directory").FontSize(14).FontWeight(600).TextColor(tok.FG)
-			ui.Row(c).AlignItems(ui.Center).Gap(8).Shrink(0).Children(func() {
-				kbdCap(c, "Esc")
-				ghostIconBtn(c, "i-close", "Close remote picker", func() { st.closeModal(true) })
-			})
+func renderRemotePickerModal(st *appStore) {
+	tok := st.tokens.Get()
+	rp := st.remotePicker.Get()
+	ui.Column().Style(styleFull).Children(func() {
+		ui.Row().Style(styleRowBetween, s.Padding(14, 18), s.BorderWidth(0, 0, 1, 0), s.BorderColor(tok.BorderSubtle), s.NoShrink(true)).Children(func() {
+			ui.Text("Browse remote directory").Style(s.FontSize(14), s.FontWeight(s.Semibold), s.TextColor(tok.FG))
+			ghostIconBtn(st, "i-close", "Close remote picker", func() { st.closeModal(true) })
 		})
-		if st.remotePickerErr != "" {
-			feedback.Alert(c, st.remotePickerErr, feedback.AlertProps{Type: feedback.Error, Variant: feedback.Soft}).Margin(12, 16, 0, 16)
+		if errMsg := st.remotePickerErr.Get(); errMsg != "" {
+			ui.Text(errMsg).Style(s.FontSize(12), s.TextColor(tok.Danger), s.Padding(14))
 		}
-		layout.ScrollArea(c, layout.ScrollAreaProps{}, func() {
-			ui.Column(c).FillWidth().Padding(12, 16).Gap(4).Children(func() {
+		ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Padding(12, 16), s.Gap(4)).Children(func() {
 				if rp == nil {
-					ui.Text(c, "Loading…").FontSize(12).TextColor(tok.Faint)
+					ui.Text("Loading…").Style(s.FontSize(12), s.TextColor(tok.Faint))
 					return
 				}
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Padding(4, 0).Gap(8).Children(func() {
-					ui.Text(c, rp.Path).Grow(1).FontSize(11.5).TextColor(tok.Muted).NoWrap()
+				loadDir := func(targetPath string) {
+					st.loadRemotePickerDir(rp.AgentID, targetPath)
+				}
+				ui.Row().Style(styleRowBetween, s.Padding(4, 0), s.Gap(8)).Children(func() {
+					ui.Text(rp.Path).Style(s.FontSize(11.5), s.TextColor(tok.Muted), styleTruncate, s.Grow(1))
 					if rp.Parent != "" && rp.Parent != rp.Path {
-						pillButton(c, tok, "↑ Up", false, func() { st.navigateRemotePicker(rp.AgentID, rp.Parent) })
+						pillButton(st, "↑ Up", false, func() { loadDir(rp.Parent) })
 					}
 				})
 				if rp.Parent != "" && rp.Parent != rp.Path {
-					up := ui.Row(c).
+					ui.Row().
 						Label("Parent directory").
-						FillWidth().Padding(6, 8).Radius(radiusSM).Gap(8).AlignItems(ui.Center).Cursor(ui.CursorPointer)
-					if up.Hovered() {
-						up.Background(tok.SurfaceHigh)
-					}
-					up.Children(func() {
-						icon(c, "i-chev-left", 12, tok.Faint)
-						ui.Text(c, "..").FontSize(12).TextColor(tok.Muted)
-					})
-					if up.Clicked() {
-						st.navigateRemotePicker(rp.AgentID, rp.Parent)
-					}
+						Style(s.Width(s.Fill), s.Padding(6, 8), s.Radius(radiusSM), s.Gap(8), s.Align(s.Center), s.Cursor(s.CursorPointer), s.Hover(s.Background(tok.SurfaceHigh))).
+						OnClick(func() { loadDir(rp.Parent) }).
+						Children(func() {
+							icon("i-chev-left", 12, tok.Faint)
+							ui.Text("..").Style(s.FontSize(12), s.TextColor(tok.Muted))
+						})
 				}
 				for _, entry := range rp.Entries {
 					entry := entry
-					row := ui.Row(c).
-						FillWidth().Padding(6, 8).Radius(radiusSM).Gap(8).AlignItems(ui.Center).Cursor(ui.CursorPointer)
-					if row.Hovered() {
-						row.Background(tok.SurfaceHigh)
-					}
-					row.Children(func() {
-						icon(c, "i-folder", 13, tok.Muted)
-						ui.Text(c, entry.Name).FontSize(12).TextColor(tok.FG)
-					})
-					if row.Clicked() {
-						st.navigateRemotePicker(rp.AgentID, entry.Path)
-					}
+					ui.Row().
+						Label(entry.Name).
+						Role(ui.RoleButton).
+						Style(s.Width(s.Fill), s.Padding(6, 8), s.Radius(radiusSM), s.Gap(8), s.Align(s.Center), s.Cursor(s.CursorPointer), s.Hover(s.Background(tok.SurfaceHigh))).
+						OnClick(func() { loadDir(entry.Path) }).
+						Children(func() {
+							icon("i-folder", 13, tok.Muted)
+							ui.Text(entry.Name).Style(s.FontSize(12), s.TextColor(tok.FG))
+						})
 				}
 			})
-		}).Grow(1).FillWidth().MinHeight(0)
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Padding(12, 18).BorderWidth(1, 0, 0, 0).BorderColor(tok.BorderSubtle).Shrink(0).Children(func() {
-			actionButton(c, tok, "Cancel", "ghost", func() { st.closeModal(true) })
-			actionButton(c, tok, "Add project", "primary", func() {
+		})
+		ui.Row().Style(styleRowBetween, s.Padding(12, 18), s.BorderWidth(1, 0, 0, 0), s.BorderColor(tok.BorderSubtle), s.NoShrink(true)).Children(func() {
+			actionButton(st, "Cancel", "ghost", func() { st.closeModal(true) })
+			actionButton(st, "Add project", "primary", func() {
 				if rp != nil && st.ctrl != nil {
 					if err := st.ctrl.AddRemoteProject(rp.AgentID, rp.Path, ""); err != nil {
-						st.remotePickerErr = err.Error()
+						st.remotePickerErr.Set(err.Error())
 						return
 					}
 				}

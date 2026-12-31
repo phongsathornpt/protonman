@@ -306,6 +306,7 @@ func BuildViewModel(snap controller.Snapshot, ui ViewState, now time.Time, inclu
 	var runtimeVM model.RuntimeView
 	totalTimeline := 0
 	hiddenTimeline := 0
+	newerTimeline := 0
 	busy := false
 	canSteer := false
 	if snap.State.ActiveSessionID != "" {
@@ -323,13 +324,18 @@ func BuildViewModel(snap controller.Snapshot, ui ViewState, now time.Time, inclu
 			if agentID == "" {
 				agentID = controller.ProtonmanAgentID
 			}
-			if busy && s.Status == desktopstate.TaskRunning {
-				for _, ag := range snap.CLIAgents {
-					if ag.ID == agentID && ag.Features.SupportsSessionSteer {
-						canSteer = true
-						break
-					}
+			supportsImages := true
+			for _, ag := range snap.CLIAgents {
+				if ag.ID != agentID {
+					continue
 				}
+				if ag.State == "connected" {
+					supportsImages = ag.Features.SupportsPromptImage
+				}
+				if busy && s.Status == desktopstate.TaskRunning && ag.Features.SupportsSessionSteer {
+					canSteer = true
+				}
+				break
 			}
 			activeSess = &model.SessionItem{
 				ID:             s.ID,
@@ -345,6 +351,7 @@ func BuildViewModel(snap controller.Snapshot, ui ViewState, now time.Time, inclu
 				Reasoning:       model.NormalizeReasoningValue(s.Runtime.Reasoning),
 				PermissionMode:  model.NormalizePermissionModeValue(s.Runtime.PermissionMode),
 				AvailableModels: s.AvailableModels,
+				SupportsImages:  supportsImages,
 			}
 			if runtimeVM.Model == "" {
 				runtimeVM.Model = snap.ActiveModel
@@ -393,9 +400,19 @@ func BuildViewModel(snap controller.Snapshot, ui ViewState, now time.Time, inclu
 			if limit > MaxTimelinePageSize {
 				limit = MaxTimelinePageSize
 			}
-			start := max(0, totalTimeline-limit)
+			maxOffset := max(0, totalTimeline-limit)
+			offset := ui.TimelineOffset
+			if offset < 0 {
+				offset = 0
+			}
+			if offset > maxOffset {
+				offset = maxOffset
+			}
+			end := totalTimeline - offset
+			start := max(0, end-limit)
 			hiddenTimeline = start
-			visible := s.Timeline[start:]
+			newerTimeline = totalTimeline - end
+			visible := s.Timeline[start:end]
 			collectInspector := ui.RightBarOpen && ui.RightBarTab != "terminal"
 			if includeTimeline || collectInspector {
 				var timelineMetas []activityMeta
@@ -423,15 +440,20 @@ func BuildViewModel(snap controller.Snapshot, ui ViewState, now time.Time, inclu
 									inspector.DiffDel += del
 									sub = fmt.Sprintf("+%d -%d", add, del)
 								}
+								verb, _, tgt, ic, _ := ClassifyToolDetail(tit.Title, tit.ToolKind)
+								tgt = CleanToolTarget(verb, tgt, s.Workspace)
 								recentTools = append(recentTools, model.ToolSummary{
 									Title:    tit.Title,
+									Verb:     verb,
+									Target:   tgt,
+									Icon:     ic,
 									Subtitle: sub,
 									Status:   tit.Status,
 								})
 								idx++
 								continue
 							}
-							step := buildToolStepView(tit, idx, collectInspector, &inspector, &recentTools, hooks)
+							step := buildToolStepView(tit, idx, s.Workspace, collectInspector, &inspector, &recentTools, hooks)
 							if step.Status == "failed" || step.Status == "error" {
 								meta.failedCnt++
 							}
@@ -957,8 +979,27 @@ func BuildViewModel(snap controller.Snapshot, ui ViewState, now time.Time, inclu
 		}
 	}
 	authAgentID := strings.ToLower(strings.TrimSpace(ui.AuthAgentID))
-	if authAgentID == "" || model.FindAgent(agents, authAgentID) == nil {
+	authAgent := model.FindAgent(agents, authAgentID)
+	if authAgentID == "" || authAgent == nil {
 		authAgentID = controller.ProtonmanAgentID
+		authAgent = model.FindAgent(agents, authAgentID)
+	}
+	if authAgent != nil && !authAgent.IsProtonman {
+		state := authAgent.AuthState
+		if state == "" {
+			state = authAgent.State
+		}
+		authVM = model.AuthView{
+			State:           state,
+			Supported:       authAgent.AuthStatusSupported,
+			LogoutSupported: authAgent.LogoutSupported,
+			Busy:            authAgent.AuthBusy,
+			BusyMethodID:    authAgent.AuthBusyMethodID,
+			Progress:        authAgent.AuthProgress,
+			Error:           authAgent.AuthError,
+			Accounts:        authAgent.AuthAccounts,
+			Methods:         authAgent.AuthMethods,
+		}
 	}
 	return model.ViewModel{
 		Theme:                   theme,
@@ -996,6 +1037,7 @@ func BuildViewModel(snap controller.Snapshot, ui ViewState, now time.Time, inclu
 		Timeline:                timelineItems,
 		TotalTimelineItems:      totalTimeline,
 		HiddenTimelineItems:     hiddenTimeline,
+		NewerTimelineItems:      newerTimeline,
 		Subagents:               subViews,
 		SessionBusy:             busy,
 		Status:                  snap.Status,

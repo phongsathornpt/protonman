@@ -3,134 +3,136 @@
 package mygoui
 
 import (
+	"strings"
+
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/lobehub/lobe-mygo/pkg/layout"
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/desktopview/model"
 )
 
-func renderSettingsModal(c *ui.Context, st *appStore, tok CatppuccinTokens) {
-	vm := st.vm
-	tab := st.settingsTab
+func renderSettingsModal(st *appStore) {
+	tok := st.tokens.Get()
+	vm := st.vm.Get()
+	tab := st.settingsTab.Get()
 	if tab == "profiles" {
 		tab = "agents"
 	}
 
-	ui.Row(c).Fill().Children(func() {
-		// Left grouped navigation rail.
-		ui.Column(c).
-			Width(212).
-			Shrink(0).
-			FillHeight().
-			Padding(14, 8, 10, 8).
-			Gap(2).
-			Background(tok.SurfaceLowest).
-			BorderWidth(0, 1, 0, 0).
-			BorderColor(tok.BorderSubtle).
-			Children(func() {
-				ui.Row(c).AlignItems(ui.Center).Gap(8).Padding(0, 8, 10, 8).Shrink(0).Children(func() {
-					icon(c, "i-settings", 15, tok.Primary)
-					ui.Text(c, "Settings").FontSize(14).FontWeight(600).TextColor(tok.FG)
-				})
-
-				layout.ScrollArea(c, layout.ScrollAreaProps{}, func() {
-					ui.Column(c).FillWidth().Gap(2).Children(func() {
-						for _, group := range model.SettingsNavGroups() {
-							if group.Label != "" {
-								ui.Text(c, group.Label).FontSize(10.5).FontWeight(600).LetterSpacing(0.6).TextColor(tok.Faint).Padding(10, 8, 3, 8)
-							}
-							for _, tabID := range group.Tabs {
-								tabID := tabID
-								badge, badgeTone := model.SettingsTabBadge(vm, tabID)
-								renderSettingsNavRow(c, tok, model.SettingsTabIcon(tabID), model.SettingsTabLabel(tabID), badge, badgeTone, tab == tabID, func() {
-									st.switchSettingsTab(tabID)
-								})
-							}
-						}
-
-						if len(vm.Host.Projects) > 0 {
-							ui.Text(c, "PROJECTS").FontSize(10.5).FontWeight(600).LetterSpacing(0.6).TextColor(tok.Faint).Padding(12, 8, 3, 8)
-							for _, proj := range vm.Host.Projects {
-								proj := proj
-								renderSettingsNavRow(c, tok, "i-folder", proj.DisplayName, "", "", false, func() {
-									st.openProjectModal(proj.ID)
-								})
-							}
-						}
-					})
-				}).Grow(1).FillWidth().MinHeight(0)
-
-				// Bottom-pinned About row after divider.
-				hDivider(c)
-				ui.Box(c).Padding(6, 0, 0, 0).Children(func() {
-					badge, badgeTone := model.SettingsTabBadge(vm, "about")
-					renderSettingsNavRow(c, tok, model.SettingsTabIcon("about"), model.SettingsTabLabel("about"), badge, badgeTone, tab == "about", func() {
-						st.switchSettingsTab("about")
-					})
-				})
+	ui.Row().Style(styleFull).Children(func() {
+		// Left grouped navigation rail matching Wails SettingsModalNav
+		ui.Column().Style(
+			s.Width(212),
+			s.NoShrink(true),
+			s.Height(s.Fill),
+			s.Padding(14, 8, 10, 8),
+			s.Gap(2),
+			s.Background(tok.SurfaceLowest),
+			s.BorderWidth(0, 1, 0, 0),
+			s.BorderColor(tok.BorderSubtle),
+		).Children(func() {
+			ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Padding(0, 8, 10, 8), s.NoShrink(true)).Children(func() {
+				icon("i-settings", 15, tok.Primary)
+				ui.Text("Settings").Style(s.FontSize(14), s.FontWeight(s.Semibold), s.TextColor(tok.FG))
 			})
 
-		// Right content column with unified header + dirty guard + body.
-		ui.Column(c).Grow(1).FillHeight().MinWidth(0).MinHeight(0).Children(func() {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Padding(12, 18).BorderWidth(0, 0, 1, 0).BorderColor(tok.BorderSubtle).Shrink(0).Gap(12).Children(func() {
-				ui.Row(c).AlignItems(ui.Center).Gap(10).Grow(1).MinWidth(0).Children(func() {
-					ui.Box(c).Size(30, 30).Radius(radiusSM).Background(tok.SurfaceContainer).Border(1, tok.BorderSubtle).AlignItems(ui.Center).Justify(ui.Center).Shrink(0).Children(func() {
-						icon(c, model.SettingsTabIcon(tab), 14, tok.Primary)
-					})
-					ui.Column(c).Gap(1).Grow(1).MinWidth(0).Clip().Children(func() {
-						ui.Text(c, model.SettingsTabLabel(tab)).FontSize(14).FontWeight(600).TextColor(tok.FG)
-						if desc := model.SettingsTabDesc(tab); desc != "" {
-							ui.Text(c, desc).FillWidth().MinWidth(0).FontSize(11.5).TextColor(tok.Faint).SingleLine().Ellipsis("…")
+			ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+					for _, group := range model.SettingsNavGroups() {
+						if group.Label != "" {
+							ui.Text(strings.ToUpper(group.Label)).Style(s.FontSize(10.5), s.FontWeight(s.Semibold), s.LetterSpacing(0.6), s.TextColor(tok.Faint), s.Padding(10, 8, 3, 8))
 						}
-					})
-				})
-				ui.Row(c).AlignItems(ui.Center).Gap(8).Shrink(0).Children(func() {
-					if st.settingsDetailKind == "" {
-						kbdCap(c, "Esc")
+						for _, tabID := range group.Tabs {
+							tabID := tabID
+							badge, badgeTone := model.SettingsTabBadge(vm, tabID)
+							renderSettingsNavRow(st, tok, tabID, model.SettingsTabIcon(tabID), model.SettingsTabLabel(tabID), badge, badgeTone, tab == tabID, func() {
+								st.switchSettingsTab(tabID)
+							})
+						}
 					}
-					ghostIconBtn(c, "i-close", "Close settings", func() { st.closeModal(false) })
+
+					if len(vm.Host.Projects) > 0 {
+						ui.Text("PROJECTS").Style(s.FontSize(10.5), s.FontWeight(s.Semibold), s.LetterSpacing(0.6), s.TextColor(tok.Faint), s.Padding(12, 8, 3, 8))
+						for _, proj := range vm.Host.Projects {
+							proj := proj
+							renderSettingsNavRow(st, tok, "proj-"+proj.ID, "i-folder", proj.DisplayName, "", "", false, func() {
+								st.openProjectModal(proj.ID)
+							})
+						}
+					}
 				})
 			})
 
-			// Unsaved changes guard bar.
-			if st.settingsDirtyBar {
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Padding(8, 18).Background(tok.WarnContainer).BorderWidth(0, 0, 1, 0).BorderColor(tok.Warn).Shrink(0).Children(func() {
-					ui.Text(c, "You have unsaved changes. Discard them?").FontSize(12).FontWeight(500).TextColor(tok.Warn)
-					ui.Row(c).Gap(8).Children(func() {
-						actionButton(c, tok, "Stay", "default", func() {
-							st.settingsDirtyBar = false
-							st.settingsPendingNav = ""
+			// Bottom-pinned About row after divider
+			hDivider(st)
+			ui.Box().Style(s.PaddingTop(6)).Children(func() {
+				badge, badgeTone := model.SettingsTabBadge(vm, "about")
+				renderSettingsNavRow(st, tok, "about", model.SettingsTabIcon("about"), model.SettingsTabLabel("about"), badge, badgeTone, tab == "about", func() {
+					st.switchSettingsTab("about")
+				})
+			})
+		})
+
+		// Right content column with unified header + dirty guard + body
+		ui.Column().Style(s.Grow(1), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0)).Children(func() {
+			// Unified pane header with icon, title, description, Esc cap, close button
+			ui.Row().Style(styleRowBetween, s.Padding(12, 18), s.BorderWidth(0, 0, 1, 0), s.BorderColor(tok.BorderSubtle), s.NoShrink(true), s.Gap(12)).Children(func() {
+				ui.Row().Style(s.Align(s.Center), s.Gap(10), s.Grow(1), s.MinWidth(0)).Children(func() {
+					ui.Box().Style(s.Width(30), s.Height(30), s.Radius(radiusSM), s.Background(tok.SurfaceContainer), s.BorderWidth(1), s.BorderColor(tok.BorderSubtle), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Children(func() {
+						icon(model.SettingsTabIcon(tab), 14, tok.Primary)
+					})
+					ui.Column().Style(s.Gap(1), s.Grow(1), s.MinWidth(0), s.Overflow(s.Clip)).Children(func() {
+						ui.Text(model.SettingsTabLabel(tab)).Style(s.FontSize(14), s.FontWeight(s.Semibold), s.TextColor(tok.FG))
+						if desc := model.SettingsTabDesc(tab); desc != "" {
+							ui.Text(desc).Style(s.Width(s.Fill), s.FontSize(11.5), s.TextColor(tok.Faint), styleTruncate)
+						}
+					})
+				})
+				ui.Row().Style(s.Align(s.Center), s.Gap(8), s.NoShrink(true)).Children(func() {
+					kbdCap(st, "Esc").Label("Press Escape to close")
+					ghostIconBtn(st, "i-close", "Close settings", func() { st.closeModal(false) })
+				})
+			})
+
+			// Unsaved changes guard bar
+			ui.Show(st.settingsDirtyBar, func() {
+				ui.Row().Style(styleRowBetween, s.Padding(8, 18), s.Background(tok.WarnContainer), s.BorderWidth(0, 0, 1, 0), s.BorderColor(tok.Warn), s.NoShrink(true)).Children(func() {
+					ui.Text("You have unsaved changes. Discard them?").Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(tok.Warn))
+					ui.Row().Style(s.Gap(8)).Children(func() {
+						actionButton(st, "Stay", "default", func() {
+							st.settingsDirtyBar.Set(false)
+							st.settingsPendingNav.Set("")
 						})
-						actionButton(c, tok, "Discard", "danger", func() {
+						actionButton(st, "Discard", "danger", func() {
 							st.discardSettingsAndContinue()
 						})
 					})
 				})
-			}
+			})
 
-			ui.Box(c).Grow(1).FillWidth().MinWidth(0).MinHeight(0).Children(func() {
+			ui.Box().Style(s.Grow(1), s.Width(s.Fill), s.MinWidth(0), s.MinHeight(0)).Children(func() {
 				switch tab {
 				case "agents":
-					renderSettingsAgents(c, st, tok)
+					renderSettingsAgents(st)
 				case "auth":
-					renderSettingsAuth(c, st, tok)
+					renderSettingsAuth(st)
 				case "providers":
-					renderSettingsProviders(c, st, tok)
+					renderSettingsProviders(st)
 				case "mcp":
-					renderSettingsMCP(c, st, tok)
+					renderSettingsMCP(st)
 				case "permissions":
-					renderSettingsPermissions(c, st, tok)
+					renderSettingsPermissions(st)
 				case "about":
-					renderSettingsAbout(c, st, tok)
+					renderSettingsAbout(st)
 				default:
-					renderSettingsGeneral(c, st, tok)
+					renderSettingsGeneral(st)
 				}
 			})
 		})
 	})
 }
 
-func renderSettingsNavRow(c *ui.Context, tok CatppuccinTokens, iconID, label, badge, badgeTone string, active bool, onClick func()) {
-	bg := ui.Transparent
+func renderSettingsNavRow(st *appStore, tok CatppuccinTokens, id, iconID, label, badge, badgeTone string, active bool, onClick func()) {
+	bg := s.Transparent
 	fg := tok.Muted
 	ic := tok.Muted
 	if active {
@@ -138,26 +140,27 @@ func renderSettingsNavRow(c *ui.Context, tok CatppuccinTokens, iconID, label, ba
 		fg = tok.OnPrimaryContainer
 		ic = tok.Primary
 	}
-	row := ui.Row(c).
+	ui.Row().
 		Label(label).
-		FillWidth().
-		Padding(7, 9).
-		Gap(8).
-		Radius(radiusSM).
-		AlignItems(ui.Center).
-		Background(bg).
-		Cursor(ui.CursorPointer)
-	if row.Hovered() && !active {
-		row.Background(tok.SurfaceHigh)
-	}
-	row.Children(func() {
-		icon(c, iconID, 13, ic)
-		ui.Text(c, label).Grow(1).MinWidth(0).FontSize(12.5).FontWeight(500).TextColor(fg).NoWrap()
-		if badge != "" {
-			badgePill(c, badge, badgeTone)
-		}
-	})
-	if row.Clicked() && onClick != nil {
-		onClick()
-	}
+		Role(ui.RoleButton).
+		Style(
+			s.Width(s.Fill),
+			s.Padding(7, 9),
+			s.Gap(8),
+			s.Radius(radiusSM),
+			s.Align(s.Center),
+			s.Background(bg),
+			s.Cursor(s.CursorPointer),
+			s.Hover(s.Background(tok.SurfaceHigh)),
+		).
+		OnClick(onClick).
+		Children(func() {
+			icon(iconID, 13, ic)
+			ui.Box().Style(s.Grow(1), s.MinWidth(0), s.Overflow(s.Clip)).Children(func() {
+				ui.Text(label).Style(s.FontSize(12.5), s.FontWeight(s.Medium), s.TextColor(fg), styleTruncate)
+			})
+			if badge != "" {
+				badgePill(st, badge, badgeTone)
+			}
+		})
 }

@@ -174,18 +174,6 @@ func (c *controller) supportsSessionOptionsForAgentLocked(agentID string) bool {
 	return c.featuresForAgentLocked(agentID).SupportsSessionOptions
 }
 
-func (c *controller) supportsSessionCloseForAgentLocked(agentID string) bool {
-	return c.featuresForAgentLocked(agentID).SupportsSessionClose
-}
-
-func (c *controller) supportsSessionDeleteForAgentLocked(agentID string) bool {
-	return c.featuresForAgentLocked(agentID).SupportsSessionDelete
-}
-
-func (c *controller) supportsSessionTitleForAgentLocked(agentID string) bool {
-	return c.featuresForAgentLocked(agentID).SupportsSessionTitle
-}
-
 func (c *controller) additionalDirectoriesForAgentLocked(agentID string, directories []string) []string {
 	if !c.featuresForAgentLocked(agentID).SupportsAdditionalDirectories {
 		return nil

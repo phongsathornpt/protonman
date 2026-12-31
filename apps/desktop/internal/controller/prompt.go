@@ -45,7 +45,25 @@ type mentionToken struct {
 	endOffset   int
 }
 
-// extractMentionTokens finds each whitespace-delimited @token in the raw prompt.
+// FormatMentionToken formats a workspace-relative path for composer @-mention
+// insertion, quoting paths that contain whitespace, quotes, or backslashes so
+// extractMentionTokens round-trips them intact.
+func FormatMentionToken(rel string, isDir bool) string {
+	suffix := " "
+	if isDir {
+		rel = strings.TrimRight(rel, "/") + "/"
+		suffix = ""
+	}
+	if !strings.ContainsAny(rel, " \t\n\r\"'`;()[]{}\\") {
+		return "@" + rel + suffix
+	}
+	escaped := strings.ReplaceAll(rel, `\`, `\\`)
+	escaped = strings.ReplaceAll(escaped, `"`, `\"`)
+	return `@"` + escaped + `"` + suffix
+}
+
+// extractMentionTokens finds each @token (including quoted @"path with spaces")
+// in the raw prompt.
 func extractMentionTokens(text string) []mentionToken {
 	runes := []rune(text)
 	var tokens []mentionToken
@@ -64,6 +82,41 @@ func extractMentionTokens(text string) []mentionToken {
 
 		atIdx := idx
 		idx++
+
+		if idx < len(runes) && runes[idx] == '"' {
+			idx++
+			var decoded strings.Builder
+			closed := false
+			for idx < len(runes) {
+				ch := runes[idx]
+				if ch == '\\' && idx+1 < len(runes) && (runes[idx+1] == '"' || runes[idx+1] == '\\') {
+					decoded.WriteRune(runes[idx+1])
+					idx += 2
+					continue
+				}
+				if ch == '"' {
+					idx++
+					closed = true
+					break
+				}
+				decoded.WriteRune(ch)
+				idx++
+			}
+			val := decoded.String()
+			if closed && strings.TrimSpace(val) != "" {
+				tokens = append(tokens, mentionToken{
+					raw:         string(runes[atIdx:idx]),
+					token:       val,
+					startOffset: atIdx,
+					endOffset:   idx,
+				})
+				continue
+			}
+			if !closed {
+				break
+			}
+			continue
+		}
 
 		tokenStart := idx
 		for idx < len(runes) && !unicode.IsSpace(runes[idx]) && !strings.ContainsRune("\"'`;()[]{}", runes[idx]) {
@@ -92,88 +145,6 @@ func extractMentionTokens(text string) []mentionToken {
 	return tokens
 }
 
-// AgentMention is one parsed delegated-agent mention token in composer text.
-type AgentMention struct {
-	Raw         string
-	Profile     string
-	StartOffset int
-	EndOffset   int
-}
-
-// ExtractAgentMentions returns every delegated-agent mention in text using
-// rune offsets matching the composer editor.
-func ExtractAgentMentions(text string) []AgentMention {
-	tokens := extractMentionTokens(text)
-	var mentions []AgentMention
-	for _, token := range tokens {
-		if profile, ok := isAgentMention(token.token); ok {
-			mentions = append(mentions, AgentMention{
-				Raw:         token.raw,
-				Profile:     profile,
-				StartOffset: token.startOffset,
-				EndOffset:   token.endOffset,
-			})
-		}
-	}
-	return mentions
-}
-
-// RemoveAgentMentions removes every mention of profile from text, dropping one
-// adjoining space so surrounding words stay separated cleanly.
-func RemoveAgentMentions(text string, profile string) string {
-	updated, _ := RemoveAgentMentionsWithCaret(text, profile, 0)
-	return updated
-}
-
-// RemoveAgentMentionsWithCaret removes every mention of profile and adjusts a
-// rune caret index so removing a chip does not jump the cursor unexpectedly.
-func RemoveAgentMentionsWithCaret(text string, profile string, caret int) (string, int) {
-	profile = strings.ToLower(strings.TrimSpace(profile))
-	if profile == "" {
-		return text, caret
-	}
-	runes := []rune(text)
-	if caret < 0 {
-		caret = 0
-	}
-	if caret > len(runes) {
-		caret = len(runes)
-	}
-	mentions := ExtractAgentMentions(text)
-	for i := len(mentions) - 1; i >= 0; i-- {
-		mention := mentions[i]
-		if mention.Profile != profile {
-			continue
-		}
-		start, end := mention.StartOffset, mention.EndOffset
-		if start < 0 {
-			start = 0
-		}
-		if end > len(runes) {
-			end = len(runes)
-		}
-		if start > end {
-			continue
-		}
-		if end < len(runes) && (runes[end] == ' ' || runes[end] == '\t') {
-			end++
-		} else if start > 0 && (runes[start-1] == ' ' || runes[start-1] == '\t') {
-			start--
-		}
-		if start >= end {
-			continue
-		}
-		switch {
-		case caret >= end:
-			caret -= end - start
-		case caret > start:
-			caret = start
-		}
-		runes = append(runes[:start], runes[end:]...)
-	}
-	return string(runes), caret
-}
-
 // isAgentMention reports whether the token names a delegatable agent profile.
 // Universal is the root orchestrator and is never a valid child profile.
 func isAgentMention(token string) (string, bool) {
@@ -199,12 +170,6 @@ func detectImageMIME(path string) string {
 	return "image/png"
 }
 
-// ExpandMentions processes all @file and @agent mentions in the prompt text.
-// It returns an error if a mentioned file does not exist.
-func ExpandMentions(text string, workDir string) (ExpandedPrompt, error) {
-	return ExpandPrompt(text, workDir, nil)
-}
-
 // ExpandPrompt expands @mentions and appends explicitly attached image paths,
 // deduplicating images already referenced in the prompt text.
 func ExpandPrompt(text string, workDir string, attachmentPaths []string) (ExpandedPrompt, error) {
@@ -220,6 +185,100 @@ func ExpandPrompt(text string, workDir string, attachmentPaths []string) (Expand
 		expanded.Attachments = PromptAttachmentsFromPaths(expanded.ImagePaths)
 	}
 	return expanded, nil
+}
+
+// ExpandPromptWithAttachments expands @mentions and appends pre-validated
+// attachments while preserving sniffed metadata (MIME, dimensions, size,
+// source) and allowing extensionless images when MIME is already known.
+func ExpandPromptWithAttachments(text string, workDir string, attachments []desktopstate.AttachmentState) (ExpandedPrompt, error) {
+	expanded, err := expandMentionsOnly(text, workDir)
+	if err != nil {
+		return ExpandedPrompt{}, err
+	}
+	if len(attachments) == 0 {
+		if len(expanded.ImagePaths) > 0 {
+			expanded.Attachments = PromptAttachmentsFromPaths(expanded.ImagePaths)
+		}
+		return expanded, nil
+	}
+	seen := make(map[string]int, len(expanded.ImagePaths)+len(attachments))
+	resultAtts := make([]desktopstate.AttachmentState, 0, len(expanded.ImagePaths)+len(attachments))
+	for _, p := range expanded.ImagePaths {
+		clean := filepath.Clean(p)
+		if _, exists := seen[clean]; exists {
+			continue
+		}
+		seen[clean] = len(resultAtts)
+		resultAtts = append(resultAtts, attachmentFromPath(clean, "Composer attachment"))
+	}
+	var addedNames []string
+	for _, att := range attachments {
+		raw := strings.TrimSpace(att.Path)
+		if raw == "" {
+			continue
+		}
+		fullPath := filepath.Clean(raw)
+		if !filepath.IsAbs(fullPath) && workDir != "" {
+			fullPath = filepath.Join(workDir, fullPath)
+		}
+		mime := strings.TrimSpace(att.MIME)
+		if mime == "" && !isImageFile(fullPath) {
+			return ExpandedPrompt{}, fmt.Errorf("unsupported image: %s", filepath.Base(fullPath))
+		}
+		info, err := os.Stat(fullPath)
+		if err != nil {
+			if os.IsNotExist(err) {
+				return ExpandedPrompt{}, fmt.Errorf("image not found: %s", filepath.Base(fullPath))
+			}
+			return ExpandedPrompt{}, fmt.Errorf("cannot access image %s: %w", filepath.Base(fullPath), err)
+		}
+		if info.IsDir() {
+			return ExpandedPrompt{}, fmt.Errorf("image is a directory: %s", filepath.Base(fullPath))
+		}
+		att.Path = fullPath
+		if att.Name == "" {
+			att.Name = filepath.Base(fullPath)
+		}
+		if att.MIME == "" {
+			att.MIME = detectImageMIME(fullPath)
+		}
+		if att.Format == "" {
+			att.Format = formatForMIME(att.MIME, filepath.Ext(fullPath))
+		}
+		if att.ID == "" {
+			att.ID = localAttachmentID(fullPath)
+		}
+		if idx, exists := seen[fullPath]; exists {
+			// Enrich mention-discovered entry with sniffed metadata.
+			resultAtts[idx] = att
+			continue
+		}
+		seen[fullPath] = len(resultAtts)
+		resultAtts = append(resultAtts, att)
+		expanded.ImagePaths = append(expanded.ImagePaths, fullPath)
+		addedNames = append(addedNames, att.Name)
+	}
+	expanded.Attachments = resultAtts
+	expanded = appendAttachmentMarker(expanded, addedNames)
+	return expanded, nil
+}
+
+func appendAttachmentMarker(expanded ExpandedPrompt, addedNames []string) ExpandedPrompt {
+	if len(addedNames) == 0 {
+		return expanded
+	}
+	marker := "[Attached: " + strings.Join(addedNames, ", ") + "]"
+	if strings.TrimSpace(expanded.DisplayText) == "" {
+		expanded.DisplayText = marker
+	} else {
+		expanded.DisplayText = strings.TrimRight(expanded.DisplayText, " \t\r\n") + "\n" + marker
+	}
+	if strings.TrimSpace(expanded.TurnPrompt) == "" {
+		expanded.TurnPrompt = marker
+	} else {
+		expanded.TurnPrompt = strings.TrimRight(expanded.TurnPrompt, " \t\r\n") + "\n\n" + marker
+	}
+	return expanded
 }
 
 func appendPromptAttachments(expanded ExpandedPrompt, workDir string, attachmentPaths []string) (ExpandedPrompt, error) {
@@ -265,18 +324,7 @@ func appendPromptAttachments(expanded ExpandedPrompt, workDir string, attachment
 		return expanded, nil
 	}
 	expanded.ImagePaths = append(expanded.ImagePaths, addedPaths...)
-	marker := "[Attached: " + strings.Join(addedNames, ", ") + "]"
-	if strings.TrimSpace(expanded.DisplayText) == "" {
-		expanded.DisplayText = marker
-	} else {
-		expanded.DisplayText = strings.TrimRight(expanded.DisplayText, " \t\r\n") + "\n" + marker
-	}
-	if strings.TrimSpace(expanded.TurnPrompt) == "" {
-		expanded.TurnPrompt = marker
-	} else {
-		expanded.TurnPrompt = strings.TrimRight(expanded.TurnPrompt, " \t\r\n") + "\n\n" + marker
-	}
-	return expanded, nil
+	return appendAttachmentMarker(expanded, addedNames), nil
 }
 
 func expandMentionsOnly(text string, workDir string) (ExpandedPrompt, error) {
@@ -441,43 +489,96 @@ func readFileContentBounded(root *os.Root, rootRel, relPath string) (string, int
 	}
 	defer func() { _ = file.Close() }()
 
-	var lines []string
-	scanner := bufio.NewScanner(file)
-	buf := make([]byte, 64*1024)
-	scanner.Buffer(buf, 256*1024)
-
+	reader := bufio.NewReaderSize(file, 64*1024)
+	var body strings.Builder
+	linesIncluded := 0
 	totalLines := 0
 	totalBytes := 0
 	truncated := false
+	lineHasContent := false
+	isContinuation := false
 
-	for scanner.Scan() {
-		totalLines++
-		line := scanner.Text()
-		lineBytes := len(line) + 1
-
-		if !truncated {
-			if len(lines) >= maxMentionInlinedLines || totalBytes+lineBytes > maxMentionInlinedBytes {
-				truncated = true
-			} else {
-				lines = append(lines, line)
-				totalBytes += lineBytes
+	for {
+		chunk, readErr := reader.ReadSlice('\n')
+		if len(chunk) > 0 {
+			isLineEnd := readErr != bufio.ErrBufferFull
+			part := chunk
+			if isLineEnd {
+				part = bytesTrimRightLineEnd(part)
 			}
+			lineHasContent = true
+			if !truncated {
+				if linesIncluded == maxMentionInlinedLines {
+					truncated = true
+				} else {
+					needNewline := 0
+					if linesIncluded > 0 && !isContinuation {
+						needNewline = 1
+					}
+					remaining := maxMentionInlinedBytes - totalBytes - needNewline
+					if remaining <= 0 {
+						truncated = true
+					} else {
+						if needNewline > 0 {
+							body.WriteByte('\n')
+							totalBytes++
+						}
+						if len(part) > remaining {
+							body.Write(part[:remaining])
+							totalBytes += remaining
+							truncated = true
+						} else {
+							body.Write(part)
+							totalBytes += len(part)
+						}
+					}
+				}
+			}
+			if isLineEnd {
+				totalLines++
+				if !truncated {
+					linesIncluded++
+				}
+				lineHasContent = false
+				isContinuation = false
+			} else {
+				isContinuation = true
+			}
+		} else if readErr == nil || (readErr == io.EOF && lineHasContent) {
+			totalLines++
+			lineHasContent = false
+			isContinuation = false
 		}
-	}
-
-	if err := scanner.Err(); err != nil && err != io.EOF {
-		return "", 0, err
+		if readErr == bufio.ErrBufferFull {
+			continue
+		}
+		if readErr == io.EOF {
+			break
+		}
+		if readErr != nil {
+			return "", 0, readErr
+		}
 	}
 
 	var contentBuilder strings.Builder
 	contentBuilder.WriteString(fmt.Sprintf("<file path=\"%s\">\n", relPath))
-	contentBuilder.WriteString(strings.Join(lines, "\n"))
+	contentBuilder.WriteString(body.String())
 	if truncated {
-		contentBuilder.WriteString(fmt.Sprintf("\n[... truncated at %d lines; %d total lines. Use the 'read' tool to inspect the rest if needed ...]", len(lines), totalLines))
+		contentBuilder.WriteString(fmt.Sprintf("\n[... truncated at %d lines; %d total lines. Use the 'read' tool to inspect the rest if needed ...]", linesIncluded, totalLines))
 	}
 	contentBuilder.WriteString("\n</file>")
 
 	return contentBuilder.String(), totalLines, nil
+}
+
+func bytesTrimRightLineEnd(b []byte) []byte {
+	if len(b) > 0 && b[len(b)-1] == '\n' {
+		b = b[:len(b)-1]
+	}
+	if len(b) > 0 && b[len(b)-1] == '\r' {
+		b = b[:len(b)-1]
+	}
+	return b
 }
 
 // readDirectoryListing wraps a mentioned directory in a <directory> context block,

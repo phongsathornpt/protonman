@@ -3,115 +3,114 @@
 package mygoui
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/lobehub/lobe-mygo/pkg/display"
-	"github.com/lobehub/lobe-mygo/pkg/theme"
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/desktopview/model"
 )
 
-func renderTopbar(c *ui.Context, st *appStore, tok CatppuccinTokens, bar ui.TitleBar, usedSidebar, usedRightBar float32) {
-	vm := st.vm
-	h := max(bar.Height, float32(44))
-	left := float32(14)
-	if bar.Left > 0 {
-		left = max(float32(14), bar.Left+8-usedSidebar)
-	}
-	right := float32(14)
-	if bar.Right > 0 {
-		right = max(float32(14), bar.Right+8-usedRightBar)
-	}
-
-	ui.Row(c).
+func renderTopbar(st *appStore, bar ui.Reader[ui.TitleBar]) {
+	ui.Row().
 		DragWindow().
-		FillWidth().
-		Height(h).
-		Shrink(0).
-		Padding(0, right, 0, left).
-		AlignItems(ui.Center).
-		Justify(ui.SpaceBetween).
-		Gap(10).
-		Background(tok.Surface).
-		BorderWidth(0, 0, 1, 0).
-		BorderColor(tok.BorderSubtle).
-		Clip().
+		Style(s.Dynamic(func() s.Attr {
+			b := bar.Get()
+			tok := st.tokens.Get()
+			h := max(b.Height, float32(44))
+			left := float32(14)
+			if st.sidebarCollapsed.Get() && b.Left > 0 {
+				left = b.Left + 10
+			}
+			right := float32(14)
+			if !st.rightBarOpen.Get() && b.Right > 0 {
+				right = b.Right + 10
+			}
+			return s.Of(
+				s.Width(s.Fill), s.Height(h), s.NoShrink(true),
+				s.Padding(0, right, 0, left),
+				s.Align(s.Center), s.Justify(s.SpaceBetween),
+				s.Gap(10),
+				s.Background(tok.Surface),
+				s.BorderWidth(0, 0, 1, 0),
+				s.BorderColor(tok.BorderSubtle),
+			)
+		})).
 		Children(func() {
-			// Left: optional sidebar expand + title / breadcrumb stack.
-			ui.Row(c).AlignItems(ui.Center).Gap(10).Grow(1).MinWidth(0).Clip().Children(func() {
-				if !st.sidebarExpanded {
-					ghostIconBtn(c, "i-sidebar", "Show sidebar", func() {
-						st.sidebarExpanded = true
-						st.syncNow()
-					})
-				}
-				ui.Column(c).Gap(1).Grow(1).MinWidth(0).Clip().Children(func() {
-					if vm.View == "home" {
-						ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
-							icon(c, "i-home", 12, tok.Muted)
-							ui.Text(c, "Home").FontSize(13).FontWeight(600).TextColor(tok.FG)
-						})
-						ui.Text(c, vm.Host.Name+" · overview").FillWidth().MinWidth(0).FontSize(10.5).TextColor(tok.Faint).SingleLine().Ellipsis("…")
-						return
-					}
-					title := "New Conversation"
-					if vm.ActiveSession != nil {
-						title = vm.ActiveSession.Title
-					}
-					ui.Text(c, title).FillWidth().MinWidth(0).FontSize(13).FontWeight(600).TextColor(tok.FG).SingleLine().Ellipsis("…")
-					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(5).MinWidth(0).Clip().Children(func() {
-						homeLink := ui.Text(c, "Home").
-							Label("Go Home").
-							FontSize(10.5).
-							TextColor(tok.Faint).
-							Cursor(ui.CursorPointer).
-							Shrink(0)
-						if homeLink.Hovered() {
-							homeLink.TextColor(tok.FG)
-						}
-						if homeLink.Clicked() {
-							st.goHome()
-						}
-						ui.Text(c, "·").FontSize(10.5).TextColor(tok.Faint).Shrink(0)
-						if vm.ActiveAgent != nil {
-							ui.Row(c).AlignItems(ui.Center).Gap(4).Shrink(0).Children(func() {
-								icon(c, agentIconID(vm.ActiveAgent.ID), 11, tok.Muted)
-								ui.Text(c, vm.ActiveAgent.DisplayName).FontSize(10.5).TextColor(tok.Muted).SingleLine().Ellipsis("…")
-							})
-						} else {
-							ui.Text(c, vm.Host.Name).FontSize(10.5).TextColor(tok.Muted).SingleLine().Ellipsis("…").Shrink(0)
-						}
-						if vm.ActiveProj != nil {
-							ui.Text(c, "·").FontSize(10.5).TextColor(tok.Faint).Shrink(0)
-							ui.Text(c, vm.ActiveProj.Name).FontSize(10.5).TextColor(tok.Muted).SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
-						}
-						if vm.ActiveSession != nil && vm.ActiveSession.WorktreeBranch != "" {
-							ui.Text(c, "·").FontSize(10.5).TextColor(tok.Faint).Shrink(0)
-							ui.Row(c).AlignItems(ui.Center).Gap(3).MinWidth(0).Shrink(1).Clip().Children(func() {
-								icon(c, "i-git", 10.5, tok.Primary).Shrink(0)
-								ui.Text(c, vm.ActiveSession.WorktreeBranch).FontSize(10.5).TextColor(tok.Primary).SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
-							})
-						}
-					})
-				})
-			})
+			ui.Dynamic(func() {
+				vm := st.vm.Get()
+				tok := st.tokens.Get()
 
-			// Right: status pill + Settings + right bar toggle.
-			ui.Row(c).AlignItems(ui.Center).Gap(6).Shrink(0).Children(func() {
-				renderStatusPill(c, st, vm)
-				ghostIconBtn(c, "i-settings", "Settings", func() {
-					st.openSettings("general")
-				})
-				if !st.rightBarOpen {
-					ghostIconBtn(c, "i-panel-right", "Toggle workspace pane", func() {
-						st.toggleRightBar()
+				// Left: optional sidebar expand + title / breadcrumb stack
+				ui.Row().Style(s.Align(s.Center), s.Gap(10), s.Grow(1), s.MinWidth(0)).Children(func() {
+					if vm.SidebarCollapsed {
+						ghostIconBtn(st, "i-sidebar", "Show sidebar", func() {
+							st.sidebarCollapsed.Set(false)
+							st.syncNow()
+						})
+					}
+					ui.Column().Style(s.Gap(1), s.MinWidth(0), s.Grow(1)).Children(func() {
+						if vm.View == "home" {
+							ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
+								icon("i-home", 12, tok.Muted)
+								ui.Text("Home").Style(s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(tok.FG))
+							})
+							ui.Text(vm.Host.Name+" · overview").Style(s.FontSize(11), s.TextColor(tok.Faint), styleTruncate)
+							return
+						}
+						title := "New Conversation"
+						if vm.ActiveSession != nil {
+							title = vm.ActiveSession.Title
+						}
+						ui.Text(title).Tooltip(title).Style(s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(tok.FG), styleTruncate)
+						ui.Row().Style(s.Align(s.Center), s.Gap(5), s.MinWidth(0), s.Overflow(s.Clip)).Children(func() {
+							ui.Text("Home").
+								Label("Go Home").
+								Role(ui.RoleButton).
+								Style(s.FontSize(11), s.TextColor(tok.Faint), s.NoShrink(true), s.Cursor(s.CursorPointer), s.Hover(s.TextColor(tok.FG))).
+								OnClick(func() { st.goHome() })
+							ui.Text("·").Style(s.FontSize(11), s.TextColor(tok.Faint), s.NoShrink(true))
+							if vm.ActiveAgent != nil {
+								ui.Row().Style(s.Align(s.Center), s.Gap(4), s.NoShrink(true)).Children(func() {
+									icon(agentIconID(vm.ActiveAgent.ID), 11, tok.Muted)
+									ui.Text(vm.ActiveAgent.DisplayName).Style(s.FontSize(11), s.TextColor(tok.Muted), styleTruncate)
+								})
+							} else {
+								ui.Text(vm.Host.Name).Style(s.FontSize(11), s.TextColor(tok.Muted), styleTruncate, s.NoShrink(true))
+							}
+							if vm.ActiveProj != nil {
+								ui.Text("·").Style(s.FontSize(11), s.TextColor(tok.Faint), s.NoShrink(true))
+								ui.Text(vm.ActiveProj.Name).Tooltip(vm.ActiveProj.Name).Style(s.FontSize(11), s.TextColor(tok.Muted), styleTruncate, s.MinWidth(0), s.Shrink(1))
+							}
+							if vm.ActiveSession != nil && vm.ActiveSession.WorktreeBranch != "" {
+								ui.Text("·").Style(s.FontSize(11), s.TextColor(tok.Faint), s.NoShrink(true))
+								ui.Row().Style(s.Align(s.Center), s.Gap(3), s.MinWidth(0), s.Shrink(1), s.Overflow(s.Clip)).Children(func() {
+									icon("i-git", 11, tok.Primary)
+									ui.Text(vm.ActiveSession.WorktreeBranch).Tooltip(vm.ActiveSession.WorktreeBranch).Style(s.FontSize(11), s.TextColor(tok.Primary), styleTruncate, s.MinWidth(0), s.Shrink(1))
+								})
+							}
+						})
 					})
-				}
+				})
+
+				// Right: status pill + Settings + right bar toggle (hidden when rightbar is open)
+				ui.Row().Style(s.Align(s.Center), s.Gap(6), s.NoShrink(true)).Children(func() {
+					renderStatusPill(st, tok, vm)
+					ghostIconBtn(st, "i-settings", "Settings", func() {
+						st.openSettings("general")
+					})
+					if !st.rightBarOpen.Get() {
+						ghostIconBtn(st, "i-panel-right", "Toggle workspace pane", func() {
+							st.toggleRightBar()
+						})
+					}
+				})
 			})
 		})
 }
 
-func renderStatusPill(c *ui.Context, st *appStore, vm model.ViewModel) {
+func renderStatusPill(st *appStore, tok CatppuccinTokens, vm model.ViewModel) {
 	label := "Connected"
-	var tagCol display.TagColor = display.TagSuccess
+	dotState := vm.Host.State
+	bg := tok.SuccessContainer
+	fg := tok.Success
 	clickable := false
 	onClick := func() {}
 
@@ -119,59 +118,73 @@ func renderStatusPill(c *ui.Context, st *appStore, vm model.ViewModel) {
 		switch {
 		case vm.SessionBusy:
 			label = model.BusyStatusLabel(vm.Status)
-			tagCol = display.TagPurple
+			dotState = "working"
+			bg = tok.PrimaryContainer
+			fg = tok.OnPrimaryContainer
 		case vm.ActiveAgent.State == "auth_required":
 			label = "Sign in"
-			tagCol = display.TagWarning
+			dotState = "warn"
+			bg = tok.WarnContainer
+			fg = tok.Warn
 			clickable = true
 			id := vm.ActiveAgent.ID
 			onClick = func() {
-				st.openSettings("agents")
-				st.settingsDetailKind = "agent"
-				st.settingsDetailID = id
+				st.openAgentDetail(id)
 			}
 		case vm.ActiveAgent.State == "failed":
 			label = vm.ActiveAgent.StateLabel
-			tagCol = display.TagError
+			dotState = "error"
+			bg = tok.DangerContainer
+			fg = tok.Danger
 			clickable = true
 			id := vm.ActiveAgent.ID
 			onClick = func() {
-				st.openSettings("agents")
-				st.settingsDetailKind = "agent"
-				st.settingsDetailID = id
+				st.openAgentDetail(id)
 			}
 		default:
 			label = vm.ActiveAgent.StateLabel
-			st := vm.ActiveAgent.State
-			if st != "online" && st != "connected" && st != "ready" {
-				tagCol = ""
+			dotState = vm.ActiveAgent.State
+			if dotState != "online" && dotState != "connected" && dotState != "ready" {
+				bg = tok.SurfaceContainer
+				fg = tok.Muted
 			}
 		}
 	} else {
 		if vm.SessionBusy && vm.View == "session" {
 			label = model.BusyStatusLabel(vm.Status)
-			tagCol = display.TagPurple
+			dotState = "working"
+			bg = tok.PrimaryContainer
+			fg = tok.OnPrimaryContainer
 		} else if vm.Auth.State == "unauthenticated" {
 			label = "Sign in"
-			tagCol = display.TagWarning
+			dotState = "warn"
+			bg = tok.WarnContainer
+			fg = tok.Warn
 			clickable = true
 			onClick = func() { st.openSettings("auth") }
 		} else if vm.Host.State != "online" {
 			label = model.NonEmpty(vm.Host.State, "offline")
-			tagCol = ""
+			bg = tok.SurfaceContainer
+			fg = tok.Muted
 		}
 	}
 
-	pill := display.Tag(c, label, display.TagProps{
-		Variant: display.TagFilled,
-		Color:   tagCol,
-		Size:    theme.Small,
-		Round:   true,
-	}).Shrink(0)
+	pill := ui.Row().
+		Style(s.Of(
+			s.Padding(3, 9),
+			s.Radius(99),
+			s.Background(bg),
+			s.BorderWidth(1),
+			s.BorderColor(tok.BorderSubtle),
+			s.Align(s.Center),
+			s.Gap(6),
+			s.NoShrink(true),
+		))
 	if clickable {
-		pill.Role(ui.RoleButton).Label(label).Cursor(ui.CursorPointer)
-		if pill.Clicked() {
-			onClick()
-		}
+		pill.Role(ui.RoleButton).Label(label).Style(s.Cursor(s.CursorPointer)).OnClick(onClick)
 	}
+	pill.Children(func() {
+		statusDot(st, dotState, 7)
+		ui.Text(label).Style(s.FontSize(11), s.FontWeight(s.Semibold), s.TextColor(fg), s.NoWrap(true))
+	})
 }

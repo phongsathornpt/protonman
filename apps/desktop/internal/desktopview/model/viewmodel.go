@@ -1,7 +1,6 @@
 package model
 
 import (
-	"fmt"
 	"strings"
 )
 
@@ -169,19 +168,6 @@ func SubagentProfileCode(profile string) string {
 	}
 }
 
-func SubagentProfileTone(profile string) string {
-	switch strings.ToLower(strings.TrimSpace(profile)) {
-	case "strength":
-		return "str"
-	case "intelligence":
-		return "int"
-	case "claude", "codex":
-		return "cld"
-	default:
-		return ""
-	}
-}
-
 func BusyStatusLabel(status string) string {
 	s := strings.TrimSpace(status)
 	if s == "" {
@@ -198,16 +184,6 @@ func ActiveSubagents(items []SubagentView) []SubagentView {
 	var out []SubagentView
 	for _, sa := range items {
 		if sa.IsActive() {
-			out = append(out, sa)
-		}
-	}
-	return out
-}
-
-func CompletedSubagents(items []SubagentView) []SubagentView {
-	var out []SubagentView
-	for _, sa := range items {
-		if !sa.IsActive() {
 			out = append(out, sa)
 		}
 	}
@@ -241,6 +217,9 @@ type TimelineEntry struct {
 
 type ToolSummary struct {
 	Title    string
+	Verb     string
+	Target   string
+	Icon     string
 	Subtitle string
 	Status   string
 }
@@ -273,6 +252,7 @@ type RuntimeView struct {
 	Reasoning       string
 	PermissionMode  string
 	AvailableModels []string
+	SupportsImages  bool
 }
 
 type PermissionOptionView struct {
@@ -459,20 +439,6 @@ type SSHConfigHostView struct {
 	Port     int
 }
 
-func SSHConfigHostSummary(h SSHConfigHostView) string {
-	target := strings.TrimSpace(h.HostName)
-	if target == "" {
-		target = strings.TrimSpace(h.Alias)
-	}
-	if h.User != "" {
-		target = h.User + "@" + target
-	}
-	if h.Port > 0 && h.Port != 22 {
-		target = fmt.Sprintf("%s:%d", target, h.Port)
-	}
-	return target
-}
-
 type SSHProfileView struct {
 	ID              string
 	Name            string
@@ -489,51 +455,6 @@ type SSHProfileView struct {
 	State           string // "disconnected" | "connecting" | "connected" | "failed"
 	Latency         string
 	Error           string
-}
-
-func SSHProfileTarget(s SSHProfileView) string {
-	if strings.TrimSpace(s.Target) != "" {
-		return s.Target
-	}
-	if s.AuthMethod == "config" {
-		alias := strings.TrimSpace(s.ConfigHost)
-		if alias == "" {
-			alias = strings.TrimSpace(s.Host)
-		}
-		if s.User != "" && s.Port > 0 {
-			return fmt.Sprintf("%s@%s:%d", s.User, alias, s.Port)
-		}
-		if s.User != "" {
-			return s.User + "@" + alias
-		}
-		if s.Port > 0 {
-			return fmt.Sprintf("%s:%d", alias, s.Port)
-		}
-		return alias
-	}
-	host := s.Host
-	if strings.Contains(host, ":") && !strings.HasPrefix(host, "[") {
-		host = "[" + host + "]"
-	}
-	port := s.Port
-	if port == 0 {
-		port = 22
-	}
-	return fmt.Sprintf("%s@%s:%d", s.User, host, port)
-}
-
-func SSHNeedsSecret(s SSHProfileView) (kind string, needed bool) {
-	if s.State == "connected" {
-		return "", false
-	}
-	lower := strings.ToLower(s.Error)
-	if strings.Contains(lower, "passphrase") {
-		return "passphrase", true
-	}
-	if s.AuthMethod == "password" || strings.Contains(lower, "password is required") || strings.Contains(lower, "provide a password") {
-		return "password", true
-	}
-	return "", false
 }
 
 type RemoteDirItemView struct {
@@ -691,6 +612,7 @@ type ViewModel struct {
 	Timeline                []TimelineEntry
 	TotalTimelineItems      int
 	HiddenTimelineItems     int
+	NewerTimelineItems      int
 	Subagents               []SubagentView
 	SessionBusy             bool
 	Status                  string

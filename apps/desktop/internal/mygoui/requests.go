@@ -6,181 +6,261 @@ import (
 	"fmt"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/lobehub/lobe-mygo/pkg/display"
-	"github.com/lobehub/lobe-mygo/pkg/field"
-	"github.com/lobehub/lobe-mygo/pkg/layout"
-	"github.com/lobehub/lobe-mygo/pkg/nav"
-	"github.com/lobehub/lobe-mygo/pkg/theme"
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/desktopview/model"
 	desktopstate "github.com/phongsathornpt/protonman/apps/desktop/internal/state"
 )
 
-func renderRequests(c *ui.Context, st *appStore, tok CatppuccinTokens) {
-	vm := st.vm
-	if len(vm.Permissions) == 0 && len(vm.Questions) == 0 {
-		return
-	}
-	allowKeys := !st.modalOpen && !st.suggestOpen && !st.searchOpen && !st.terminalFocused && !c.FocusTakesText()
-	ui.Column(c).FillWidth().AlignItems(ui.Center).Padding(0, 20, 8, 20).Gap(8).Shrink(0).Children(func() {
-		ui.Column(c).FillWidth().MaxWidth(820).Gap(8).Children(func() {
-			for i, perm := range vm.Permissions {
-				renderPermissionCard(c, st, tok, perm, allowKeys && i == 0)
-			}
-			for i, q := range vm.Questions {
-				renderQuestionCard(c, st, tok, q, allowKeys && len(vm.Permissions) == 0 && i == 0)
-			}
+func renderRequests(st *appStore) {
+	ui.Dynamic(func() {
+		vm := st.vm.Get()
+		tok := st.tokens.Get()
+		if len(vm.Permissions) == 0 && len(vm.Questions) == 0 {
+			return
+		}
+		ui.Column().Style(s.Width(s.Fill), s.Align(s.Center), s.Padding(0, 20, 8, 20), s.Gap(8), s.NoShrink(true)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.MaxWidth(820), s.Gap(8)).Children(func() {
+				for _, perm := range vm.Permissions {
+					renderPermissionCard(st, tok, perm)
+				}
+				for _, q := range vm.Questions {
+					renderQuestionCard(st, tok, q)
+				}
+			})
 		})
 	})
 }
 
-func skipQuestionRequest(st *appStore, requestID string) {
-	st.mu.Lock()
-	delete(st.questionDrafts, requestID)
-	st.mu.Unlock()
-	if st.ctrl != nil {
-		st.ctrl.ResolveQuestion(requestID, desktopstate.QuestionResponse{Status: "declined"})
-	}
-	st.syncNow()
-}
-
-func renderPermissionCard(c *ui.Context, st *appStore, tok CatppuccinTokens, p model.PermissionCard, handleKeys bool) {
+func renderPermissionCard(st *appStore, tok CatppuccinTokens, p model.PermissionCard) {
 	allowOnceID := ""
+	denyID := ""
 	for _, opt := range p.Options {
 		low := strings.ToLower(opt.Kind)
 		if allowOnceID == "" && low == "allow_once" {
 			allowOnceID = opt.ID
+		} else if denyID == "" && (low == "reject_once" || low == "reject_always") {
+			denyID = opt.ID
 		}
 	}
 
-	if handleKeys && allowOnceID != "" && c.Shortcut(0, ui.KeyEnter) {
-		if st.ctrl != nil {
-			st.ctrl.ResolvePermission(p.RequestID, allowOnceID)
-		}
-		st.syncNow()
-	}
-
-	layout.Block(c, layout.BlockProps{Variant: layout.BlockOutlined}).
-		FillWidth().
-		Padding(12, 14).
-		Border(1, tok.Warn).
-		Gap(8).
+	ui.Column().
+		Focusable().
+		Label(model.NonEmpty(p.Title, "Permission required")).
+		Style(
+			s.Width(s.Fill),
+			s.Padding(12, 14),
+			s.Radius(radiusMD),
+			s.Background(tok.SurfaceContainer),
+			s.BorderWidth(1),
+			s.BorderColor(tok.Warn),
+			s.Gap(8),
+		).
+		OnKey(func(ev ui.KeyEvent) bool {
+			if ev.Key == ui.KeyEnter && allowOnceID != "" && st.ctrl != nil {
+				st.ctrl.ResolvePermission(p.RequestID, allowOnceID)
+				st.syncNow()
+				return true
+			}
+			if ev.Key == ui.KeyEscape && denyID != "" && st.ctrl != nil {
+				st.ctrl.ResolvePermission(p.RequestID, denyID)
+				st.syncNow()
+				return true
+			}
+			return false
+		}).
 		Children(func() {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(8).Children(func() {
-				ui.Row(c).AlignItems(ui.Center).Gap(6).Grow(1).MinWidth(0).Children(func() {
-					icon(c, "i-shield", 14, tok.Warn)
-					ui.Text(c, model.NonEmpty(p.Title, "Permission required")).FontSize(12.5).FontWeight(600).TextColor(tok.FG).NoWrap()
+			ui.Row().Style(styleRowBetween, s.Gap(8)).Children(func() {
+				ui.Row().Style(s.Align(s.Center), s.Gap(6), s.Grow(1), s.MinWidth(0)).Children(func() {
+					icon("i-shield", 14, tok.Warn)
+					ui.Text(model.NonEmpty(p.Title, "Permission required")).Style(s.FontSize(12.5), s.FontWeight(s.Semibold), s.TextColor(tok.FG), styleTruncate)
 				})
-				ui.Row(c).AlignItems(ui.Center).Gap(6).Shrink(0).Children(func() {
+				ui.Row().Style(s.Align(s.Center), s.Gap(6), s.NoShrink(true)).Children(func() {
 					if model.IsMCPToolName(p.ToolName) {
-						badgePill(c, "MCP", "mcp")
+						badgePill(st, "MCP", "mcp")
 					}
 					if p.Risk != "" {
-						badgePill(c, strings.ToLower(p.Risk), strings.ToLower(p.Risk))
+						badgePill(st, strings.ToLower(p.Risk), strings.ToLower(p.Risk))
 					}
 					if p.AgentID != "" && p.AgentID != "protonman" && p.AgentName != "" {
-						badgePill(c, p.AgentName, "info")
+						badgePill(st, p.AgentName, "info")
 					}
 				})
 			})
 			if p.Command != "" {
-				renderCommandSnippet(c, p.Command)
+				ui.Row().Style(s.Width(s.Fill), s.Padding(6, 10), s.Radius(radiusSM), s.Background(tok.SurfaceLowest), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
+					ui.Text(p.Command).Style(s.Font(fontMono), s.FontSize(11.5), s.TextColor(tok.FG), s.Grow(1)).Selectable()
+					copyButton(st, p.Command, "Copy permission command")
+				})
 			} else if p.Detail != "" && !(p.RawJSON != "" && strings.HasPrefix(p.Detail, "Tool request:\n")) {
-				ui.Text(c, p.Detail).FontSize(12).TextColor(tok.Muted)
+				ui.Text(p.Detail).Style(s.FontSize(12), s.TextColor(tok.Muted))
 			}
 			if p.RawJSON != "" {
-				key := "perm-raw:" + p.RequestID
-				openMap := map[string]bool{key: st.isToolOpen(key, false)}
-				display.Accordion(c, openMap, display.AccordionProps{
-					Variant:   display.AccordionBorderless,
-					Indicator: display.AccordionIndicatorStart,
-					Items:     []display.AccordionItem{{Key: key, Title: "Show raw parameters (JSON)"}},
-				}, func(_ string) {
-					renderToolTextOutput(c, tok, p.RawJSON)
+				ui.Dynamic(func() {
+					_ = st.toolRev.Get()
+					key := "perm-raw:" + p.RequestID
+					rawOpen := st.isToolOpen(key, false)
+					chev := "i-chev-right"
+					if rawOpen {
+						chev = "i-chev-down"
+					}
+					ui.Row().
+						Label("Show raw parameters (JSON)").
+						Role(ui.RoleButton).
+						Style(s.Gap(4), s.Align(s.Center), s.Cursor(s.CursorPointer)).
+						OnClick(func() { st.toggleToolOpen(key, rawOpen) }).
+						Children(func() {
+							icon(chev, 10, tok.Faint)
+							ui.Text("Show raw parameters (JSON)").Style(s.FontSize(11), s.TextColor(tok.Faint))
+						})
+					if rawOpen {
+						renderToolTextOutput(tok, p.RawJSON)
+					}
 				})
-				st.mu.Lock()
-				st.openToolIDs[key] = openMap[key]
-				st.mu.Unlock()
 			}
-			ui.Row(c).Gap(8).Justify(ui.End).Wrap().Children(func() {
+			ui.Row().Style(s.Gap(8), s.Justify(s.End), s.Wrap(true)).Children(func() {
 				for _, opt := range p.Options {
 					opt := opt
 					low := strings.ToLower(opt.Kind)
-					tone := "default"
+					bg := tok.SurfaceHigh
+					fg := tok.FG
+					border := tok.OutlineVar
 					hint := ""
 					if strings.Contains(low, "allow") {
-						tone = "primary"
+						bg = tok.Primary
+						fg = tok.OnPrimary
+						border = tok.Primary
 						if low == "allow_once" {
 							hint = "Enter"
 						}
 					} else if strings.Contains(low, "reject") || strings.Contains(low, "deny") {
-						tone = "danger"
-						hint = "Esc"
+						bg = tok.DangerContainer
+						fg = tok.Danger
+						border = tok.Danger
+						if opt.ID == denyID {
+							hint = "Esc"
+						}
 					}
-					ui.Row(c).AlignItems(ui.Center).Gap(4).Children(func() {
-						actionButton(c, tok, opt.Name, tone, func() {
+					ui.Row().
+						Label(opt.Name).
+						Role(ui.RoleButton).
+						Style(
+							s.Padding(6, 12), s.Radius(radiusSM),
+							s.BorderWidth(1), s.BorderColor(border),
+							s.Background(bg), s.Align(s.Center), s.Gap(6),
+							s.Cursor(s.CursorPointer), s.Hover(s.Opacity(0.92)),
+						).
+						OnClick(func() {
 							if st.ctrl != nil {
 								st.ctrl.ResolvePermission(p.RequestID, opt.ID)
 							}
 							st.syncNow()
+						}).
+						Children(func() {
+							ui.Text(opt.Name).Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(fg), s.NoWrap(true))
+							if hint != "" {
+								ui.Text(hint).Style(s.FontSize(11), s.Font(fontMono), s.TextColor(fg), s.NoWrap(true))
+							}
 						})
-						if hint != "" {
-							kbdCap(c, hint)
-						}
-					})
 				}
 			})
 		})
 }
 
-func renderQuestionCard(c *ui.Context, st *appStore, tok CatppuccinTokens, q model.QuestionCard, handleKeys bool) {
+func ensureQuestionDraftLocked(st *appStore, reqID string, total int) *questionDraft {
+	d, ok := st.questionDrafts[reqID]
+	if !ok {
+		d = &questionDraft{
+			Answers:   make([]string, total),
+			Questions: make([]string, total),
+			OtherText: ui.NewSignal(""),
+		}
+		st.questionDrafts[reqID] = d
+	}
+	if d.OtherText == nil {
+		d.OtherText = ui.NewSignal("")
+	}
+	return d
+}
+
+func resolveQuestionTexts(st *appStore, reqID string, d *questionDraft, fallback string) []string {
+	total := len(d.Answers)
+	out := make([]string, total)
+	copy(out, d.Questions)
+	if st.ctrl != nil {
+		for _, req := range st.ctrl.Snapshot().State.QuestionInbox {
+			if req.RequestID != reqID {
+				continue
+			}
+			for i := 0; i < len(out) && i < len(req.Questions); i++ {
+				if strings.TrimSpace(out[i]) == "" {
+					out[i] = req.Questions[i].Question
+				}
+			}
+			break
+		}
+	}
+	for i := range out {
+		if strings.TrimSpace(out[i]) == "" {
+			out[i] = fallback
+		}
+	}
+	return out
+}
+
+func renderQuestionCard(st *appStore, tok CatppuccinTokens, q model.QuestionCard) {
 	if strings.TrimSpace(q.Question) == "" {
 		return
 	}
 	stepIdx := q.StepIndex
 	total := max(1, q.TotalCount)
 	isLast := stepIdx+1 >= total
-
 	st.mu.Lock()
-	d, ok := st.questionDrafts[q.RequestID]
-	if !ok {
-		d = &questionDraft{Answers: make([]string, total)}
-		st.questionDrafts[q.RequestID] = d
+	draft := ensureQuestionDraftLocked(st, q.RequestID, total)
+	if stepIdx >= 0 {
+		for len(draft.Questions) <= stepIdx {
+			draft.Questions = append(draft.Questions, "")
+		}
+		draft.Questions[stepIdx] = q.Question
 	}
-	for len(d.Answers) <= stepIdx {
-		d.Answers = append(d.Answers, "")
-	}
-	otherVal := d.Answers[stepIdx]
+	collapsed := draft.Collapsed
+	otherText := draft.OtherText
 	st.mu.Unlock()
 
 	submitAnswer := func(ans string) {
 		st.mu.Lock()
-		dr, exists := st.questionDrafts[q.RequestID]
-		if !exists {
-			dr = &questionDraft{Answers: make([]string, total)}
-			st.questionDrafts[q.RequestID] = dr
+		d := ensureQuestionDraftLocked(st, q.RequestID, total)
+		for len(d.Answers) <= stepIdx {
+			d.Answers = append(d.Answers, "")
 		}
-		for len(dr.Answers) <= stepIdx {
-			dr.Answers = append(dr.Answers, "")
+		for len(d.Questions) <= stepIdx {
+			d.Questions = append(d.Questions, "")
 		}
-		dr.Answers[stepIdx] = ans
+		d.Answers[stepIdx] = ans
+		d.Questions[stepIdx] = q.Question
 		if !isLast {
-			dr.Step = stepIdx + 1
+			d.Step = stepIdx + 1
+			d.OtherText.Set("")
 			st.mu.Unlock()
 			st.syncNow()
 			return
 		}
-		answers := make([]desktopstate.QuestionAnswerItem, 0, len(dr.Answers))
+		qCopy := &questionDraft{
+			Answers:   append([]string(nil), d.Answers...),
+			Questions: append([]string(nil), d.Questions...),
+		}
+		delete(st.questionDrafts, q.RequestID)
+		st.mu.Unlock()
+		qTexts := resolveQuestionTexts(st, q.RequestID, qCopy, q.Question)
+		answers := make([]desktopstate.QuestionAnswerItem, 0, len(qCopy.Answers))
 		lastAnswer := ""
-		for _, a := range dr.Answers {
+		for i, a := range qCopy.Answers {
 			answers = append(answers, desktopstate.QuestionAnswerItem{
-				Question: q.Question,
+				Question: qTexts[i],
 				Answer:   a,
 			})
 			lastAnswer = a
 		}
-		delete(st.questionDrafts, q.RequestID)
-		st.mu.Unlock()
 		if st.ctrl != nil {
 			st.ctrl.ResolveQuestion(q.RequestID, desktopstate.QuestionResponse{
 				Status:  "answered",
@@ -192,169 +272,184 @@ func renderQuestionCard(c *ui.Context, st *appStore, tok CatppuccinTokens, q mod
 	}
 
 	skipAll := func() {
-		skipQuestionRequest(st, q.RequestID)
+		st.mu.Lock()
+		delete(st.questionDrafts, q.RequestID)
+		st.mu.Unlock()
+		if st.ctrl != nil {
+			st.ctrl.ResolveQuestion(q.RequestID, desktopstate.QuestionResponse{Status: "declined"})
+		}
+		st.syncNow()
 	}
 
-	// Keyboard shortcuts (Esc is dispatched centrally in shell.go to avoid double-firing):
-	// 1-9 answer, Left/Right navigate steps, Enter picks recommended or first option.
-	if handleKeys {
-		for k := ui.Key1; k <= ui.Key9; k++ {
-			idx := int(k - ui.Key1)
-			if idx < len(q.Options) && c.Shortcut(0, k) {
+	card := ui.Column().
+		Focusable().
+		Label(q.Question).
+		Style(
+			s.Width(s.Fill),
+			s.Padding(12, 14),
+			s.Radius(radiusMD),
+			s.Background(tok.SurfaceContainer),
+			s.BorderWidth(1),
+			s.BorderColor(tok.Primary),
+			s.Gap(8),
+		).OnKey(func(ev ui.KeyEvent) bool {
+		if ev.Key == ui.KeyEscape {
+			skipAll()
+			return true
+		}
+		if ev.Key >= ui.Key1 && ev.Key <= ui.Key9 {
+			idx := int(ev.Key - ui.Key1)
+			if idx < len(q.Options) {
 				submitAnswer(q.Options[idx])
-				break
+				return true
 			}
 		}
-		if len(q.Options) > 0 && c.Shortcut(0, ui.KeyEnter) {
-			chosen := q.Options[0]
+		if ev.Key == ui.KeyRight && !isLast {
+			st.mu.Lock()
+			d, ok := st.questionDrafts[q.RequestID]
+			if !ok {
+				d = &questionDraft{Answers: make([]string, total)}
+				st.questionDrafts[q.RequestID] = d
+			}
+			d.Step = stepIdx + 1
+			st.mu.Unlock()
+			st.syncNow()
+			return true
+		}
+		if ev.Key == ui.KeyLeft && stepIdx > 0 {
+			st.mu.Lock()
+			if d, ok := st.questionDrafts[q.RequestID]; ok {
+				d.Step = stepIdx - 1
+			}
+			st.mu.Unlock()
+			st.syncNow()
+			return true
+		}
+		return false
+	})
+
+	card.Children(func() {
+		ui.Row().Style(styleRowBetween).Children(func() {
+			ui.Row().Style(s.Align(s.Center), s.Gap(6), s.Grow(1), s.MinWidth(0)).Children(func() {
+				icon("i-help", 14, tok.Primary)
+				ui.Text(q.Question).Style(s.FontSize(12.5), s.FontWeight(s.Semibold), s.TextColor(tok.FG), styleTruncate)
+				if q.AgentID != "" && q.AgentID != "protonman" && q.AgentName != "" {
+					badgePill(st, q.AgentName, "info")
+				}
+			})
+			ui.Row().Style(s.Align(s.Center), s.Gap(4), s.NoShrink(true)).Children(func() {
+				qChev := "i-chev-down"
+				qLabel := "Collapse question"
+				if collapsed {
+					qChev = "i-chev-right"
+					qLabel = "Expand question"
+				}
+				ghostIconBtn(st, qChev, qLabel, func() {
+					st.mu.Lock()
+					d := ensureQuestionDraftLocked(st, q.RequestID, total)
+					d.Collapsed = !d.Collapsed
+					st.mu.Unlock()
+					st.revision.Update(func(n int) int { return n + 1 })
+					st.syncNow()
+				})
+				ghostIconBtn(st, "i-close", "Cancel questionnaire", skipAll)
+			})
+		})
+
+		if collapsed {
+			return
+		}
+
+		ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
 			for i, opt := range q.Options {
-				if q.IsRecommended(opt, i) {
-					chosen = opt
-					break
+				opt := opt
+				rec := q.IsRecommended(opt, i)
+				numBG := tok.SurfaceHigh
+				numFG := tok.Muted
+				if rec {
+					numBG = tok.PrimaryContainer
+					numFG = tok.Primary
 				}
-			}
-			submitAnswer(chosen)
-		}
-		if !isLast && c.Shortcut(0, ui.KeyRight) {
-			st.mu.Lock()
-			if dr, exists := st.questionDrafts[q.RequestID]; exists {
-				dr.Step = stepIdx + 1
-			}
-			st.mu.Unlock()
-			st.syncNow()
-		}
-		if stepIdx > 0 && c.Shortcut(0, ui.KeyLeft) {
-			st.mu.Lock()
-			if dr, exists := st.questionDrafts[q.RequestID]; exists {
-				dr.Step = stepIdx - 1
-			}
-			st.mu.Unlock()
-			st.syncNow()
-		}
-	}
-
-	layout.Block(c, layout.BlockProps{Variant: layout.BlockOutlined}).
-		FillWidth().
-		Padding(12, 14).
-		Border(1, tok.Primary).
-		Gap(8).
-		Children(func() {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
-				ui.Row(c).AlignItems(ui.Center).Gap(6).Grow(1).MinWidth(0).Children(func() {
-					icon(c, "i-help", 14, tok.Primary)
-					ui.Text(c, q.Question).FontSize(12.5).FontWeight(600).TextColor(tok.FG).NoWrap()
-					if q.AgentID != "" && q.AgentID != "protonman" && q.AgentName != "" {
-						badgePill(c, q.AgentName, "info")
-					}
-				})
-				ui.Row(c).AlignItems(ui.Center).Gap(4).Shrink(0).Children(func() {
-					qChev := "i-chev-down"
-					qLabel := "Collapse question"
-					if st.questionCollapsed {
-						qChev = "i-chev-right"
-						qLabel = "Expand question"
-					}
-					ghostIconBtn(c, qChev, qLabel, func() {
-						st.questionCollapsed = !st.questionCollapsed
-					})
-					ghostIconBtn(c, "i-close", "Cancel questionnaire", skipAll)
-				})
-			})
-
-			if st.questionCollapsed {
-				return
-			}
-
-			if total > 1 {
-				items := make([]nav.StepItem, total)
-				for i := 0; i < total; i++ {
-					items[i] = nav.StepItem{Title: fmt.Sprintf("Q%d", i+1)}
-				}
-				nav.Steps(c, nav.StepsProps{
-					Items:   items,
-					Current: stepIdx,
-					Dot:     true,
-				})
-			}
-
-			ui.Column(c).FillWidth().Gap(4).Children(func() {
-				for i, opt := range q.Options {
-					opt := opt
-					rec := q.IsRecommended(opt, i)
-					row := ui.Row(c).
-						Label(opt).
-						FillWidth().
-						Padding(7, 10).
-						Radius(radiusSM).
-						Background(tok.SurfaceLow).
-						Border(1, tok.OutlineVar).
-						AlignItems(ui.Center).
-						Gap(8).
-						Cursor(ui.CursorPointer)
-					if row.Hovered() {
-						row.Background(tok.SurfaceHigh)
-					}
-					row.Children(func() {
-						kbdCap(c, fmt.Sprintf("%d", i+1))
-						ui.Text(c, opt).FontSize(12).TextColor(tok.FG).Grow(1)
-						if rec {
-							badgePill(c, "Recommended", "accent")
-						}
-					})
-					if row.Clicked() {
-						submitAnswer(opt)
-					}
-				}
-
-				submitLabel := "Submit"
-				if !isLast {
-					submitLabel = "Next"
-				}
-				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Padding(2, 0, 0, 0).Children(func() {
-					kbdCap(c, fmt.Sprintf("%d", len(q.Options)+1))
-					inp := field.Input(c, &otherVal, field.InputProps{
-						Placeholder: "Other (write your answer)…",
-						Size:        theme.Small,
-					}).Grow(1)
-					if inp.Changed() {
-						st.mu.Lock()
-						if dr, exists := st.questionDrafts[q.RequestID]; exists && stepIdx < len(dr.Answers) {
-							dr.Answers[stepIdx] = otherVal
-						}
-						st.mu.Unlock()
-					}
-					inp.OnSubmit(func() {
-						if v := strings.TrimSpace(otherVal); v != "" {
-							submitAnswer(v)
-						}
-					})
-					actionButton(c, tok, submitLabel, "primary", func() {
-						if v := strings.TrimSpace(otherVal); v != "" {
-							submitAnswer(v)
-						}
-					})
-				})
-			})
-
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
-				if total > 1 {
-					ui.Textf(c, "Question %d of %d", stepIdx+1, total).FontSize(11).TextColor(tok.Faint)
-				} else {
-					ui.Box(c)
-				}
-				ui.Row(c).Gap(6).Children(func() {
-					if stepIdx > 0 {
-						actionButton(c, tok, "Back", "ghost", func() {
-							st.mu.Lock()
-							if dr, exists := st.questionDrafts[q.RequestID]; exists {
-								dr.Step = stepIdx - 1
-							}
-							st.mu.Unlock()
-							st.syncNow()
+				ui.Row().
+					Label(opt).
+					Role(ui.RoleButton).
+					Style(
+						s.Width(s.Fill),
+						s.Padding(7, 10),
+						s.Radius(radiusSM),
+						s.Background(tok.SurfaceLow),
+						s.BorderWidth(1),
+						s.BorderColor(tok.OutlineVar),
+						s.Align(s.Center),
+						s.Gap(8),
+						s.Cursor(s.CursorPointer),
+						s.Hover(s.Background(tok.SurfaceHigh)),
+					).
+					OnClick(func() { submitAnswer(opt) }).
+					Children(func() {
+						ui.Box().Style(s.Width(20), s.Height(20), s.Radius(radiusXS), s.Background(numBG), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Children(func() {
+							ui.Text(fmt.Sprintf("%d", i+1)).Style(s.FontSize(11), s.FontWeight(s.Semibold), s.TextColor(numFG))
 						})
+						ui.Text(opt).Style(s.FontSize(12), s.TextColor(tok.FG), s.Grow(1))
+						if rec {
+							badgePill(st, "Recommended", "accent")
+						}
+					})
+			}
+
+			submitLabel := "Submit"
+			if !isLast {
+				submitLabel = "Next"
+			}
+			ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center), s.PaddingTop(2)).Children(func() {
+				ui.Box().Style(s.Width(20), s.Height(20), s.Radius(radiusXS), s.Background(tok.SurfaceHigh), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Children(func() {
+					ui.Text(fmt.Sprintf("%d", len(q.Options)+1)).Style(s.FontSize(11), s.FontWeight(s.Semibold), s.TextColor(tok.Muted))
+				})
+				ui.TextInput(otherText).
+					OnSubmit(func() {
+						if v := strings.TrimSpace(otherText.Peek()); v != "" {
+							submitAnswer(v)
+						}
+					}).
+					Placeholder("Other (write your answer)…").
+					Label("Other answer").
+					Style(s.Grow(1), s.FontSize(12))
+				actionButton(st, submitLabel, "primary", func() {
+					if v := strings.TrimSpace(otherText.Peek()); v != "" {
+						submitAnswer(v)
 					}
-					actionButton(c, tok, "Skip", "ghost", skipAll)
 				})
 			})
 		})
+
+		// Segmented progress bar + Back / Skip footer
+		ui.Row().Style(styleRowBetween).Children(func() {
+			ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
+				for seg := 0; seg < total; seg++ {
+					bg := tok.SurfaceHigh
+					if seg <= stepIdx {
+						bg = tok.Primary
+					}
+					ui.Box().Style(s.Width(22), s.Height(4), s.Radius(2), s.Background(bg))
+				}
+				if total > 1 {
+					ui.Textf("Question %d of %d", stepIdx+1, total).Style(s.FontSize(11), s.TextColor(tok.Faint))
+				}
+			})
+			ui.Row().Style(s.Gap(6)).Children(func() {
+				if stepIdx > 0 {
+					actionButton(st, "Back", "ghost", func() {
+						st.mu.Lock()
+						if d, ok := st.questionDrafts[q.RequestID]; ok {
+							d.Step = stepIdx - 1
+							d.OtherText.Set("")
+						}
+						st.mu.Unlock()
+						st.syncNow()
+					})
+				}
+				actionButton(st, "Skip", "ghost", skipAll)
+			})
+		})
+	})
 }

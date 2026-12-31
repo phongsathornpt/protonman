@@ -6,23 +6,20 @@ import (
 	"fmt"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/lobehub/lobe-mygo/pkg/action"
-	"github.com/lobehub/lobe-mygo/pkg/choice"
-	"github.com/lobehub/lobe-mygo/pkg/feedback"
-	"github.com/lobehub/lobe-mygo/pkg/field"
-	"github.com/lobehub/lobe-mygo/pkg/layout"
-	"github.com/lobehub/lobe-mygo/pkg/theme"
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/controller"
 )
 
-func renderSettingsPermissions(c *ui.Context, st *appStore, tok CatppuccinTokens) {
-	vm := st.vm
-	sub := st.permSubTab
+func renderSettingsPermissions(st *appStore) {
+	vm := st.vm.Get()
+	tok := st.tokens.Get()
+	sub := st.permSubTab.Get()
 	ps := vm.PermissionSettings
 
+	// Seed mutable rules draft when snapshot changes (unless user already dirtied it).
 	sigKey := fmt.Sprintf("%d:%s:%s", len(ps.Rules), ps.Mode, ps.DefaultAction)
-	if !st.settingsDirty && st.permRulesInit != sigKey {
+	if !st.settingsDirty.Peek() && st.permRulesInit != sigKey {
 		seeded := make([]controller.PermissionRuleSnapshot, 0, len(ps.Rules))
 		for _, r := range ps.Rules {
 			seeded = append(seeded, controller.PermissionRuleSnapshot{
@@ -33,211 +30,191 @@ func renderSettingsPermissions(c *ui.Context, st *appStore, tok CatppuccinTokens
 			})
 		}
 		st.permRulesInit = sigKey
-		st.permRulesDraft = seeded
-		st.permModeDraft = ps.Mode
-		st.permDefaultActionDraft = ps.DefaultAction
-		st.permProtectedDraft = ps.ProtectedPaths
-		st.permSessionGrantsDraft = ps.SessionGrants
-		st.permInteractiveDraft = ps.InteractiveReview
-		st.permOutsideWritesDraft = ps.OutsideWorkspaceWrites
+		st.permRulesDraft.Set(seeded)
 	}
 
-	ui.Column(c).Fill().Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Padding(12, 20).BorderWidth(0, 0, 1, 0).BorderColor(tok.BorderSubtle).Shrink(0).Children(func() {
-			subIdx := 0
-			switch sub {
-			case "rules":
-				subIdx = 1
-			case "safety":
-				subIdx = 2
-			}
-			prevIdx := subIdx
-			action.Segmented(c, &subIdx, []string{"Policy", "Rules", "Safety"}, action.SegmentedProps{
-				Variant: action.SegmentedFilled,
-				Size:    theme.Small,
+	modeSig := ui.NewSignal(ps.Mode)
+	defaultActionSig := ui.NewSignal(ps.DefaultAction)
+	protectedSig := ui.NewSignal(ps.ProtectedPaths)
+	sessionGrantsSig := ui.NewSignal(ps.SessionGrants)
+	interactiveSig := ui.NewSignal(ps.InteractiveReview)
+	outsideWritesSig := ui.NewSignal(ps.OutsideWorkspaceWrites)
+
+	newRuleAction := ui.NewSignal("ask")
+	newRuleTool := ui.NewSignal("")
+	newRulePattern := ui.NewSignal("")
+
+	ui.Column().Style(styleFull).Children(func() {
+		ui.Row().Style(styleRowBetween, s.Padding(12, 20), s.BorderWidth(0, 0, 1, 0), s.BorderColor(tok.BorderSubtle), s.NoShrink(true)).Children(func() {
+			ui.Row().Style(s.Gap(6)).Children(func() {
+				for _, tab := range []struct{ id, label string }{
+					{"policy", "Policy"},
+					{"rules", "Rules"},
+					{"safety", "Safety"},
+				} {
+					tab := tab
+					pillButton(st, tab.label, sub == tab.id, func() {
+						st.permSubTab.Set(tab.id)
+					})
+				}
 			})
-			if subIdx != prevIdx {
-				tabs := []string{"policy", "rules", "safety"}
-				st.permSubTab = tabs[subIdx]
-			}
 		})
 
-		layout.ScrollArea(c, layout.ScrollAreaProps{}, func() {
-			ui.Column(c).FillWidth().Padding(18, 20).Gap(14).Children(func() {
-				if st.permErr != "" {
-					feedback.Alert(c, st.permErr, feedback.AlertProps{Type: feedback.Error, Variant: feedback.Soft}).FillWidth()
+		ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Padding(18, 20), s.Gap(14)).Children(func() {
+				if errMsg := st.permErr.Get(); errMsg != "" {
+					alertBanner(st, errMsg, "error")
 				}
 				switch sub {
 				case "rules":
-					sectionLabel(c, tok, "STATIC PERMISSION RULES (DENY > ASK > ALLOW)")
-					if len(st.permRulesDraft) == 0 {
-						ui.Text(c, "No static rules configured.").FontSize(12).TextColor(tok.Faint)
+					sectionLabel(st, "STATIC PERMISSION RULES (DENY > ASK > ALLOW)")
+					rules := st.permRulesDraft.Get()
+					if len(rules) == 0 {
+						ui.Text("No static rules configured.").Style(s.FontSize(12), s.TextColor(tok.Faint))
 					}
-					for i, r := range st.permRulesDraft {
+					for i, r := range rules {
 						i := i
 						tone := strings.ToLower(strings.TrimSpace(r.Action))
-						layout.Block(c, layout.BlockProps{Variant: layout.BlockOutlined}).
-							FillWidth().Padding(8, 12).Row().Gap(8).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
-							ui.Row(c).Gap(8).AlignItems(ui.Center).Grow(1).MinWidth(0).Children(func() {
-								badgePill(c, strings.ToUpper(r.Action), tone)
-								ui.Text(c, r.Tool).FontSize(12).FontWeight(500).TextColor(tok.FG).NoWrap()
+						ui.Row().Style(s.Width(s.Fill), s.Padding(8, 12), s.Radius(radiusSM), s.Background(tok.SurfaceContainer), s.BorderWidth(1), s.BorderColor(tok.BorderSubtle), s.Gap(8), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
+							ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Grow(1), s.MinWidth(0)).Children(func() {
+								badgePill(st, strings.ToUpper(r.Action), tone)
+								ui.Text(r.Tool).Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(tok.FG), s.NoWrap(true))
 								if r.Pattern != "" {
-									ui.Text(c, r.Pattern).Grow(1).MinWidth(0).FontSize(11.5).TextColor(tok.Muted).NoWrap()
+									ui.Box().Style(s.Grow(1), s.MinWidth(0), s.Overflow(s.Clip)).Children(func() {
+										ui.Text(r.Pattern).Style(s.FontSize(11.5), s.TextColor(tok.Muted), styleTruncate)
+									})
 								}
 							})
-							ghostIconBtn(c, "i-trash", "Remove rule", func() {
-								next := make([]controller.PermissionRuleSnapshot, 0, len(st.permRulesDraft)-1)
-								for j, item := range st.permRulesDraft {
+							ghostIconBtn(st, "i-trash", "Remove rule", func() {
+								cur := st.permRulesDraft.Peek()
+								next := make([]controller.PermissionRuleSnapshot, 0, len(cur)-1)
+								for j, item := range cur {
 									if j != i {
 										next = append(next, item)
 									}
 								}
-								st.settingsDirty = true
-								st.permRulesDraft = next
+								st.settingsDirty.Set(true)
+								st.permRulesDraft.Set(next)
 							})
 						})
 					}
 
-					// Inline add-rule form.
-					layout.Block(c, layout.BlockProps{Variant: layout.BlockOutlined}).
-						FillWidth().Padding(12).Gap(8).Children(func() {
-						sectionLabel(c, tok, "ADD RULE")
-						ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-							field.Select(c, &st.permRuleAction, field.SelectProps{
-								Options: []field.SelectOption{
-									{Value: "deny", Label: "deny"},
-									{Value: "ask", Label: "ask"},
-									{Value: "allow", Label: "allow"},
-								},
-								Size: theme.Small,
-							}).Label("Rule action")
-							ui.Box(c).Width(140).Shrink(0).Children(func() {
-								field.Input(c, &st.permRuleTool, field.InputProps{
-									Placeholder: "tool (e.g. bash)",
-									Size:        theme.Small,
-								}).Label("Rule tool")
-							})
-							ui.Box(c).Grow(1).MinWidth(0).Children(func() {
-								field.Input(c, &st.permRulePattern, field.InputProps{
-									Placeholder: "pattern (e.g. rm -rf *)",
-									Size:        theme.Small,
-								}).Label("Rule pattern")
-							})
-							actionButton(c, tok, "Add", "default", func() {
-								tool := strings.TrimSpace(st.permRuleTool)
+					// Inline add-rule form
+					ui.Column().Style(s.Width(s.Fill), s.Padding(12), s.Radius(radiusMD), s.Background(tok.SurfaceLow), s.BorderWidth(1), s.BorderColor(tok.BorderSubtle), s.Gap(8)).Children(func() {
+						sectionLabel(st, "ADD RULE")
+						ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
+							ui.SelectNamed(newRuleAction, []string{"deny", "ask", "allow"}, func(v string) string {
+								switch v {
+								case "allow":
+									return "Allow"
+								case "ask":
+									return "Ask"
+								default:
+									return "Deny"
+								}
+							}).Label("Rule action").Style(s.FontSize(12))
+							ui.TextInput(newRuleTool).Placeholder("tool (e.g. bash)").Label("Rule tool").Style(s.Width(140), s.FontSize(12))
+							ui.TextInput(newRulePattern).Placeholder("pattern (e.g. rm -rf *)").Label("Rule pattern").Style(s.Grow(1), s.FontSize(12))
+							actionButton(st, "Add", "default", func() {
+								tool := strings.TrimSpace(newRuleTool.Peek())
 								if tool == "" {
-									st.permErr = "Rule tool name is required."
+									st.permErr.Set("Rule tool name is required.")
 									return
 								}
-								st.permRulesDraft = append(st.permRulesDraft, controller.PermissionRuleSnapshot{
-									Action:      st.permRuleAction,
+								cur := append([]controller.PermissionRuleSnapshot(nil), st.permRulesDraft.Peek()...)
+								cur = append(cur, controller.PermissionRuleSnapshot{
+									Action:      newRuleAction.Peek(),
 									Tool:        tool,
-									Pattern:     strings.TrimSpace(st.permRulePattern),
+									Pattern:     strings.TrimSpace(newRulePattern.Peek()),
 									PatternMode: "glob",
 								})
-								st.permRuleTool = ""
-								st.permRulePattern = ""
-								st.permErr = ""
-								st.settingsDirty = true
+								newRuleTool.Set("")
+								newRulePattern.Set("")
+								st.permErr.Set("")
+								st.settingsDirty.Set(true)
+								st.permRulesDraft.Set(cur)
 							})
 						})
 					})
 
 				case "safety":
-					formField(c, tok, "Protected paths (one per line)", func() {
-						ui.Box(c).FillWidth().Children(func() {
-							if field.TextArea(c, &st.permProtectedDraft, field.TextAreaProps{MinRows: 5, MaxRows: 12}).Label("Protected paths").Changed() {
-								st.settingsDirty = true
-							}
-						})
+					formField(st, "Protected paths (one per line)", func() {
+						ui.TextArea(protectedSig).Label("Protected paths").Style(s.Width(s.Fill), s.MinHeight(120)).OnChange(func() { st.settingsDirty.Set(true) })
 					})
-					if choice.Checkbox(c, &st.permOutsideWritesDraft, "Allow writes outside authorized workspace", choice.CheckboxProps{}).Changed() {
-						st.settingsDirty = true
-					}
+					ui.Checkbox(outsideWritesSig, "Allow writes outside authorized workspace").OnChange(func() { st.settingsDirty.Set(true) })
 				default:
-					formField(c, tok, "Permission mode", func() {
-						prevM := st.permModeDraft
-						field.Select(c, &st.permModeDraft, field.SelectProps{
-							Options: []field.SelectOption{
-								{Value: "ask", Label: "ask"},
-								{Value: "plan", Label: "plan"},
-								{Value: "always-approve", Label: "always-approve"},
-							},
-							Size: theme.Middle,
-						}).Label("Permission mode")
-						if st.permModeDraft != prevM {
-							st.settingsDirty = true
-						}
-						ui.Text(c, "ask prompts before risky calls · plan stays read-only · always-approve runs autonomously.").FontSize(11).TextColor(tok.Faint)
+					formField(st, "Permission mode", func() {
+						ui.SelectNamed(modeSig, []string{"ask", "plan", "always-approve"}, func(v string) string {
+							switch v {
+							case "plan":
+								return "Plan"
+							case "always-approve":
+								return "Auto-approve"
+							default:
+								return "Ask"
+							}
+						}).Label("Permission mode").OnChange(func() { st.settingsDirty.Set(true) })
+						ui.Text("Ask prompts before risky calls · Plan stays read-only · Auto-approve runs autonomously.").Style(s.FontSize(11), s.TextColor(tok.Faint))
 					})
-					formField(c, tok, "Default action", func() {
-						prevD := st.permDefaultActionDraft
-						field.Select(c, &st.permDefaultActionDraft, field.SelectProps{
-							Options: []field.SelectOption{
-								{Value: "ask", Label: "ask"},
-								{Value: "allow", Label: "allow"},
-								{Value: "deny", Label: "deny"},
-							},
-							Size: theme.Middle,
-						}).Label("Default action")
-						if st.permDefaultActionDraft != prevD {
-							st.settingsDirty = true
-						}
-						ui.Text(c, "Fallback decision when no static rule matches a tool call.").FontSize(11).TextColor(tok.Faint)
+					formField(st, "Default action", func() {
+						ui.SelectNamed(defaultActionSig, []string{"ask", "allow", "deny"}, func(v string) string {
+							switch v {
+							case "allow":
+								return "Allow"
+							case "deny":
+								return "Deny"
+							default:
+								return "Ask"
+							}
+						}).Label("Default action").OnChange(func() { st.settingsDirty.Set(true) })
+						ui.Text("Fallback decision when no static rule matches a tool call.").Style(s.FontSize(11), s.TextColor(tok.Faint))
 					})
-					hDivider(c)
-					ui.Column(c).FillWidth().Gap(10).Padding(2, 0, 0, 0).Children(func() {
-						if choice.Checkbox(c, &st.permSessionGrantsDraft, "Reuse narrow read-only session grants", choice.CheckboxProps{}).Changed() {
-							st.settingsDirty = true
-						}
-						if choice.Checkbox(c, &st.permInteractiveDraft, "Interactive review for elevated operations", choice.CheckboxProps{}).Changed() {
-							st.settingsDirty = true
-						}
-					})
+					ui.Checkbox(sessionGrantsSig, "Reuse narrow read-only session grants").OnChange(func() { st.settingsDirty.Set(true) })
+					ui.Checkbox(interactiveSig, "Interactive review for elevated operations").OnChange(func() { st.settingsDirty.Set(true) })
 				}
 			})
-		}).Grow(1).FillWidth().MinHeight(0)
+		})
 
-		// Unified sticky bottom dock.
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Padding(10, 20).Background(tok.SurfaceLowest).BorderWidth(1, 0, 0, 0).BorderColor(tok.BorderSubtle).Shrink(0).Gap(10).Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Gap(6).Grow(1).MinWidth(0).Children(func() {
-				icon(c, "i-shield", 12, tok.Faint)
-				ui.Text(c, "Applies to new local tool calls. Deny > Ask > Allow.").FontSize(11).TextColor(tok.Faint).NoWrap()
+		// Unified sticky bottom dock matching Wails
+		settingsFooterDock(st, func() {
+			ui.Row().Style(s.Align(s.Center), s.Gap(6), s.Grow(1), s.MinWidth(0)).Children(func() {
+				icon("i-shield", 12, tok.Faint)
+				ui.Text("Applies to new local tool calls. Deny > Ask > Allow.").Style(s.FontSize(11), s.TextColor(tok.Faint), styleTruncate)
 			})
-			ui.Row(c).Gap(8).Shrink(0).Children(func() {
-				actionButton(c, tok, "Refresh", "default", func() {
+		}, func() {
+			ui.Row().Style(s.Gap(8), s.NoShrink(true)).Children(func() {
+				actionButton(st, "Refresh", "default", func() {
 					if st.ctrl != nil {
 						st.permRulesInit = ""
 						st.ctrl.RefreshPermissionSettingsAsync()
 					}
 				})
-				actionButton(c, tok, "Save permissions", "primary", func() {
+				actionButton(st, "Save permissions", "primary", func() {
 					if st.ctrl == nil {
 						return
 					}
-					rules := append([]controller.PermissionRuleSnapshot(nil), st.permRulesDraft...)
+					rules := append([]controller.PermissionRuleSnapshot(nil), st.permRulesDraft.Peek()...)
 					snap := controller.PermissionSettingsSnapshot{
-						Mode:           st.permModeDraft,
-						DefaultAction:  st.permDefaultActionDraft,
+						Mode:           modeSig.Peek(),
+						DefaultAction:  defaultActionSig.Peek(),
 						Rules:          rules,
-						ProtectedPaths: splitNonEmptyLines(st.permProtectedDraft),
+						ProtectedPaths: splitNonEmptyLines(protectedSig.Peek()),
 						Approval: controller.PermissionApprovalSnapshot{
-							SessionGrants:          st.permSessionGrantsDraft,
-							InteractiveReview:      st.permInteractiveDraft,
-							OutsideWorkspaceWrites: st.permOutsideWritesDraft,
+							SessionGrants:          sessionGrantsSig.Peek(),
+							InteractiveReview:      interactiveSig.Peek(),
+							OutsideWorkspaceWrites: outsideWritesSig.Peek(),
 						},
 					}
-					st.permSaving = true
-					st.permErr = ""
+					st.permSaving.Set(true)
+					st.permErr.Set("")
 					st.ctrl.SavePermissionSettingsAsync(snap, func(err error) {
 						st.post(func() {
-							st.permSaving = false
+							st.permSaving.Set(false)
 							if err != nil {
-								st.permErr = err.Error()
-								st.requestInvalidate()
+								st.permErr.Set(err.Error())
 								return
 							}
-							st.settingsDirty = false
+							st.settingsDirty.Set(false)
 							st.permRulesInit = ""
 							st.showToast("Saved permissions")
 							st.syncNow()

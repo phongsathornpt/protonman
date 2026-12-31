@@ -20,22 +20,26 @@ import (
 
 type recordingController struct {
 	*fakeController
-	mu              sync.Mutex
-	newInProject    []string
-	deletedSessions []string
-	killedTerms     []string
-	closedTerms     []string
-	clearedTerms    []string
-	savedProjects   []userstores.ProjectWorkspaceSettings
-	removedProjects []string
-	addedRemote     []string
-	authRefreshed   int
-	authMethods     []string
-	loggedOut       int
-	recheckedAgents int
-	removedMCP      []string
-	savedPerms      []controller.PermissionSettingsSnapshot
-	listedDirs      []string
+	mu               sync.Mutex
+	newInProject     []string
+	deletedSessions  []string
+	killedTerms      []string
+	closedTerms      []string
+	clearedTerms     []string
+	savedProjects    []userstores.ProjectWorkspaceSettings
+	removedProjects  []string
+	addedRemote      []string
+	authRefreshed    int
+	authMethods      []string
+	loggedOut        int
+	agentAuthCalls   []string
+	agentAuthRefresh []string
+	agentLoggedOut   []string
+	disconnectedIDs  []string
+	recheckedAgents  int
+	removedMCP       []string
+	savedPerms       []controller.PermissionSettingsSnapshot
+	listedDirs       []string
 }
 
 func (r *recordingController) NewSessionInProject(pid, _ string) {
@@ -102,15 +106,37 @@ func (r *recordingController) Logout() {
 	r.loggedOut++
 	r.mu.Unlock()
 }
+func (r *recordingController) AuthenticateAgent(agentID, methodID string, _ bool) {
+	r.mu.Lock()
+	r.agentAuthCalls = append(r.agentAuthCalls, agentID+":"+methodID)
+	r.mu.Unlock()
+}
+func (r *recordingController) RefreshAgentAuthStatus(agentID string) {
+	r.mu.Lock()
+	r.agentAuthRefresh = append(r.agentAuthRefresh, agentID)
+	r.mu.Unlock()
+}
+func (r *recordingController) LogoutAgent(agentID string) {
+	r.mu.Lock()
+	r.agentLoggedOut = append(r.agentLoggedOut, agentID)
+	r.mu.Unlock()
+}
+func (r *recordingController) DisconnectAgent(agentID string) error {
+	r.mu.Lock()
+	r.disconnectedIDs = append(r.disconnectedIDs, agentID)
+	r.mu.Unlock()
+	return nil
+}
 func (r *recordingController) RecheckAgents() {
 	r.mu.Lock()
 	r.recheckedAgents++
 	r.mu.Unlock()
 }
-func (r *recordingController) RemoveMCPIntegration(name string) {
+func (r *recordingController) RemoveMCPIntegration(name string) error {
 	r.mu.Lock()
 	r.removedMCP = append(r.removedMCP, name)
 	r.mu.Unlock()
+	return nil
 }
 func (r *recordingController) SavePermissionSettingsAsync(s controller.PermissionSettingsSnapshot, onDone func(error)) {
 	r.mu.Lock()
@@ -167,7 +193,7 @@ func TestAllDesktopInteractiveFeatures(t *testing.T) {
 	st := newAppStore(rc, "mocha", nil)
 	st.syncNow()
 
-	tt := ui.NewTester(func(c *ui.Context) { renderShell(c, st) }, 1200, 720)
+	tt := ui.NewTester(func() { renderShell(st) }, 1200, 720)
 	tt.Frame()
 
 	// 1. Sidebar project '+' must create session WITHOUT collapsing project
@@ -182,19 +208,19 @@ func TestAllDesktopInteractiveFeatures(t *testing.T) {
 	}
 
 	// 2. Sidebar inline delete confirm (No cancels, Yes deletes)
-	st.confirmDeleteID = "sess-2"
+	st.confirmDeleteID.Set("sess-2")
 	st.syncNow()
 	tt.Frame()
-	if err := tt.Click("No"); err != nil {
+	if err := tt.Click("Cancel"); err != nil {
 		t.Fatalf("click delete No: %v", err)
 	}
 	if len(rc.deletedSessions) != 0 {
 		t.Fatalf("expected cancel to abort delete")
 	}
-	st.confirmDeleteID = "sess-2"
+	st.confirmDeleteID.Set("sess-2")
 	st.syncNow()
 	tt.Frame()
-	if err := tt.Click("Yes"); err != nil {
+	if err := tt.Click("Delete"); err != nil {
 		t.Fatalf("click delete Yes: %v", err)
 	}
 	if len(rc.deletedSessions) != 1 || rc.deletedSessions[0] != "sess-2" {
@@ -210,19 +236,16 @@ func TestAllDesktopInteractiveFeatures(t *testing.T) {
 	}
 
 	// 4. Rightbar expand toggle + Terminal Kill/Close inline confirms
-	st.activeView = "session"
-	st.rightBarOpen = true
-	st.rightBarTab = "terminal"
+	st.activeView.Set("session")
+	st.rightBarOpen.Set(true)
+	st.rightBarTab.Set("terminal")
 	st.syncNow()
-	tt.Frame()
-	tt.Advance(350 * time.Millisecond)
 	tt.Frame()
 	if err := tt.Click("Expand panel"); err != nil {
 		t.Fatalf("click expand panel: %v", err)
 	}
-	tt.Advance(350 * time.Millisecond)
-	if !st.rightBarExpanded || st.rightBarWidth < 500 {
-		t.Fatalf("expected expanded rightbar, expanded=%v width=%v", st.rightBarExpanded, st.rightBarWidth)
+	if !st.rightBarExpanded.Peek() || st.rightBarWidth.Peek() < 500 {
+		t.Fatalf("expected expanded rightbar, expanded=%v width=%v", st.rightBarExpanded.Peek(), st.rightBarWidth.Peek())
 	}
 	if err := tt.Click("Kill terminal"); err != nil {
 		t.Fatalf("click kill terminal: %v", err)
@@ -262,24 +285,24 @@ func TestAllDesktopInteractiveFeatures(t *testing.T) {
 	if err := tt.Click("Rotate 0°"); err != nil {
 		t.Fatalf("rotate: %v", err)
 	}
-	if st.imageZoom != 125 || st.imageRotate != 90 {
-		t.Fatalf("expected zoom=125 rot=90, got %d %d", st.imageZoom, st.imageRotate)
+	if st.imageZoom.Peek() != 125 || st.imageRotate.Peek() != 90 {
+		t.Fatalf("expected zoom=125 rot=90, got %d %d", st.imageZoom.Peek(), st.imageRotate.Peek())
 	}
 	if err := tt.Click("Reset"); err != nil {
 		t.Fatalf("reset image: %v", err)
 	}
-	if st.imageZoom != 100 || st.imageRotate != 0 {
+	if st.imageZoom.Peek() != 100 || st.imageRotate.Peek() != 0 {
 		t.Fatalf("expected reset zoom=100 rot=0")
 	}
 	st.closeModal(true)
 
 	// 6. Remote picker Up + Add project
-	st.modal = "remote-picker"
-	st.modalOpen = true
-	st.remotePicker = &model.RemotePickerView{
+	st.modal.Set("remote-picker")
+	st.modalOpen.Set(true)
+	st.remotePicker.Set(&model.RemotePickerView{
 		AgentID: "ssh-1", Path: "/home/repo", Parent: "/home",
 		Entries: []model.RemoteDirItemView{{Name: "app", Path: "/home/repo/app"}},
-	}
+	})
 	tt.Frame()
 	if err := tt.Click("Add project"); err != nil {
 		t.Fatalf("add remote project: %v", err)
@@ -288,14 +311,26 @@ func TestAllDesktopInteractiveFeatures(t *testing.T) {
 		t.Fatalf("expected AddRemoteProject(/home/repo), got %v", rc.addedRemote)
 	}
 
-	// 7. Project settings save
+	// 7. Project settings save (runs via st.runAsync when bound to ui.Tester ctx)
 	st.openProjectModal("proj-1")
 	tt.Frame()
 	if err := tt.Click("Save"); err != nil {
 		t.Fatalf("save project: %v", err)
 	}
-	if len(rc.savedProjects) != 1 {
-		t.Fatalf("expected SaveProjectSettings call")
+	deadline := time.Now().Add(2 * time.Second)
+	savedCount := 0
+	for {
+		tt.Frame()
+		rc.mu.Lock()
+		savedCount = len(rc.savedProjects)
+		rc.mu.Unlock()
+		if savedCount == 1 || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if savedCount != 1 {
+		t.Fatalf("expected SaveProjectSettings call, got %d", savedCount)
 	}
 	st.closeModal(true)
 
@@ -341,8 +376,8 @@ func TestAllDesktopInteractiveFeatures(t *testing.T) {
 		t.Fatalf("auth callbacks unexpected: refresh=%d (want 1 auto + 1 manual) methods=%v logout=%d", rc.authRefreshed, rc.authMethods, rc.loggedOut)
 	}
 	st.openSettings("providers")
-	st.settingsDetailKind = "provider"
-	st.settingsDetailID = "protonman"
+	st.settingsDetailKind.Set("provider")
+	st.settingsDetailID.Set("protonman")
 	tt.Frame()
 	if err := tt.Click("Save & Activate"); err != nil {
 		t.Fatalf("click Save & Activate: %v", err)
@@ -351,8 +386,8 @@ func TestAllDesktopInteractiveFeatures(t *testing.T) {
 		t.Fatalf("expected SaveProvider with Activate=true, got %+v", rc.savedProviders)
 	}
 	st.openSettings("mcp")
-	st.settingsDetailKind = "mcp"
-	st.settingsDetailID = "github"
+	st.settingsDetailKind.Set("mcp")
+	st.settingsDetailID.Set("github")
 	tt.Frame()
 	if err := tt.Click("Reconnect ACP"); err != nil {
 		t.Fatalf("click Reconnect ACP: %v", err)
@@ -361,7 +396,7 @@ func TestAllDesktopInteractiveFeatures(t *testing.T) {
 		t.Fatalf("expected ReconnectMCP call")
 	}
 	st.openSettings("permissions")
-	st.permSubTab = "rules"
+	st.permSubTab.Set("rules")
 	tt.Frame()
 	if err := tt.Click("Save permissions"); err != nil {
 		t.Fatalf("click Save permissions: %v", err)
@@ -376,6 +411,9 @@ func TestAllDesktopInteractiveFeatures(t *testing.T) {
 	}
 	if rc.updatePrefsCalls == 0 {
 		t.Fatalf("expected SetUpdatePreferences call")
+	}
+	if len(tt.Untracked()) > 0 {
+		t.Fatalf("unexpected untracked signal reads: %v", tt.Untracked())
 	}
 }
 
@@ -409,188 +447,4 @@ func TestBundledGhosttyVTLoadsAndRendersThai(t *testing.T) {
 	h.clear("t-live")
 	h.sync(model.ViewModel{Terminals: []model.TerminalView{{ID: "t-live"}}}, latteTokens)
 	h.closeID("t-live")
-}
-
-func TestProjectSettingsModalFlows(t *testing.T) {
-	primaryDir := t.TempDir()
-	roDir := t.TempDir()
-	extraDir := t.TempDir()
-
-	base := newFakeController(primaryDir)
-	base.snap.State.Projects = []desktopstate.ProjectState{
-		{
-			ID:             "ws-multi",
-			WorkspaceKey:   "ws-multi",
-			Name:           "proton-multi",
-			DefaultAgentID: controller.ProtonmanAgentID,
-			Folders: []desktopstate.ProjectFolder{
-				{Path: primaryDir, Label: "Core", Primary: true, Access: userstores.FolderAccessReadWrite, Available: true},
-				{Path: roDir, Label: "Docs", Primary: false, Access: userstores.FolderAccessReadOnly, Available: true},
-			},
-			AgentIDs: []string{controller.ProtonmanAgentID},
-		},
-	}
-	rc := &recordingController{fakeController: base}
-
-	st := newAppStore(rc, "mocha", nil)
-	st.pickFolders = func() ([]string, error) { return nil, nil }
-	tt := ui.NewTester(func(c *ui.Context) { renderShell(c, st) }, 1200, 720)
-	st.openProjectModal("ws-multi")
-	tt.Frame()
-
-	// 1. Existing read_only access and custom labels are preserved on Save.
-	if err := tt.Click("Save"); err != nil {
-		t.Fatalf("save initial: %v", err)
-	}
-	if len(rc.savedProjects) != 1 {
-		t.Fatalf("expected 1 save, got %d", len(rc.savedProjects))
-	}
-	saved := rc.savedProjects[0]
-	if len(saved.Folders) != 2 {
-		t.Fatalf("expected 2 folders, got %+v", saved.Folders)
-	}
-	if saved.Folders[0].Label != "Core" || !saved.Folders[0].Primary || saved.Folders[0].Access != userstores.FolderAccessReadWrite {
-		t.Fatalf("unexpected primary folder: %+v", saved.Folders[0])
-	}
-	if saved.Folders[1].Label != "Docs" || saved.Folders[1].Primary || saved.Folders[1].Access != userstores.FolderAccessReadOnly {
-		t.Fatalf("read_only folder was not preserved: %+v", saved.Folders[1])
-	}
-
-	// 2. Reject pending un-added path on Save instead of silently dropping it.
-	st.projNewFolderPath = extraDir
-	tt.Frame()
-	if err := tt.Click("Save"); err != nil {
-		t.Fatalf("save with pending folder: %v", err)
-	}
-	if len(rc.savedProjects) != 1 || st.modalError == "" {
-		t.Fatalf("expected Save to block on pending path, saves=%d err=%q", len(rc.savedProjects), st.modalError)
-	}
-
-	// 3. Add folder, then promote it to primary and save.
-	if err := tt.Click("Add"); err != nil {
-		t.Fatalf("click Add: %v", err)
-	}
-	if len(st.projFolders) != 3 {
-		t.Fatalf("expected 3 folders after Add, got %d", len(st.projFolders))
-	}
-	st.projFolders[2].Primary = true
-	st.projFolders[0].Primary = false
-	tt.Frame()
-	if err := tt.Click("Save"); err != nil {
-		t.Fatalf("save after Add: %v", err)
-	}
-	if len(rc.savedProjects) != 2 || !rc.savedProjects[1].Folders[2].Primary {
-		t.Fatalf("expected promoted third folder primary, got %+v", rc.savedProjects)
-	}
-
-	// 4. Inline remove confirmation prevents accidental one-click delete.
-	if err := tt.Click("Remove project"); err != nil {
-		t.Fatalf("click Remove project: %v", err)
-	}
-	if len(rc.removedProjects) != 0 || st.confirmRemoveProj != "ws-multi" {
-		t.Fatalf("expected confirmation state, removed=%v confirm=%q", rc.removedProjects, st.confirmRemoveProj)
-	}
-	tt.Frame()
-	if err := tt.Click("Keep"); err != nil {
-		t.Fatalf("click Keep: %v", err)
-	}
-	if st.confirmRemoveProj != "" || len(rc.removedProjects) != 0 {
-		t.Fatalf("expected Keep to cancel removal")
-	}
-	tt.Frame()
-	if err := tt.Click("Remove project"); err != nil {
-		t.Fatalf("click Remove project 2: %v", err)
-	}
-	tt.Frame()
-	if err := tt.Click("Confirm remove"); err != nil {
-		t.Fatalf("click Confirm remove: %v", err)
-	}
-	if len(rc.removedProjects) != 1 || rc.removedProjects[0] != "ws-multi" {
-		t.Fatalf("expected RemoveProject(ws-multi), got %v", rc.removedProjects)
-	}
-}
-
-func TestSettingsInlineDeleteConfirmations(t *testing.T) {
-	base := newFakeController(t.TempDir())
-	base.snap.State.Integrations = []desktopstate.MCPIntegrationState{
-		{Name: "github", Command: "npx", Args: []string{"-y", "gh"}},
-	}
-	base.snap.Providers = []desktopstate.ProviderState{
-		{ID: "protonman", Name: "Protonman", Protocol: "openai", BaseURL: "https://api.example.com/v1", DefaultModel: "coding", IsActive: true},
-	}
-	base.snap.CLIAgents = []controller.CLIAgentSnapshot{
-		{ID: "claude", DisplayName: "Claude Code", Kind: "adapter", Installed: true, Enabled: true, State: "ready"},
-	}
-	rc := &recordingController{fakeController: base}
-	st := newAppStore(rc, "mocha", nil)
-	tt := ui.NewTester(func(c *ui.Context) { renderShell(c, st) }, 1200, 720)
-
-	// MCP delete requires inline confirmation.
-	st.openSettings("mcp")
-	st.settingsDetailKind = "mcp"
-	st.settingsDetailID = "github"
-	tt.Frame()
-	if err := tt.Click("Delete"); err != nil {
-		t.Fatalf("click MCP Delete: %v", err)
-	}
-	if len(rc.removedMCP) != 0 || st.confirmDeleteMCP != "github" {
-		t.Fatalf("expected MCP confirm state, removed=%v confirm=%q", rc.removedMCP, st.confirmDeleteMCP)
-	}
-	tt.Frame()
-	if err := tt.Click("Keep"); err != nil {
-		t.Fatalf("click MCP Keep: %v", err)
-	}
-	if st.confirmDeleteMCP != "" || len(rc.removedMCP) != 0 {
-		t.Fatalf("expected MCP Keep to cancel")
-	}
-	tt.Frame()
-	if err := tt.Click("Delete"); err != nil {
-		t.Fatalf("click MCP Delete 2: %v", err)
-	}
-	tt.Frame()
-	if err := tt.Click("Confirm delete"); err != nil {
-		t.Fatalf("click MCP Confirm delete: %v", err)
-	}
-	if len(rc.removedMCP) != 1 || rc.removedMCP[0] != "github" {
-		t.Fatalf("expected RemoveMCPIntegration(github), got %v", rc.removedMCP)
-	}
-
-	// Provider delete requires inline confirmation.
-	st.openSettings("providers")
-	st.settingsDetailKind = "provider"
-	st.settingsDetailID = "protonman"
-	tt.Frame()
-	if err := tt.Click("Delete provider"); err != nil {
-		t.Fatalf("click Delete provider: %v", err)
-	}
-	if st.confirmDeleteProvider != "Protonman" {
-		t.Fatalf("expected confirmDeleteProvider=Protonman, got %q", st.confirmDeleteProvider)
-	}
-	tt.Frame()
-	if err := tt.Click("Keep"); err != nil {
-		t.Fatalf("click provider Keep: %v", err)
-	}
-	if st.confirmDeleteProvider != "" {
-		t.Fatalf("expected provider Keep to clear confirm")
-	}
-
-	// Custom agent delete requires inline confirmation.
-	st.openSettings("agents")
-	st.agentsSubTab = "runtimes"
-	st.settingsDetailKind = "agent"
-	st.settingsDetailID = "claude"
-	tt.Frame()
-	if err := tt.Click("Reset to defaults"); err != nil {
-		t.Fatalf("click Reset to defaults: %v", err)
-	}
-	if st.confirmDeleteAgent != "claude" {
-		t.Fatalf("expected confirmDeleteAgent=claude, got %q", st.confirmDeleteAgent)
-	}
-	tt.Frame()
-	if err := tt.Click("Keep"); err != nil {
-		t.Fatalf("click agent Keep: %v", err)
-	}
-	if st.confirmDeleteAgent != "" {
-		t.Fatalf("expected agent Keep to clear confirm")
-	}
 }

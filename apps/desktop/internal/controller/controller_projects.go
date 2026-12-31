@@ -231,7 +231,7 @@ func deriveProjectsPreserving(previous []desktopstate.ProjectState, sessions []d
 			project.DefaultAgentID = session.AgentID
 		}
 	}
-	liveProjects := projects[:0]
+	liveProjects := make([]desktopstate.ProjectState, 0, len(projects))
 	for _, project := range projects {
 		if len(project.Folders) > 0 || project.DefaultAgentID != "" || len(project.AgentIDs) > 0 {
 			liveProjects = append(liveProjects, project)

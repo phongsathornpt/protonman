@@ -439,10 +439,6 @@ func initializeExternalACPParams() map[string]any {
 	return params
 }
 
-func initializeACP(ctx context.Context, client agentTransport) (acpAgentFeatures, error) {
-	return initializeACPWithParams(ctx, client, initializeACPParams())
-}
-
 // initializeRemoteACPParams omits local filesystem and terminal client
 // capabilities so the remote CLI executes workspace tools and shells on the
 // remote host instead of falling back to the desktop machine.

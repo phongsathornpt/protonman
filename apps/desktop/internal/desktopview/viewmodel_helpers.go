@@ -203,11 +203,6 @@ func formatDurationSpan(start, end time.Time) string {
 	return fmt.Sprintf("%d:%02d", sec/60, sec%60)
 }
 
-func classifyToolVerb(title string) (verb, target string) {
-	verb, _, target, _, _ = ClassifyToolDetail(title, "")
-	return verb, target
-}
-
 func ClassifyToolDetail(title, acpKind string) (verb, server, target, icon string, tier int) {
 	trimmed := strings.TrimSpace(title)
 	lowerFull := strings.ToLower(trimmed)
@@ -461,7 +456,32 @@ func extractDiffBasename(diffText, fallback string) string {
 	return "diff"
 }
 
-func buildToolStepView(it desktopstate.TimelineItem, idx int, collectInspector bool, inspector *model.InspectorView, recentTools *[]model.ToolSummary, hooks RenderHooks) model.ToolStepView {
+// CleanToolTarget strips redundant verb prefixes (e.g. "File " on Read) and
+// shortens workspace-local absolute paths (including missing-slash macOS paths
+// like "Users/gg/...") to clean workspace-relative paths.
+func CleanToolTarget(verb, target, workspace string) string {
+	tgt := strings.TrimSpace(target)
+	switch verb {
+	case "Read", "Edited", "Write", "Patch", "List":
+		if strings.HasPrefix(strings.ToLower(tgt), "file ") {
+			tgt = strings.TrimSpace(tgt[5:])
+		}
+	}
+	ws := filepath.ToSlash(strings.TrimSuffix(filepath.Clean(strings.TrimSpace(workspace)), "/"))
+	if ws != "" && ws != "." && ws != "/" {
+		tgtSlash := filepath.ToSlash(tgt)
+		wsNoLead := strings.TrimPrefix(ws, "/")
+		tgtNoLead := strings.TrimPrefix(tgtSlash, "/")
+		if strings.HasPrefix(tgtSlash, ws+"/") {
+			tgt = strings.TrimPrefix(tgtSlash, ws+"/")
+		} else if wsNoLead != "" && strings.HasPrefix(tgtNoLead, wsNoLead+"/") {
+			tgt = strings.TrimPrefix(tgtNoLead, wsNoLead+"/")
+		}
+	}
+	return tgt
+}
+
+func buildToolStepView(it desktopstate.TimelineItem, idx int, workspace string, collectInspector bool, inspector *model.InspectorView, recentTools *[]model.ToolSummary, hooks RenderHooks) model.ToolStepView {
 	verb, server, target, icon, tier := ClassifyToolDetail(it.Title, it.ToolKind)
 	if target == "" && server == "" {
 		if len(it.Locations) > 0 {
@@ -470,6 +490,7 @@ func buildToolStepView(it desktopstate.TimelineItem, idx int, collectInspector b
 			target = it.Title
 		}
 	}
+	target = CleanToolTarget(verb, target, workspace)
 	badge := ""
 	badgeTone := ""
 	switch verb {
@@ -586,6 +607,9 @@ func buildToolStepView(it desktopstate.TimelineItem, idx int, collectInspector b
 		}
 		*recentTools = append(*recentTools, model.ToolSummary{
 			Title:    it.Title,
+			Verb:     verb,
+			Target:   target,
+			Icon:     icon,
 			Subtitle: sub,
 			Status:   it.Status,
 		})

@@ -3,35 +3,36 @@
 package mygoui
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/lobehub/lobe-mygo/pkg/layout"
 )
 
 type themeOption struct {
 	id      string
 	label   string
 	desc    string
-	preview ui.Color
-	accent  ui.Color
+	preview s.Color
+	accent  s.Color
 }
 
 var themeOptions = []themeOption{
-	{id: "system", label: "System", desc: "Follow OS appearance (Latte / Mocha)", preview: mochaTokens.Surface, accent: mochaTokens.Primary},
+	{id: "system", label: "System", desc: "Follow OS (Latte / Mocha)", preview: mochaTokens.Surface, accent: mochaTokens.Primary},
 	{id: "latte", label: "Latte", desc: "Light Catppuccin palette", preview: latteTokens.Surface, accent: latteTokens.Primary},
 	{id: "frappe", label: "Frappe", desc: "Muted cool dark palette", preview: frappeTokens.Surface, accent: frappeTokens.Primary},
 	{id: "macchiato", label: "Macchiato", desc: "Balanced deep dark palette", preview: macchiatoTokens.Surface, accent: macchiatoTokens.Primary},
 	{id: "mocha", label: "Mocha", desc: "High-contrast dark palette", preview: mochaTokens.Surface, accent: mochaTokens.Primary},
 }
 
-func renderSettingsGeneral(c *ui.Context, st *appStore, tok CatppuccinTokens) {
-	layout.ScrollArea(c, layout.ScrollAreaProps{}, func() {
-		ui.Column(c).FillWidth().Padding(20).Gap(18).Children(func() {
-			current := st.themeName
+func renderSettingsGeneral(st *appStore) {
+	ui.ScrollView().Style(styleFull).Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Padding(20), s.Gap(18)).Children(func() {
+			tok := st.tokens.Get()
+			current := st.themeName.Get()
 
-			ui.Column(c).FillWidth().Gap(10).Children(func() {
-				sectionLabel(c, tok, "APPEARANCE")
-				ui.Text(c, "Choose the Catppuccin appearance palette for the workspace and embedded terminal.").FontSize(12).TextColor(tok.Muted)
-				ui.Row(c).FillWidth().Gap(10).Wrap().Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
+				sectionLabel(st, "APPEARANCE")
+				ui.Text("Choose the Catppuccin appearance palette for the workspace and embedded terminal.").Style(s.FontSize(12), s.TextColor(tok.Muted))
+				ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Stretch), s.Wrap(true)).Children(func() {
 					for _, opt := range themeOptions {
 						opt := opt
 						selected := current == opt.id
@@ -39,47 +40,48 @@ func renderSettingsGeneral(c *ui.Context, st *appStore, tok CatppuccinTokens) {
 						if selected {
 							border = tok.Primary
 						}
-						card := ui.Column(c).
+						ui.Column().
 							Label(opt.label+" theme").
-							Grow(1).
-							MinWidth(118).
-							MaxWidth(156).
-							Padding(10).
-							Gap(8).
-							Radius(radiusMD).
-							Background(tok.SurfaceContainer).
-							Border(1.5, border).
-							Cursor(ui.CursorPointer)
-						if card.Hovered() && !selected {
-							card.Background(tok.SurfaceHigh)
-						}
-						card.Children(func() {
-							if opt.id == "system" {
-								ui.Row(c).FillWidth().Height(36).Radius(radiusSM).Clip().Border(1, tok.OutlineVar).Children(func() {
-									ui.Box(c).Grow(1).FillHeight().Background(latteTokens.Surface)
-									ui.Row(c).Grow(1).FillHeight().Background(mochaTokens.Surface).Padding(6).AlignItems(ui.End).Justify(ui.End).Children(func() {
-										ui.Box(c).Size(12, 12).Radius(6).Background(opt.accent)
+							Role(ui.RoleButton).
+							Style(
+								s.Grow(1),
+								s.MinWidth(118),
+								s.MaxWidth(156),
+								s.MinHeight(114),
+								s.Padding(10),
+								s.Gap(8),
+								s.Radius(radiusMD),
+								s.Background(tok.SurfaceContainer),
+								s.BorderWidth(1.5),
+								s.BorderColor(border),
+								s.Cursor(s.CursorPointer),
+								s.Hover(s.Background(tok.SurfaceHigh)),
+							).
+							OnClick(func() { st.setTheme(opt.id) }).
+							Children(func() {
+								if opt.id == "system" {
+									ui.Row().Style(s.Width(s.Fill), s.Height(36), s.Radius(radiusSM), s.Overflow(s.Clip), s.BorderWidth(1), s.BorderColor(tok.OutlineVar)).Children(func() {
+										ui.Box().Style(s.Grow(1), s.Height(s.Fill), s.Background(latteTokens.Surface))
+										ui.Row().Style(s.Grow(1), s.Height(s.Fill), s.Background(mochaTokens.Surface), s.Padding(6), s.Align(s.End), s.Justify(s.End)).Children(func() {
+											ui.Box().Style(s.Width(12), s.Height(12), s.Radius(6), s.Background(opt.accent))
+										})
 									})
-								})
-							} else {
-								ui.Row(c).FillWidth().Height(36).Radius(radiusSM).Background(opt.preview).Border(1, tok.OutlineVar).Padding(6).AlignItems(ui.End).Justify(ui.End).Children(func() {
-									ui.Box(c).Size(12, 12).Radius(6).Background(opt.accent)
-								})
-							}
-							ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
-								ui.Text(c, opt.label).FontSize(12.5).FontWeight(600).TextColor(tok.FG)
-								if selected {
-									icon(c, "i-check", 12, tok.Primary)
+								} else {
+									ui.Row().Style(s.Width(s.Fill), s.Height(36), s.Radius(radiusSM), s.Background(opt.preview), s.BorderWidth(1), s.BorderColor(tok.OutlineVar), s.Padding(6), s.Align(s.End), s.Justify(s.End)).Children(func() {
+										ui.Box().Style(s.Width(12), s.Height(12), s.Radius(6), s.Background(opt.accent))
+									})
 								}
+								ui.Row().Style(styleRowBetween).Children(func() {
+									ui.Text(opt.label).Style(s.FontSize(12.5), s.FontWeight(s.Semibold), s.TextColor(tok.FG))
+									if selected {
+										icon("i-check", 12, tok.Primary)
+									}
+								})
+								ui.Text(opt.desc).Style(s.FontSize(11), s.TextColor(tok.Faint))
 							})
-							ui.Text(c, opt.desc).FontSize(10.5).TextColor(tok.Faint)
-						})
-						if card.Clicked() {
-							st.setTheme(opt.id)
-						}
 					}
 				})
 			})
 		})
-	}).Fill()
+	})
 }

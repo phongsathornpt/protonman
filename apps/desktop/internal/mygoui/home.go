@@ -3,119 +3,123 @@
 package mygoui
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/lobehub/lobe-mygo/pkg/action"
-	"github.com/lobehub/lobe-mygo/pkg/display"
-	"github.com/lobehub/lobe-mygo/pkg/layout"
-	"github.com/lobehub/lobe-mygo/pkg/theme"
 )
 
-func renderHome(c *ui.Context, st *appStore, tok CatppuccinTokens) {
-	vm := st.vm
-	layout.ScrollArea(c, layout.ScrollAreaProps{}, func() {
-		ui.Column(c).FillWidth().AlignItems(ui.Center).Padding(32, 24).Children(func() {
-			ui.Column(c).FillWidth().MaxWidth(760).Gap(24).Children(func() {
-				// Hero header
-				ui.Column(c).FillWidth().Gap(8).Children(func() {
-					ui.Row(c).AlignItems(ui.Center).Gap(10).Children(func() {
-						icon(c, "i-agent-protonman", 26, tok.Primary)
-						display.Text(c, "Protonman", display.TextProps{
-							Heading:  3,
-							FontSize: 22,
-							Strong:   true,
-						})
-					})
-					display.Text(c, "Autonomous coding agent running locally over ACP.", display.TextProps{
-						Type:     display.TextSecondary,
-						FontSize: 13,
-					})
-					ui.Row(c).Gap(8).Padding(4, 0, 0, 0).Children(func() {
-						btn := action.Button(c, "New Conversation", action.ButtonProps{
-							Variant: action.Primary,
-							Size:    theme.Middle,
-						})
-						if btn.Clicked() {
-							st.newSession()
-						}
-						setBtn := action.Button(c, "Settings", action.ButtonProps{
-							Variant: action.Default,
-							Size:    theme.Middle,
-						})
-						if setBtn.Clicked() {
-							st.openSettings("general")
-						}
-					})
-				})
+func renderHome(st *appStore) {
+	ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Align(s.Center), s.Padding(32, 24)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.MaxWidth(760), s.Gap(24)).Children(func() {
+				ui.Dynamic(func() {
+					vm := st.vm.Get()
+					tok := st.tokens.Get()
 
-				// Recent sessions (bounded by DefaultHomeRecentCap)
-				ui.Column(c).FillWidth().Gap(8).Children(func() {
-					sectionLabel(c, tok, "RECENT CONVERSATIONS")
-					if len(vm.Recent) == 0 {
-						layout.Block(c, layout.BlockProps{Variant: layout.BlockOutlined}).FillWidth().Padding(16).Children(func() {
-							display.Empty(c, display.EmptyProps{
-								Icon:        iconSVG("i-agent-protonman"),
-								Title:       "No conversations yet",
-								Description: "Start one above to begin.",
+					// Hero header
+					ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+						ui.Row().Style(s.Align(s.Center), s.Gap(10)).Children(func() {
+							icon("i-agent-protonman", 26, tok.Primary)
+							ui.Text("Protonman").Style(s.FontSize(22), s.FontWeight(s.Bold), s.TextColor(tok.FG))
+						})
+						ui.Text("Autonomous coding agent running locally over ACP.").Style(s.FontSize(13), s.TextColor(tok.Muted))
+						ui.Row().Style(s.Gap(8), s.PaddingTop(4)).Children(func() {
+							actionButton(st, "New Conversation", "primary", func() {
+								st.newSession()
+							})
+							actionButton(st, "Settings", "default", func() {
+								st.openSettings("general")
+							})
+							actionButton(st, "Commands (⌘K)", "ghost", func() {
+								st.cmdPalette.Open.Set(true)
 							})
 						})
-					} else {
-						for _, entry := range vm.Recent {
-							entry := entry
-							card := layout.Block(c, layout.BlockProps{
-								Variant:   layout.BlockOutlined,
-								Clickable: true,
-							}).FillWidth().Padding(10, 14).Row().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(10)
-							card.Children(func() {
-								ui.Row(c).AlignItems(ui.Center).Gap(8).Grow(1).MinWidth(0).Children(func() {
-									icon(c, agentIconID(entry.Session.AgentID), 14, tok.Primary)
-									ui.Column(c).Gap(1).MinWidth(0).Children(func() {
-										ui.Text(c, entry.Session.Title).FontSize(13).FontWeight(500).TextColor(tok.FG).NoWrap()
-										if entry.ProjectName != "" {
-											ui.Text(c, entry.ProjectName).FontSize(11).TextColor(tok.Faint).NoWrap()
-										}
-									})
-								})
-								ui.Row(c).AlignItems(ui.Center).Gap(8).Shrink(0).Children(func() {
-									if entry.Session.Running {
-										statusDot(c, tok, "working", 7)
-									}
-									if entry.Session.Time != "" {
-										ui.Text(c, entry.Session.Time).FontSize(11).TextColor(tok.Faint)
-									}
-								})
+					})
+
+					// Recent sessions
+					ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+						sectionLabel(st, "RECENT CONVERSATIONS")
+						if len(vm.Recent) == 0 {
+							cardBox(st, func() {
+								emptyState(st, "i-history", "No conversations yet", "Start one above to begin.")
 							})
-							if card.Clicked() {
-								st.selectSession(entry.Session.AgentID, entry.Session.ID)
+						} else {
+							for _, entry := range vm.Recent {
+								entry := entry
+								ui.Row().
+									Key("recent:" + entry.Session.ID).
+									Style(s.Of(
+										s.Width(s.Fill),
+										s.Padding(10, 14),
+										s.Radius(radiusMD),
+										s.Background(tok.SurfaceLow),
+										s.BorderWidth(1),
+										s.BorderColor(tok.BorderSubtle),
+										s.Align(s.Center),
+										s.Justify(s.SpaceBetween),
+										s.Gap(10),
+										s.Cursor(s.CursorPointer),
+										s.Hover(s.Background(tok.SurfaceHigh)),
+									)).
+									OnClick(func() { st.selectSession(entry.Session.AgentID, entry.Session.ID) }).
+									Children(func() {
+										ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Grow(1), s.MinWidth(0)).Children(func() {
+											icon(agentIconID(entry.Session.AgentID), 14, tok.Primary)
+											ui.Column().Style(s.Gap(1), s.MinWidth(0), s.Grow(1)).Children(func() {
+												ui.Text(entry.Session.Title).Style(s.FontSize(13), s.FontWeight(s.Medium), s.TextColor(tok.FG), styleTruncate)
+												if entry.ProjectName != "" {
+													ui.Text(entry.ProjectName).Style(s.FontSize(11), s.TextColor(tok.Faint), styleTruncate)
+												}
+											})
+										})
+										ui.Row().Style(s.Align(s.Center), s.Gap(8), s.NoShrink(true)).Children(func() {
+											if entry.Session.Running {
+												statusDot(st, "working", 7)
+											}
+											if entry.Session.Time != "" {
+												ui.Text(entry.Session.Time).Style(s.FontSize(11), s.TextColor(tok.Faint))
+											}
+										})
+									})
 							}
 						}
+					})
+
+					// Projects overview
+					if len(vm.Host.Projects) > 0 {
+						ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+							sectionLabel(st, "PROJECTS")
+							for _, proj := range vm.Host.Projects {
+								proj := proj
+								ui.Row().
+									Key("home-proj:" + proj.ID).
+									Style(s.Of(
+										s.Width(s.Fill),
+										s.Padding(10, 14),
+										s.Radius(radiusMD),
+										s.Background(tok.SurfaceLow),
+										s.BorderWidth(1),
+										s.BorderColor(tok.BorderSubtle),
+										s.Align(s.Center),
+										s.Justify(s.SpaceBetween),
+										s.Gap(10),
+									)).
+									Children(func() {
+										ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Grow(1), s.MinWidth(0)).Children(func() {
+											icon("i-folder", 14, tok.Muted)
+											ui.Column().Style(s.Gap(1), s.MinWidth(0), s.Grow(1)).Children(func() {
+												ui.Text(proj.DisplayName).Style(s.FontSize(13), s.FontWeight(s.Medium), s.TextColor(tok.FG), styleTruncate)
+												ui.Text(proj.Path).Style(s.FontSize(11), s.TextColor(tok.Faint), styleTruncate)
+											})
+										})
+										actionButton(st, "New Chat", "default", func() {
+											st.newSessionInProject(proj.ID, "")
+										})
+									})
+							}
+						})
 					}
 				})
-
-				// Projects overview
-				if len(vm.Host.Projects) > 0 {
-					ui.Column(c).FillWidth().Gap(8).Children(func() {
-						sectionLabel(c, tok, "PROJECTS")
-						for _, proj := range vm.Host.Projects {
-							proj := proj
-							card := layout.Block(c, layout.BlockProps{
-								Variant: layout.BlockOutlined,
-							}).FillWidth().Padding(10, 14).Row().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(10)
-							card.Children(func() {
-								ui.Row(c).AlignItems(ui.Center).Gap(8).Grow(1).MinWidth(0).Children(func() {
-									icon(c, "i-folder", 14, tok.Muted)
-									ui.Column(c).Gap(1).MinWidth(0).Children(func() {
-										ui.Text(c, proj.DisplayName).FontSize(13).FontWeight(500).TextColor(tok.FG).NoWrap()
-										ui.Text(c, proj.Path).FontSize(11).TextColor(tok.Faint).NoWrap()
-									})
-								})
-								actionButton(c, tok, "New Chat", "default", func() {
-									st.newSessionInProject(proj.ID, "")
-								})
-							})
-						}
-					})
-				}
 			})
 		})
-	}).Grow(1).FillWidth().MinHeight(0)
+	})
 }

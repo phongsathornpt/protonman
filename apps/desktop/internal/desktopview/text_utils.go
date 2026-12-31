@@ -12,7 +12,7 @@ func IsUnifiedDiff(text string) bool {
 	return strings.HasPrefix(text, "@@ ") ||
 		strings.Contains(text, "\n@@ ") ||
 		strings.HasPrefix(text, "diff --git ") ||
-		strings.HasPrefix(text, "--- ")
+		(strings.HasPrefix(text, "--- ") && strings.Contains(text, "\n+++ "))
 }
 
 // StripACPHandoffBlocks removes <proton-acp-call ...>...</proton-acp-call>

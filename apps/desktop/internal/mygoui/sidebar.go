@@ -6,478 +6,543 @@ import (
 	"fmt"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/lobehub/lobe-mygo/pkg/action"
-	"github.com/lobehub/lobe-mygo/pkg/display"
-	"github.com/lobehub/lobe-mygo/pkg/feedback"
-	"github.com/lobehub/lobe-mygo/pkg/field"
-	"github.com/lobehub/lobe-mygo/pkg/overlay"
-	"github.com/lobehub/lobe-mygo/pkg/theme"
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/desktopview/model"
 )
 
-func renderSidebarHeader(c *ui.Context, st *appStore, tok CatppuccinTokens, bar ui.TitleBar) {
-	vm := st.vm
-	h := max(bar.Height, float32(44))
-	left := float32(10)
-	if bar.Left > 0 {
-		left = bar.Left + 8
-	}
-
-	ui.Column(c).
-		FillWidth().
-		Background(tok.SurfaceLowest).
-		Children(func() {
-			// Single-tier 44dp sidebar rail chrome (macOS traffic-light clearance + drag region).
-			ui.Row(c).
-				DragWindow().
-				FillWidth().
-				Height(h).
-				Shrink(0).
-				Padding(0, 10, 0, left).
-				AlignItems(ui.Center).
-				Justify(ui.SpaceBetween).
-				Gap(6).
-				BorderWidth(0, 0, 1, 0).
-				BorderColor(tok.BorderSubtle).
-				Children(func() {
-					ghostIconBtn(c, "i-sidebar", "Collapse sidebar", func() {
-						st.sidebarExpanded = false
-						st.syncNow()
-					})
-					ghostIconBtn(c, "i-search", "Search sessions", func() {
-						st.searchOpen = !st.searchOpen
-						if st.searchOpen {
-							st.searchFocusPending = true
+func renderSidebar(st *appStore, bar ui.Reader[ui.TitleBar]) {
+	// Outer ui.Split owns the vertical divider seam; do not draw a duplicate right border.
+	ui.Column().Style(s.Dynamic(func() s.Attr {
+		return s.Of(
+			s.Width(s.Fill), s.Height(s.Fill),
+			s.Background(st.tokens.Get().SurfaceLowest),
+		)
+	})).Children(func() {
+		// Integrated 44dp sidebar rail chrome (macOS traffic-light clearance + drag region)
+		ui.Row().
+			DragWindow().
+			Style(s.Dynamic(func() s.Attr {
+				b := bar.Get()
+				tok := st.tokens.Get()
+				h := max(b.Height, float32(44))
+				left := float32(10)
+				if b.Left > 0 {
+					left = b.Left + 8
+				}
+				return s.Of(
+					s.Width(s.Fill), s.Height(h), s.NoShrink(true),
+					s.Padding(0, 10, 0, left),
+					s.Align(s.Center), s.Justify(s.SpaceBetween),
+					s.Gap(6),
+					s.BorderWidth(0, 0, 1, 0),
+					s.BorderColor(tok.BorderSubtle),
+				)
+			})).
+			Children(func() {
+				ghostIconBtn(st, "i-sidebar", "Collapse sidebar", func() {
+					st.sidebarCollapsed.Set(true)
+					st.syncNow()
+				})
+				ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
+					ghostIconBtn(st, "i-search", "Search sessions", func() {
+						next := !st.searchOpen.Peek()
+						st.searchOpen.Set(next)
+						if next {
+							st.searchFocusPending.Set(true)
 						} else {
-							st.searchQuery = ""
-							st.searchFocusPending = false
+							st.searchQuery.Set("")
 						}
 						st.syncNow()
 					})
 				})
+			})
 
-			// Top actions: New Conversation + Home side-by-side.
-			ui.Row(c).FillWidth().Padding(10, 10, 8, 10).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
+		// Top actions: New Conversation + Home side-by-side
+		ui.Row().Style(s.Width(s.Fill), s.Padding(10, 10, 8, 10), s.Gap(6), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+			ui.Dynamic(func() {
+				vm := st.vm.Get()
+				tok := st.tokens.Get()
 				newLabel := "New Conversation"
 				if vm.CreatingSession {
 					newLabel = "Creating…"
 				}
-				newBtn := action.Button(c, newLabel, action.ButtonProps{
-					Variant: action.Filled,
-					Size:    theme.Middle,
-				}).Grow(1).MinWidth(0).Justify(ui.Start)
-				if newBtn.Clicked() && !vm.CreatingSession {
-					st.newSession()
-				}
-
-				homeBtn := action.ActionIcon(c, iconSVG("i-home"), action.ActionIconProps{
-					Variant:   action.ActionIconOutlined,
-					BlockSize: 32,
-					GlyphSize: 15,
-					Active:    vm.View == "home",
-					Title:     "Home",
-				})
-				if vm.View == "home" {
-					homeBtn.Background(tok.PrimaryContainer).Border(1, tok.Primary).TextColor(tok.Primary)
-				}
-				if homeBtn.Clicked() {
-					st.goHome()
-				}
-			})
-
-			// Inline search box + status & multi-agent filter pills.
-			if st.searchOpen {
-				ui.Column(c).FillWidth().Padding(0, 8, 8, 8).Gap(6).Shrink(0).Children(func() {
-					// Omit SearchBar.ShortKey so shell.go owns Cmd/Ctrl+K without duplicate handlers.
-					sb := field.SearchBar(c, &st.searchQuery, field.SearchBarProps{
-						Placeholder: "Search conversations…",
-						Variant:     field.InputFilled,
-						Size:        theme.Small,
-						OnSearch: func(_ string) {
-							st.syncNow()
-						},
-					}).FillWidth().Label("Search conversations")
-					if st.searchFocusPending {
-						sb.Focus()
-						st.searchFocusPending = false
-					}
-					if sb.Changed() {
-						st.syncNow()
-					}
-
-					switch st.filterMode {
-					case "pinned":
-						st.sidebarFilterIdx = 1
-					case "running":
-						st.sidebarFilterIdx = 2
-					default:
-						st.sidebarFilterIdx = 0
-					}
-					prevIdx := st.sidebarFilterIdx
-					action.Segmented(c, &st.sidebarFilterIdx, []string{"All", "Pinned", "Running"}, action.SegmentedProps{
-						Variant: action.SegmentedFilled,
-						Size:    theme.Small,
-						Block:   true,
-					})
-					if st.sidebarFilterIdx != prevIdx {
-						modes := []string{"all", "pinned", "running"}
-						st.filterMode = modes[st.sidebarFilterIdx]
-						if st.ctrl != nil {
-							st.ctrl.SetFilterMode(st.filterMode)
+				ui.Row().
+					Label("New Conversation").
+					Role(ui.RoleButton).
+					Style(s.Of(
+						s.Grow(1), s.MinWidth(0),
+						s.Height(32),
+						s.Padding(0, 10),
+						s.Gap(6),
+						s.Radius(radiusSM),
+						s.Align(s.Center),
+						s.Background(tok.SurfaceContainer),
+						s.BorderWidth(1),
+						s.BorderColor(tok.OutlineVar),
+						s.Cursor(s.CursorPointer),
+						s.Hover(s.Background(tok.SurfaceHigh)),
+					)).
+					OnClick(func() {
+						if !vm.CreatingSession {
+							st.newSession()
 						}
-						st.syncNow()
-					}
+					}).
+					Children(func() {
+						if vm.CreatingSession {
+							spinner(spinnerMD)
+						} else {
+							icon("i-plus", 13, tok.FG)
+						}
+						ui.Text(newLabel).Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(tok.FG), styleTruncate)
+					})
 
-					enabled := model.EnabledAgents(vm.Agents)
-					if len(enabled) > 1 {
-						ui.Row(c).FillWidth().Gap(4).Wrap().Children(func() {
-							allBtn := pillButton(c, tok, "All agents", st.agentFilter == "", func() {
-								st.agentFilter = ""
+				homeBG := tok.SurfaceContainer
+				homeBorder := tok.OutlineVar
+				homeIC := tok.Muted
+				if vm.View == "home" {
+					homeBG = tok.PrimaryContainer
+					homeBorder = tok.Primary
+					homeIC = tok.Primary
+				}
+				ui.Row().
+					Label("Home").
+					Role(ui.RoleButton).
+					Tooltip("Home").
+					Style(s.Of(
+						s.Width(32), s.Height(32), s.NoShrink(true),
+						s.Align(s.Center), s.Justify(s.Center),
+						s.Radius(radiusSM),
+						s.Background(homeBG),
+						s.BorderWidth(1),
+						s.BorderColor(homeBorder),
+						s.Cursor(s.CursorPointer),
+						s.Hover(s.Background(tok.SurfaceHigh)),
+					)).
+					OnClick(func() { st.goHome() }).
+					Children(func() {
+						icon("i-home", 14, homeIC)
+					})
+			})
+		})
+
+		// Inline search box + status & multi-agent filter pills
+		ui.Show(st.searchOpen, func() {
+			ui.Column().Style(s.Width(s.Fill), s.Padding(0, 10, 8, 10), s.Gap(6), s.NoShrink(true)).Children(func() {
+				inp := ui.SearchField(st.searchQuery).
+					Placeholder("Search conversations…").
+					Label("Search sessions").
+					OnChange(func() { st.syncNow() }).
+					Style(s.Width(s.Fill), s.FontSize(12))
+				if st.searchFocusPending.Peek() {
+					st.searchFocusPending.Set(false)
+					inp.Focus()
+				}
+				ui.Row().Style(s.Width(s.Fill), s.Gap(4), s.Wrap(true)).Children(func() {
+					ui.Dynamic(func() {
+						mode := st.filterMode.Get()
+						for _, opt := range []struct{ id, label string }{
+							{"all", "All"},
+							{"pinned", "Pinned"},
+							{"running", "Running"},
+						} {
+							opt := opt
+							pillButton(st, opt.label, mode == opt.id, func() {
+								st.filterMode.Set(opt.id)
+								if st.ctrl != nil {
+									st.ctrl.SetFilterMode(opt.id)
+								}
 								st.syncNow()
 							})
-							if st.agentFilter != "" {
-								allBtn.Border(1, tok.OutlineVar)
+						}
+					})
+				})
+				ui.Dynamic(func() {
+					vm := st.vm.Get()
+					enabled := model.EnabledAgents(vm.Agents)
+					curAgent := st.agentFilter.Get()
+					curInEnabled := curAgent == ""
+					for _, ag := range enabled {
+						if ag.ID == curAgent {
+							curInEnabled = true
+							break
+						}
+					}
+					// Keep filter bar visible whenever an agent filter is stuck active (even if disabled later).
+					if len(enabled) <= 1 && curAgent == "" {
+						return
+					}
+					ui.Row().Style(s.Width(s.Fill), s.Gap(4), s.Wrap(true)).Children(func() {
+						pillButton(st, "All agents", curAgent == "", func() {
+							st.agentFilter.Set("")
+							st.syncNow()
+						})
+						for _, ag := range enabled {
+							ag := ag
+							pillButton(st, ag.DisplayName, curAgent == ag.ID, func() {
+								st.agentFilter.Set(ag.ID)
+								st.syncNow()
+							})
+						}
+						if curAgent != "" && !curInEnabled {
+							label := curAgent
+							if found := model.FindAgent(vm.Agents, curAgent); found != nil {
+								label = found.DisplayName
 							}
-							for _, ag := range enabled {
-								ag := ag
-								active := st.agentFilter == ag.ID
-								btn := pillButton(c, tok, ag.DisplayName, active, func() {
-									st.agentFilter = ag.ID
+							pillButton(st, "Clear: "+label, true, func() {
+								st.agentFilter.Set("")
+								st.syncNow()
+							})
+						}
+					})
+				})
+			})
+		})
+
+		hDivider(st)
+
+		// Scrollable projects + pinned + sessions tree
+		ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Padding(8, 8, 12, 8), s.Gap(10)).Children(func() {
+				ui.Dynamic(func() {
+					vm := st.vm.Get()
+					tok := st.tokens.Get()
+					query := strings.TrimSpace(st.searchQuery.Get())
+					filter := st.filterMode.Get()
+					agentFilter := st.agentFilter.Get()
+					pinnedOpen := !st.pinnedCollapsed.Get()
+					projectsOpen := !st.projectsCollapsed.Get()
+					renamingID := st.renamingSessionID.Get()
+					confirmDelID := st.confirmDeleteID.Get()
+
+					activeID := ""
+					if vm.ActiveSession != nil {
+						activeID = vm.ActiveSession.ID
+					}
+
+					if query != "" || filter != "all" || agentFilter != "" {
+						ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
+							sectionLabel(st, fmt.Sprintf("RESULTS %d", len(vm.SearchMatches)))
+							if agentFilter != "" && !st.searchOpen.Get() {
+								label := agentFilter
+								if found := model.FindAgent(vm.Agents, agentFilter); found != nil {
+									label = found.DisplayName
+								}
+								pillButton(st, "Clear: "+label, true, func() {
+									st.agentFilter.Set("")
 									st.syncNow()
 								})
-								if !active {
-									btn.Border(1, tok.OutlineVar)
-								}
 							}
 						})
+						if len(vm.SearchMatches) == 0 {
+							ui.Text("No matching conversations").Style(s.FontSize(12), s.TextColor(tok.Faint), s.Padding(4, 8))
+							return
+						}
+						for _, entry := range vm.SearchMatches {
+							renderSessionEntryRow(st, tok, entry.Session, entry.ProjectName, activeID, renamingID, confirmDelID)
+						}
+						return
 					}
-				})
-			}
 
-			hDivider(c)
-		})
-}
+					pinnedSet := make(map[string]bool, len(vm.PinnedSessions))
+					if len(vm.PinnedSessions) > 0 {
+						for _, entry := range vm.PinnedSessions {
+							pinnedSet[entry.Session.ID] = true
+						}
+						collapsibleHeader(st, tok, "PINNED", len(vm.PinnedSessions), pinnedOpen, func() {
+							st.pinnedCollapsed.Update(func(v bool) bool { return !v })
+							st.syncNow()
+						})
+						if pinnedOpen {
+							for _, entry := range vm.PinnedSessions {
+								renderSessionEntryRow(st, tok, entry.Session, entry.ProjectName, activeID, renamingID, confirmDelID)
+							}
+						}
+					}
 
-func renderSidebarBody(c *ui.Context, st *appStore, tok CatppuccinTokens) {
-	vm := st.vm
-	ui.Column(c).
-		FillWidth().
-		Padding(8, 8, 12, 8).
-		Gap(10).
-		Background(tok.SurfaceLowest).
-		Children(func() {
-			query := strings.TrimSpace(st.searchQuery)
-			activeID := ""
-			if vm.ActiveSession != nil {
-				activeID = vm.ActiveSession.ID
-			}
-
-			if query != "" || st.filterMode != "all" || st.agentFilter != "" {
-				sectionLabel(c, tok, fmt.Sprintf("RESULTS %d", len(vm.SearchMatches)))
-				if len(vm.SearchMatches) == 0 {
-					display.Empty(c, display.EmptyProps{
-						Icon:        iconSVG("i-search"),
-						Description: "No matching conversations",
+					collapsibleHeader(st, tok, "PROJECTS", len(vm.Host.Projects), projectsOpen, func() {
+						st.projectsCollapsed.Update(func(v bool) bool { return !v })
+						st.syncNow()
 					})
-					return
-				}
-				for _, entry := range vm.SearchMatches {
-					renderSessionEntryRow(c, st, tok, entry.Session, entry.ProjectName, activeID)
-				}
-				return
-			}
-
-			// Global Pinned section + dedupe set so pinned rows aren't duplicated under Projects.
-			pinnedSet := make(map[string]bool, len(vm.PinnedSessions))
-			if len(vm.PinnedSessions) > 0 {
-				for _, entry := range vm.PinnedSessions {
-					pinnedSet[entry.Session.ID] = true
-				}
-				collapsibleHeader(c, tok, "PINNED", len(vm.PinnedSessions), !st.pinnedCollapsed, func() {
-					st.pinnedCollapsed = !st.pinnedCollapsed
-					st.syncNow()
-				})
-				if !st.pinnedCollapsed {
-					for _, entry := range vm.PinnedSessions {
-						renderSessionEntryRow(c, st, tok, entry.Session, entry.ProjectName, activeID)
+					if projectsOpen {
+						if len(vm.Host.Projects) == 0 {
+							ui.Text("No projects yet").Style(s.FontSize(12), s.TextColor(tok.Faint), s.Padding(4, 8))
+						}
+						for _, proj := range vm.Host.Projects {
+							renderProjectTreeItem(st, tok, proj, activeID, pinnedSet, renamingID, confirmDelID)
+						}
 					}
-				}
-			}
-
-			// Projects tree.
-			collapsibleHeader(c, tok, "PROJECTS", len(vm.Host.Projects), !st.projectsCollapsed, func() {
-				st.projectsCollapsed = !st.projectsCollapsed
-				st.syncNow()
+				})
 			})
-			if !st.projectsCollapsed {
-				if len(vm.Host.Projects) == 0 {
-					display.Text(c, "No projects yet", display.TextProps{
-						Type:     display.TextSecondary,
-						FontSize: 12,
-					}).Padding(4, 8)
-				}
-				for _, proj := range vm.Host.Projects {
-					renderProjectTreeItem(c, st, tok, proj, activeID, pinnedSet)
-				}
-			}
 		})
-}
 
-func renderSidebarFooter(c *ui.Context, st *appStore, tok CatppuccinTokens) {
-	vm := st.vm
-	ui.Column(c).
-		FillWidth().
-		Background(tok.SurfaceLowest).
-		Children(func() {
-			hDivider(c)
-			ui.Row(c).FillWidth().Padding(8, 10).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(6).Shrink(0).Children(func() {
-				settingsBtn := action.Button(c, "Settings", action.ButtonProps{
-					Variant: action.Text,
-					Size:    theme.Middle,
-				}).Grow(1).Justify(ui.Start)
-				if settingsBtn.Clicked() {
+		hDivider(st)
+
+		// Settings footer with update indicator badge
+		ui.Row().Style(s.Width(s.Fill), s.Padding(8, 10), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(6), s.NoShrink(true)).Children(func() {
+			ui.Row().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+				sidebarNavButton(st, "i-settings", "Settings", func() bool { return false }, func() {
 					st.openSettings("general")
-				}
+				})
+			})
+			ui.Dynamic(func() {
+				vm := st.vm.Get()
 				if vm.Updates.HasBadge {
-					badgePill(c, "Update", "accent")
+					badgePill(st, "Update", "accent")
 				}
 			})
 		})
+	})
 }
 
-func collapsibleHeader(c *ui.Context, tok CatppuccinTokens, title string, count int, open bool, onToggle func()) {
+func sidebarNavButton(st *appStore, iconID, label string, activeFn func() bool, onClick func()) {
+	row := ui.Row().
+		Label(label).
+		Role(ui.RoleButton).
+		Style(s.Dynamic(func() s.Attr {
+			tok := st.tokens.Get()
+			bg := s.Transparent
+			fg := tok.Muted
+			if activeFn() {
+				bg = tok.PrimaryContainer
+				fg = tok.OnPrimaryContainer
+			}
+			return s.Of(
+				s.Width(s.Fill),
+				s.Padding(6, 8),
+				s.Gap(8),
+				s.Radius(radiusSM),
+				s.Align(s.Center),
+				s.Background(bg),
+				s.TextColor(fg),
+				s.FontSize(12.5),
+				s.FontWeight(s.Medium),
+				s.Cursor(s.CursorPointer),
+				s.Hover(s.Background(tok.SurfaceHigh)),
+			)
+		})).
+		OnClick(onClick)
+	row.Children(func() {
+		ui.Dynamic(func() {
+			tok := st.tokens.Get()
+			c := tok.Muted
+			if activeFn() {
+				c = tok.Primary
+			}
+			icon(iconID, 14, c)
+		})
+		ui.Text(label).Style(styleTruncate, s.Grow(1))
+	})
+}
+
+func collapsibleHeader(st *appStore, tok CatppuccinTokens, title string, count int, open bool, onToggle func()) {
 	chev := "i-chev-right"
 	if open {
 		chev = "i-chev-down"
 	}
-	row := ui.Row(c).
+	ui.Row().
 		Label(title).
-		FillWidth().
-		Padding(4, 6).
-		Gap(5).
-		AlignItems(ui.Center).
-		Cursor(ui.CursorPointer)
-	row.Children(func() {
-		icon(c, chev, 11, tok.Faint)
-		sectionLabel(c, tok, title)
-		if count > 0 {
-			display.Tag(c, fmt.Sprintf("%d", count), display.TagProps{
-				Variant: display.TagFilled,
-				Size:    theme.Small,
-				Round:   true,
-			})
-		}
-	})
-	if row.Clicked() && onToggle != nil {
-		onToggle()
-	}
+		Role(ui.RoleButton).
+		Style(s.Width(s.Fill), s.Padding(4, 6), s.Gap(5), s.Align(s.Center), s.Cursor(s.CursorPointer)).
+		OnClick(onToggle).
+		Children(func() {
+			icon(chev, 11, tok.Faint)
+			sectionLabel(st, title)
+			if count > 0 {
+				ui.Textf("%d", count).Style(s.FontSize(10.5), s.TextColor(tok.Faint), s.Padding(0, 5), s.Radius(99), s.Background(tok.SurfaceContainer))
+			}
+		})
 }
 
-func renderProjectTreeItem(c *ui.Context, st *appStore, tok CatppuccinTokens, proj model.ProjectItem, activeSessionID string, pinnedSet map[string]bool) {
-	c.Key("proj:" + proj.ID)
-	ui.Column(c).FillWidth().Gap(2).Children(func() {
+func renderProjectTreeItem(st *appStore, tok CatppuccinTokens, proj model.ProjectItem, activeSessionID string, pinnedSet map[string]bool, renamingID, confirmDelID string) {
+	ui.Column().Key("proj:"+proj.ID).Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
 		folderIcon := "i-folder"
 		if proj.Expanded {
 			folderIcon = "i-folder-open"
 		}
-		// Keep "+" as a sibling outside the toggle click target so clicks never bubble.
-		header := ui.Row(c).
-			FillWidth().
-			Padding(3, 4).
-			Gap(2).
-			Radius(radiusSM).
-			AlignItems(ui.Center)
-		if header.Hovered() {
-			header.Background(tok.SurfaceHigh)
-		}
-		header.Children(func() {
-			toggle := ui.Row(c).
-				Label("Toggle "+proj.DisplayName).
-				Grow(1).MinWidth(0).
-				Padding(2, 4).Gap(6).
-				AlignItems(ui.Center).
-				Cursor(ui.CursorPointer)
-			toggle.Children(func() {
-				icon(c, folderIcon, 13, tok.Muted)
-				ui.Text(c, proj.DisplayName).Grow(1).MinWidth(0).FontSize(12.5).FontWeight(500).TextColor(tok.FG).SingleLine().Ellipsis("…")
-				if proj.HasRunning {
-					feedback.Badge(c, feedback.BadgeProps{Dot: true, Status: feedback.BadgeWarning}, func() {})
-				}
+		ui.Row().
+			Style(s.Width(s.Fill), s.Padding(3, 4), s.Gap(2), s.Radius(radiusSM), s.Align(s.Center), s.Hover(s.Background(tok.SurfaceHigh))).
+			ContextMenu(func(m *ui.Menu) {
+				m.Item("New conversation").OnClick(func() {
+					st.newSessionInProject(proj.ID, "")
+				})
+				m.Item("New conversation in Git worktree").OnClick(func() {
+					st.newSessionInWorktree(proj.ID, "")
+				})
+				m.Item("Project settings…").OnClick(func() {
+					st.openProjectModal(proj.ID)
+				})
+			}).
+			Children(func() {
+				ui.Row().
+					Label("Toggle "+proj.DisplayName).
+					Role(ui.RoleButton).
+					Style(s.Grow(1), s.MinWidth(0), s.Padding(2, 4), s.Gap(6), s.Align(s.Center), s.Cursor(s.CursorPointer)).
+					OnClick(func() { st.toggleProjectExpanded(proj.ID) }).
+					Children(func() {
+						icon(folderIcon, 13, tok.Muted)
+						ui.Text(proj.DisplayName).Style(s.Grow(1), s.MinWidth(0), s.FontSize(12.5), s.FontWeight(s.Medium), s.TextColor(tok.FG), styleTruncate)
+						if proj.HasRunning {
+							ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(tok.Warn), s.NoShrink(true))
+						}
+					})
+				ui.Row().
+					Label("New conversation in "+proj.DisplayName).
+					Role(ui.RoleButton).
+					Tooltip("New conversation").
+					Style(s.Width(22), s.Height(22), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center), s.Radius(4), s.Cursor(s.CursorPointer), s.Hover(s.Background(tok.SurfaceHighest))).
+					OnClick(func() { st.newSessionInProject(proj.ID, "") }).
+					Children(func() {
+						icon("i-plus", 11, tok.Faint)
+					})
 			})
-			if toggle.Clicked() {
-				st.toggleProjectExpanded(proj.ID)
-			}
-
-			addBtn := action.ActionIcon(c, iconSVG("i-plus"), action.ActionIconProps{
-				Variant:   action.ActionIconBorderless,
-				BlockSize: 22,
-				GlyphSize: 12,
-				Title:     "New conversation in " + proj.DisplayName,
-			})
-			if addBtn.Clicked() {
-				st.newSessionInProject(proj.ID, "")
-			}
-		})
-
-		choice := overlay.ContextMenu(c, header, overlay.DropdownMenuProps{
-			Items: []overlay.MenuItem{
-				{Key: "new", Label: "New conversation", Icon: iconSVG("i-plus")},
-				{Key: "wt", Label: "New conversation in Git worktree", Icon: iconSVG("i-git")},
-				{Divider: true},
-				{Key: "settings", Label: "Project settings…", Icon: iconSVG("i-settings")},
-			},
-		})
-		switch choice {
-		case "new":
-			st.newSessionInProject(proj.ID, "")
-		case "wt":
-			st.newSessionInWorktree(proj.ID, "")
-		case "settings":
-			st.openProjectModal(proj.ID)
-		}
-
 		if proj.Expanded {
-			ui.Column(c).FillWidth().PaddingStart(14).Gap(2).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.PaddingLeft(14), s.Gap(2)).Children(func() {
 				for _, sess := range proj.Sessions {
 					if pinnedSet[sess.ID] {
 						continue
 					}
-					renderSessionEntryRow(c, st, tok, sess, "", activeSessionID)
+					renderSessionEntryRow(st, tok, sess, "", activeSessionID, renamingID, confirmDelID)
 				}
 				if proj.TotalSessions > len(proj.Sessions) && !proj.ShowAll {
-					more := action.Button(c, fmt.Sprintf("Show all (%d)", proj.TotalSessions), action.ButtonProps{
-						Variant: action.Text,
-						Size:    theme.Small,
-					}).Justify(ui.Start)
-					if more.Clicked() {
-						st.mu.Lock()
-						st.showAllProjIDs[proj.ID] = true
-						st.mu.Unlock()
-						st.syncNow()
-					}
+					ui.Row().
+						Label(fmt.Sprintf("Show all (%d)", proj.TotalSessions)).
+						Role(ui.RoleButton).
+						Style(s.Padding(3, 8), s.Radius(radiusSM), s.Cursor(s.CursorPointer), s.Hover(s.Background(tok.SurfaceHigh))).
+						OnClick(func() {
+							st.mu.Lock()
+							st.showAllProjIDs[proj.ID] = true
+							st.mu.Unlock()
+							st.syncNow()
+						}).
+						Children(func() {
+							ui.Textf("Show all (%d)", proj.TotalSessions).Style(s.FontSize(11), s.TextColor(tok.Faint))
+						})
 				}
 			})
 		}
 	})
 }
 
-func renderSessionEntryRow(c *ui.Context, st *appStore, tok CatppuccinTokens, sess model.SessionItem, projectBadge, activeSessionID string) {
+func renderSessionEntryRow(st *appStore, tok CatppuccinTokens, sess model.SessionItem, projectBadge, activeSessionID, renamingID, confirmDelID string) {
 	isActive := sess.ID != "" && sess.ID == activeSessionID
-	if st.renamingSessionID == sess.ID {
-		editing := true
-		st.editingSessionFlag = false
-		ui.Row(c).FillWidth().Padding(3, 6).Gap(4).AlignItems(ui.Center).Children(func() {
-			field.EditableText(c, &st.renamingDraft, &editing, field.EditableTextProps{
-				NoEditIcon: true,
-				Variant:    field.InputOutlined,
-				Size:       theme.Small,
-				OnChangeEnd: func(text string) {
-					title := strings.TrimSpace(text)
-					st.renamingSessionID = ""
+	if renamingID == sess.ID {
+		ui.Row().Key("rename:"+sess.ID).Style(s.Width(s.Fill), s.Padding(3, 6), s.Gap(4), s.Align(s.Center)).Children(func() {
+			inp := ui.TextInput(st.renamingDraft).
+				OnSubmit(func() {
+					title := strings.TrimSpace(st.renamingDraft.Peek())
+					st.renamingSessionID.Set("")
 					if title != "" && st.ctrl != nil {
 						st.ctrl.RenameSession(sess.ID, title, sess.AgentID)
 					}
 					st.syncNow()
-				},
-			}).Grow(1)
-			if !editing {
-				st.renamingSessionID = ""
-				st.syncNow()
-			}
+				}).
+				OnTextKey(func(ev ui.TextKey) bool {
+					if ev.Key == ui.KeyEscape {
+						st.renamingSessionID.Set("")
+						st.syncNow()
+						return true
+					}
+					return false
+				}).
+				Label("Rename session").
+				Style(s.Grow(1), s.FontSize(12))
+			inp.Focus()
 		})
 		return
 	}
 
-	bg := ui.Transparent
+	bg := s.Transparent
 	fg := tok.Muted
 	if isActive {
 		bg = tok.SurfaceContainer
 		fg = tok.FG
 	}
-	row := ui.Row(c).
-		FillWidth().
-		Padding(5, 8).
-		Gap(6).
-		Radius(radiusSM).
-		AlignItems(ui.Center).
-		Background(bg).
-		Cursor(ui.CursorPointer)
-	if row.Hovered() && !isActive {
-		row.Background(tok.SurfaceHigh)
-	}
+	row := ui.Row().
+		Key("sess:" + sess.ID).
+		Label(sess.Title).
+		Role(ui.RoleButton).
+		Tooltip(sess.Title).
+		Style(s.Of(
+			s.Width(s.Fill),
+			s.Padding(5, 8),
+			s.Gap(6),
+			s.Radius(radiusSM),
+			s.Align(s.Center),
+			s.Background(bg),
+			s.Cursor(s.CursorPointer),
+			s.Hover(s.Background(tok.SurfaceHigh)),
+		)).
+		OnClick(func() { st.selectSession(sess.AgentID, sess.ID) }).
+		ContextMenu(func(m *ui.Menu) {
+			pinLabel := "Pin"
+			if sess.Pinned {
+				pinLabel = "Unpin"
+			}
+			m.Item(pinLabel).OnClick(func() {
+				if st.ctrl != nil {
+					st.ctrl.TogglePinSession(sess.ID, sess.AgentID)
+				}
+				st.syncNow()
+			})
+			m.Item("Rename (F2)").OnClick(func() {
+				st.renamingSessionID.Set(sess.ID)
+				st.renamingDraft.Set(sess.Title)
+				st.syncNow()
+			})
+			m.Item("Delete").OnClick(func() {
+				st.confirmDeleteID.Set(sess.ID)
+				st.syncNow()
+			})
+		})
+
 	row.Children(func() {
 		if sess.Running {
-			statusDot(c, tok, "working", 6)
+			ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(tok.Warn), s.NoShrink(true))
 		} else if sess.Pinned {
-			icon(c, "i-star", 11, tok.Primary)
+			icon("i-star", 11, tok.Primary)
 		}
-		ui.Column(c).Grow(1).MinWidth(0).Clip().Gap(1).Children(func() {
-			ui.Text(c, sess.Title).FillWidth().FontSize(12).TextColor(fg).SingleLine().Ellipsis("…")
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Overflow(s.Clip), s.Gap(1)).Children(func() {
+			ui.Text(sess.Title).Style(s.Width(s.Fill), s.FontSize(12), s.TextColor(fg), styleTruncate)
 			if projectBadge != "" {
-				ui.Text(c, projectBadge).FillWidth().FontSize(10.5).TextColor(tok.Faint).SingleLine().Ellipsis("…")
+				ui.Text(projectBadge).Style(s.Width(s.Fill), s.FontSize(11), s.TextColor(tok.Faint), styleTruncate)
 			}
 		})
 		if sess.Time != "" {
-			ui.Text(c, sess.Time).FontSize(10.5).TextColor(tok.Faint).Shrink(0)
+			ui.Text(sess.Time).Style(s.FontSize(11), s.TextColor(tok.Faint), s.NoWrap(true), s.NoShrink(true))
 		}
 	})
-	if row.Clicked() {
-		st.selectSession(sess.AgentID, sess.ID)
-	}
 
-	pinLabel := "Pin"
-	if sess.Pinned {
-		pinLabel = "Unpin"
-	}
-	choice := overlay.ContextMenu(c, row, overlay.DropdownMenuProps{
-		Items: []overlay.MenuItem{
-			{Key: "pin", Label: pinLabel, Icon: iconSVG("i-star")},
-			{Key: "rename", Label: "Rename", Icon: iconSVG("i-file"), Hotkey: "f2"},
-			{Divider: true},
-			{Key: "delete", Label: "Delete", Icon: iconSVG("i-trash"), Danger: true},
-		},
-	})
-	switch choice {
-	case "pin":
-		if st.ctrl != nil {
-			st.ctrl.TogglePinSession(sess.ID, sess.AgentID)
-		}
-		st.syncNow()
-	case "rename":
-		st.renamingSessionID = sess.ID
-		st.renamingDraft = sess.Title
-		st.editingSessionFlag = true
-		st.syncNow()
-	case "delete":
-		st.confirmDeleteID = sess.ID
-		st.syncNow()
-	}
-
-	if st.confirmDeleteID == sess.ID {
-		ui.Row(c).
-			FillWidth().
-			Padding(4, 6).
-			Gap(4).
-			AlignItems(ui.Center).
-			Justify(ui.SpaceBetween).
-			Background(tok.DangerContainer).
-			Radius(radiusSM).
-			Children(func() {
-				ui.Text(c, "Delete?").FontSize(11).FontWeight(500).TextColor(tok.Danger).Shrink(0)
-				ui.Row(c).Gap(4).Shrink(0).Children(func() {
-					actionButton(c, tok, "No", "default", func() {
-						st.confirmDeleteID = ""
+	if confirmDelID == sess.ID {
+		ui.Row().Style(s.Width(s.Fill), s.Padding(6, 8), s.Gap(6), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Background(tok.DangerContainer), s.Radius(radiusSM)).Children(func() {
+			ui.Text("Delete?").Style(s.FontSize(11), s.FontWeight(s.Medium), s.TextColor(tok.Danger), s.NoShrink(true))
+			ui.Row().Style(s.Gap(6), s.NoShrink(true)).Children(func() {
+				ui.Box().
+					Label("Cancel").
+					Role(ui.RoleButton).
+					Style(s.Padding(4, 10), s.Radius(4), s.Background(tok.SurfaceHigh), s.Cursor(s.CursorPointer), s.Hover(s.Background(tok.SurfaceHighest))).
+					OnClick(func() {
+						st.confirmDeleteID.Set("")
 						st.syncNow()
+					}).
+					Children(func() {
+						ui.Text("No").Style(s.FontSize(11), s.TextColor(tok.FG))
 					})
-					actionButton(c, tok, "Yes", "danger", func() {
-						st.confirmDeleteID = ""
+				ui.Box().
+					Label("Delete").
+					Role(ui.RoleButton).
+					Style(s.Padding(4, 10), s.Radius(4), s.Background(tok.Danger), s.Cursor(s.CursorPointer), s.Hover(s.Opacity(0.9))).
+					OnClick(func() {
+						st.confirmDeleteID.Set("")
 						if st.ctrl != nil {
 							st.ctrl.DeleteSessionAsync(sess.ID, sess.AgentID)
 						}
 						st.syncNow()
+					}).
+					Children(func() {
+						ui.Text("Yes").Style(s.FontSize(11), s.FontWeight(s.Semibold), s.TextColor(tok.OnPrimary))
 					})
-				})
 			})
+		})
 	}
 }

@@ -195,8 +195,6 @@ func NormalizeProfiles(profiles []Profile) ([]Profile, error) {
 	return out, nil
 }
 
-func CloneProfile(profile Profile) Profile { return profile }
-
 func CloneProfiles(profiles []Profile) []Profile {
 	if len(profiles) == 0 {
 		return []Profile{}

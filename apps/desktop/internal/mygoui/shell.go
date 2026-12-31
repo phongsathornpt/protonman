@@ -3,269 +3,206 @@
 package mygoui
 
 import (
-	"time"
-
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/lobehub/lobe-mygo/pkg/feedback"
-	"github.com/lobehub/lobe-mygo/pkg/layout"
-	"github.com/lobehub/lobe-mygo/pkg/motion"
 )
 
-var sidebarSlide = ui.Animation{Duration: 220 * time.Millisecond, Ease: motion.EaseOut}
-
-func renderShell(c *ui.Context, st *appStore) {
-	st.bindFrame(c)
-	tok := st.tokens(c)
+func renderShell(st *appStore) {
+	c := ui.Current()
+	st.bindContext(c)
 	bar := c.TitleBar()
 
-	// Drain any queued toasts from background callbacks.
-	st.drainToasts(c)
-
-	// Global keyboard shortcuts matching docs/desktop.md.
-	c.OnShortcut(ui.Cmd, ui.KeyK, func() {
-		// Let embedded Ghostty terminal handle Cmd+K (clear screen) when focused.
-		if st.terminalFocused && !st.modalOpen {
+	// Cmd+K opens the command palette (yielding to focused Ghostty terminal clear screen).
+	ui.Shortcut(ui.Cmd, ui.KeyK, func() {
+		if st.terminalFocused() {
 			return
 		}
-		next := !st.searchOpen
-		st.searchOpen = next
-		if next {
-			st.sidebarExpanded = true
-			st.searchFocusPending = true
-		} else {
-			st.searchQuery = ""
-			st.searchFocusPending = false
+		st.cmdPalette.Open.Update(func(v bool) bool { return !v })
+	})
+	// Cmd+N starts a new conversation (unless a modal or focused terminal owns it).
+	ui.Shortcut(ui.Cmd, ui.KeyN, func() {
+		if st.modalOpen.Peek() || st.terminalFocused() {
+			return
 		}
+		st.newSession()
+	})
+	// Cmd+, opens Settings (standard macOS shortcut).
+	ui.Shortcut(ui.Cmd, ui.KeyComma, func() {
+		if st.terminalFocused() {
+			return
+		}
+		st.openSettings("general")
+	})
+	// Cmd+F owns sidebar search.
+	ui.Shortcut(ui.Cmd, ui.KeyF, func() {
+		if st.modalOpen.Peek() || st.terminalFocused() {
+			return
+		}
+		st.searchOpen.Set(true)
+		st.searchFocusPending.Set(true)
+		st.sidebarCollapsed.Set(false)
 		st.syncNow()
 	})
-	c.OnShortcut(ui.Cmd, ui.KeyF, func() {
-		st.searchOpen = true
-		st.sidebarExpanded = true
-		st.searchFocusPending = true
+	ui.Shortcut(ui.Cmd, ui.KeyB, func() {
+		st.sidebarCollapsed.Update(func(v bool) bool { return !v })
 		st.syncNow()
 	})
-	c.OnShortcut(ui.Cmd, ui.KeyB, func() {
-		st.sidebarExpanded = !st.sidebarExpanded
-		st.syncNow()
-	})
-	c.OnShortcut(ui.Cmd, ui.KeyI, func() {
+	ui.Shortcut(ui.Cmd, ui.KeyI, func() {
 		st.toggleRightBar()
-		if st.rightBarOpen && st.rightBarTab == "terminal" {
-			st.termFocusPending = true
+		if st.rightBarOpen.Peek() && st.rightBarTab.Peek() == "terminal" {
+			st.termFocusPending.Set(true)
+		} else if !st.rightBarOpen.Peek() {
+			st.termFocused.Set(false)
 		}
 	})
-	c.OnShortcut(0, ui.KeyF2, func() {
-		if st.modalOpen {
+	ui.Shortcut(0, ui.KeyF2, func() {
+		if st.modalOpen.Peek() || st.terminalFocused() {
 			return
 		}
-		if st.vm.ActiveSession != nil {
-			st.sidebarExpanded = true
-			if st.vm.ActiveProj != nil && st.vm.ActiveProj.ID != "" {
-				st.mu.Lock()
-				st.expandedProjIDs[st.vm.ActiveProj.ID] = true
-				st.mu.Unlock()
-			}
-			st.renamingSessionID = st.vm.ActiveSession.ID
-			st.renamingDraft = st.vm.ActiveSession.Title
-			st.editingSessionFlag = true
+		vm := st.vm.Peek()
+		if vm.ActiveSession != nil {
+			st.renamingSessionID.Set(vm.ActiveSession.ID)
+			st.renamingDraft.Set(vm.ActiveSession.Title)
 			st.syncNow()
 		}
 	})
-	// Single priority-ordered Escape handler prevents double-firing across modals,
-	// terminal confirms, composer suggest, search, and request cards.
-	c.OnShortcut(0, ui.KeyEscape, func() {
-		if st.modalOpen {
+	ui.Shortcut(0, ui.KeyEscape, func() {
+		if st.cmdPalette.Open.Peek() {
+			st.cmdPalette.Open.Set(false)
+			return
+		}
+		if st.agentPickerOpen.Peek() {
+			st.agentPickerOpen.Set(false)
+			return
+		}
+		if st.modelPickerOpen.Peek() {
+			st.modelPickerOpen.Set(false)
+			st.modelPickerQuery.Set("")
+			return
+		}
+		if st.composerMenu.Peek() != "" {
+			st.composerMenu.Set("")
+			return
+		}
+		if st.modalOpen.Peek() {
+			if st.modal.Peek() == "settings" && st.settingsTab.Peek() == "agents" && st.agentsSubTab.Peek() == "runtimes" && st.settingsDetailKind.Peek() != "" {
+				if st.settingsDirty.Peek() {
+					st.settingsPendingNav.Set("__agent-back__")
+					st.settingsDirtyBar.Set(true)
+					return
+				}
+				st.confirmDeleteAgent.Set("")
+				st.settingsDetailKind.Set("")
+				st.settingsDetailID.Set("")
+				st.agentInitKey = ""
+				st.agentIDFieldErr.Set("")
+				st.agentCmdFieldErr.Set("")
+				st.syncNow()
+				return
+			}
 			st.closeModal(false)
 			return
 		}
-		if st.confirmTermAction != "" {
-			st.confirmTermAction = ""
-			return
-		}
-		if st.suggestOpen {
-			st.suggestOpen = false
-			return
-		}
-		if st.renamingSessionID != "" {
-			st.renamingSessionID = ""
+		if st.confirmDeleteID.Peek() != "" {
+			st.confirmDeleteID.Set("")
 			st.syncNow()
 			return
 		}
-		if st.searchOpen && !st.terminalFocused {
-			st.searchOpen = false
-			st.searchQuery = ""
-			st.searchFocusPending = false
+		if st.confirmTermAction.Peek() != "" {
+			st.confirmTermAction.Set("")
+			return
+		}
+		if st.suggestOpen.Peek() {
+			st.suggestOpen.Set(false)
+			return
+		}
+		if st.searchOpen.Peek() {
+			st.searchOpen.Set(false)
+			st.searchQuery.Set("")
 			st.syncNow()
-			return
-		}
-		if st.terminalFocused || c.FocusTakesText() {
-			return
-		}
-		if len(st.vm.Permissions) > 0 {
-			p := st.vm.Permissions[0]
-			for _, opt := range p.Options {
-				low := opt.Kind
-				if low == "reject_once" || low == "reject_always" {
-					if st.ctrl != nil {
-						st.ctrl.ResolvePermission(p.RequestID, opt.ID)
-					}
-					st.syncNow()
-					return
-				}
-			}
-			return
-		}
-		if len(st.vm.Questions) > 0 {
-			skipQuestionRequest(st, st.vm.Questions[0].RequestID)
 		}
 	})
 
-	root := ui.Row(c).
-		Fill().
-		Background(tok.PageBG).
-		TextColor(tok.FG).
-		FontSize(13)
+	ui.Column().Style(s.Dynamic(func() s.Attr {
+		tok := st.tokens.Get()
+		return s.Of(
+			s.Width(s.Fill), s.Height(s.Fill),
+			s.Background(tok.PageBG),
+			s.TextColor(tok.FG),
+			s.FontSize(13),
+		)
+	})).Children(func() {
+		// Single-tier 3-pane native ui.Split workspace: window drag/chrome lives
+		// directly inside the sidebar rail, main topbar, and rightbar header.
+		ui.Box().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0)).Children(func() {
+			ui.Split(st.sidebarWidth, func() {
+				renderSidebar(st, bar)
+			}, func() {
+				ui.Split(st.rightBarWidth, func() {
+					renderMainColumn(st, bar)
+				}, func() {
+					renderRightBar(st, bar)
+				}).
+					Second().
+					Limits(ui.SplitLimits{FirstMin: minConversationWidth, SecondMin: minRightBarWidth, SecondMax: maxRightBarWidth}).
+					Collapsed(func() bool { return !st.rightBarOpen.Get() }).
+					Reset(defaultRightBarWidth).
+					Style(styleFull)
+			}).
+				Limits(ui.SplitLimits{FirstMin: minSidebarWidth, FirstMax: maxSidebarWidth}).
+				Collapsed(st.sidebarCollapsed).
+				Reset(defaultSidebarWidth).
+				Style(styleFull)
+		})
 
-	root.Children(func() {
-		winW, _ := c.Size()
-		usedSidebar := float32(0)
-		// Left sidebar: animated width wrapper collapses DraggableSideNav cleanly to 0dp
-		// while preserving slide open/close motion.
-		if st.sidebarWidth < minSidebarWidth {
-			st.sidebarWidth = defaultSidebarWidth
-		}
-		if st.sidebarWidth > maxSidebarWidth {
-			st.sidebarWidth = maxSidebarWidth
-		}
-		sbTarget := float32(0)
-		if st.sidebarExpanded {
-			sbTarget = st.sidebarWidth
-		}
-		sbSlot := ui.Box(c.Key("sidebar-slot")).Shrink(0).FillHeight().Clip().IgnoreInput(!st.sidebarExpanded)
-		sbCurrent := sbSlot.AnimateTo("sbw", sbTarget, sidebarSlide)
-		sbSlot.Width(sbCurrent)
-		usedSidebar = sbCurrent
-		if st.sidebarExpanded || sbCurrent > 1 {
-			sbSlot.Children(func() {
-				layout.DraggableSideNav(c, &st.sidebarWidth, &st.sidebarExpanded, layout.DraggableSideNavProps{
-					MinWidth:        minSidebarWidth,
-					MaxWidth:        maxSidebarWidth,
-					NoExpand:        true,
-					NoHandle:        true,
-					NoBorder:        false,
-					HighlightHandle: true,
-					Background:      tok.SurfaceLowest,
-					Header: func(_ layout.SideNavState) {
-						renderSidebarHeader(c, st, tok, bar)
-					},
-					Footer: func(_ layout.SideNavState) {
-						renderSidebarFooter(c, st, tok)
-					},
-				}, func(_ layout.SideNavState) {
-					renderSidebarBody(c, st, tok)
-				}).Width(st.sidebarWidth).FillHeight()
-			})
-		}
-
-		// Center conversation/home column.
-		usedRightBar := float32(0)
-		if st.rightBarOpen || st.rightBarWasVisible {
-			usedRightBar = st.rightBarUsedWidth
-		}
-		renderMainColumn(c, st, tok, bar, usedSidebar, usedRightBar)
-
-		// Right inspector / terminal panel stays mounted so lobe-mygo DraggablePanel
-		// plays its native 250ms slide animation on Cmd+I / Close.
-		effectiveMinRB := minRightBarWidth
-		if bar.Right > 0 {
-			effectiveMinRB = max(minRightBarWidth, bar.Right+210)
-		}
-		maxAllowed := maxRightBarWidth
-		if winW > 0 {
-			fit := winW - usedSidebar - minConversationWidth
-			if fit < effectiveMinRB {
-				effectiveMinRB = max(minRightBarWidth, fit)
-			}
-			if fit < minRightBarWidth {
-				fit = minRightBarWidth
-			}
-			if fit < maxAllowed {
-				maxAllowed = fit
-			}
-		}
-		if effectiveMinRB > maxAllowed {
-			effectiveMinRB = maxAllowed
-		}
-		if st.rightBarWidth < effectiveMinRB {
-			st.rightBarWidth = max(defaultRightBarWidth, effectiveMinRB)
-		}
-		if st.rightBarWidth > maxAllowed {
-			st.rightBarWidth = maxAllowed
-		}
-		if st.rightBarExpanded && st.rightBarWidth <= defaultRightBarWidth+60 {
-			st.rightBarExpanded = false
-		}
-		wasOpen := st.rightBarOpen
-		panel := layout.DraggablePanel(c.Key("rightbar-panel"), &st.rightBarWidth, &st.rightBarOpen, layout.DraggablePanelProps{
-			Placement:         layout.Right,
-			MinSize:           effectiveMinRB,
-			MaxSize:           maxAllowed,
-			CollapseThreshold: 180,
-			NoToggle:          true,
-			NoBorder:          true,
-		}, func() {
-			if st.rightBarOpen || st.rightBarWasVisible {
-				renderRightBar(c, st, tok, bar, usedSidebar)
-			}
-		}).FillHeight().IgnoreInput(!st.rightBarOpen)
-		st.rightBarUsedWidth = panel.Bounds().W
-		st.rightBarWasVisible = st.rightBarUsedWidth > 1
-		if wasOpen && !st.rightBarOpen {
-			st.recordRightBarClosed()
-		}
-		if !st.rightBarOpen {
-			st.terminalFocused = false
-		}
+		renderModals(st)
+		renderCommandPalette(st)
 	})
-
-	// Modals & toast host rendered at root level.
-	renderModals(c, st, tok)
-	feedback.ToastHost(c, feedback.ToastHostProps{})
 }
 
-func renderMainColumn(c *ui.Context, st *appStore, tok CatppuccinTokens, bar ui.TitleBar, usedSidebar, usedRightBar float32) {
-	bg := tok.Surface
-	if st.composerDragOver {
-		bg = tok.PrimaryContainer
+func (s *appStore) terminalFocused() bool {
+	if !s.rightBarOpen.Peek() || s.rightBarTab.Peek() != "terminal" {
+		return false
 	}
-	col := ui.Column(c).
-		Grow(1).
-		MinWidth(minConversationWidth).
-		FillHeight().
-		Background(bg)
+	return s.termFocused.Peek()
+}
 
-	if col.FileDragOver() {
-		st.composerDragOver = true
-	} else if st.composerDragOver {
-		st.composerDragOver = false
-	}
-	if files := col.DroppedFiles(); len(files) > 0 {
-		st.composerDragOver = false
-		st.addDraftAttachmentPaths(files)
-	}
+func renderMainColumn(st *appStore, bar ui.Reader[ui.TitleBar]) {
+	ui.Column().
+		Style(s.Dynamic(func() s.Attr {
+			return s.Of(
+				s.Width(s.Fill), s.Height(s.Fill),
+				s.MinWidth(minConversationWidth),
+				s.Background(st.tokens.Get().Surface),
+			)
+		})).
+		OnFileDragOver(func(over bool) {
+			if st.activeView.Peek() != "session" {
+				st.composerDragOver.Set(false)
+				return
+			}
+			st.composerDragOver.Set(over)
+		}).
+		OnFileDrop(func(files []string) {
+			st.composerDragOver.Set(false)
+			if st.activeView.Peek() != "session" || st.ctrl == nil {
+				return
+			}
+			targetKey := st.activeDraftKey(st.ctrl.Snapshot())
+			st.addDraftAttachmentPathsAsync(targetKey, files)
+		}).
+		Children(func() {
+			renderTopbar(st, bar)
 
-	col.Children(func() {
-		renderTopbar(c, st, tok, bar, usedSidebar, usedRightBar)
-
-		if st.activeView == "home" {
-			renderHome(c, st, tok)
-		} else {
-			ui.Column(c).Grow(1).FillWidth().MinHeight(0).Children(func() {
-				renderTimeline(c, st, tok)
-				renderLiveSubagentsDock(c, st, tok)
-				renderRequests(c, st, tok)
-				renderComposer(c, st, tok)
+			ui.Show(func() bool { return st.activeView.Get() == "home" }, func() {
+				renderHome(st)
+			}, func() {
+				ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0)).Children(func() {
+					renderTimeline(st)
+					renderLiveSubagentsDock(st)
+					renderRequests(st)
+					renderComposer(st)
+				})
 			})
-		}
-	})
+		})
 }
