@@ -81,9 +81,9 @@ func (m *modelRecordingTransport) Call(_ context.Context, method string, params 
 }
 
 func (m *modelRecordingTransport) Notify(_ context.Context, _ string, _ any) error { return nil }
-func (m *modelRecordingTransport) SetRequestHandler(_ acpclient.RequestHandler)      {}
-func (m *modelRecordingTransport) Done() <-chan struct{}                             { return make(chan struct{}) }
-func (m *modelRecordingTransport) Close() error                                      { return nil }
+func (m *modelRecordingTransport) SetRequestHandler(_ acpclient.RequestHandler)    {}
+func (m *modelRecordingTransport) Done() <-chan struct{}                           { return make(chan struct{}) }
+func (m *modelRecordingTransport) Close() error                                    { return nil }
 
 func TestExternalSetRuntimeModelPreservesFullID(t *testing.T) {
 	for _, tc := range []struct {

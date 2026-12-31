@@ -56,9 +56,9 @@ func (r *recordingTransport) Call(_ context.Context, method string, params any, 
 }
 
 func (r *recordingTransport) Notify(_ context.Context, _ string, _ any) error { return nil }
-func (r *recordingTransport) SetRequestHandler(_ acpclient.RequestHandler)      {}
-func (r *recordingTransport) Done() <-chan struct{}                             { return make(chan struct{}) }
-func (r *recordingTransport) Close() error                                      { return nil }
+func (r *recordingTransport) SetRequestHandler(_ acpclient.RequestHandler)    {}
+func (r *recordingTransport) Done() <-chan struct{}                           { return make(chan struct{}) }
+func (r *recordingTransport) Close() error                                    { return nil }
 
 func writeDistinctTestPNG(t *testing.T, path string, seed byte) []byte {
 	t.Helper()

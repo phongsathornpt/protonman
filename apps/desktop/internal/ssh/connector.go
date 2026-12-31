@@ -28,8 +28,8 @@ import (
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/runtimepolicy"
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/sshconnection"
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/sshservice"
-	"github.com/phongsathornpt/protonman/packages/shared/safeio"
 	"github.com/phongsathornpt/protonman/apps/desktop/internal/terminalservice"
+	"github.com/phongsathornpt/protonman/packages/shared/safeio"
 	"github.com/phongsathornpt/protonman/packages/shared/strutil"
 )
 
