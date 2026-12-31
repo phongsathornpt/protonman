@@ -585,9 +585,19 @@ func TestSettingsCustomAgentCRUD(t *testing.T) {
 	if err := tt.Click("Save agent"); err != nil {
 		t.Fatalf("click Save agent: %v", err)
 	}
-	fc.mu.Lock()
-	agents := append([]preferences.ACPAgentConfig(nil), fc.savedAgents...)
-	fc.mu.Unlock()
+	// Save agent runs via st.runAsync when ui.Tester binds st.ctx.
+	deadline := time.Now().Add(2 * time.Second)
+	var agents []preferences.ACPAgentConfig
+	for {
+		tt.Frame()
+		fc.mu.Lock()
+		agents = append([]preferences.ACPAgentConfig(nil), fc.savedAgents...)
+		fc.mu.Unlock()
+		if len(agents) == 1 || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 	if len(agents) != 1 || agents[0].ID != "custom-acp" || agents[0].Command != "/usr/local/bin/custom-acp" || !agents[0].Custom {
 		t.Fatalf("unexpected saved agents: %+v", agents)
 	}
